@@ -1,0 +1,290 @@
+package to.pubky.maps.search
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.Route
+import to.pubky.maps.routing.RouteProgress
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.TravelMode
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AlongRouteSearchTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
+    private val start = GeoPoint(47.3900, 8.5400)
+    private val mid = GeoPoint(47.3800, 8.5400)
+    private val end = GeoPoint(47.3700, 8.5480)
+    private val route = Route(listOf(start, mid, end), seconds = 420.0, meters = 2_400.0)
+    private val directions =
+        Directions(
+            placeUri = "osm:relation/3768127",
+            place = end,
+            mode = TravelMode.Car,
+            position = mid,
+            status = RouteStatus.Found(route, "https://valhalla.test"),
+            guiding = true,
+            progress =
+                RouteProgress(
+                    segment = 1,
+                    along = 1_100.0,
+                    offBy = 0.0,
+                    offRoute = false,
+                    arrived = false,
+                    nextStep = null,
+                    toNextStep = 1_300.0,
+                    metersLeft = 1_300.0,
+                    secondsLeft = 220.0,
+                    ahead = 160.0,
+                ),
+        )
+
+    @Test
+    fun sevenBigTilesCoverRequiredCategoriesAndIcons() {
+        assertEquals(
+            listOf("Fuel", "Charging", "Food", "Coffee", "Toilets", "Parking", "Groceries"),
+            AlongRouteTile.entries.map { it.label },
+        )
+        for (tile in AlongRouteTile.entries) {
+            assertNotNull(tile.icon())
+            assertTrue(tile.category().tags.isNotEmpty())
+        }
+        assertTrue(AlongRouteTile.Charging.allowsUnnamed)
+        assertTrue(AlongRouteTile.Toilets.allowsUnnamed)
+        assertTrue(AlongRouteTile.Parking.allowsUnnamed)
+    }
+
+    @Test
+    fun routePointsAheadSkipsAlreadyPassedSegmentAndSamplesPolyline() {
+        val ahead = routePointsAhead(route, directions.progress, mid)
+        assertEquals(listOf(mid, end), ahead)
+        val longRoute =
+            Route(
+                points = (0..25).map { i -> GeoPoint(47.37 + i * 0.02, 8.54) },
+                seconds = 3600.0,
+                meters = 55_000.0,
+            )
+        val capped = routePointsAhead(longRoute, null, longRoute.points.first(), maxMeters = 10_000.0)
+        assertTrue(capped.size >= 2)
+        val sampled = samplePolyline(capped, maxSamples = 5)
+        assertEquals(5, sampled.size)
+        assertEquals(capped.first(), sampled.first())
+        assertEquals(capped.last(), sampled.last())
+    }
+
+    @Test
+    fun tileSearchQueriesCorridorFiltersFarPlacesShowsDistanceFirstThenSortsByDetourMinutes() =
+        runTest {
+            val onRouteNear =
+                OfflinePlace(
+                    name = "Near Café",
+                    osm = OsmId(OsmType.Node, 1),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(47.3750, 8.5440),
+                )
+            val slightlyOffRoute =
+                OfflinePlace(
+                    name = "Side Street Coffee",
+                    osm = OsmId(OsmType.Node, 2),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(47.3750, 8.5495),
+                )
+            val farOutsideCorridor =
+                OfflinePlace(
+                    name = "Far Away Café",
+                    osm = OsmId(OsmType.Node, 3),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(47.4200, 8.6000),
+                )
+            var askedCorridor: List<GeoPoint>? = null
+            var askedRadius: Int? = null
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        corridor: List<GeoPoint>,
+                        radiusMeters: Int,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        askedCorridor = corridor
+                        askedRadius = radiusMeters
+                        return SourceAnswer.Answered(listOf(slightlyOffRoute, onRouteNear, farOutsideCorridor), "overpass")
+                    }
+                }
+            val detourGate = CompletableDeferred<List<Double?>>()
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch),
+                    detourSeconds = { candidates -> detourGate.await() },
+                    scope = this,
+                )
+
+            controller.open()
+            assertTrue(controller.state.value.open)
+            controller.pickTile(AlongRouteTile.Coffee, directions)
+            runCurrent()
+
+            assertEquals(listOf(mid, end), askedCorridor)
+            assertEquals(CORRIDOR_RADIUS_METERS.toInt(), askedRadius)
+            val beforeDetours = controller.state.value
+            assertFalse(beforeDetours.loading)
+            assertTrue(beforeDetours.computingDetours)
+            assertEquals(listOf("Near Café", "Side Street Coffee"), beforeDetours.results.map { it.result.place.title })
+            assertEquals(listOf(null, null), beforeDetours.results.map { it.detourSeconds })
+
+            // Routing says Side Street Coffee has a shorter detour (120 s) than Near Café (300 s).
+            detourGate.complete(listOf(300.0, 120.0))
+            advanceUntilIdle()
+
+            val afterDetours = controller.state.value
+            assertFalse(afterDetours.computingDetours)
+            assertEquals(listOf("Side Street Coffee", "Near Café"), afterDetours.results.map { it.result.place.title })
+            assertEquals(listOf(120.0, 300.0), afterDetours.results.map { it.detourSeconds })
+        }
+
+    @Test
+    fun textSearchQueriesPhotonAndPinakesWithinCorridorAndOfflineFallbackWorks() =
+        runTest {
+            var photonWithin: GeoBox? = null
+            var pinakesQuery: String? = null
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> {
+                        photonWithin = within
+                        return SourceAnswer.Unreachable
+                    }
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> {
+                        pinakesQuery = query
+                        return SourceAnswer.Unreachable
+                    }
+                }
+            val offlinePlace =
+                OfflinePlace(
+                    name = "Migros Limmatquai",
+                    osm = OsmId(OsmType.Node, 55),
+                    key = "shop",
+                    value = "supermarket",
+                    category = "Supermarket",
+                    point = GeoPoint(47.3740, 8.5445),
+                )
+            val offline =
+                OfflinePlaceSearch { query, _ ->
+                    if (query.equals("Migros", ignoreCase = true)) listOf(offlinePlace) else emptyList()
+                }
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch, offline = offline, io = StandardTestDispatcher(testScheduler)),
+                    detourSeconds = { listOf(60.0) },
+                    scope = this,
+                )
+
+            controller.searchText("Migros", directions)
+            advanceUntilIdle()
+
+            assertNotNull(photonWithin)
+            assertEquals("Migros", pinakesQuery)
+            val res = controller.state.value.results
+            assertEquals(1, res.size)
+            assertEquals(
+                "Migros Limmatquai",
+                res
+                    .single()
+                    .result.place.title,
+            )
+            assertEquals(60.0, res.single().detourSeconds)
+        }
+
+    @Test
+    fun reportsUnreachableWhenAllQueriedOnlineSourcesFailWithoutOfflineHits() =
+        runTest {
+            val allDownSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Unreachable
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> = SourceAnswer.Unreachable
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        corridor: List<GeoPoint>,
+                        radiusMeters: Int,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+                }
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(allDownSearch, offline = null, io = StandardTestDispatcher(testScheduler)),
+                    detourSeconds = { emptyList() },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Coffee, directions)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.unreachable)
+
+            controller.searchText("bakery", directions)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.unreachable)
+        }
+}

@@ -21,6 +21,7 @@ class AppIconsTest {
             AppIcons.Directions,
             AppIcons.VolumeUp,
             AppIcons.VolumeOff,
+            AppIcons.SkipNext,
         )
 
     /** A turn to the left stays a turn to the left, a clock keeps its hands, a place its pin. */
@@ -45,6 +46,9 @@ class AppIconsTest {
             AppIcons.Bus,
             AppIcons.Tram,
             AppIcons.Subway,
+            AppIcons.Mic,
+            AppIcons.LocalParking,
+            AppIcons.Wc,
         )
 
     @Test

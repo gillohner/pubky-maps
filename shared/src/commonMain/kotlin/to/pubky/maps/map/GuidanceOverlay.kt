@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -29,10 +30,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
+import to.pubky.maps.routing.GuidanceSearchOverlay
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.GuidedPlaceCard
 import to.pubky.maps.routing.VoiceSwitch
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Motion
@@ -66,6 +70,7 @@ internal fun GuidanceOverlay(
     if (guidance != null) kept = guidance
     val ui = guidance ?: kept ?: return
     val guiding = guidance != null
+    val searchOpen = ui.alongRouteSearch?.state?.open == true
     if (guiding) StatusBarScrim()
     BoxWithConstraints(
         Modifier
@@ -77,7 +82,7 @@ internal fun GuidanceOverlay(
         val panelWidth = sidePanelWidth(maxWidth)
         val width = if (wide) Modifier.width(panelWidth) else Modifier.fillMaxWidth()
         AnimatedVisibility(
-            visible = guiding,
+            visible = guiding && !searchOpen,
             modifier = Modifier.align(Alignment.TopStart).then(width),
             enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
             exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effectsFast()),
@@ -111,17 +116,27 @@ internal fun GuidanceOverlay(
                             MapButton(icon = AppIcons.Navigation, contentDescription = "Re-centre", onClick = ui.onRecenter, tinted = true)
                         }
                         ui.voice?.let { VoiceSwitch(it, ui.onVoiceChange) }
+                        if (!searchOpen) {
+                            ui.onSearchAlongRoute?.let { openSearch ->
+                                MapButton(icon = AppIcons.Search, contentDescription = "Search along route", onClick = openSearch)
+                            }
+                        }
                     }
                 }
                 val credits: @Composable () -> Unit = { CreditsChip(attribution, onClick = onOpenMapData) }
                 if (wide) {
                     // The bar at the start, the credits beside it on the screen's bottom line, the buttons at the end.
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        GuidanceBar(ui, width)
-                        Spacer(Modifier.width(MapControlMargin))
-                        credits()
-                        Spacer(Modifier.weight(1f))
-                        buttons()
+                    Column(Modifier.fillMaxWidth()) {
+                        ui.guidedPlace?.let { place ->
+                            GuidedPlaceCard(place, width.padding(bottom = MapButtonGap))
+                        }
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            GuidanceBar(ui, width)
+                            Spacer(Modifier.width(MapControlMargin))
+                            credits()
+                            Spacer(Modifier.weight(1f))
+                            buttons()
+                        }
                     }
                 } else {
                     Row(Modifier.fillMaxWidth().padding(bottom = MapButtonGap), verticalAlignment = Alignment.Bottom) {
@@ -129,8 +144,28 @@ internal fun GuidanceOverlay(
                         Spacer(Modifier.width(MapButtonGap))
                         buttons()
                     }
+                    ui.guidedPlace?.let { place ->
+                        GuidedPlaceCard(place, Modifier.padding(bottom = MapButtonGap))
+                    }
                     GuidanceBar(ui)
                 }
+            }
+        }
+        val searchUi = ui.alongRouteSearch
+        val searchMaxHeight =
+            if (wide) {
+                (maxHeight - 132.dp).coerceAtLeast(160.dp)
+            } else {
+                (maxHeight - 172.dp).coerceAtLeast(200.dp)
+            }
+        AnimatedVisibility(
+            visible = guiding && searchUi?.state?.open == true,
+            modifier = Modifier.align(Alignment.TopStart).then(width).heightIn(max = searchMaxHeight),
+            enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
+            exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effectsFast()),
+        ) {
+            if (searchUi != null) {
+                GuidanceSearchOverlay(searchUi)
             }
         }
     }

@@ -92,6 +92,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StreetViewRoute
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.start
+import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.osmIdFromUrl
@@ -298,6 +299,7 @@ fun App(
      */
     onDarkChange: (Boolean) -> Unit = {},
     onMapRenderStats: ((MapRenderStats) -> Unit)? = null,
+    voiceQueryInput: VoiceQueryInput? = null,
 ) {
     val loaded by settingsRepository.settings.collectAsStateWithLifecycle()
     // Place photos and profile pictures, with the app's User-Agent like every other request. Coil
@@ -332,6 +334,7 @@ fun App(
                 lastMapView,
                 tracks,
                 onMapRenderStats,
+                voiceQueryInput,
             )
         }
         val dialog = updatesState?.dialog
@@ -411,6 +414,7 @@ private fun AppNavigation(
     lastMapView: LastMapViewStore?,
     tracks: AppTracks?,
     onMapRenderStats: ((MapRenderStats) -> Unit)?,
+    voiceQueryInput: VoiceQueryInput? = null,
 ) {
     val update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } }
     // Outlives SettingsDestination so an in-flight reset finishes its post-write update even if the user leaves.
@@ -725,6 +729,7 @@ private fun AppNavigation(
                     },
                 pickedRouteBookmark = pickedRouteBookmark,
                 onConsumeRouteBookmark = { pickedRouteBookmark = null },
+                voiceQueryInput = voiceQueryInput,
             )
         }
         composable<YouDestination> {

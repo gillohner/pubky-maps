@@ -1,0 +1,345 @@
+package to.pubky.maps.routing
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import to.pubky.maps.place.OpeningSchedule
+import to.pubky.maps.place.openingLine
+import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.formatDistance
+import to.pubky.maps.search.icon
+import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.isAppDark
+import to.pubky.maps.ui.successColor
+import kotlin.math.roundToInt
+
+/** Formats extra detour travel time in minutes (`"+4 min"`), or null when unknown. */
+internal fun detourMinutesLabel(detourSeconds: Double?): String? = detourSeconds?.let { "+${(it / 60.0).roundToInt()} min" }
+
+/**
+ * Along-route stop search shown during guidance: opens on big one-tap category tiles (never
+ * auto-focusing a keyboard), with voice or typed search and detour-ordered results along the route ahead.
+ */
+@Composable
+fun GuidanceSearchOverlay(
+    ui: GuidanceSearchUi,
+    modifier: Modifier = Modifier,
+) {
+    val state = ui.state
+    val showingResults = state.activeTile != null || state.query.isNotEmpty()
+    var typed by rememberSaveable { mutableStateOf(state.query) }
+    LaunchedEffect(state.query, state.loading) {
+        if ((state.loading || state.query.isEmpty()) && state.query != typed) {
+            typed = state.query
+        }
+    }
+    SystemBack {
+        if (showingResults) ui.onBackToTiles() else ui.onClose()
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        shadowElevation = Elevation.raised,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(Space.md)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { if (showingResults) ui.onBackToTiles() else ui.onClose() }) {
+                    Icon(AppIcons.ArrowBack, contentDescription = "Back")
+                }
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = { Text("Search or speak along route", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions =
+                        KeyboardActions(
+                            onSearch = {
+                                if (typed.isNotBlank()) ui.onSubmitQuery(typed)
+                            },
+                        ),
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (typed.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        typed = ""
+                                        ui.onBackToTiles()
+                                    },
+                                ) { Icon(AppIcons.Cancel, contentDescription = "Clear search") }
+                            }
+                            ui.onVoiceSearch?.let { speak ->
+                                IconButton(onClick = speak) {
+                                    Icon(AppIcons.Mic, contentDescription = "Voice search")
+                                }
+                            }
+                        }
+                    },
+                )
+                if (typed.isNotBlank()) {
+                    IconButton(onClick = { ui.onSubmitQuery(typed) }) {
+                        Icon(AppIcons.Search, contentDescription = "Search")
+                    }
+                }
+            }
+            Spacer(Modifier.height(Space.md))
+            if (!showingResults) {
+                Text(
+                    "Add a stop along your route",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = Space.xs).semantics { heading() },
+                )
+                Spacer(Modifier.height(Space.sm))
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    val columns =
+                        when {
+                            maxWidth >= 560.dp -> 4
+                            LocalDensity.current.fontScale >= 1.5f -> 1
+                            else -> 2
+                        }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(Space.sm),
+                    ) {
+                        for (rowTiles in AlongRouteTile.entries.chunked(columns)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                            ) {
+                                for (tile in rowTiles) {
+                                    AlongRouteCategoryTile(
+                                        tile = tile,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { ui.onPickTile(tile) },
+                                    )
+                                }
+                                repeat(columns - rowTiles.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxWidth().padding(horizontal = Space.xs)) {
+                    Text(
+                        "${state.query} along route",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (state.computingDetours) {
+                        Text(
+                            "Checking detour times…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (state.loading) {
+                    Spacer(Modifier.height(Space.sm))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (state.results.isEmpty()) {
+                    Spacer(Modifier.height(Space.md))
+                    Text(
+                        if (state.unreachable) "Can't reach search right now" else "Nothing found along your route",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = Space.xs, vertical = Space.sm),
+                    )
+                } else {
+                    Spacer(Modifier.height(Space.sm))
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 360.dp)) {
+                        items(state.results, key = { it.result.place.uri }) { item ->
+                            AlongRouteResultRow(item, ui.now) { ui.onPickPlace(item) }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlongRouteCategoryTile(
+    tile: AlongRouteTile,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 64.dp),
+        shape = MaterialTheme.shapes.large,
+        color = if (isAppDark) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = MapSurfaces.edge,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                tile.icon(),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(Space.sm))
+            Text(
+                tile.label,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlongRouteResultRow(
+    item: AlongRoutePlace,
+    now: to.pubky.maps.place.PlaceClock?,
+    onClick: () -> Unit,
+) {
+    val place = item.result.place
+    val schedule = remember(item.result.openingHours) { item.result.openingHours?.let(OpeningSchedule::parse) }
+    val opening =
+        remember(schedule, now, place.point) {
+            schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
+        }
+    val offsetLabel =
+        if (item.detourMeters < 50.0) {
+            "On route"
+        } else {
+            "${formatDistance(item.detourMeters)} off route"
+        }
+    val detailText =
+        listOfNotNull(
+            place.category?.takeIf { it.isNotBlank() && it != place.title },
+            place.address?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = TouchTarget)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = Space.xs, vertical = Space.sm)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            item.result.kind.icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(24.dp),
+        )
+        Spacer(Modifier.width(Space.md))
+        Column(Modifier.weight(1f)) {
+            Text(
+                place.title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (detailText.isNotEmpty() || opening != null) {
+                val line =
+                    buildAnnotatedString {
+                        append(detailText)
+                        if (opening != null) {
+                            if (detailText.isNotEmpty()) append(" · ")
+                            val color = if (opening.open) successColor else MaterialTheme.colorScheme.error
+                            withStyle(SpanStyle(color = color)) { append(opening.text) }
+                        }
+                    }
+                Text(
+                    line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(Space.sm))
+        Column(horizontalAlignment = Alignment.End) {
+            detourMinutesLabel(item.detourSeconds)?.let { badge ->
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        badge,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = Space.sm, vertical = 2.dp),
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+            }
+            Text(
+                offsetLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

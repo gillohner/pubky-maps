@@ -41,6 +41,8 @@ internal class OverpassCategorySearch(
         val southE2: Long,
         val eastE2: Long,
         val northE2: Long,
+        val corridorRadiusMeters: Int = 0,
+        val corridorHash: Long = 0L,
     )
 
     private data class CacheEntry(
@@ -77,6 +79,55 @@ internal class OverpassCategorySearch(
         }
         val orderedServers = serversForBox(list, box)
         val query = overpassCategoryQuery(category, box, area.centre)
+        return fetchAndCache(key, orderedServers, query, category, area.centre)
+    }
+
+    /** Queries [category] in a [radiusMeters] corridor around [corridor] points inside [box]. */
+    suspend fun searchCorridor(
+        category: SearchCategory,
+        corridor: List<GeoPoint>,
+        radiusMeters: Int,
+        box: GeoBox,
+        centre: GeoPoint,
+    ): SourceAnswer<List<OfflinePlace>> {
+        val list = servers()
+        if (list.isEmpty() || corridor.isEmpty()) return SourceAnswer.Unreachable
+        val key =
+            CacheKey(
+                tags = category.tags,
+                centreLatE3 = floor(centre.lat * 1000.0).roundToLong(),
+                centreLonE3 = floor(centre.lon * 1000.0).roundToLong(),
+                westE2 = floor(box.west * 100.0).roundToLong(),
+                southE2 = floor(box.south * 100.0).roundToLong(),
+                eastE2 = floor(box.east * 100.0).roundToLong(),
+                northE2 = floor(box.north * 100.0).roundToLong(),
+                corridorRadiusMeters = radiusMeters,
+                corridorHash =
+                    corridor.fold(1L) { acc, point ->
+                        var next = acc * 31L + floor(point.lat * 1000.0).roundToLong()
+                        next = next * 31L + floor(point.lon * 1000.0).roundToLong()
+                        next
+                    },
+            )
+        val now = clock.now()
+        cacheMutex.withLock {
+            cache[key]?.takeIf { now - it.at < cacheTtl }?.let { entry ->
+                return SourceAnswer.Answered(entry.places, entry.server)
+            }
+        }
+        val orderedServers = serversForBox(list, box)
+        val query = overpassCorridorQuery(category, corridor, radiusMeters, box, centre)
+        return fetchAndCache(key, orderedServers, query, category, centre)
+    }
+
+    private suspend fun fetchAndCache(
+        key: CacheKey,
+        orderedServers: List<String>,
+        query: String,
+        category: SearchCategory,
+        centre: GeoPoint,
+        maxPlaces: Int = MAX_PLACES,
+    ): SourceAnswer<List<OfflinePlace>> {
         val outcome = ParseOutcome()
         val answer =
             fetchOverpassCell(
@@ -86,7 +137,7 @@ internal class OverpassCategorySearch(
                 query = query,
                 timeoutSeconds = QUERY_TIMEOUT_S,
             ) { text ->
-                val parsed = parseOverpassCategoryResult(text, category, area.centre)
+                val parsed = parseOverpassCategoryResult(text, category, centre, maxPlaces = maxPlaces)
                 outcome.complete = parsed?.complete == true
                 parsed?.answer
             }
@@ -163,35 +214,9 @@ internal fun overpassCategoryQuery(
     box: GeoBox,
     centre: GeoPoint,
 ): String {
-    val tagKeys = category.tags.map { it.key }.distinct()
-    val cols =
-        listOf(
-            "::type",
-            "::id",
-            "::lat",
-            "::lon",
-            "\"name\"",
-            "\"brand\"",
-            "\"operator\"",
-            "\"addr:street\"",
-            "\"addr:housenumber\"",
-            "\"addr:postcode\"",
-            "\"addr:city\"",
-            "\"opening_hours\"",
-        ) + tagKeys.map { "\"$it\"" }
-    val bbox = listOf(box.south, box.west, box.north, box.east).joinToString(",") { formatCoord(it) }
     val cLat = formatCoord(centre.lat)
     val cLon = formatCoord(centre.lon)
     val filter = if (category.allowsUnnamed) "" else "[name]"
-    val probeHalf = 0.015
-    val probeBox =
-        listOf(
-            (centre.lat - probeHalf).coerceAtLeast(-89.9),
-            (centre.lon - probeHalf).coerceAtLeast(-180.0),
-            (centre.lat + probeHalf).coerceAtMost(89.9),
-            (centre.lon + probeHalf).coerceAtMost(180.0),
-        ).joinToString(",") { formatCoord(it) }
-    val probe = "way[highway]($probeBox);make $PROBE_LINE name=count(ways);out;"
     val rings =
         listOf(
             "(around:$INNER_RING_METERS,$cLat,$cLon)",
@@ -209,6 +234,58 @@ internal fun overpassCategoryQuery(
                 val marker = if (idx < rings.lastIndex) "make $RING_LINE;out;" else "make $END_LINE;out;"
                 body + marker
             }.joinToString("")
+    return buildOverpassCsvQuery(category, box, centre, filters)
+}
+
+internal fun overpassCorridorQuery(
+    category: SearchCategory,
+    corridor: List<GeoPoint>,
+    radiusMeters: Int,
+    box: GeoBox,
+    centre: GeoPoint,
+): String {
+    val filter = if (category.allowsUnnamed) "" else "[name]"
+    val poly = corridor.joinToString(",") { "${formatCoord(it.lat)},${formatCoord(it.lon)}" }
+    val filters =
+        category.tags.joinToString("") { tag ->
+            val selector = "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter"
+            "$selector(around:$radiusMeters,$poly);out center qt ${OverpassCategorySearch.MAX_PLACES};"
+        } + "make $END_LINE;out;"
+    return buildOverpassCsvQuery(category, box, centre, filters)
+}
+
+private fun buildOverpassCsvQuery(
+    category: SearchCategory,
+    box: GeoBox,
+    centre: GeoPoint,
+    filters: String,
+): String {
+    val tagKeys = category.tags.map { it.key }.distinct()
+    val cols =
+        listOf(
+            "::type",
+            "::id",
+            "::lat",
+            "::lon",
+            "\"name\"",
+            "\"brand\"",
+            "\"operator\"",
+            "\"addr:street\"",
+            "\"addr:housenumber\"",
+            "\"addr:postcode\"",
+            "\"addr:city\"",
+            "\"opening_hours\"",
+        ) + tagKeys.map { "\"$it\"" }
+    val bbox = listOf(box.south, box.west, box.north, box.east).joinToString(",") { formatCoord(it) }
+    val probeHalf = 0.015
+    val probeBox =
+        listOf(
+            (centre.lat - probeHalf).coerceAtLeast(-89.9),
+            (centre.lon - probeHalf).coerceAtLeast(-180.0),
+            (centre.lat + probeHalf).coerceAtMost(89.9),
+            (centre.lon + probeHalf).coerceAtMost(180.0),
+        ).joinToString(",") { formatCoord(it) }
+    val probe = "way[highway]($probeBox);make $PROBE_LINE name=count(ways);out;"
     return "[out:csv(${cols.joinToString(",")};false)][timeout:${OverpassCategorySearch.QUERY_TIMEOUT_S}][bbox:$bbox];" +
         probe +
         filters
@@ -228,12 +305,14 @@ internal fun parseOverpassCategory(
     text: String,
     category: SearchCategory,
     centre: GeoPoint,
-): OverpassCellAnswer<OfflinePlace>? = parseOverpassCategoryResult(text, category, centre)?.answer
+    maxPlaces: Int = OverpassCategorySearch.MAX_PLACES,
+): OverpassCellAnswer<OfflinePlace>? = parseOverpassCategoryResult(text, category, centre, maxPlaces)?.answer
 
 internal fun parseOverpassCategoryResult(
     text: String,
     category: SearchCategory,
     centre: GeoPoint,
+    maxPlaces: Int = OverpassCategorySearch.MAX_PLACES,
 ): OverpassCategoryParseResult? {
     val tagKeys = category.tags.map { it.key }.distinct()
     val expectedCols = BASE_COLS + tagKeys.size
@@ -337,7 +416,7 @@ internal fun parseOverpassCategoryResult(
     val nearest =
         places
             .sortedBy { distanceMeters(centre, it.point) }
-            .take(OverpassCategorySearch.MAX_PLACES)
+            .take(maxPlaces)
     return OverpassCategoryParseResult(
         answer = OverpassCellAnswer(nearest, mapped = probed > 0),
         complete = complete,

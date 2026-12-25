@@ -23,6 +23,7 @@ import to.pubky.maps.search.searchUserAgent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class HttpRoutingTest {
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -140,5 +141,113 @@ class HttpRoutingTest {
             r.route(from, to, TravelMode.Bike)
             r.route(from, to, TravelMode.Walk)
             assertEquals(listOf(0L, 1_000L, 2_000L), times)
+        }
+
+    @Test
+    fun detourSecondsUsesValhallaMatrixAndRespectsOneSecondSpacing() =
+        runTest {
+            val candA = GeoPoint(47.3750, 8.5430)
+            val candB = GeoPoint(47.3730, 8.5450)
+            val candUnreachable = GeoPoint(47.3800, 8.5500)
+            var matrixCall = 0
+            val engine =
+                MockEngine { request ->
+                    requests += "${request.method.value} ${request.url}"
+                    times += currentTime
+                    matrixCall += 1
+                    val payload =
+                        if (matrixCall == 1) {
+                            """{"sources_to_targets":[[{"time":300.0},{"time":120.0},{"time":180.0},{"time":null}]]}"""
+                        } else {
+                            """{"sources_to_targets":[[{"time":420.0}],[{"time":240.0}],[{"time":null}]]}"""
+                        }
+                    respond(payload, HttpStatusCode.OK, json)
+                }
+            val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }
+            val r = HttpRouting(client, { listOf("https://valhalla.test") }, timeSource = testScheduler.timeSource)
+            val detours = r.detourSeconds(from, to, listOf(candA, candB, candUnreachable), TravelMode.Car)
+            // candA: 120 + 420 - 300 = 240 s; candB: 180 + 240 - 300 = 120 s; candUnreachable: null
+            assertEquals(listOf(240.0, 120.0, null), detours)
+            assertEquals(listOf(0L, 1_000L), times)
+            assertEquals(
+                listOf(
+                    "POST https://valhalla.test/sources_to_targets",
+                    "POST https://valhalla.test/sources_to_targets",
+                ),
+                requests,
+            )
+        }
+
+    @Test
+    fun detourSecondsFallsBackToRouteWhenMatrixIsNotSupported() =
+        runTest {
+            val cand = GeoPoint(47.3750, 8.5430)
+            val engine =
+                MockEngine { request ->
+                    requests += "${request.method.value} ${request.url}"
+                    times += currentTime
+                    if (request.url.encodedPath.endsWith("/sources_to_targets")) {
+                        respondError(HttpStatusCode.NotFound)
+                    } else {
+                        respond(Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json"), HttpStatusCode.OK, json)
+                    }
+                }
+            val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }
+            val r = HttpRouting(client, { listOf("https://valhalla.test") }, timeSource = testScheduler.timeSource)
+            val detours = r.detourSeconds(from, to, listOf(cand), TravelMode.Car)
+            assertEquals(1, detours.size)
+            assertEquals(0.0, detours.single() ?: -1.0, 0.01)
+            assertEquals(listOf(0L, 1_000L, 2_000L), times)
+        }
+
+    @Test
+    fun detourSecondsTriesLaterServerMatrixBeforeRouteFallbackAndHandlesBadRequest() =
+        runTest {
+            val cand = GeoPoint(47.3750, 8.5430)
+            var secondCalls = 0
+            val engine =
+                MockEngine { request ->
+                    requests += "${request.method.value} ${request.url}"
+                    if (request.url.host == "a.test") {
+                        respondError(HttpStatusCode.NotFound)
+                    } else {
+                        secondCalls += 1
+                        val payload =
+                            if (secondCalls == 1) {
+                                """{"sources_to_targets":[[{"time":200.0},{"time":150.0}]]}"""
+                            } else {
+                                """{"sources_to_targets":[[{"time":170.0}]]}"""
+                            }
+                        respond(payload, HttpStatusCode.OK, json)
+                    }
+                }
+            val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }
+            val r = HttpRouting(client, { listOf("https://a.test", "https://b.test") }, timeSource = testScheduler.timeSource)
+            val detours = r.detourSeconds(from, to, listOf(cand), TravelMode.Car)
+            assertEquals(listOf(120.0), detours)
+            assertEquals(
+                listOf(
+                    "POST https://a.test/sources_to_targets",
+                    "POST https://b.test/sources_to_targets",
+                    "POST https://b.test/sources_to_targets",
+                ),
+                requests,
+            )
+
+            // HTTP 400 on /sources_to_targets falls back to /route too.
+            requests.clear()
+            val badRequestEngine =
+                MockEngine { request ->
+                    requests += "${request.method.value} ${request.url}"
+                    if (request.url.encodedPath.endsWith("/sources_to_targets")) {
+                        respondError(HttpStatusCode.BadRequest)
+                    } else {
+                        respond(Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json"), HttpStatusCode.OK, json)
+                    }
+                }
+            val r400 = HttpRouting(HttpClient(badRequestEngine), { listOf("https://a.test") }, timeSource = testScheduler.timeSource)
+            val fallbackDetours = r400.detourSeconds(from, to, listOf(cand), TravelMode.Car)
+            assertEquals(0.0, fallbackDetours.single() ?: -1.0, 0.01)
+            assertTrue(requests.any { it.endsWith("/route") })
         }
 }

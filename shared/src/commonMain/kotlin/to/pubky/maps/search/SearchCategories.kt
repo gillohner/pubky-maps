@@ -187,6 +187,10 @@ private val OTHER_WORDS: Map<String, List<OsmTag>> =
         "bathroom" to listOf(OsmTag("amenity", "toilets")),
         "wc" to listOf(OsmTag("amenity", "toilets")),
         "cash machine" to listOf(OsmTag("amenity", "atm")),
+        "food" to listOf(OsmTag("amenity", "restaurant"), OsmTag("amenity", "fast_food")),
+        "charging" to listOf(OsmTag("amenity", "charging_station")),
+        "charging station" to listOf(OsmTag("amenity", "charging_station")),
+        "ev charging" to listOf(OsmTag("amenity", "charging_station")),
     )
 
 /**

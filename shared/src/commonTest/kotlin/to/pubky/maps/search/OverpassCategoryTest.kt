@@ -379,4 +379,41 @@ class OverpassCategoryTest {
             assertEquals(listOf("テスト薬局", "駅薬局"), refetchedAfterUnmappedPartial.value.map { it.name })
             assertEquals(3, unmappedPartialHits)
         }
+
+    @Test
+    fun corridorSearchDoesNotShareCacheWithAreaSearch() =
+        runTest {
+            var hits = 0
+            val engine =
+                MockEngine {
+                    hits++
+                    val name = if (hits == 1) "Area Cafe" else "Corridor Cafe"
+                    respond(
+                        content =
+                            "node\t$hits\t47.3762\t8.5403\t$name\t\t\t\t\t\t\t\tcafe\n" +
+                                "probe\t\t\t\t80\t\t\t\t\t\t\t\t\n" +
+                                "end\t\t\t\t\t\t\t\t\t\t\t\t",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/csv; charset=utf-8"),
+                    )
+                }
+            val clock =
+                object : Clock {
+                    override fun now() = Instant.fromEpochSeconds(1_700_000_000)
+                }
+            val search = OverpassCategorySearch(HttpClient(engine), ServerFallback(clock), { defaultServers }, clock)
+            val centre = GeoPoint(47.3762, 8.5403)
+            val area = SearchArea(centre, zoom = 14.0, halfDiagonalMeters = 1_000.0)
+            val box = overpassCategoryBox(area)
+            val cafe = assertNotNull(searchCategoryOf("cafe"))
+
+            val areaRes = assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(search.search(cafe, area))
+            val corrRes =
+                assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(
+                    search.searchCorridor(cafe, listOf(centre, GeoPoint(47.378, 8.542)), 500, box, centre),
+                )
+            assertEquals(2, hits)
+            assertEquals("Area Cafe", areaRes.value.single().name)
+            assertEquals("Corridor Cafe", corrRes.value.single().name)
+        }
 }

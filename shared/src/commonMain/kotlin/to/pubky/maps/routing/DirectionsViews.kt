@@ -415,7 +415,7 @@ private fun WaypointEndIcon(isUserLocation: Boolean) {
 private fun stopBadgeSize(): Dp = maxOf(STOP_BADGE_SIZE, STOP_BADGE_SIZE * (LocalDensity.current.fontScale.coerceIn(1f, 1.5f)))
 
 @Composable
-private fun StopNumberBadge(
+internal fun StopNumberBadge(
     number: Int,
     badgeSize: Dp = stopBadgeSize(),
 ) {

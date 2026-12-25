@@ -181,6 +181,7 @@ import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitMapFocus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchArea
@@ -401,6 +402,8 @@ fun MapRoute(
     /** A place picked from Bookmarks for [RouteEndChoice]; cleared by [onConsumeRouteBookmark]. */
     pickedRouteBookmark: Pair<RouteEndChoice, PlaceRef>? = null,
     onConsumeRouteBookmark: () -> Unit = {},
+    /** Optional device speech-recognition launcher for guidance search. */
+    voiceQueryInput: VoiceQueryInput? = null,
 ) {
     val dark = isAppDark
     val phone =
@@ -506,11 +509,9 @@ fun MapRoute(
     val markedStep by rememberUpdatedState(directionsState?.markedStep?.at)
     val visibleStops by rememberUpdatedState(visibleRouteStops(directionsState))
     val routeStart by rememberUpdatedState(directionsState?.from?.point)
-    // While a route guides the user a touch on the map opens no place: another place closes the route's
-    // directions, and at zoom 17 in a town the map is all labels and pins (Pubky places, bookmarks, the
-    // other search results), easily touched by mistake.
-    // Panning still works (it stops the map following, Re-centre follows again), as in Google Maps' and
-    // CoMaps' navigation. A place a link opens is asked for, and still ends the guidance.
+    // While a route guides the user, tapping a place opens an "Add stop" card over the bar instead
+    // of closing the active navigation route; panning stops follow-mode until Re-centre is tapped.
+    // A place a link opens is asked for, and still ends the guidance.
     val guiding by rememberUpdatedState(directionsState?.guiding == true)
     // While the area picker or foraging square picker is open the map only frames the pick: taps and long-presses open nothing.
     val pickingAreaState = remember { mutableStateOf(false) }
@@ -525,6 +526,8 @@ fun MapRoute(
     val currentLinkedPlace by rememberUpdatedState(linkedPlace)
     LaunchedEffect(linkedPlace.generation) { savedPinJob?.cancel() }
     var onMapRoutePick by remember { mutableStateOf<((PlaceRef) -> Unit)?>(null) }
+    var guidedTappedPlace by remember { mutableStateOf<PlaceRef?>(null) }
+    val transitGuiding by rememberUpdatedState(directionsState?.guiding == true && directionsState?.mode == TravelMode.Transit)
 
     fun openMapPlace(place: PlaceRef) {
         val pickHandler = onMapRoutePick
@@ -539,7 +542,11 @@ fun MapRoute(
     }
 
     fun openTapped(place: PlaceRef) {
-        if (mapTapBlocked(guiding, pickingArea)) return
+        if (pickingArea) return
+        if (guiding) {
+            if (!transitGuiding && place.point != null) guidedTappedPlace = place
+            return
+        }
         openMapPlace(place)
     }
 
@@ -722,7 +729,7 @@ fun MapRoute(
                 SavedPins(
                     savedPins,
                     onSelect = select@{ entry ->
-                        if (mapTapBlocked(guiding, pickingArea)) return@select
+                        if (mapTapBlocked(transitGuiding, pickingArea)) return@select
                         savedPinJob?.cancel()
                         if (entry.pointPage || osmIdFromUrl(entry.place) != null || places?.findOverturePlace == null) {
                             openTapped(entry.toPlaceRef())
@@ -1248,6 +1255,11 @@ fun MapRoute(
                 voice = voiceGuidance,
                 onVoiceChange = onVoiceGuidanceChange,
                 offlineMode = regions.offlineMode,
+                alongRouteSearch = search?.alongRoute,
+                voiceInput = voiceQueryInput,
+                guidedTappedPlace = guidedTappedPlace,
+                onClearGuidedTappedPlace = { guidedTappedPlace = null },
+                snackbarHostState = snackbarHostState,
             )
         }
     // After the place page and the map's search: its Back (close the start search) is composed last.
@@ -1529,10 +1541,10 @@ fun MapRoute(
                         callbacks {
                             click {
                                 onUnhandled { event ->
-                                    if (places != null && !mapTapBlocked(guiding, pickingArea)) {
+                                    if (places != null && !mapTapBlocked(transitGuiding, pickingArea)) {
                                         // Only highlights whose base style source is drawn count on a tap.
                                         val highlighted = poiTiles.drawnHighlights(pubkyPlaces)
-                                        val coverage = detailLayers.photoTiles.value != null && onMapRoutePick == null
+                                        val coverage = !guiding && detailLayers.photoTiles.value != null && onMapRoutePick == null
                                         scope.launch {
                                             // A place at the tap opens; else street view's coverage opens street view there;
                                             // a tap on neither closes an open place sheet (outside route planning) or does nothing.
@@ -1553,18 +1565,22 @@ fun MapRoute(
                                                 }
 
                                                 MapTap.Empty -> {
-                                                    val mapPick = onMapRoutePick
-                                                    val at = event.position
-                                                    if (mapPick != null && at != null) {
-                                                        mapPick(droppedPin(at.latitude, at.longitude))
+                                                    if (guiding) {
+                                                        guidedTappedPlace = null
                                                     } else {
-                                                        val open = currentShown
-                                                        if (open != null) {
-                                                            closeOnEmptyMapTap(
-                                                                placeOpen = true,
-                                                                routeOpen = open.place.uri == currentRouteUri,
-                                                                closePlace = open.onClose,
-                                                            )
+                                                        val mapPick = onMapRoutePick
+                                                        val at = event.position
+                                                        if (mapPick != null && at != null) {
+                                                            mapPick(droppedPin(at.latitude, at.longitude))
+                                                        } else {
+                                                            val open = currentShown
+                                                            if (open != null) {
+                                                                closeOnEmptyMapTap(
+                                                                    placeOpen = true,
+                                                                    routeOpen = open.place.uri == currentRouteUri,
+                                                                    closePlace = open.onClose,
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1579,7 +1595,7 @@ fun MapRoute(
                                 onEvent { event ->
                                     // No position while the map cannot yet convert screen points.
                                     val at = event.position
-                                    if (places == null || mapTapBlocked(guiding, pickingArea) || at == null) return@onEvent ClickResult.Pass
+                                    if (places == null || mapTapBlocked(transitGuiding, pickingArea) || at == null) return@onEvent ClickResult.Pass
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     openTapped(droppedPin(at.latitude, at.longitude))
                                     ClickResult.Consume

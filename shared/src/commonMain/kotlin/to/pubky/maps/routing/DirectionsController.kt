@@ -181,15 +181,18 @@ data class RouteStart(
     ): Boolean = sameRoutePlace(placeUri, this.point, this.osm, uri, point, osm)
 }
 
-/**
- * An intermediate stop on a planned route ([Directions.stops]), in route order between start and
- * destination.
- */
+/** An intermediate stop on a planned route ([Directions.stops]), in route order between start and destination. */
 data class RouteStop(
     val placeUri: String,
     val point: GeoPoint,
     val name: String,
     val osm: OsmId? = null,
+)
+
+/** One-shot spoken confirmation during guidance (e.g. adding or skipping a stop). */
+data class GuidanceAnnouncement(
+    val id: Int,
+    val text: String,
 )
 
 /**
@@ -269,6 +272,10 @@ data class Directions(
     val transitFocus: TransitMapFocus? = null,
     /** [TransitMapFocus.tapCount] that the map has already moved for. */
     val transitFocusMovedForTap: Int = 0,
+    /** Spoken notice for the latest guided stop edit ([DirectionsController.addNextStop], [skipNextStop], [removeGuidedStop]). */
+    val announcement: GuidanceAnnouncement? = null,
+    /** Error notice shown on screen when a guided stop edit could not be routed, keeping the current route intact. */
+    val stopNotice: GuidanceAnnouncement? = null,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -284,6 +291,9 @@ data class Directions(
 
     /** Whether another intermediate stop can still be added (up to [MAX_ROUTE_STOPS], not in [TravelMode.Transit]). */
     val canAddStop: Boolean get() = mode != TravelMode.Transit && stops.size < MAX_ROUTE_STOPS
+
+    /** Whether another stop can be inserted while guiding ([stopsAhead] under [MAX_ROUTE_STOPS]). */
+    val canAddGuidedStop: Boolean get() = guiding && stopsAhead.size < MAX_ROUTE_STOPS && position != null && status is RouteStatus.Found
 
     /** The stops still ahead during guidance, or all planned stops while not guiding. */
     val stopsAhead: List<RouteStop> get() = if (guiding) stops.drop(reachedStops) else stops
@@ -435,7 +445,11 @@ class DirectionsController(
 
     /** The requests for a route asked so far ([Directions.request]). */
     private var requests = 0
+    private var announcements = 0
+    private var stopNotices = 0
     private var locating: Job? = null
+    private var rebuildingForStopChange = false
+    private var pendingStops: List<RouteStop>? = null
 
     /**
      * The start the directions to [placeUri] at [place] (the OpenStreetMap element [osm] when known)
@@ -770,7 +784,7 @@ class DirectionsController(
         val reachedStops = reachedStopCount(route, current.stops, position, progress, current.reachedStops)
         if (!progress.offRoute) {
             offFixes = 0
-            if (current.rerouting) {
+            if (current.rerouting && !rebuildingForStopChange) {
                 request?.cancel()
                 request = null
                 asking = null
@@ -781,7 +795,7 @@ class DirectionsController(
                     arrivedAt = current.arrivedAt(progress),
                     position = position,
                     reachedStops = reachedStops,
-                    rerouting = false,
+                    rerouting = if (rebuildingForStopChange) current.rerouting else false,
                     noNewRoute = null,
                 )
             return
@@ -1087,12 +1101,91 @@ class DirectionsController(
     }
 
     /**
+     * Inserts [stop] as the next stop ahead during guidance and rebuilds the route from the
+     * user's current position, speaking a confirmation once the updated route arrives.
+     */
+    fun addNextStop(stop: RouteStop) {
+        val current = state.value ?: return
+        val baseStops = pendingStops ?: current.stopsAhead
+        if (!current.guiding || current.position == null || current.status !is RouteStatus.Found ||
+            baseStops.size >= MAX_ROUTE_STOPS
+        ) {
+            return
+        }
+        val target = listOf(stop) + baseStops
+        pendingStops = target
+        reroute(
+            directions = current,
+            targetRemaining = target,
+            preserveNewlyReached = false,
+            announcementText = "Added ${stop.name} as your next stop.",
+            failureLabel = "Couldn't add ${stop.name}",
+            bypassThrottle = true,
+            forStopChange = true,
+        )
+    }
+
+    /** Skips the immediate next intermediate stop during guidance and rebuilds the route without it. */
+    fun skipNextStop() {
+        val current = state.value ?: return
+        val baseStops = pendingStops ?: current.stopsAhead
+        if (!current.guiding || baseStops.isEmpty() || current.position == null) return
+        val skipped = baseStops.first()
+        val target = baseStops.drop(1)
+        pendingStops = target
+        reroute(
+            directions = current,
+            targetRemaining = target,
+            preserveNewlyReached = false,
+            announcementText = "Skipped ${skipped.name}.",
+            failureLabel = "Couldn't skip ${skipped.name}",
+            bypassThrottle = true,
+            forStopChange = true,
+        )
+    }
+
+    /**
+     * Removes the upcoming stop at [aheadIndex] (0 = next stop ahead) during guidance and rebuilds
+     * the route from the user's current position.
+     */
+    fun removeGuidedStop(aheadIndex: Int) {
+        val current = state.value ?: return
+        val baseStops = pendingStops ?: current.stopsAhead
+        if (!current.guiding || aheadIndex !in baseStops.indices || current.position == null) return
+        val removed = baseStops[aheadIndex]
+        val target = baseStops.filterIndexed { i, _ -> i != aheadIndex }
+        pendingStops = target
+        reroute(
+            directions = current,
+            targetRemaining = target,
+            preserveNewlyReached = false,
+            announcementText = "Removed ${removed.name}.",
+            failureLabel = "Couldn't remove ${removed.name}",
+            bypassThrottle = true,
+            forStopChange = true,
+        )
+    }
+
+    /**
+     * Asks the routing server for extra travel time in seconds for each candidate in [candidates]
+     * inserted before the next waypoint (the next stop ahead, or the destination).
+     */
+    suspend fun detourSeconds(candidates: List<GeoPoint>): List<Double?> {
+        val current = state.value ?: return List(candidates.size) { null }
+        val origin = current.position ?: return List(candidates.size) { null }
+        val nextTarget = current.stopsAhead.firstOrNull()?.point ?: current.place
+        return routing.computeDetourSeconds(origin, nextTarget, candidates, current.mode)
+    }
+
+    /**
      * The route stops guiding the user: the place page shows the directions again, the route left
      * where the map is; a new route still asked for is fitted once found, as any other.
      */
     fun endGuidance() {
         val current = state.value ?: return
         if (!current.guiding) return
+        rebuildingForStopChange = false
+        pendingStops = null
         transitReplanJob?.cancel()
         transitReplanJob = null
         transitAutoReplannedFor = null
@@ -1424,6 +1517,7 @@ class DirectionsController(
         transitPlanStart = null
         lastTransitAnswerMark = null
         asking = null
+        rebuildingForStopChange = false
         locating?.cancel()
         locating = null
         state.value = null
@@ -1443,6 +1537,8 @@ class DirectionsController(
         transitPlanStart = null
         lastTransitAnswerMark = null
         asking = null
+        rebuildingForStopChange = false
+        pendingStops = null
         state.value = directions
     }
 
@@ -1462,6 +1558,8 @@ class DirectionsController(
         lastTransitAnswerMark = null
         locating?.cancel()
         locating = null
+        rebuildingForStopChange = false
+        pendingStops = null
         // A step tapped on the route before is not one of the next route's.
         val asked =
             directions.copy(
@@ -1509,25 +1607,36 @@ class DirectionsController(
      * they are then (the map follows them, so it is not fitted); none found, the route they are on
      * stays and [Directions.noNewRoute] says why. Ended meanwhile, the answer is the card's route.
      */
-    private fun reroute(directions: Directions) {
+    private fun reroute(
+        directions: Directions,
+        targetRemaining: List<RouteStop> = directions.stops.drop(directions.reachedStops),
+        preserveNewlyReached: Boolean = true,
+        announcementText: String? = null,
+        failureLabel: String? = null,
+        bypassThrottle: Boolean = false,
+        forStopChange: Boolean = false,
+    ) {
         val position = directions.position ?: return
         request?.cancel()
-        rerouted = position to timeSource.markNow()
-        val asked = directions.copy(rerouting = true, noNewRoute = null)
-        val remainingStops = asked.stops.drop(asked.reachedStops)
+        if (!bypassThrottle) rerouted = position to timeSource.markNow()
+        if (!forStopChange) pendingStops = null
+        rebuildingForStopChange = forStopChange
+        val asked = directions.copy(rerouting = true, noNewRoute = null, stopNotice = null)
         state.value = asked
         asking = asked
         request =
             scope.launch {
-                val points = listOf(position) + remainingStops.map { it.point } + asked.place
+                val points = listOf(position) + targetRemaining.map { it.point } + asked.place
                 val status = statusOf(routing.route(points, asked.mode))
                 val now = state.value
                 if (asking !== asked || now == null) return@launch
+                rebuildingForStopChange = false
+                pendingStops = null
                 state.value =
                     when {
                         !now.guiding -> {
                             if (status is RouteStatus.Found) {
-                                now.copy(status = status, stops = remainingStops, reachedStops = 0)
+                                now.copy(status = status, stops = targetRemaining, reachedStops = 0)
                             } else {
                                 now.copy(status = status)
                             }
@@ -1535,16 +1644,30 @@ class DirectionsController(
 
                         status is RouteStatus.Found -> {
                             offFixes = 0
-                            val newlyReached = (now.reachedStops - asked.reachedStops).coerceIn(0, remainingStops.size)
+                            val newlyReached =
+                                if (preserveNewlyReached) {
+                                    (now.reachedStops - asked.reachedStops).coerceIn(0, targetRemaining.size)
+                                } else {
+                                    0
+                                }
                             val progress = now.position?.let { routeProgress(status.route, it, accuracyMeters = accuracy) }
                             now.copy(
                                 status = status,
-                                stops = remainingStops,
+                                stops = targetRemaining,
                                 reachedStops = newlyReached,
                                 progress = progress,
                                 arrivedAt = now.arrivedAt(progress),
                                 rerouting = false,
+                                announcement = announcementText?.let { GuidanceAnnouncement(++announcements, it) } ?: now.announcement,
+                                stopNotice = null,
                             )
+                        }
+
+                        forStopChange -> {
+                            val prefix = failureLabel ?: "Couldn't update stops"
+                            val reason = routeNotice(now.copy(status = status))?.text
+                            val message = if (reason != null) "$prefix: $reason" else prefix
+                            now.copy(rerouting = false, stopNotice = GuidanceAnnouncement(++stopNotices, message))
                         }
 
                         else -> {

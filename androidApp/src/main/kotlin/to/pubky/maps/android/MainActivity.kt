@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
                 shareFile = { file -> lifecycleScope.launch { shareFile(file) } },
             )
         setContent {
+            val voiceQueryInput = rememberAndroidVoiceQueryInput()
             App(
                 appInfo = appInfo,
                 settingsRepository = app.settingsRepository,
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 onDarkChange = ::setSystemBars,
                 tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow()),
                 onMapRenderStats = benchmarkMapRenderStats(this),
+                voiceQueryInput = voiceQueryInput,
             )
         }
     }

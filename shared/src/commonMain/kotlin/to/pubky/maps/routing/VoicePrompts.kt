@@ -23,6 +23,7 @@ class VoicePrompts {
     private var started = false
     private var off = false
     private var arrived = false
+    private var lastAnnouncementId: Int? = null
 
     private var transitItineraryId: String? = null
     private val saidTransit = HashSet<String>()
@@ -39,6 +40,13 @@ class VoicePrompts {
         }
         if (directions.status is RouteStatus.TransitFound) {
             return nextTransit(directions.status, directions.transitProgress)
+        }
+        val notice = directions.announcement
+        if (notice != null && notice.id != lastAnnouncementId) {
+            lastAnnouncementId = notice.id
+            val foundRoute = (directions.status as? RouteStatus.Found)?.route
+            if (foundRoute != null && foundRoute !== route) reset(foundRoute)
+            return notice.text
         }
         val found = directions.status as? RouteStatus.Found ?: return null
         val progress = directions.progress ?: return null

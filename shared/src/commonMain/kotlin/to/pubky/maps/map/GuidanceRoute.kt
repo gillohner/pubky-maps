@@ -1,16 +1,19 @@
 package to.pubky.maps.map
 
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -30,16 +33,26 @@ import org.maplibre.compose.util.DpPadding
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.GuidedPlaceCardUi
 import to.pubky.maps.routing.KeepScreenOn
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitStepKind
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.VoiceQueryInput
+import to.pubky.maps.routing.metersBetween
 import to.pubky.maps.routing.rememberSpeaker
 import to.pubky.maps.routing.resolveTransitZone
 import to.pubky.maps.routing.speakGuidance
+import to.pubky.maps.search.AlongRouteController
+import to.pubky.maps.search.AlongRouteSearch
+import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.currentDistanceUnit
@@ -85,11 +98,27 @@ internal fun rememberGuidance(
     voice: Boolean = true,
     onVoiceChange: (Boolean) -> Unit = {},
     offlineMode: Boolean = false,
+    alongRouteSearch: AlongRouteSearch? = null,
+    voiceInput: VoiceQueryInput? = null,
+    guidedTappedPlace: PlaceRef? = null,
+    onClearGuidedTappedPlace: () -> Unit = {},
+    snackbarHostState: SnackbarHostState? = null,
 ): GuidanceUi? {
     val guiding = open?.guiding == true
+    val isTransit = open?.mode == TravelMode.Transit
     val tripPageOpen = (open?.status as? RouteStatus.TransitFound)?.tripPageOpen == true
-    val pollLiveTransit = open?.mode == TravelMode.Transit && (guiding || tripPageOpen) && !offlineMode
+    val pollLiveTransit = isTransit && (guiding || tripPageOpen) && !offlineMode
     rememberTransitLivePoll(directions, pollLiveTransit)
+    LaunchedEffect(open?.stopNotice?.id) {
+        val notice = open?.stopNotice ?: return@LaunchedEffect
+        snackbarHostState?.showOnly(notice.text)
+    }
+    val scope = rememberCoroutineScope()
+    val alongController =
+        remember(alongRouteSearch, directions, scope) {
+            alongRouteSearch?.let { AlongRouteController(it, directions::detourSeconds, scope) }
+        }
+    val alongState = alongController?.state?.collectAsStateWithLifecycle()?.value
     // The speech engine only while guiding: it starts with Start and stops with End.
     val speaker = if (guiding) rememberSpeaker() else null
     val currentSpeaker by rememberUpdatedState(speaker)
@@ -106,12 +135,22 @@ internal fun rememberGuidance(
             following = true
             guided = true
             moves.stopFollowing()
-        } else if (guided) {
-            guided = false
-            // The room ahead at once: an animation cut short (a gesture, a place a link opened) would
-            // leave some of it, and it would move every later fit and centring off the map's middle.
-            mapState.setCameraPosition(mapState.cameraPosition.copy(padding = DpPadding()))
-            moves.step(CameraUpdate(bearing = 0.0))
+        } else {
+            alongController?.close()
+            onClearGuidedTappedPlace()
+            if (guided) {
+                guided = false
+                // The room ahead at once: an animation cut short (a gesture, a place a link opened) would
+                // leave some of it, and it would move every later fit and centring off the map's middle.
+                mapState.setCameraPosition(mapState.cameraPosition.copy(padding = DpPadding()))
+                moves.step(CameraUpdate(bearing = 0.0))
+            }
+        }
+    }
+    LaunchedEffect(isTransit) {
+        if (isTransit) {
+            alongController?.close()
+            onClearGuidedTappedPlace()
         }
     }
     if (guiding) {
@@ -197,6 +236,62 @@ internal fun rememberGuidance(
         } else {
             guidanceArrival(open, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
         }
+    val guidedPlaceUi =
+        if (isTransit) {
+            null
+        } else {
+            guidedTappedPlace?.let { tappedPlace ->
+                val point = tappedPlace.point
+                val distance = open.position?.let { pos -> point?.let { pt -> formatDistance(metersBetween(pos, pt)) } }
+                val detail =
+                    listOfNotNull(
+                        tappedPlace.category?.takeIf { it.isNotBlank() && it != tappedPlace.title },
+                        tappedPlace.address ?: tappedPlace.locality,
+                        distance,
+                    ).joinToString(" · ").ifEmpty { null }
+                GuidedPlaceCardUi(
+                    name = tappedPlace.title,
+                    detail = detail,
+                    canAddStop = open.canAddGuidedStop && point != null,
+                    onAddStop = {
+                        if (point != null) {
+                            directions.addNextStop(RouteStop(tappedPlace.uri, point, tappedPlace.title, tappedPlace.osm))
+                        }
+                        onClearGuidedTappedPlace()
+                    },
+                    onClose = onClearGuidedTappedPlace,
+                )
+            }
+        }
+    val alongSearchUi =
+        if (!isTransit && alongController != null && alongState != null) {
+            GuidanceSearchUi(
+                state = alongState,
+                onClose = alongController::close,
+                onBackToTiles = alongController::backToTiles,
+                onPickTile = { tile -> directions.directions.value?.let { alongController.pickTile(tile, it) } },
+                onSubmitQuery = { query -> directions.directions.value?.let { alongController.searchText(query, it) } },
+                onPickPlace = { picked ->
+                    val p = picked.result.place
+                    val pt = p.point
+                    if (pt != null) {
+                        directions.addNextStop(RouteStop(p.uri, pt, p.title, p.osm))
+                    }
+                    alongController.close()
+                },
+                onVoiceSearch =
+                    voiceInput?.let { input ->
+                        {
+                            input.launch { spoken ->
+                                directions.directions.value?.let { alongController.searchText(spoken, it) }
+                            }
+                        }
+                    },
+                now = PlaceClock(now, TimeZone.currentSystemDefault()),
+            )
+        } else {
+            null
+        }
     return GuidanceUi(
         directions = open,
         placeName = placeName,
@@ -214,6 +309,19 @@ internal fun rememberGuidance(
         voice = voice.takeIf { speaker != null },
         onVoiceChange = onVoiceChange,
         now = now,
+        onSearchAlongRoute =
+            if (alongController != null && open.canAddGuidedStop) {
+                {
+                    onClearGuidedTappedPlace()
+                    alongController.open()
+                }
+            } else {
+                null
+            },
+        onSkipNextStop = if (!isTransit && open.stopsAhead.isNotEmpty()) directions::skipNextStop else null,
+        onRemoveStop = if (!isTransit && open.stopsAhead.isNotEmpty()) directions::removeGuidedStop else null,
+        guidedPlace = guidedPlaceUi,
+        alongRouteSearch = alongSearchUi,
     )
 }
 

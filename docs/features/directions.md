@@ -218,11 +218,16 @@ planning fades out under them; when it ends they slide out again and route plann
   **End**. The place's name is in the banner when you arrive, and the bar then says only when you
   did ("Arrived at 14:31").
 - Over the bar, at its start, the map's credits chip; its **Map data** names the routing server and
-  **Report a map error**. At its end, the round buttons: the voice's switch, and over it
-  **Re-centre** once you moved the map. There is no search bar, Layers button or compass.
+  **Report a map error**. At its end, the round buttons: the voice's switch, a **Search** button
+  to add a stop along the route, and over them **Re-centre** once you moved the map. There is no
+  search bar, Layers button or compass.
+- When intermediate stops lie ahead, the bar shows the next stop with **Skip stop** and expands
+  into a **Stops ahead** sheet listing each upcoming stop with **Skip stop**, remove, and **Add
+  stop**.
 - On a wide screen the banner and the bar are as wide as the side panel, at the start, with the
   credits beside the bar and the buttons at the screen's end.
-- While all goes well the screen has three tap targets: the voice, **End** and the credits.
+- While all goes well the screen has four tap targets: the voice, **Search**, **End** and the
+  credits (or three where the phone cannot speak or when eight stops already lie ahead).
 - A missing part of the app is named in the map's notice chip under the banner, but not routing:
   when a new route cannot be had, the banner says so ("No new route", "Can't reach routing").
 - At a larger font size the turn's icon grows with the distance beside it (60 dp instead of 40 dp
@@ -237,7 +242,24 @@ planning fades out under them; when it ends they slide out again and route plann
 - The map follows you at zoom 17, turned the way the route goes, with you low on the screen, until
   you move it. **Re-centre** follows again.
 - The screen stays on.
-- While it guides, a tap or long-press on the map opens no place. Panning works.
+- While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
+  over the bar with **Add stop** (keeping guidance running); tapping the empty map dismisses it.
+  Panning works.
+
+### Adding and skipping stops while guiding
+
+- Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on seven
+  one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
+  **Groceries**) without opening the keyboard first, plus a search bar with voice input where
+  supported.
+- Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,
+  Pinakes, Photon and kept offline places. Results show how far off the route they sit immediately,
+  and the routing server adds extra minutes (`+4 min`, nearest detour first) within its 1 request
+  per second limit.
+- Tapping any result—or tapping **Add stop** on a place tapped on the map—inserts it as the next
+  stop, rebuilds the route from your position, and speaks a confirmation.
+- **Skip stop** or removing a stop in the **Stops ahead** sheet rebuilds the route from your
+  position without that stop.
 
 ### Off the route
 

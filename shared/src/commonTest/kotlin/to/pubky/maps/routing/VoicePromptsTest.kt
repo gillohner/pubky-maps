@@ -397,4 +397,13 @@ class VoicePromptsTest {
         assertEquals("You have arrived at Central.", walkPrompts.next(legGuiding(20.0, TravelMode.Walk)))
         assertNull(walkPrompts.next(legGuiding(10.0, TravelMode.Walk)))
     }
+
+    @Test
+    fun guidedStopAnnouncementIsSpokenOnceAcrossLaterFixes() {
+        val prompts = VoicePrompts()
+        val withNotice = guiding(1, 600.0).copy(announcement = GuidanceAnnouncement(1, "Added Café Schober as your next stop."))
+        assertEquals("Added Café Schober as your next stop.", prompts.next(withNotice))
+        assertEquals("Drive north. Then, in 40 meters, Turn right onto Museumstrasse.", prompts.next(withNotice))
+        assertNull(prompts.next(withNotice.copy(progress = withNotice.progress?.copy(toNextStep = 590.0))))
+    }
 }

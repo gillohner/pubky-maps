@@ -15,4 +15,5 @@ class SearchServices(
     val start: SearchController? = null,
     val checkPinakes: ServerChecker? = null,
     val pinakesShapes: PinakesCardShapes? = null,
+    val alongRoute: AlongRouteSearch? = null,
 )

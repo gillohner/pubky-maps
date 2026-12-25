@@ -8,23 +8,35 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,20 +48,49 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import kotlin.time.Clock
 import kotlin.time.Instant
+
+/** Quick card shown over the guidance bar when the user taps a place on the map while navigating. */
+data class GuidedPlaceCardUi(
+    val name: String,
+    val detail: String?,
+    val canAddStop: Boolean,
+    val onAddStop: () -> Unit,
+    val onClose: () -> Unit,
+)
+
+/** State and actions for searching along the rest of the route during guidance. */
+data class GuidanceSearchUi(
+    val state: AlongRouteState,
+    val onClose: () -> Unit,
+    val onBackToTiles: () -> Unit,
+    val onPickTile: (AlongRouteTile) -> Unit,
+    val onSubmitQuery: (String) -> Unit,
+    val onPickPlace: (AlongRoutePlace) -> Unit,
+    val onVoiceSearch: (() -> Unit)? = null,
+    val now: PlaceClock? = null,
+)
 
 /** A route guiding the user ([Directions.guiding]), and what they can do while it does. */
 data class GuidanceUi(
@@ -74,6 +115,16 @@ data class GuidanceUi(
     val onVoiceChange: (Boolean) -> Unit = {},
     /** Current wall clock for formatting transit step dates; defaults to `Clock.System.now()`. */
     val now: Instant? = null,
+    /** Opens the along-route stop search overlay; null hides the Search button. */
+    val onSearchAlongRoute: (() -> Unit)? = null,
+    /** Skips the next upcoming stop ahead and rebuilds the route. */
+    val onSkipNextStop: (() -> Unit)? = null,
+    /** Removes the upcoming stop at index `aheadIndex` in [Directions.stopsAhead]. */
+    val onRemoveStop: ((Int) -> Unit)? = null,
+    /** Quick card for a place tapped on the map while navigating. */
+    val guidedPlace: GuidedPlaceCardUi? = null,
+    /** Open along-route search overlay state and callbacks. */
+    val alongRouteSearch: GuidanceSearchUi? = null,
 )
 
 /**
@@ -535,6 +586,13 @@ fun GuidanceBar(
     ui: GuidanceUi,
     modifier: Modifier = Modifier,
 ) {
+    val stopsAhead = ui.directions.stopsAhead
+    val firstStopNumber = ui.directions.reachedStops + 1
+    var stopsExpanded by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(stopsAhead.isEmpty()) { if (stopsAhead.isEmpty()) stopsExpanded = false }
+    if (stopsExpanded && stopsAhead.isNotEmpty()) {
+        SystemBack { stopsExpanded = false }
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -542,24 +600,181 @@ fun GuidanceBar(
         border = MapSurfaces.edge,
         shadowElevation = Elevation.raised,
     ) {
-        NoteWithAction(
-            note = {
-                Column(Modifier.padding(end = Space.md)) {
-                    val (title, detail) = guidanceBarText(ui.directions, ui.arrival, currentDistanceUnit)
-                    Text(title, style = MaterialTheme.typography.titleLarge)
-                    if (detail != null) {
+        Column(Modifier.fillMaxWidth()) {
+            if (stopsExpanded && stopsAhead.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, top = Space.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Stops ahead",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                    )
+                    IconButton(onClick = { stopsExpanded = false }) {
+                        Icon(AppIcons.ExpandMore, contentDescription = "Hide stops")
+                    }
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = Space.lg),
+                ) {
+                    stopsAhead.forEachIndexed { index, stop ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StopNumberBadge(firstStopNumber + index)
+                            Spacer(Modifier.width(Space.sm))
+                            Text(
+                                stop.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (index == 0) {
+                                ui.onSkipNextStop?.let { skip ->
+                                    TextButton(onClick = skip, enabled = !ui.directions.rerouting) { Text("Skip stop") }
+                                }
+                            }
+                            ui.onRemoveStop?.let { remove ->
+                                IconButton(onClick = { remove(index) }, enabled = !ui.directions.rerouting) {
+                                    Icon(AppIcons.Close, contentDescription = "Remove ${stop.name}")
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            AppIcons.Place,
+                            contentDescription = null,
+                            tint = MapColors.Pin,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(Space.sm))
                         Text(
-                            detail,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ui.placeName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-            },
-            // Tonal: an outlined button's line hardly shows on the bar in dark.
-            action = { FilledTonalButton(onClick = ui.onEnd) { Text("End") } },
-            modifier = Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md),
-        )
+                if (ui.directions.canAddGuidedStop && ui.onSearchAlongRoute != null) {
+                    TextButton(
+                        onClick = {
+                            stopsExpanded = false
+                            ui.onSearchAlongRoute.invoke()
+                        },
+                        modifier = Modifier.padding(horizontal = Space.md),
+                    ) {
+                        Icon(AppIcons.Add, contentDescription = null)
+                        Spacer(Modifier.width(Space.xs))
+                        Text("Add stop")
+                    }
+                }
+                HorizontalDivider()
+            }
+            NoteWithAction(
+                note = {
+                    Column(Modifier.padding(end = Space.md)) {
+                        val (title, detail) = guidanceBarText(ui.directions, ui.arrival, currentDistanceUnit)
+                        Text(title, style = MaterialTheme.typography.titleLarge)
+                        if (detail != null) {
+                            Text(
+                                detail,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                // Tonal: an outlined button's line hardly shows on the bar in dark.
+                action = { FilledTonalButton(onClick = ui.onEnd) { Text("End") } },
+                modifier = Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md),
+            )
+            if (!stopsExpanded && stopsAhead.isNotEmpty()) {
+                HorizontalDivider()
+                val more = if (stopsAhead.size > 1) " (+${stopsAhead.size - 1})" else ""
+                NoteWithAction(
+                    note = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StopNumberBadge(firstStopNumber)
+                            Spacer(Modifier.width(Space.sm))
+                            Text(
+                                "Next: ${stopsAhead.first().name}$more",
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    action = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ui.onSkipNextStop?.let { skip ->
+                                TextButton(onClick = skip, enabled = !ui.directions.rerouting) { Text("Skip stop") }
+                            }
+                            IconButton(onClick = { stopsExpanded = true }) {
+                                Icon(AppIcons.ExpandLess, contentDescription = "Stops")
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(start = Space.lg, end = Space.xs, top = Space.xs, bottom = Space.xs),
+                )
+            }
+        }
+    }
+}
+
+/** Compact card over the guidance bar offering **Add stop** for a place tapped on the map while navigating. */
+@Composable
+fun GuidedPlaceCard(
+    place: GuidedPlaceCardUi,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        shadowElevation = Elevation.raised,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, top = Space.sm, bottom = Space.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    place.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!place.detail.isNullOrBlank()) {
+                    Text(
+                        place.detail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (place.canAddStop) {
+                FilledTonalButton(onClick = place.onAddStop) { Text("Add stop") }
+            }
+            IconButton(onClick = place.onClose) {
+                Icon(AppIcons.Close, contentDescription = "Close")
+            }
+        }
     }
 }
 

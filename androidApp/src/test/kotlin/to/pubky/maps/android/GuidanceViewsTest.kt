@@ -25,12 +25,24 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.routeCredits
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.GuidedPlaceCardUi
 import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.SearchResult
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 
@@ -59,6 +71,11 @@ internal object GuidanceFixtures {
         voice: Boolean? = true,
         tapped: MutableList<String> = mutableListOf(),
         onVoiceChange: (Boolean) -> Unit = { tapped += "voice $it" },
+        onSearchAlongRoute: (() -> Unit)? = null,
+        onSkipNextStop: (() -> Unit)? = null,
+        onRemoveStop: ((Int) -> Unit)? = null,
+        guidedPlace: GuidedPlaceCardUi? = null,
+        alongRouteSearch: GuidanceSearchUi? = null,
     ) = GuidanceUi(
         directions =
             RouteFixtures.directions().copy(guiding = true, progress = progress, rerouting = rerouting, noNewRoute = noNewRoute),
@@ -70,6 +87,11 @@ internal object GuidanceFixtures {
         onEnd = { tapped += "end" },
         voice = voice,
         onVoiceChange = onVoiceChange,
+        onSearchAlongRoute = onSearchAlongRoute,
+        onSkipNextStop = onSkipNextStop,
+        onRemoveStop = onRemoveStop,
+        guidedPlace = guidedPlace,
+        alongRouteSearch = alongRouteSearch,
     )
 }
 
@@ -284,6 +306,142 @@ class GuidanceViewsTest {
         compose.onNodeWithText("You have arrived at Central.").assertIsDisplayed()
         compose.onNodeWithText("6 min · 1.6 km").assertIsDisplayed()
         compose.onNodeWithText("destination", substring = true, ignoreCase = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun searchButtonOpensSevenBigTilesAndPicksResultWithDetourMinutes() {
+        var searchState by mutableStateOf(AlongRouteState(open = false))
+        val ui =
+            GuidanceFixtures.ui(
+                tapped = tapped,
+                onSearchAlongRoute = { searchState = AlongRouteState(open = true) },
+            )
+        val cafe =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = "osm:node/99",
+                                name = "Café Odeon",
+                                point = GeoPoint(47.3720, 8.5450),
+                                osm = OsmId(OsmType.Node, 99),
+                                source = PlaceSource.Photon,
+                                category = "Café",
+                                address = "Limmatquai 2",
+                            ),
+                        kind = PlaceKind.Cafe,
+                    ),
+                detourMeters = 210.0,
+                alongMeters = 800.0,
+                detourSeconds = 240.0,
+            )
+        var currentSearch by mutableStateOf<GuidanceSearchUi?>(null)
+
+        fun syncSearch() {
+            currentSearch =
+                if (!searchState.open) {
+                    null
+                } else {
+                    GuidanceSearchUi(
+                        state = searchState,
+                        onClose = {
+                            searchState = AlongRouteState(open = false)
+                            syncSearch()
+                        },
+                        onBackToTiles = {
+                            searchState = AlongRouteState(open = true)
+                            syncSearch()
+                        },
+                        onPickTile = { tile ->
+                            tapped += "tile:${tile.label}"
+                            searchState = AlongRouteState(open = true, query = tile.label, activeTile = tile, results = listOf(cafe))
+                            syncSearch()
+                        },
+                        onSubmitQuery = { q -> tapped += "query:$q" },
+                        onPickPlace = { picked -> tapped += "pick:${picked.result.place.title}" },
+                    )
+                }
+        }
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                val credits =
+                    ServerDefaults.lists
+                        .mapStyles(darkTheme = false)
+                        .first()
+                        .attribution
+                MapScreen(
+                    attribution = credits,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenSettings = {},
+                    guidance =
+                        ui.copy(
+                            onSearchAlongRoute = {
+                                searchState = AlongRouteState(open = true)
+                                syncSearch()
+                            },
+                            alongRouteSearch = currentSearch,
+                        ),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        // 1st tap: Search button in guidance
+        compose.onNodeWithContentDescription("Search along route").assertIsDisplayed().performClick()
+        // While search is open, the Search FAB hides.
+        compose.onNodeWithContentDescription("Search along route").assertDoesNotExist()
+        for (label in listOf("Fuel", "Charging", "Food", "Coffee", "Toilets", "Parking", "Groceries")) {
+            compose.onNodeWithText(label).assertIsDisplayed()
+        }
+        // Voice search updates the input box text and Clear icon.
+        searchState = AlongRouteState(open = true, query = "bakery", loading = true)
+        syncSearch()
+        compose.onNodeWithText("bakery").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear search").assertIsDisplayed().performClick()
+
+        // 2nd tap: Coffee tile
+        compose.onNodeWithText("Coffee").performClick()
+        compose.onNodeWithText("Coffee along route").assertIsDisplayed()
+        compose.onNodeWithText("Café Odeon").assertIsDisplayed()
+        compose.onNodeWithText("+4 min").assertIsDisplayed()
+        compose.onNodeWithText("210 m off route").assertIsDisplayed()
+        compose.onNodeWithText("Café Odeon").performClick()
+        assertEquals(listOf("tile:Coffee", "pick:Café Odeon"), tapped)
+    }
+
+    @Test
+    fun guidanceStopsBarSkipStopRemoveAndTappedPlaceCardWork() {
+        val base =
+            GuidanceFixtures.ui(
+                tapped = tapped,
+                onSkipNextStop = { tapped += "skip" },
+                onRemoveStop = { idx -> tapped += "remove:$idx" },
+                guidedPlace =
+                    GuidedPlaceCardUi(
+                        name = "Migros Central",
+                        detail = "Supermarket · 180 m",
+                        canAddStop = true,
+                        onAddStop = { tapped += "add-tapped" },
+                        onClose = { tapped += "close-tapped" },
+                    ),
+            )
+        guiding(
+            base.copy(
+                directions = base.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2), reachedStops = 1),
+            ),
+        )
+        compose.onNodeWithText("Migros Central").assertIsDisplayed()
+        compose.onNodeWithText("Add stop").assertIsDisplayed().performClick()
+        // First stop was already passed (reachedStops = 1), so the remaining stop stays badge #2 and Next says Conditorei Schober.
+        compose.onNodeWithText("Next: Conditorei Schober").assertIsDisplayed()
+        compose.onNodeWithText("2").assertIsDisplayed()
+        compose.onNodeWithText("Skip stop").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Stops").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Stops ahead").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Remove Conditorei Schober").performClick()
+        assertEquals(listOf("add-tapped", "skip", "remove:0"), tapped)
     }
 }
 

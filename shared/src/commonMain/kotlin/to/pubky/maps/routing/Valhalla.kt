@@ -295,7 +295,56 @@ fun decodePolyline(
     return points
 }
 
+/**
+ * Reads Valhalla's time-distance matrix answer (`sources_to_targets`): returns a 2D list of travel
+ * times in seconds `[sourceIndex][targetIndex]`, with null where a cell had no route.
+ */
+fun parseValhallaMatrixTimes(json: String): List<List<Double?>> =
+    ValhallaJson
+        .decodeFromString(ValhallaMatrixResponse.serializer(), json)
+        .sourcesToTargets
+        .map { row -> row.map { it.time } }
+
+/** Valhalla's `/sources_to_targets` matrix request from [sources] to [targets] for [mode]. */
+fun valhallaMatrixBody(
+    sources: List<GeoPoint>,
+    targets: List<GeoPoint>,
+    mode: TravelMode,
+): String {
+    require(sources.isNotEmpty() && targets.isNotEmpty()) { "A matrix needs sources and targets" }
+    return buildJsonObject {
+        putJsonArray("sources") {
+            for (point in sources) {
+                addJsonObject {
+                    put("lat", point.lat)
+                    put("lon", point.lon)
+                }
+            }
+        }
+        putJsonArray("targets") {
+            for (point in targets) {
+                addJsonObject {
+                    put("lat", point.lat)
+                    put("lon", point.lon)
+                }
+            }
+        }
+        put("costing", mode.costing)
+        put("units", "kilometers")
+    }.toString()
+}
+
 private val ValhallaJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class ValhallaMatrixResponse(
+    @SerialName("sources_to_targets") val sourcesToTargets: List<List<ValhallaMatrixCell>> = emptyList(),
+)
+
+@Serializable
+private data class ValhallaMatrixCell(
+    val time: Double? = null,
+)
 
 @Serializable
 private data class ValhallaRouteResponse(
