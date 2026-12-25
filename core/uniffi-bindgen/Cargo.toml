@@ -8,4 +8,4 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-uniffi = { version = "0.32.2", features = ["cli"] }
+uniffi = { version = "0.33.0", features = ["cli"] }
