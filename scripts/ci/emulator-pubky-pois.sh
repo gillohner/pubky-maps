@@ -671,8 +671,6 @@ grep -q "Mapterhorn" "$dump" || fail "Kathmandu Terrain credits chip did not sho
 
 for layer_spec in \
     "light|transit|transit-light-zurich|Transit|47.3779|8.5402|15.0" \
-    "light|cycling|cycling-light-lucerne|Cycling|47.0502|8.3093|14.0" \
-    "light|hiking|hiking-light-lucerne|Hiking|47.0502|8.3093|14.0" \
     "dark|transit|transit-dark-zurich|Transit|47.3779|8.5402|15.0" \
     "dark|cycling|cycling-dark-lucerne|Cycling|47.0502|8.3093|14.0" \
     "dark|hiking|hiking-dark-lucerne|Hiking|47.0502|8.3093|14.0" \

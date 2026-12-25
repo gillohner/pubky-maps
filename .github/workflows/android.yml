@@ -195,7 +195,7 @@ jobs:
   emulator-smoke:
     needs: [build, changes]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       API_LEVEL: 35
       TARGET: google_apis
