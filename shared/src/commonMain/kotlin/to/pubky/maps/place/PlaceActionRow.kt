@@ -176,6 +176,12 @@ internal fun placeActionBar(actions: PlacePageActions): PlaceActionBarItems {
 internal fun PlaceActionBarItems.withShareUnderMore(): PlaceActionBarItems =
     if (share == null) this else PlaceActionBarItems(primary, share = null, more = more + share)
 
+/** The same actions with Add stop moved first into More when even [withShareUnderMore] overflows. */
+internal fun PlaceActionBarItems.withAddStopUnderMore(): PlaceActionBarItems {
+    val addStop = primary.firstOrNull { it.icon == AppIcons.Add } ?: return this
+    return PlaceActionBarItems(primary.filterNot { it.icon == AppIcons.Add }, share = share, more = listOf(addStop) + more)
+}
+
 /**
  * Width of a labelled button (`Directions`, or `Add stop` when [includeAddStopLabelled] is true) plus
  * icon buttons in [items], to decide whether Share stays in the bar and whether `Add stop` fits with
@@ -227,9 +233,16 @@ internal fun PlaceActionBar(
     val addStopLabelled =
         items.primary.any { it.icon == AppIcons.Add } &&
             fitsInOneLine(items.withShareUnderMore(), maxWidth, includeAddStopLabelled = true)
-    // Too narrow for Directions' words and three icons (a small phone at the largest font): Share goes
-    // under More with the rest, so nothing is squeezed or cut off.
-    val bar = if (fitsInOneLine(items, maxWidth, includeAddStopLabelled = addStopLabelled)) items else items.withShareUnderMore()
+    // Too narrow for Directions' words and all icons (a small phone at the largest font): first move
+    // Share under More, then Add stop into More if Directions + Bookmark + Add stop + More still overflows.
+    val withoutShare =
+        if (fitsInOneLine(items, maxWidth, includeAddStopLabelled = addStopLabelled)) items else items.withShareUnderMore()
+    val bar =
+        if (fitsInOneLine(withoutShare, maxWidth, includeAddStopLabelled = addStopLabelled)) {
+            withoutShare
+        } else {
+            withoutShare.withAddStopUnderMore()
+        }
     Row(verticalAlignment = Alignment.CenterVertically) {
         bar.primary.forEachIndexed { index, action ->
             if (index > 0) Spacer(Modifier.width(Space.xs))

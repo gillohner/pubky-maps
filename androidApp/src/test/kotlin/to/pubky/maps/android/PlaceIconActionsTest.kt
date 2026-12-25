@@ -122,6 +122,7 @@ class PlaceIconActionsTest {
     private val tapped = mutableListOf<String>()
     private val opened = mutableListOf<OpenInAction>()
     private var bookmarked by mutableStateOf(false)
+    private var addStop by mutableStateOf(false)
 
     private fun actions() =
         PlacePageActions(
@@ -150,6 +151,7 @@ class PlaceIconActionsTest {
                     onAddToList = { tapped += "Add to collection" },
                 ),
             onDirections = { tapped += "Directions" },
+            onAddStop = if (addStop) ({ tapped += "Add stop" }) else null,
             routeStart = RouteStartChoice(chosen = false, onToggle = { tapped += "Start here" }),
         )
 
@@ -348,6 +350,20 @@ class PlaceIconActionsTest {
         iconButton("More").performClick()
         compose.onNode(hasText("Share") and hasAnyAncestor(isPopup())).assertIsDisplayed()
         captureScreenRoboImage("screenshots/place-actions-large-font-smallphone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-notnight-mdpi")
+    fun aSmallPhoneAtTheLargestFontWithAddStopPutsAddStopUnderMore() {
+        RuntimeEnvironment.setFontScale(2f)
+        addStop = true
+        show(SheetStop.Half)
+        val more = iconButton("More").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("More ends at ${more.right}, inside the 360 dp screen", more.right.value <= 360f)
+        iconButton("Add stop").assertDoesNotExist()
+        iconButton("More").performClick()
+        compose.onNode(hasText("Add stop") and hasAnyAncestor(isPopup())).assertIsDisplayed().performClick()
+        assertEquals(listOf("Add stop"), tapped)
     }
 
     private fun panel(screenshot: String) {

@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
@@ -63,6 +65,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -75,6 +78,7 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -180,6 +184,8 @@ data class DirectionsUi(
 const val STOP_DRAG_HANDLE = "stop-drag-handle"
 
 private val WAYPOINTS_LIST_MAX_HEIGHT = 200.dp
+private val WAYPOINTS_LIST_MIN_HEIGHT = 88.dp
+private val WAYPOINTS_CHROME_RESERVE = 264.dp
 private val STOP_BADGE_SIZE = 24.dp
 
 /**
@@ -279,12 +285,26 @@ private fun StopsRoutePanelContent(
             }
         }
     val canDrag = shown.size > 1 && ui.onMoveStop != null
+    val density = LocalDensity.current
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height
+    // Short/landscape screens (e.g. 360 dp tall) shrink the scrollable waypoints list so the route
+    // summary and Start stay visible in the side panel below instead of collapsing to a strip.
+    val maxListHeight = WAYPOINTS_LIST_MAX_HEIGHT * density.fontScale.coerceIn(1f, 1.3f)
+    val waypointsMaxHeight =
+        if (windowHeightPx > 0) {
+            val safeVerticalPx = WindowInsets.safeDrawing.getTop(density) + WindowInsets.safeDrawing.getBottom(density)
+            val usableHeightDp = with(density) { (windowHeightPx - safeVerticalPx).coerceAtLeast(0).toDp() }
+            (usableHeightDp - WAYPOINTS_CHROME_RESERVE).coerceIn(WAYPOINTS_LIST_MIN_HEIGHT, maxListHeight)
+        } else {
+            maxListHeight
+        }
+    val leadingSize = stopBadgeSize()
     Row(Modifier.fillMaxWidth().padding(top = Space.xs), verticalAlignment = Alignment.Top) {
         IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
         Column(Modifier.weight(1f)) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxWidth().heightIn(max = WAYPOINTS_LIST_MAX_HEIGHT),
+                modifier = Modifier.fillMaxWidth().heightIn(max = waypointsMaxHeight),
             ) {
                 item(key = "waypoint-start") {
                     WaypointEndRow(
@@ -292,6 +312,7 @@ private fun StopsRoutePanelContent(
                         spoken = "Start: ${ends.from}",
                         tapLabel = chooseEndText(start = true),
                         onClick = if (ends.placeIsTo) ui.onChooseOther else ui.onChoosePlace,
+                        leadingSize = leadingSize,
                         leading = { WaypointStartIcon(directions.from == null && !directions.reversed) },
                     )
                 }
@@ -337,6 +358,7 @@ private fun StopsRoutePanelContent(
                         spoken = "Destination: ${ends.to}",
                         tapLabel = chooseEndText(start = false),
                         onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
+                        leadingSize = leadingSize,
                         leading = { WaypointEndIcon(directions.from == null && directions.reversed) },
                     )
                 }
@@ -352,7 +374,7 @@ private fun StopsRoutePanelContent(
                         .padding(horizontal = Space.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(STOP_BADGE_SIZE), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) {
                         Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
                     Spacer(Modifier.width(Space.sm))
@@ -391,8 +413,13 @@ private fun WaypointEndIcon(isUserLocation: Boolean) {
 }
 
 @Composable
-private fun StopNumberBadge(number: Int) {
-    val badgeSize = maxOf(STOP_BADGE_SIZE, STOP_BADGE_SIZE * (LocalDensity.current.fontScale.coerceIn(1f, 1.5f)))
+private fun stopBadgeSize(): Dp = maxOf(STOP_BADGE_SIZE, STOP_BADGE_SIZE * (LocalDensity.current.fontScale.coerceIn(1f, 1.5f)))
+
+@Composable
+private fun StopNumberBadge(
+    number: Int,
+    badgeSize: Dp = stopBadgeSize(),
+) {
     Box(
         Modifier.size(badgeSize).clip(CircleShape).background(MapColors.Route),
         contentAlignment = Alignment.Center,
@@ -411,6 +438,7 @@ private fun WaypointEndRow(
     spoken: String,
     tapLabel: String,
     onClick: (() -> Unit)?,
+    leadingSize: Dp = stopBadgeSize(),
     leading: @Composable () -> Unit,
 ) {
     Row(
@@ -429,7 +457,7 @@ private fun WaypointEndRow(
             ).padding(horizontal = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(STOP_BADGE_SIZE), contentAlignment = Alignment.Center) { leading() }
+        Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
         Spacer(Modifier.width(Space.sm))
         Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -485,9 +513,9 @@ private fun StopWaypointRow(
             Text(
                 stop.name,
                 style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(vertical = Space.xs),
             )
             if (onRemove != null) {
                 IconButton(onClick = onRemove) {
@@ -1058,20 +1086,32 @@ fun RouteStepList(
     Column(modifier) {
         if (directions.stops.isNotEmpty() && legs.size > 1) {
             val ends = routeEnds(directions, placeName)
+            val stopIconSlot = maxOf(STEP_ICON_SIZE, stopBadgeSize())
             SectionHeader("Stops", padding = PaddingValues(horizontal = Space.lg, vertical = Space.sm))
             legs.forEachIndexed { legIndex, leg ->
                 val isIntermediate = legIndex < directions.stops.size
                 val targetName = if (isIntermediate) directions.stops[legIndex].name else ends.to
+                val arriveIndex = if (!leg.stepRange.isEmpty()) leg.stepRange.last else null
+                val tapped = arriveIndex != null && arriveIndex == shown
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = Space.lg, vertical = Space.sm)
-                        .semantics(mergeDescendants = true) {},
+                        .heightIn(min = TouchTarget)
+                        .background(if (tapped) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .then(
+                            if (arriveIndex != null) {
+                                Modifier.clickable(onClickLabel = "Show on map") { onStep(arriveIndex) }
+                            } else {
+                                Modifier
+                            },
+                        ).semantics(mergeDescendants = true) {
+                            if (arriveIndex != null) selected = tapped
+                        }.padding(horizontal = Space.lg, vertical = Space.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(STEP_ICON_SIZE), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(stopIconSlot), contentAlignment = Alignment.Center) {
                         if (isIntermediate) {
-                            StopNumberBadge(legIndex + 1)
+                            StopNumberBadge(legIndex + 1, badgeSize = stopIconSlot)
                         } else {
                             WaypointEndIcon(directions.from == null && directions.reversed)
                         }

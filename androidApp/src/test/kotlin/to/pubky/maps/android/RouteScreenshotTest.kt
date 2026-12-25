@@ -45,6 +45,7 @@ class RouteScreenshotTest {
         val heightDp: Int,
     ) {
         Phone(412, 915),
+        LandscapePhone(800, 360),
         Tablet(1280, 800),
     }
 
@@ -295,8 +296,18 @@ class RouteScreenshotTest {
         capture("route-plan-stops-steps", Device.Phone, dark = false) { RouteScreen(withStops, SheetStop.Half) }
 
     @Test
+    fun withStopsStepsLargeFontPhoneLight() =
+        capture("route-plan-stops-steps", Device.Phone, dark = false, largeFont = true) { RouteScreen(withStops, SheetStop.Full) }
+
+    @Test
     fun withStopsLargeFontPhoneLight() =
         capture("route-plan-stops", Device.Phone, dark = false, largeFont = true) { RouteScreen(withStops) }
+
+    @Test
+    fun withStopsLargeFontPhoneDark() = capture("route-plan-stops", Device.Phone, dark = true, largeFont = true) { RouteScreen(withStops) }
+
+    @Test
+    fun withStopsLandscapePhoneLight() = capture("route-plan-stops", Device.LandscapePhone, dark = false) { RouteScreen(withStops) }
 
     @Test
     fun placeAddStopPhoneLight() =

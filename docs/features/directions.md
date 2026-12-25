@@ -49,9 +49,10 @@ width on a wide screen). It slides down from the top and fades in while the bar 
   large font), the start is on a first line and the arrow and the destination on a second; a name is
   cut with an ellipsis only where it does not fit a line of its own.
 - Once one or more stops are added, the panel expands into a bounded vertical list (up to 200 dp
-  tall) of the start, numbered stops (`1`–`8`) and destination, with a pinned **Add stop** row
-  under it (while under 8 stops) and the swap button beside the list. Each stop on the map is
-  marked with its numbered pin (`1`–`8`).
+  tall at normal font, up to 260 dp at large fonts, shrinking down to 88 dp on short landscape screens) of the start, numbered stops (`1`–`8`)
+  and destination, with a pinned **Add stop** row under it (while under 8 stops) and the swap button
+  beside the list. Stop rows wrap up to two lines so names stay readable at large fonts, and all
+  leading icons share the scaled badge width. Each stop on the map is marked with its numbered pin (`1`–`8`).
 - Each stop row has a drag handle to reorder (with **Move up** and **Move down** TalkBack actions),
   taps to replace that stop via search, and has a remove button that drops the stop with an **Undo**
   snackbar.
@@ -87,7 +88,8 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   **More** at the top, the steps under them.
 - When the route has intermediate stops, the raised sheet (and side panel) adds a **Stops** section
   listing each stop and the destination with its arrival time and leg summary (`<duration> · <distance>`),
-  and groups the turn steps under each leg ("To <stop or destination> · <leg summary>").
+  and groups the turn steps under each leg ("To <stop or destination> · <leg summary>"). Tapping a
+  stop in **Stops** jumps to and marks its arrival on the map.
 
 ### Steps
 

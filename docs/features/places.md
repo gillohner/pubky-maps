@@ -215,7 +215,7 @@ to collection after Start here.
 
 One line of actions, on a phone and beside the map alike: **Directions** as a filled button with
 its word, tonal **Add stop** beside it while another route is open with room for more stops
-(dropping to a compact icon when the row is narrow or at a large font), Bookmark as an icon
+(dropping to a compact icon, or into **More** on a narrow screen at a large font), Bookmark as an icon
 (filled while the place is bookmarked; the change cross-fades), then Share and More. More holds
 every other action by its words: Start here, Tag, Post, Add to collection, and "Open in" each app.
 On a phone Share and More fade in once the sheet is over its lowest stop, so the lowest stop has

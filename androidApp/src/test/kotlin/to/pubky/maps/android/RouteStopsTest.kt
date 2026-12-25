@@ -9,7 +9,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,7 +24,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -46,6 +50,7 @@ import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import kotlin.math.abs
 
 /**
  * Multi-stop route planning on phone and tablet: Add stop in the route panel, short reorderable
@@ -270,5 +275,150 @@ class RouteStopsTest {
         compose.waitForIdle()
         compose.onNodeWithText("Step 2 of 4").assertIsDisplayed()
         compose.onAllNodesWithText("Arrive at Central.").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun largeFontStopsAlignLeadingIconsAndWrapLongStopNames() {
+        val dir =
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    RouteFixtures.ui(
+                        dir,
+                        arrival = "12:09",
+                        legArrivals = listOf("12:03", "12:07", "12:09"),
+                        tapped = tapped,
+                    ),
+                    stop = SheetStop.Full,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // All rows in the route panel's waypoints list align on the same text start column.
+        fun panelTextLeft(label: String): Float =
+            compose
+                .onAllNodes(hasText(label), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .first()
+                .boundsInRoot.left
+        val startLeft = panelTextLeft("Your location")
+        for (label in listOf("Your location", "Central", "Conditorei Schober", "Kunsthaus Zürich", "Add stop")) {
+            compose.onAllNodes(hasText(label), useUnmergedTree = true).onFirst().assertIsDisplayed()
+            val left = panelTextLeft(label)
+            assertTrue("$label left=$left should align with Your location left=$startLeft", abs(left - startLeft) <= 1f)
+        }
+
+        // Long intermediate stop names wrap instead of cutting to "Conditor..." at 200% font.
+        val stop2Node = compose.onAllNodes(hasText("Conditorei Schober"), useUnmergedTree = true).fetchSemanticsNodes().first()
+        val layouts = mutableListOf<TextLayoutResult>()
+        stop2Node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        val layout = layouts.single()
+        assertFalse("Conditorei Schober is cut", layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized))
+
+        // Sheet Stops section also aligns intermediate stop badges with the destination icon.
+        fun sheetRowTextLeft(label: String): Float {
+            val node = compose.onAllNodes(hasText(label) and hasAnyAncestor(hasTestTag("sheet")), useUnmergedTree = true).onFirst()
+            node.performScrollTo()
+            return node.fetchSemanticsNode().boundsInRoot.left
+        }
+        val sheetEndLeft = sheetRowTextLeft("Kunsthaus Zürich")
+        for (label in listOf("Central", "Conditorei Schober")) {
+            val left = sheetRowTextLeft(label)
+            assertTrue("sheet $label left=$left should align with destination left=$sheetEndLeft", abs(left - sheetEndLeft) <= 1f)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-notnight-mdpi")
+    fun landscapePhoneStopsRoutePanelLeavesSidePanelVisible() {
+        val dir =
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    RouteFixtures.ui(
+                        dir,
+                        arrival = "12:09",
+                        legArrivals = listOf("12:03", "12:07", "12:09"),
+                        tapped = tapped,
+                    ),
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("9 min · 2.5 km").assertIsDisplayed()
+        val startBounds = compose.onNode(hasText("Start") and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Start button bottom ${startBounds.bottom} must fit within 360 dp height", startBounds.bottom.value <= 360f)
+        assertTrue(
+            "Start button height ${startBounds.bottom - startBounds.top} must not be crushed",
+            (startBounds.bottom - startBounds.top).value >= 36f,
+        )
+    }
+
+    @Test
+    fun tappingStopInSheetStopsSectionSelectsItsArrivalStep() {
+        val dir =
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    RouteFixtures.ui(
+                        dir,
+                        arrival = "12:09",
+                        legArrivals = listOf("12:03", "12:07", "12:09"),
+                        tapped = tapped,
+                    ),
+                    stop = SheetStop.Full,
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onAllNodes(hasText("Central") and hasAnyAncestor(hasTestTag("sheet"))).onFirst().performClick()
+        compose.onAllNodes(hasText("Kunsthaus Zürich") and hasAnyAncestor(hasTestTag("sheet"))).onFirst().performClick()
+        assertEquals(listOf("step 2", "step 7"), tapped)
+    }
+
+    @Test
+    fun emptyStepRangeStopRowInSheetIsNonInteractiveAndHasNoSelectedSemantics() {
+        val emptyLegRoute =
+            Route(
+                points = listOf(RouteFixtures.hb, RouteFixtures.stop1.point, RouteFixtures.kunsthaus),
+                seconds = 330.0,
+                meters = 1_500.0,
+                steps = RouteFixtures.multiStopSteps.take(2),
+                legs =
+                    listOf(
+                        RouteLeg(seconds = 180.0, meters = 820.0, stepRange = IntRange.EMPTY, endPointIndex = 1),
+                        RouteLeg(seconds = 150.0, meters = 680.0, stepRange = 0 until 2, endPointIndex = 2),
+                    ),
+            )
+        val dir =
+            RouteFixtures.directions(
+                status = RouteStatus.Found(emptyLegRoute, "https://valhalla1.openstreetmap.de"),
+                stops = listOf(RouteFixtures.stop1),
+            )
+        compose.setContent {
+            PubkyMapsTheme { RouteScreen(RouteFixtures.ui(dir, tapped = tapped), stop = SheetStop.Half) }
+        }
+        compose.waitForIdle()
+        val stopRow =
+            compose
+                .onAllNodes(hasText("Central") and hasAnyAncestor(hasTestTag("sheet")))
+                .onFirst()
+                .fetchSemanticsNode()
+        assertEquals(null, stopRow.config.getOrNull(SemanticsProperties.Selected))
+        assertEquals(null, stopRow.config.getOrNull(SemanticsActions.OnClick))
     }
 }
