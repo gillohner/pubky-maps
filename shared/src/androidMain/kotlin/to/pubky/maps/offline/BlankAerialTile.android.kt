@@ -16,24 +16,41 @@ private const val MIN_CLEARED_BORDER_PIXELS = 16
 private const val BORDER_DILATE_PX = 2
 
 /**
+ * Maximum decoded pixel count accepted by [filterAerialTileBorder] (`2048 x 2048`, 4,194,304 px).
+ * Built-in aerial tiles are 256 px or 512 px square; capping via `inJustDecodeBounds` before
+ * allocating pixel and BFS buffers avoids `OutOfMemoryError` on oversized compressed tiles.
+ */
+internal const val MAX_AERIAL_TILE_PIXELS: Long = 2048L * 2048L
+
+internal fun aerialTileDimensionsAllowed(
+    width: Int,
+    height: Int,
+): Boolean = width > 0 && height > 0 && width.toLong() * height.toLong() <= MAX_AERIAL_TILE_PIXELS
+
+/**
  * Strips solid opaque edge-connected border pixels ([AerialBorderColor.White] for
  * IGN/swisstopo/basemap.at/PDOK/USGS z12, [AerialBorderColor.PnoaVoid] `#201A26` for PNOA Spain,
  * [AerialBorderColor.Black] for Poland ORTO) to transparent alpha in a PNG—plus a 2 px 8-connected
  * fringe around that cleared border to remove JPEG ringing dots—so layers underneath (swisstopo or
  * Sentinel-2) show through without holes or border fringes, while leaving interior white snow or
  * roofs, dark shadows and already-transparent PNGs (such as USGS z13+ alpha tiles) untouched.
- * Whole-tile blanks return [AerialTileFilter.Empty]; normal photo tiles and PNGs with alpha borders
- * return [AerialTileFilter.Keep] after a quick edge-only check without re-encoding.
+ * Whole-tile blanks return [AerialTileFilter.Empty]; normal photo tiles, PNGs with alpha borders
+ * and images over `2048 x 2048` pixels return [AerialTileFilter.Keep] without pixel decoding.
  */
 actual fun filterAerialTileBorder(
     bytes: ByteArray,
     borderColor: AerialBorderColor,
 ): AerialTileFilter {
     if (bytes.isEmpty()) return AerialTileFilter.Keep
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    val boundsOk = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds) }.isSuccess
+    if (!boundsOk || !aerialTileDimensionsAllowed(bounds.outWidth, bounds.outHeight)) {
+        return AerialTileFilter.Keep
+    }
     val bitmap = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return AerialTileFilter.Keep
     val w = bitmap.width
     val h = bitmap.height
-    if (w <= 0 || h <= 0) {
+    if (!aerialTileDimensionsAllowed(w, h)) {
         bitmap.recycle()
         return AerialTileFilter.Keep
     }
@@ -44,8 +61,11 @@ actual fun filterAerialTileBorder(
     }
     val total = w * h
     val pixels = IntArray(total)
-    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-    bitmap.recycle()
+    try {
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    } finally {
+        bitmap.recycle()
+    }
 
     val visited = BooleanArray(total)
     val queue = IntArray(total)

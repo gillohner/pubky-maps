@@ -14,6 +14,9 @@ import to.pubky.maps.config.AerialBorderColor
 import to.pubky.maps.offline.AerialTileFilter
 import to.pubky.maps.offline.filterAerialTileBorder
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.util.zip.CRC32
+import java.util.zip.Deflater
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -356,6 +359,96 @@ class BlankAerialTileTest {
     @Test
     fun emptyPayloadReturnsKeep() {
         assertEquals(AerialTileFilter.Keep, filterAerialTileBorder(ByteArray(0), AerialBorderColor.White))
+    }
+
+    @Test
+    fun oversizedAndInvalidTilePayloadsReturnKeepWithoutDecodingHugeBitmaps() {
+        val atLimit = solidWhitePng(2048, 2048)
+        assertEquals(AerialTileFilter.Empty, filterAerialTileBorder(atLimit, AerialBorderColor.White))
+
+        val justOverLimit = solidWhitePng(2049, 2048)
+        assertBounds(justOverLimit, 2049, 2048)
+        assertEquals(AerialTileFilter.Keep, filterAerialTileBorder(justOverLimit, AerialBorderColor.White))
+
+        // 16384x16384 (~268 MP) compressed well under the tile byte cap would otherwise allocate >3 GB of buffers.
+        val bomb = solidWhitePng(16384, 16384)
+        assertTrue("Expected compact PNG bomb (was ${bomb.size} B)", bomb.size < 100 * 1024)
+        assertBounds(bomb, 16384, 16384)
+        assertEquals(AerialTileFilter.Keep, filterAerialTileBorder(bomb, AerialBorderColor.White))
+
+        assertEquals(AerialTileFilter.Keep, filterAerialTileBorder("not an image".encodeToByteArray(), AerialBorderColor.White))
+        assertEquals(AerialTileFilter.Keep, filterAerialTileBorder(solidWhitePng(0, 256), AerialBorderColor.White))
+    }
+
+    private fun assertBounds(
+        bytes: ByteArray,
+        expectedWidth: Int,
+        expectedHeight: Int,
+    ) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        assertEquals(expectedWidth, bounds.outWidth)
+        assertEquals(expectedHeight, bounds.outHeight)
+    }
+
+    private fun solidWhitePng(
+        width: Int,
+        height: Int,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        val ihdr =
+            ByteBuffer
+                .allocate(13)
+                .putInt(width)
+                .putInt(height)
+                .put(1) // bit depth: 1-bit grayscale
+                .put(0) // color type: grayscale
+                .put(0)
+                .put(0)
+                .put(0)
+                .array()
+        writePngChunk(out, "IHDR", ihdr)
+
+        val rowBytes = 1 + (width.coerceAtLeast(1) + 7) / 8
+        val row =
+            ByteArray(rowBytes) { idx ->
+                if (idx == 0) 0 else 0xFF.toByte()
+            }
+        val deflater = Deflater(Deflater.BEST_COMPRESSION)
+        val compressed = ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        for (y in 0 until height.coerceAtLeast(1)) {
+            deflater.setInput(row)
+            while (!deflater.needsInput()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) compressed.write(buf, 0, n)
+            }
+        }
+        deflater.finish()
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buf)
+            if (n > 0) compressed.write(buf, 0, n)
+        }
+        deflater.end()
+        writePngChunk(out, "IDAT", compressed.toByteArray())
+        writePngChunk(out, "IEND", ByteArray(0))
+        return out.toByteArray()
+    }
+
+    private fun writePngChunk(
+        out: ByteArrayOutputStream,
+        type: String,
+        data: ByteArray,
+    ) {
+        val typeBytes = type.encodeToByteArray()
+        out.write(ByteBuffer.allocate(4).putInt(data.size).array())
+        out.write(typeBytes)
+        out.write(data)
+        val crc = CRC32()
+        crc.update(typeBytes)
+        crc.update(data)
+        out.write(ByteBuffer.allocate(4).putInt(crc.value.toInt()).array())
     }
 
     @Test
