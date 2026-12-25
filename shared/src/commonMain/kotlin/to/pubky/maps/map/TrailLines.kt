@@ -73,8 +73,9 @@ internal val trailTierLayers: List<TrailTierLayer> = TrailDifficultyTier.entries
 
 /**
  * Draws OpenStreetMap `sac_scale` trails over the map from [TrailConditionsLayer.MIN_ZOOM],
- * coloured by SAC difficulty tier (yellow T0–T1, red T2–T3, blue T4–T6) under street labels
- * ([under]). Tapping a trail opens its place page at the tapped point.
+ * coloured by SAC difficulty tier (yellow T0–T1, red T2–T3, blue T4–T6) under [under]
+ * ([overlayAnchorOf]), so base-map geometry sits beneath them while labels, tracks, routes and pins
+ * stay above. Tapping a trail opens its place page at the tapped point.
  */
 @Composable
 internal fun TrailLines(

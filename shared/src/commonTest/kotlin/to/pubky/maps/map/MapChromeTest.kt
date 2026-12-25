@@ -138,6 +138,20 @@ class MapChromeTest {
             "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap Open-Meteo",
             creditsChipText(mapCreditsOf(openFreeMap, foraging)),
         )
+        assertEquals(
+            "©\u00A0OpenStreetMap",
+            creditsChipText(mapCreditsOf(own, emptyList(), openStreetMap = true)),
+        )
+        assertEquals(
+            "©\u00A0My tiles ©\u00A0OpenStreetMap",
+            creditsChipText(
+                mapCreditsOf(
+                    listOf(AttributionLink("© My tiles", "https://tiles.example.org")),
+                    emptyList(),
+                    openStreetMap = true,
+                ),
+            ),
+        )
 
         val data =
             MapDataUi(

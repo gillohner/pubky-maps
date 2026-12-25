@@ -426,7 +426,8 @@ green for vegan options, and yellow for limited options.
 
 Turn on **Trail conditions** to see, from zoom 14, hiking paths rated with OpenStreetMap's
 Swiss Alpine Club difficulty scale (`sac_scale`): yellow for strolling and T1 hiking paths, red for
-T2–T3 mountain trails, and blue for T4–T6 alpine routes, drawn under street names and pins.
+T2–T3 mountain trails, and blue for T4–T6 alpine routes, drawn above base-map roads and fills and
+under labels, routes and pins.
 
 - Online with Offline mode off, the layer asks Overpass (`Place details and map layers`) per 1/64°
   grid cell in view (nearest the centre first, up to 9 cells, kept 1 day in memory up to 32 cells),

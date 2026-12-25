@@ -44,9 +44,9 @@ data class MapDataUi(
 /**
  * The credits of the map as drawn: the map style's ([style]) and those of the layers over it ([layers]),
  * each once, as most layers draw OpenStreetMap data and credit it as the style does. The wheelchair
- * badges ([wheelchair]) and offline bitcoin badges ([openStreetMap]) draw OpenStreetMap data without a
- * server entry that credits it, so they bring OpenStreetMap's credit, also over a style that does not
- * carry it.
+ * badges ([wheelchair]) and offline bitcoin, vegan, trail conditions and foraging forest layers
+ * ([openStreetMap]) draw OpenStreetMap data without a server entry that credits it, so they bring
+ * OpenStreetMap's credit, also over a style that does not carry it.
  */
 internal fun mapCreditsOf(
     style: List<AttributionLink>,

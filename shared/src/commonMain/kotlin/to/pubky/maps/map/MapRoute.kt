@@ -553,6 +553,13 @@ fun MapRoute(
             }
             // Over the base map's fills, roads, and bridges; under its labels after them, the route, and every pin.
             detailLayers.photoTiles.value?.let { StreetPhotoCoverage(it, overlayAnchor = poiTiles.base?.overlayAnchor) }
+            detailLayers.trailWays.value?.let { shown ->
+                TrailLines(
+                    shown,
+                    under = poiTiles.base?.overlayAnchor,
+                    onSelect = { trail, at -> openTapped(trail.toPlaceRef(at)) },
+                )
+            }
             // Under a route, the location dot and every pin.
             shownTrack?.let { TrackLine(it) }
             // On the track's line, under a route and every pin.
@@ -577,9 +584,6 @@ fun MapRoute(
                 OutdoorPins(poiBase, drawn, onSelect = ::openTapped)
             }
             // On the base map's icons of their places, under its street names, the Pubky highlights and every pin.
-            detailLayers.trailWays.value?.let { shown ->
-                TrailLines(shown, under = poiBase?.streetNames, onSelect = { trail, at -> openTapped(trail.toPlaceRef(at)) })
-            }
             detailLayers.wheelchairPlaces.value?.let { shown ->
                 WheelchairPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
             }
