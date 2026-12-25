@@ -322,6 +322,9 @@ class SearchController(
     /** The answers behind the results shown, so another [SearchScope] lists them without asking again. */
     private var shown: Shown? = null
 
+    /** Last Overture search state snapshotted by [hideOverture] so Undo can restore it cleanly. */
+    private var hiddenOverture: HiddenOverture? = null
+
     /**
      * The area the [SearchState.marked] rows were listed for ([mapMarked]). Rows of another area
      * ("Search this area" keeps the text's rows until its view's marks come) are no rows to keep: they
@@ -806,6 +809,74 @@ class SearchController(
         }
     }
 
+    /** Hides an Overture place marked "Not here?" from the current results and closes its card if open. */
+    fun hideOverture(ovId: String) {
+        val prevShown = shown
+        val prevState = _state.value
+        hiddenOverture =
+            if (prevShown != null && prevShown.answers.offline.any { it.overtureId == ovId }) {
+                HiddenOverture(ovId, prevShown, prevState)
+            } else {
+                null
+            }
+        val updated =
+            _state.updateAndGet { s ->
+                val remaining = s.results.filterNot { it.place.overtureId == ovId }
+                val clearedSelection = s.selected?.takeUnless { it.place.overtureId == ovId }
+                val nextMode =
+                    when {
+                        s.mode == SearchMode.Selected && clearedSelection == null && remaining.isEmpty() -> SearchMode.Idle
+                        s.mode == SearchMode.Selected && clearedSelection == null -> SearchMode.Results
+                        else -> s.mode
+                    }
+                if (nextMode == SearchMode.Idle) {
+                    SearchState(textSetBySearch = s.textSetBySearch + 1, picks = s.picks, mapMovedFor = s.mapMovedFor)
+                } else {
+                    s.copy(results = remaining, selected = clearedSelection, mode = nextMode)
+                }
+            }
+        shown =
+            if (updated.mode == SearchMode.Idle) {
+                null
+            } else {
+                prevShown?.let { prev ->
+                    prev.copy(
+                        results = prev.results.filterNot { it.place.overtureId == ovId },
+                        answers = prev.answers.copy(offline = prev.answers.offline.filterNot { it.overtureId == ovId }),
+                    )
+                }
+            }
+    }
+
+    /** Restores an Overture place hidden in this search when the user taps Undo on the snackbar. */
+    fun unhideOverture(ovId: String) {
+        val snapshot = hiddenOverture?.takeIf { it.ovId == ovId } ?: return
+        hiddenOverture = null
+        val currentShown = shown
+        val currentState = _state.value
+        val sameIdle =
+            currentShown == null &&
+                currentState.mode == SearchMode.Idle &&
+                currentState.query.isBlank() &&
+                currentState.textSetBySearch == snapshot.state.textSetBySearch + 1
+        val sameSearch = currentShown != null && currentShown.text == snapshot.shown.text
+        if (!sameIdle && !sameSearch) return
+        val scope = if (sameIdle) snapshot.state.scope else currentState.scope
+        val filters = if (sameIdle) snapshot.state.filters else currentState.filters
+        val restored = ranked(snapshot.shown.text, snapshot.shown.area, snapshot.shown.answers, scope, filters)
+        shown = snapshot.shown.copy(results = restored)
+        _state.update { s ->
+            val base = if (s.mode == SearchMode.Idle) snapshot.state else s
+            base.copy(
+                results = restored,
+                selected = null,
+                mode = if (base.mode == SearchMode.Selected) SearchMode.Results else base.mode,
+                tagFacets = activeFacets(snapshot.shown.answers, base.listedScope),
+                pinakesItemCount = activePinakesCount(snapshot.shown.answers, base.listedScope),
+            )
+        }
+    }
+
     /**
      * The system back action. Returns false when search has nothing to go back from (the map then
      * handles it). Typing goes back to the results on the map when the text has some, else out of
@@ -1230,6 +1301,12 @@ class SearchController(
         val area: SearchArea,
         val answers: Answers,
         val results: List<SearchResult>,
+    )
+
+    private class HiddenOverture(
+        val ovId: String,
+        val shown: Shown,
+        val state: SearchState,
     )
 
     private data class Answers(

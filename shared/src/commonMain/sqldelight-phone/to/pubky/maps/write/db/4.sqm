@@ -1,0 +1,4 @@
+-- Overture Maps places the user marked "Not here?" are hidden on this phone only.
+CREATE TABLE IF NOT EXISTS hidden_overture (
+    ov_id TEXT NOT NULL PRIMARY KEY
+);

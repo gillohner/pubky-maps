@@ -163,4 +163,34 @@ class RecentSearchesTest {
                 assertEquals(listOf("zoo"), store.entries.first { it.isNotEmpty() }.map { it.query })
             }
         }
+
+    @Test
+    fun overturePlaceWithoutPubkyUriRoundTripsItsReadOnlyFlag() =
+        runTest {
+            fileSystem.createDirectories(path.parent!!)
+            val coLocated =
+                PlaceRef(
+                    uri = "overture:ov-coloc-1",
+                    name = "Institute A",
+                    point = GeoPoint(47.39675, 8.5487),
+                    osm = null,
+                    source = PlaceSource.Overture,
+                    overtureId = "ov-coloc-1",
+                    hasPubkyUri = false,
+                )
+            withStore { store ->
+                store.add(RecentSearch("institute", coLocated))
+                store.entries.first { it.isNotEmpty() }
+            }
+            withStore { store ->
+                val restored =
+                    store.entries
+                        .first { it.isNotEmpty() }
+                        .single()
+                        .place!!
+                assertEquals("overture:ov-coloc-1", restored.uri)
+                assertEquals("ov-coloc-1", restored.overtureId)
+                assertEquals(false, restored.hasPubkyUri)
+            }
+        }
 }

@@ -82,14 +82,14 @@ in an Android backup.
 | `secrets/` | The session and a running sign-in, encrypted with an Android Keystore key | Session removed |
 | `account-cache.db` | The user's Profile name, Tags, Bookmarks and Collections; the names, points and summaries kept for homeserver Bookmarks and collection items; the outbox of writes; Pinakes' no-place and no-name answers (SQLDelight) | Deleted |
 | `outbox-photos/` | Photos waiting in the outbox | Deleted |
-| `phone-data.db` | What the user keeps on the phone only (Bookmarks, Collections) with their names, points and summaries; which `geo:` places were Bookmarked from a dropped pin or typed coordinates | Kept |
+| `phone-data.db` | What the user keeps on the phone only (Bookmarks, Collections) with their names, points and summaries; which `geo:` places were Bookmarked from a dropped pin or typed coordinates; locally hidden Overture places (`hidden_overture`) | Kept |
 | `place-cache.db` | What each place page showed, for reopening offline | Kept (own Tags and collections shown only to the account that saw them) |
 | `maplibre.db` | MapLibre's map cache and offline maps | Kept |
 | `offline-places.db` | The offline place index and the OSM details of offline areas | Kept |
 | `offline-pubky-places.db` | Pubky places of offline areas and their Tags from Nexus | Kept |
 | `note-outbox.db` | Map notes waiting to be sent | Kept |
 | `bitcoin-places.json` | BTC Map's places for the [Bitcoin layer](features/map.md#bitcoin), when they were last brought up to date and BTC Map's latest change among them | Kept |
-| `regions/` | The signed list of offline regions as fetched (`manifest.json`), when it was last fetched, the regions on the phone and their downloads (`regions.json`), the region packs, the regions' search files (`<region>.search.db`, SQLite, opened read-only), the parts being downloaded and the regions' boundaries (`boundaries-<sha256>.geojson.gz`) | Kept |
+| `regions/` | The signed list of offline regions as fetched (`manifest.json`), when it was last fetched, the regions on the phone and their downloads (`regions.json`), the region packs, the regions' search and Overture files (`<region>.search.db`, `<region>.overture.db`, SQLite, opened read-only), the parts being downloaded and the regions' boundaries (`boundaries-<sha256>.geojson.gz`) | Kept |
 | `typed-posts.json` | The app index of [typed posts](features/typed-posts.md#where-they-come-from) (experimental): yours and those of the people you follow | Deleted |
 | `open-track.txt` | The GPX file of the track shown, under a line with its name, until the track is closed | Kept |
 

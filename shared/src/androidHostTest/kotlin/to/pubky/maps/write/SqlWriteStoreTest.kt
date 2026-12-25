@@ -330,6 +330,9 @@ class SqlWriteStoreTest {
         phone.putPointPlace("geo:3,4")
         phone.putPointPlace("geo:5,6")
         phone.deletePointPlace("geo:5,6")
+        phone.putHiddenOverture("ov-1")
+        phone.putHiddenOverture("ov-2")
+        phone.deleteHiddenOverture("ov-2")
         assertFalse(phone.flag(PUBLIC_WRITES_EXPLAINED))
         phone.setFlag(PUBLIC_WRITES_EXPLAINED)
 
@@ -344,6 +347,7 @@ class SqlWriteStoreTest {
         )
         assertEquals(listOf(phoneList), read.lists)
         assertEquals(setOf("geo:3,4"), read.pointPlaces)
+        assertEquals(setOf("ov-1"), read.hiddenOverture)
         assertTrue(reopened.flag(PUBLIC_WRITES_EXPLAINED))
     }
 
@@ -372,7 +376,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE flag (name TEXT NOT NULL PRIMARY KEY)",
             "INSERT INTO saved_place VALUES ('https://www.openstreetmap.org/node/1', 'Schober', 10)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(4L, PhoneDataDatabase.Schema.version)
+        assertEquals(5L, PhoneDataDatabase.Schema.version)
 
         PhoneDataDatabase.Schema.migrate(driver, 1, PhoneDataDatabase.Schema.version)
 
@@ -419,6 +423,8 @@ class SqlWriteStoreTest {
             PhoneSaved("https://www.openstreetmap.org/node/1", "Schober", 10, GeoPoint(47.37159, 8.54531), "Café", summaryPartial = true),
             phone.read().saved.single(),
         )
+        phone.putHiddenOverture("ov-migrated")
+        assertEquals(setOf("ov-migrated"), SqlPhoneStore(driver).read().hiddenOverture)
     }
 
     @Test

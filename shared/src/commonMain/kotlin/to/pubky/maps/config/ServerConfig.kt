@@ -131,7 +131,8 @@ data class ServerLists(
         (
             (get(Service.MapStyleLight) + get(Service.MapStyleDark)).flatMap { it.attribution } +
                 searchAttribution() +
-                ServerDefaults.openStreetMap
+                ServerDefaults.openStreetMap +
+                ServerDefaults.overtureAttribution
         ).distinct()
 
     /** The credits of the map styles of both themes, with OpenStreetMap's, each once. */

@@ -84,6 +84,12 @@ data class KeptSocial(
 fun interface KeptPlaceDetails {
     /** The details kept for the element [osm], from the area that fetched them last; null when no kept area has any. */
     fun detailsOf(osm: OsmId): KeptDetails?
+
+    /** The details kept for an Overture place ([overtureId] at [point]), when it has no OSM element; null by default. */
+    fun detailsOfOverture(
+        overtureId: String,
+        point: to.pubky.maps.links.GeoPoint?,
+    ): KeptDetails? = null
 }
 
 /** A kept element's OSM details ([PlaceCardInfo.facts]' tag names to values), fetched at [fetchedAt] (epoch ms). */

@@ -176,6 +176,8 @@ data class PhoneData(
      * pin, typed coordinates), as the core spells them: reopened, they are asked of no server.
      */
     val pointPlaces: Set<String> = emptySet(),
+    /** Overture Maps GERS ids marked "Not here?" on this phone. */
+    val hiddenOverture: Set<String> = emptySet(),
 )
 
 data class PhoneSaved(

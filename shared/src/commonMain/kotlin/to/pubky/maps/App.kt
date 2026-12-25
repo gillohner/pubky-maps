@@ -27,6 +27,8 @@ import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -50,6 +52,8 @@ import to.pubky.maps.links.AppLinks
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkTarget
 import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.links.LinkedPlaces
+import to.pubky.maps.links.MapLinks
 import to.pubky.maps.links.OpenIn
 import to.pubky.maps.map.LastMapViewStore
 import to.pubky.maps.map.MapLayerConfig
@@ -78,10 +82,12 @@ import to.pubky.maps.osm.routeText
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceServices
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StreetViewRoute
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.start
 import to.pubky.maps.search.SearchServices
+import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pinakesServerNotes
 import to.pubky.maps.search.searchHttpClient
 import to.pubky.maps.settings.AddServerScreen
@@ -456,15 +462,16 @@ private fun AppNavigation(
     }
 
     // A place of the user's own (a Bookmarks or Account page row) opens on the map. A point saved from
-    // its own page stays on the phone; any other place is read as its link is.
+    // its own page stays on the phone; an Overture place resolves from the phone's region files; any
+    // other place is read as its link is.
+    val ownOpener =
+        remember(appScope, links, places) {
+            OwnPlaceOpener(appScope, links?.linkedPlaces, links?.mapLinks, places?.findOverturePlace)
+        }
     val openOwnPlace: (place: String, point: PlaceRef?) -> Unit = { place, point ->
         navController.popBackStack(MapDestination, inclusive = false)
         search?.controller?.close()
-        if (point != null) {
-            links?.linkedPlaces?.show(point)
-        } else {
-            links?.linkedPlaces?.open(place, settings.servers[Service.Pinakes].map { it.url })
-        }
+        ownOpener.open(place, point, writes?.controller?.own?.value, settings.servers[Service.Pinakes].map { it.url })
     }
 
     // A link from another app opens on the map, whichever page is showing.
@@ -472,6 +479,7 @@ private fun AppNavigation(
         val pinakes by rememberUpdatedState(settings.servers[Service.Pinakes].map { it.url })
         LaunchedEffect(links) {
             links.incoming.collect { text ->
+                ownOpener.cancel()
                 navController.popBackStack(MapDestination, inclusive = false)
                 search?.controller?.close()
                 links.linkedPlaces.open(text, pinakes)
@@ -485,6 +493,7 @@ private fun AppNavigation(
     if (tracks != null) {
         LaunchedEffect(tracks) {
             tracks.incoming.collect { uri ->
+                ownOpener.cancel()
                 navController.popBackStack(MapDestination, inclusive = false)
                 tracks.files.open(uri)
             }
@@ -1005,3 +1014,66 @@ internal fun typedPostsGrant(state: AccountState?): TypedPostsGrant =
         false -> TypedPostsGrant.NotAllowed
         null -> TypedPostsGrant.Unknown
     }
+
+/**
+ * Opens a place from Bookmarks or Account on the map, resolving non-OSM places against downloaded
+ * Overture files first while skipping OpenStreetMap links and dropping any late lookup answer if
+ * another place or link opened meanwhile.
+ */
+internal class OwnPlaceOpener(
+    private val scope: CoroutineScope,
+    private val linkedPlaces: LinkedPlaces?,
+    private val mapLinks: MapLinks?,
+    private val findOverturePlace: (suspend (uri: String) -> PlaceRef?)?,
+) {
+    private var job: Job? = null
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+    }
+
+    fun open(
+        place: String,
+        point: PlaceRef?,
+        own: OwnData?,
+        pinakes: List<String>,
+    ) {
+        cancel()
+        if (point != null) {
+            linkedPlaces?.show(point)
+            return
+        }
+        val lookup = findOverturePlace?.takeIf { osmIdFromUrl(place) == null }
+        if (lookup == null) {
+            showOrOpen(place, own, pinakes)
+            return
+        }
+        val generation = linkedPlaces?.state?.value?.generation
+        job =
+            scope.launch {
+                val overtureRef = lookup(place)
+                if (linkedPlaces != null && linkedPlaces.state.value.generation != generation) return@launch
+                if (overtureRef != null) {
+                    linkedPlaces?.show(overtureRef)
+                } else {
+                    showOrOpen(place, own, pinakes)
+                }
+            }
+    }
+
+    private fun showOrOpen(
+        place: String,
+        own: OwnData?,
+        pinakes: List<String>,
+    ) {
+        val savedPoint = own?.points?.get(place)
+        if (mapLinks?.read(place) != null || savedPoint == null) {
+            linkedPlaces?.open(place, pinakes)
+        } else {
+            linkedPlaces?.show(
+                PlaceRef(uri = place, name = own.names[place], point = savedPoint, osm = null, source = PlaceSource.Pinakes),
+            )
+        }
+    }
+}

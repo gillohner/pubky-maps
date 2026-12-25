@@ -49,6 +49,8 @@ class PlaceServices(
     val foragingFinds: ForagingFindLayer? = null,
     /** Typed posts (experimental) of the open place and the app index; they ask nothing while their switch is off. */
     val typed: to.pubky.maps.typed.TypedServices? = null,
+    /** Looks up a bookmarked or collected Overture place in downloaded regions by target URI. */
+    val findOverturePlace: (suspend (uri: String) -> PlaceRef?)? = null,
 )
 
 /** What "Open in" offers for a place, and how an entry is opened; none where map links are missing. */
@@ -77,6 +79,8 @@ val PlaceRefSaver: Saver<PlaceRef?, Any> =
                     place.category,
                     place.locality,
                     place.description,
+                    place.overtureId,
+                    place.hasPubkyUri,
                 )
             }
         },
@@ -99,6 +103,8 @@ val PlaceRefSaver: Saver<PlaceRef?, Any> =
                     category = saved[9] as? String,
                     locality = saved.getOrNull(10) as? String,
                     description = saved.getOrNull(11) as? String,
+                    overtureId = saved.getOrNull(12) as? String,
+                    hasPubkyUri = saved.getOrNull(13) as? Boolean ?: true,
                 )
             }
         },

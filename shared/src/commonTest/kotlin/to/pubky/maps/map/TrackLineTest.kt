@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceRefSaver
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.tracks.Climb
@@ -258,6 +259,19 @@ class TrackLineTest {
         // Kept when the page is saved (rotation, the app in the background) and restored.
         val saved = with(PlaceRefSaver) { SaverScope { true }.save(place) }
         assertEquals(place, PlaceRefSaver.restore(assertNotNull(saved)))
+
+        val readOnlyOverture =
+            PlaceRef(
+                uri = "overture:ov-coloc-1",
+                name = "Institute A",
+                point = GeoPoint(47.39675, 8.5487),
+                osm = null,
+                source = PlaceSource.Overture,
+                overtureId = "ov-coloc-1",
+                hasPubkyUri = false,
+            )
+        val savedOverture = with(PlaceRefSaver) { SaverScope { true }.save(readOnlyOverture) }
+        assertEquals(readOnlyOverture, PlaceRefSaver.restore(assertNotNull(savedOverture)))
     }
 
     @Test

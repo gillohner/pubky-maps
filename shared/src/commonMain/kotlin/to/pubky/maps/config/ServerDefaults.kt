@@ -18,6 +18,21 @@ object ServerDefaults {
     /** The credits of the downloaded regions' map: OpenMapTiles tiles of OpenStreetMap data, the world map cut by VersaTiles. */
     val regionsAttribution = listOf(openMapTiles, openStreetMap, versaTiles)
 
+    /**
+     * Credits for Overture Maps places (`<region>.overture.db`): Overture Maps Foundation
+     * (CDLA-Permissive-2.0), Foursquare OS Places (Apache-2.0, including its NOTICE.txt) and
+     * AllThePlaces (CC0-1.0).
+     */
+    val overtureAttribution =
+        listOf(
+            AttributionLink("Overture Maps Foundation (CDLA-Permissive-2.0)", "https://docs.overturemaps.org/attribution/"),
+            AttributionLink(
+                "Foursquare OS Places (Apache-2.0; Copyright 2024 Foursquare Labs, Inc.)",
+                "https://opensource.foursquare.com/places-notice-txt/",
+            ),
+            AttributionLink("AllThePlaces (CC0-1.0)", "https://alltheplaces.xyz/"),
+        )
+
     /** Search results come from Photon's OpenStreetMap index (komoot's public server by default). */
     val photon = AttributionLink("Search: Photon by komoot", "https://photon.komoot.io")
 

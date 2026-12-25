@@ -388,6 +388,10 @@ Regions and custom areas answer together:
 - A custom area's piece of a street gives way to the region's street of that name within 1.5 km.
 - Places in view come first, then those elsewhere, each part with the places named exactly as
   typed first and the others nearest the map's centre first, up to 30 each.
+- When a downloaded region also carries an Overture Maps places file (`<region>.overture.db`),
+  offline search queries it after the OpenStreetMap places and lists matching places that you
+  have not marked "Not here?" below OpenStreetMap and Pubky results, drawn on the map as smaller,
+  plainer grey pins underneath them.
 
 ### The offline place index
 

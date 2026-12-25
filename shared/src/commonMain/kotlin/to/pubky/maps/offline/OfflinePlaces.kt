@@ -22,6 +22,8 @@ import kotlin.math.roundToLong
  * names ("geneva genf" for Genève) as search compares them, and its street [address]
  * ("Bahnhofstrasse 12, 8001 Zürich"). A [house] is an address found by its street and number: its
  * name is "Bahnhofstrasse 12" and its [address] the postcode and town.
+ * An Overture place from `<region>.overture.db` carries its [overtureId] and its Pubky target [uri]
+ * (the unique link stored in the file, or null when no unique target exists).
  */
 data class OfflinePlace(
     val name: String,
@@ -34,6 +36,8 @@ data class OfflinePlace(
     val otherWords: String? = null,
     val address: String? = null,
     val house: Boolean = false,
+    val overtureId: String? = null,
+    val uri: String? = null,
 ) {
     /** The kind of place in Photon's words, for its zoom and icon: `house`, `city`, `district`, `locality`, `street`, or null. */
     internal val photonType: String?
@@ -51,6 +55,7 @@ data class OfflinePlace(
     internal val sameness: String
         get() =
             osm?.let { "${it.type}/${it.id}" }
+                ?: overtureId?.let { "overture/$it" }
                 ?: "$name|$value|${(point.lat * SAME_PLACE_GRID).roundToLong()}|${(point.lon * SAME_PLACE_GRID).roundToLong()}"
 }
 

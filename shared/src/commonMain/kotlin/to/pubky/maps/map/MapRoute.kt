@@ -44,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -212,6 +213,10 @@ import kotlin.math.pow
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
+/** Remembers the initial camera position once so Compose/R8 never aliases [startView] across a huge slot scope. */
+@Composable
+private fun rememberInitialCamera(startView: MapView?): CameraPosition = remember { startView?.toCameraPosition() ?: WorldCamera }
+
 /** Where the map opens on a first start (no view stored yet): the whole world. */
 private val WorldCamera = CameraPosition(center = Position(longitude = 0.0, latitude = 30.0), zoom = 1.0)
 
@@ -231,7 +236,11 @@ internal const val NO_CONNECTION_TEXT = "No connection. The map shows what this 
 private fun searchCredits(
     servers: ServerLists,
     state: SearchState,
-): List<AttributionLink> = if (state.offlineMaps == SourceState.Answered) servers.mapAttribution() else servers.searchAttribution()
+): List<AttributionLink> {
+    if (state.offlineMaps != SourceState.Answered) return servers.searchAttribution()
+    val hasOverture = state.listed.any { it.place.source == PlaceSource.Overture }
+    return if (hasOverture) (servers.mapAttribution() + ServerDefaults.overtureAttribution).distinct() else servers.mapAttribution()
+}
 
 /** The map layer id of the user's own blue location dot. */
 internal const val USER_LOCATION_LAYER_ID = "user-location"
@@ -367,7 +376,7 @@ fun MapRoute(
     // MapLibre's database. An area still downloading, paused or stopped would draw with holes.
     val areas = wholeAreaBounds(offline?.state?.collectAsStateWithLifecycle()?.value)
     // Where the camera rests (longitude, latitude, zoom, visible bounds): the start view until the map has moved.
-    var rest by remember { mutableStateOf(startView?.let { MapRestView(it.lon, it.lat, it.zoom) }) }
+    var rest by remember { mutableStateOf(if (startView == null) null else MapRestView(startView.lon, startView.lat, startView.zoom)) }
     val areaInView = customAreaInView(rest, areas, hasRegions)
     val sources =
         mapStyleList(
@@ -449,9 +458,13 @@ fun MapRoute(
     // Read only where it is drawn, so a drag along the profile recomposes the mark, not this screen.
     var trackMark by rememberSaveable(stateSaver = TrackMarkAtSaver) { mutableStateOf<TrackMarkAt?>(null) }
     val openTrack by rememberUpdatedState(tracks.track)
+    var savedPinJob by remember { mutableStateOf<Job?>(null) }
+    val currentLinkedPlace by rememberUpdatedState(linkedPlace)
+    LaunchedEffect(linkedPlace.generation) { savedPinJob?.cancel() }
 
     fun openTapped(place: PlaceRef) {
         if (guiding) return
+        savedPinJob?.cancel()
         search?.controller?.close()
         links.onClosePlace()
         tapped = place
@@ -496,7 +509,7 @@ fun MapRoute(
         rememberMapState(
             baseStyle = styleRetry.current?.let { BaseStyle.Uri(it.url) } ?: BaseStyle.Empty,
             // Read once: later views are kept by the map's own saved state (rotation, Settings).
-            initialCameraPosition = remember { startView?.toCameraPosition() ?: WorldCamera },
+            initialCameraPosition = rememberInitialCamera(startView),
         ) {
             // The map type over the base map's roads and areas, the overlays over it, all under its labels.
             detailLayers.typeTiles.value?.let { (type, server) ->
@@ -606,7 +619,20 @@ fun MapRoute(
             if (savedPins.isNotEmpty()) {
                 SavedPins(
                     savedPins,
-                    onSelect = { entry -> openTapped(entry.toPlaceRef()) },
+                    onSelect = { entry ->
+                        savedPinJob?.cancel()
+                        if (entry.pointPage || osmIdFromUrl(entry.place) != null || places?.findOverturePlace == null) {
+                            openTapped(entry.toPlaceRef())
+                        } else {
+                            val startGen = currentLinkedPlace.generation
+                            savedPinJob =
+                                scope.launch {
+                                    val ovRef = places.findOverturePlace.invoke(entry.place)
+                                    if (currentLinkedPlace.generation != startGen) return@launch
+                                    openTapped(ovRef ?: entry.toPlaceRef())
+                                }
+                        }
+                    },
                 )
             }
             pinnedPoint?.let { point -> PlacePin(point, grown = grownPin == point.pinKey(), onGrown = { grownPin = point.pinKey() }) }
@@ -735,12 +761,7 @@ fun MapRoute(
             rememberMapSearch(search, searchState, recents, mapState, moves, locationState, links.onClosePlace, writes.onOpenSaved)
                 .copy(
                     // Places from the offline maps are the map's own data: its credits name them.
-                    credits =
-                        if (searchState.offlineMaps == SourceState.Answered) {
-                            servers.mapAttribution()
-                        } else {
-                            servers.searchAttribution()
-                        },
+                    credits = searchCredits(servers, searchState),
                 )
         } else {
             null
@@ -896,9 +917,31 @@ fun MapRoute(
                 startDirections,
                 directionsUi,
                 onReportProblem,
-                onOpenStreetView,
-                writes.typedPosts,
-                writes.typedPostsGrant,
+                onNotHere =
+                    shown?.place?.takeIf { it.source == PlaceSource.Overture }?.overtureId?.let { ovId ->
+                        {
+                            val fromSearch = selected?.place?.overtureId == ovId
+                            writes.controller?.hideOverture(ovId)
+                            search?.controller?.hideOverture(ovId)
+                            if (!fromSearch) shown.onClose()
+                            scope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                val result =
+                                    snackbarHostState.showSnackbar(
+                                        message = "Hidden from offline search",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Long,
+                                    )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    writes.controller?.unhideOverture(ovId)
+                                    search?.controller?.unhideOverture(ovId)
+                                }
+                            }
+                        }
+                    },
+                onOpenStreetView = onOpenStreetView,
+                typedPosts = writes.typedPosts,
+                typedPostsGrant = writes.typedPostsGrant,
                 opening = linkedPlace.opening,
             ) {
                 sheetMoved = true
@@ -1543,6 +1586,7 @@ private fun rememberPlacePage(
     startDirections: StartDirections?,
     directions: DirectionsUi?,
     onReportProblem: ((NoteTarget) -> Unit)?,
+    onNotHere: (() -> Unit)? = null,
     onOpenStreetView: (StreetViewStart) -> Unit,
     typedPosts: Boolean,
     typedPostsGrant: TypedPostsGrant,
@@ -1666,8 +1710,9 @@ private fun rememberPlacePage(
             distance = distanceText(userLocation, shown.place.point ?: page.card?.point),
             provider = shown.provider,
         )
-    if (writes != null && own != null) RememberOwnPlace(page, own, writes)
-    val typedUi = rememberTypedPlace(places.typed?.takeIf { typedPosts }, page, writes, own, context.nowMillis, typedPostsGrant)
+    val canWrite = shown.place.hasPubkyUri
+    if (writes != null && own != null && canWrite) RememberOwnPlace(page, own, writes)
+    val typedUi = rememberTypedPlace(places.typed?.takeIf { typedPosts && canWrite }, page, writes, own, context.nowMillis, typedPostsGrant)
     val actions =
         PlacePageActions(
             onClose = shown.onClose,
@@ -1678,7 +1723,8 @@ private fun rememberPlacePage(
             onLoadMorePosts = places.pages::loadMorePosts,
             writes =
                 if (writes != null &&
-                    own != null
+                    own != null &&
+                    canWrite
                 ) {
                     placeWriteActions(page, own, writes, onWrite, typedPosts) { composer.open() }
                 } else {
@@ -1688,6 +1734,7 @@ private fun rememberPlacePage(
                 startDirections?.let { start -> directionsAction(start, shown.place, page.place.point ?: page.card?.point) },
             directions = route,
             onReportProblem = page.noteTarget?.let { target -> onReportProblem?.let { open -> { open(target) } } },
+            onNotHere = onNotHere,
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
             onOpenStreetPhoto = { photo -> onOpenStreetView(StreetViewStart.AtPhoto(photo, streetPhotos?.point)) },
@@ -1709,9 +1756,9 @@ private fun rememberPlacePage(
         onDragStart = onSheetMoved,
         inlineTagTrigger = inlineTagTrigger,
         bar = route?.let { ui -> { modifier -> RoutePanel(ui, page.title, modifier) } },
-        composerOpen = composer.open && route == null,
+        composerOpen = canWrite && composer.open && route == null,
         composer =
-            writes?.let { controller ->
+            writes?.takeIf { canWrite }?.let { controller ->
                 { snackbars ->
                     val visible = composer.open && route == null
                     PlaceComposerSheet(
@@ -1838,13 +1885,16 @@ internal val PlacePageState.departureStop: TransitStop?
 /**
  * What a note about the page's place is about: its own point (none without one), its name and OSM
  * element. A point of its own (typed coordinates, a dropped pin, one saved from its page) goes without
- * a name: that is the user's own label, not the map's, and the note is public.
+ * a name: that is the user's own label, not the map's, and the note is public. Overture places never
+ * write back to OpenStreetMap, so they have no note target.
  */
 internal val PlacePageState.noteTarget: NoteTarget?
-    get() =
-        placePoint?.let { point ->
+    get() {
+        if (place.source == PlaceSource.Overture) return null
+        return placePoint?.let { point ->
             NoteTarget(point, (card?.name ?: place.name).takeUnless { place.source == PlaceSource.Coordinates }, place.osm)
         }
+    }
 
 /**
  * The page's place as the user's writes name it: its link, its name, where it is, whether it is a point

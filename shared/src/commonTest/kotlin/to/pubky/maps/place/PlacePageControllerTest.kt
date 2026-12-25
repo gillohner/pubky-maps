@@ -2299,4 +2299,115 @@ class PlacePageControllerTest {
             assertNull(page.keptDetails)
             assertEquals("Deutsche Einleitung.", page.wikipedia?.extract)
         }
+
+    @Test
+    fun overturePlaceLoadsWebsiteAndPhoneFromKeptDetails() =
+        runTest {
+            val overtureRef =
+                PlaceRef(
+                    uri = "https://baeckerei-muster.ch",
+                    name = "Bäckerei Muster",
+                    point = GeoPoint(47.37, 8.54),
+                    osm = null,
+                    source = PlaceSource.Overture,
+                    address = "Marktgasse 5",
+                    category = "Bakery",
+                    locality = "8001 Zürich",
+                    overtureId = "ov-1",
+                )
+            val details =
+                object : KeptPlaceDetails {
+                    override fun detailsOf(osm: OsmId): KeptDetails? = null
+
+                    override fun detailsOfOverture(
+                        overtureId: String,
+                        point: GeoPoint?,
+                    ): KeptDetails? =
+                        if (overtureId == "ov-1") {
+                            KeptDetails(
+                                mapOf("website" to "https://baeckerei-muster.ch", "phone" to "+41 44 111 22 33"),
+                                fetchedAt = 9_000L,
+                            )
+                        } else {
+                            null
+                        }
+                }
+            val data =
+                FakePlaceData().apply {
+                    pinakesDown = true
+                    nexusDown = true
+                }
+            val pages = controller(data, details = details)
+            pages.open(overtureRef)
+            advanceUntilIdle()
+
+            val page = pages.state.value!!
+            assertEquals("https://baeckerei-muster.ch", page.osm?.website)
+            assertEquals("+41 44 111 22 33", page.osm?.phone)
+            assertEquals(9_000L, page.keptDetails?.fetchedAt)
+        }
+
+    @Test
+    fun overturePlaceWithoutPubkyUriLoadsDetailsAndAsksPinakesAndNexusNothing() =
+        runTest {
+            val coLocated1 =
+                PlaceRef(
+                    uri = "overture:ov-coloc-1",
+                    name = "Institute A",
+                    point = GeoPoint(47.39675, 8.5487),
+                    osm = null,
+                    source = PlaceSource.Overture,
+                    category = "College university",
+                    overtureId = "ov-coloc-1",
+                    hasPubkyUri = false,
+                )
+            val coLocated2 =
+                PlaceRef(
+                    uri = "overture:ov-coloc-2",
+                    name = "Institute B",
+                    point = GeoPoint(47.39675, 8.5487),
+                    osm = null,
+                    source = PlaceSource.Overture,
+                    category = "College university",
+                    overtureId = "ov-coloc-2",
+                    hasPubkyUri = false,
+                )
+            val details =
+                object : KeptPlaceDetails {
+                    override fun detailsOf(osm: OsmId): KeptDetails? = null
+
+                    override fun detailsOfOverture(
+                        overtureId: String,
+                        point: GeoPoint?,
+                    ): KeptDetails? =
+                        when (overtureId) {
+                            "ov-coloc-1" -> KeptDetails(mapOf("phone" to "+41 44 100 00 01"), fetchedAt = 9_000L)
+                            "ov-coloc-2" -> KeptDetails(mapOf("phone" to "+41 44 100 00 02"), fetchedAt = 9_000L)
+                            else -> null
+                        }
+                }
+            val data = FakePlaceData()
+            val pages = controller(data, details = details)
+
+            pages.open(coLocated1)
+            advanceUntilIdle()
+            val page1 = pages.state.value!!
+            assertEquals("Institute A", page1.title)
+            assertEquals("+41 44 100 00 01", page1.osm?.phone)
+            assertTrue(page1.loading.isEmpty())
+            assertTrue(page1.failed.isEmpty())
+            assertNull(page1.social)
+            assertFalse(page1.nothingOnPubky)
+            assertTrue(data.askedCards.isEmpty())
+            assertTrue(data.askedLinks.isEmpty())
+            assertTrue(data.resolved.isEmpty())
+
+            pages.open(coLocated2)
+            advanceUntilIdle()
+            val page2 = pages.state.value!!
+            assertEquals("Institute B", page2.title)
+            assertEquals("+41 44 100 00 02", page2.osm?.phone)
+            assertTrue(data.askedCards.isEmpty())
+            assertTrue(data.askedLinks.isEmpty())
+        }
 }

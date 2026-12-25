@@ -330,6 +330,26 @@ internal fun pinIcon(
 /** The glyph fills about half the pin's head. */
 private const val GLYPH_SHARE = 0.5f
 
+/**
+ * Smaller, plainer search pin for Overture Maps places: [fill] with a white outline and a plain
+ * white dot instead of a category glyph, drawn under OpenStreetMap results.
+ */
+internal fun overturePinIcon(fill: Color): ImageVector =
+    ImageVector
+        .Builder(
+            name = "OverturePin",
+            defaultWidth = 18.dp,
+            defaultHeight = 22.dp,
+            viewportWidth = 24f,
+            viewportHeight = PIN_VIEWPORT_HEIGHT,
+        ).addPath(
+            PathParser().parsePathString(PIN).toNodes(),
+            fill = SolidColor(fill),
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.5f,
+        ).addGlyph(PlaceKind.Other, GLYPH_SHARE, centreX = 12f, centreY = 11f)
+        .build()
+
 /** A round badge's outline: a circle filling its 24 x 24 units. */
 private const val BADGE = "M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22z"
 

@@ -197,6 +197,8 @@ private data class StoredPlace(
     val address: String? = null,
     val category: String? = null,
     val locality: String? = null,
+    @SerialName("overture_id") val overtureId: String? = null,
+    @SerialName("has_pubky_uri") val hasPubkyUri: Boolean = true,
 )
 
 private fun RecentSearch.toStored() =
@@ -220,6 +222,8 @@ private fun RecentSearch.toStored() =
                     address = it.address,
                     category = it.category,
                     locality = it.locality,
+                    overtureId = it.overtureId,
+                    hasPubkyUri = it.hasPubkyUri,
                 )
             },
     )
@@ -243,6 +247,8 @@ private fun StoredRecent.toRecent(): RecentSearch? {
                 address = stored.address,
                 category = stored.category,
                 locality = stored.locality,
+                overtureId = stored.overtureId,
+                hasPubkyUri = stored.hasPubkyUri,
             ),
     )
 }

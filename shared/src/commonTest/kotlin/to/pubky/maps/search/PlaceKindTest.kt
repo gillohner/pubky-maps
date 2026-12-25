@@ -66,4 +66,14 @@ class PlaceKindTest {
         // A type kept offline has no ancestors.
         assertEquals(PlaceKind.Bar, placeKindOf(listOf("BarOrPub")))
     }
+
+    @Test
+    fun overtureCategoriesMatchWholeWordsSoMarketingIsNotShop() {
+        for (marketing in listOf("internet_marketing_service", "b2b_marketing_consultant", "marketing_agency")) {
+            assertEquals(PlaceKind.Other, overturePlaceKindOf(marketing), marketing)
+        }
+        for (shop in listOf("shopping", "shopping_mall", "flea_market", "shoe_shop", "pet_store", "bookstore")) {
+            assertEquals(PlaceKind.Shop, overturePlaceKindOf(shop), shop)
+        }
+    }
 }

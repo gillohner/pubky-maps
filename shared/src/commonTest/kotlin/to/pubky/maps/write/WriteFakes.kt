@@ -311,6 +311,14 @@ class MemoryPhoneStore : PhoneStore {
     override fun setFlag(name: String) {
         flags += name
     }
+
+    override fun putHiddenOverture(ovId: String) {
+        data = data.copy(hiddenOverture = data.hiddenOverture + ovId)
+    }
+
+    override fun deleteHiddenOverture(ovId: String) {
+        data = data.copy(hiddenOverture = data.hiddenOverture - ovId)
+    }
 }
 
 class MemoryOutboxFiles : OutboxFiles {

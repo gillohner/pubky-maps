@@ -151,8 +151,11 @@ object SearchRanking {
                     val cards = byType.map { if (it.event != null) it.copy(osm = null) else it }.distinctBy { it.uri }
                     merge(photon, cards, offline)
                         .map { it.copy(score = score(q, area, it)) }
-                        .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
-                        .withoutRepeatedStops()
+                        .sortedWith(
+                            compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
+                                .thenByDescending { it.score }
+                                .thenBy { it.place.title },
+                        ).withoutRepeatedStops()
                 }
 
                 else -> {
@@ -160,8 +163,11 @@ object SearchRanking {
                     val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
                     merge(photon, byType, offline)
                         .map { it.copy(score = score(q, area, it)) }
-                        .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
-                        .withoutRepeatedStops()
+                        .sortedWith(
+                            compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
+                                .thenByDescending { it.score }
+                                .thenBy { it.place.title },
+                        ).withoutRepeatedStops()
                 }
             }
         val view = area.view ?: return ranked.take(MAX_RESULTS)
@@ -223,15 +229,55 @@ object SearchRanking {
             rows += if (card != null) merged(place, card) else fromPhoton(place)
         }
         val offlineOsm = HashSet<OsmId>()
+        val pinakesOtherByUri = pinakesOther.associateBy { it.uri }
+        val handledPinakesUris = HashSet<String>()
         for (place in offline) {
+            if (place.overtureId != null) {
+                val ovUri = place.uri
+                val card = ovUri?.let { pinakesOtherByUri[it] }
+                if (card != null && handledPinakesUris.add(ovUri)) {
+                    rows +=
+                        fromOverture(place).copy(
+                            pinakesRank = card.rank,
+                            collections = card.collections,
+                        )
+                } else {
+                    rows += fromOverture(place)
+                }
+                continue
+            }
             val osm = place.osm
             if (osm != null && (osm in photonOsm || !offlineOsm.add(osm))) continue
             val card = osm?.let { pinakesByOsm[it] }
             rows += if (card != null) merged(place, card) else fromOffline(place)
         }
         for ((osm, card) in pinakesByOsm) if (osm !in photonOsm && osm !in offlineOsm) rows += fromPinakes(card)
-        for (card in pinakesOther) rows += fromPinakes(card)
+        for (card in pinakesOther) if (card.uri !in handledPinakesUris) rows += fromPinakes(card)
         return rows
+    }
+
+    private fun fromOverture(place: OfflinePlace): SearchResult {
+        val target = place.uri
+        val key = target ?: place.overtureId?.let { "overture:$it" } ?: geoUri(place.point)
+        return SearchResult(
+            place =
+                PlaceRef(
+                    uri = key,
+                    name = place.name,
+                    point = place.point,
+                    osm = null,
+                    source = PlaceSource.Overture,
+                    zoom = PLACE_ZOOM,
+                    address = place.address,
+                    locality = place.locality,
+                    category = place.category,
+                    overtureId = place.overtureId,
+                    hasPubkyUri = target != null,
+                ),
+            prominence = Prominence.Ordinary,
+            kind = overturePlaceKindOf(place.value),
+            otherWords = place.otherWords,
+        )
     }
 
     private fun fromPhoton(place: PhotonPlace) =

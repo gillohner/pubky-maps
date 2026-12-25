@@ -20,6 +20,8 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OfflineLocality
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.TimedBitcoin
 import to.pubky.maps.place.TimedBitcoinPlaces
 import to.pubky.maps.place.TimedVegan
@@ -289,6 +291,8 @@ class OfflineSources(
         object : TimedVeganPlaces {
             override fun timedVeganIn(box: GeoBox): List<TimedVegan> = emptyList()
         },
+    private val overture: RegionOverture? = null,
+    private val hiddenOverture: () -> Set<String> = { emptySet() },
 ) : OfflinePlaceSearch,
     KeptPlaceDetails,
     OfflineLocality,
@@ -310,20 +314,55 @@ class OfflineSources(
                 if (fromRegions == null) throw e
                 null
             }
-        if (fromRegions == null || fromAreas == null) return fromRegions ?: fromAreas
-        val streets = fromRegions.filter { it.key == "highway" }
-        val others =
-            fromAreas.filterNot { place ->
-                place.osm == null &&
-                    streets.any { it.name == place.name && distanceMeters(it.point, place.point) <= SAME_STREET_METERS }
+        val fromOverture = overture?.search(query, area, hiddenOverture())
+        if (fromRegions == null && fromAreas == null && fromOverture == null) return null
+        val osmPlaces =
+            when {
+                fromRegions == null || fromAreas == null -> {
+                    (fromRegions ?: fromAreas).orEmpty()
+                }
+
+                else -> {
+                    val streets = fromRegions.filter { it.key == "highway" }
+                    val others =
+                        fromAreas.filterNot { place ->
+                            place.osm == null &&
+                                streets.any { it.name == place.name && distanceMeters(it.point, place.point) <= SAME_STREET_METERS }
+                        }
+                    ordered(fromRegions + others, normalizeForMatch(query), area)
+                }
             }
-        return ordered(fromRegions + others, normalizeForMatch(query), area)
+        if (fromOverture.isNullOrEmpty()) return osmPlaces
+        return osmPlaces + fromOverture
     }
 
     override fun detailsOf(osm: OsmId): KeptDetails? {
         val region = regions.detailsOf(osm)
         val area = areaDetails.detailsOf(osm)
         return listOfNotNull(area, region).maxByOrNull { it.fetchedAt }
+    }
+
+    override fun detailsOfOverture(
+        overtureId: String,
+        point: GeoPoint?,
+    ): KeptDetails? = overture?.detailsOfOverture(overtureId, point)
+
+    /** Looks up a bookmarked or collected Overture place by its target [uri]. */
+    suspend fun overturePlace(uri: String): PlaceRef? {
+        val ov = overture?.findPlace(uri) ?: return null
+        val target = ov.uri ?: return null
+        return PlaceRef(
+            uri = target,
+            name = ov.name,
+            point = ov.point,
+            osm = null,
+            source = PlaceSource.Overture,
+            address = ov.address,
+            category = ov.category,
+            locality = ov.locality,
+            overtureId = ov.overtureId,
+            hasPubkyUri = true,
+        )
     }
 
     override fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair> =

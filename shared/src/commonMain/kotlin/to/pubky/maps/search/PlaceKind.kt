@@ -166,3 +166,67 @@ internal fun placeKindOf(typePath: List<String>): PlaceKind =
             PlaceKind.Other
         }
     }
+
+/** The kind of an Overture Maps place from its snake_case category name (`coffee_shop`, `bakery`). */
+internal fun overturePlaceKindOf(category: String?): PlaceKind {
+    val raw = category?.trim()?.lowercase()?.ifEmpty { null } ?: return PlaceKind.Other
+    val words = raw.split('_')
+    return when {
+        raw == "cafe" || raw == "coffee_shop" || raw == "tea_house" -> {
+            PlaceKind.Cafe
+        }
+
+        raw == "bar" || raw == "pub" || raw.endsWith("_bar") || raw == "beer_garden" || raw == "nightclub" -> {
+            PlaceKind.Bar
+        }
+
+        raw == "bakery" || raw == "pastry_shop" -> {
+            PlaceKind.Bakery
+        }
+
+        raw == "restaurant" || raw.endsWith("_restaurant") || raw == "food_court" || raw == "deli" || raw == "ice_cream_shop" -> {
+            PlaceKind.Food
+        }
+
+        raw == "supermarket" || raw == "grocery_store" -> {
+            PlaceKind.Supermarket
+        }
+
+        raw in HOTEL_TOURISM || raw == "bed_and_breakfast" || raw == "resort" -> {
+            PlaceKind.Hotel
+        }
+
+        raw == "pharmacy" -> {
+            PlaceKind.Pharmacy
+        }
+
+        raw == "gas_station" || raw == "fuel_station" -> {
+            PlaceKind.Fuel
+        }
+
+        raw in setOf("museum", "art_gallery", "theater", "theatre", "cinema", "historic_site", "landmark") -> {
+            PlaceKind.Culture
+        }
+
+        raw in setOf("school", "university", "college", "library", "kindergarten") -> {
+            PlaceKind.Education
+        }
+
+        raw in setOf("park", "nature_reserve", "garden", "playground") -> {
+            PlaceKind.Nature
+        }
+
+        raw in setOf("bus_station", "train_station", "airport", "ferry_terminal", "subway_station") -> {
+            PlaceKind.Transit
+        }
+
+        "shop" in words || "store" in words || "market" in words || "shopping" in words ||
+            raw in setOf("boutique", "florist", "hair_salon", "bookstore", "bookshop") -> {
+            PlaceKind.Shop
+        }
+
+        else -> {
+            PlaceKind.Other
+        }
+    }
+}

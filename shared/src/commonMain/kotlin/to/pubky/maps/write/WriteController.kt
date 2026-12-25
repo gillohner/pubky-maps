@@ -151,6 +151,11 @@ class WriteController(
     /** Whether the user has already seen the one-time explanation that tags and posts are public. */
     val publicWritesExplained: StateFlow<Boolean> = mutablePublicWritesExplained.asStateFlow()
 
+    private val mutableHiddenOverture = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Overture Maps places marked "Not here?" on this phone, kept across sign-outs. */
+    val hiddenOverture: StateFlow<Set<String>> = mutableHiddenOverture.asStateFlow()
+
     private val mutableSignInFirst = MutableStateFlow<SignInFirst?>(null)
 
     /** A write that waits for the user to sign in; the app shows the sign-in while it is set. */
@@ -278,6 +283,7 @@ class WriteController(
         }
         enqueue {
             phoneData = io { phone.read() }
+            mutableHiddenOverture.value = phoneData.hiddenOverture
             mutablePublicWritesExplained.value = io { phone.flag(PUBLIC_WRITES_EXPLAINED) }
             publish()
         }
@@ -889,6 +895,24 @@ class WriteController(
             phoneData = phoneData.copy(pointPlaces = phoneData.pointPlaces - place)
         }
     }
+
+    /** Marks an Overture place ([ovId]) as "Not here?" on this phone so offline search hides it. */
+    fun hideOverture(ovId: String) =
+        enqueue {
+            if (ovId in phoneData.hiddenOverture) return@enqueue
+            io { phone.putHiddenOverture(ovId) }
+            phoneData = phoneData.copy(hiddenOverture = phoneData.hiddenOverture + ovId)
+            mutableHiddenOverture.value = phoneData.hiddenOverture
+        }
+
+    /** Restores an Overture place ([ovId]) hidden by [hideOverture]. */
+    fun unhideOverture(ovId: String) =
+        enqueue {
+            if (ovId !in phoneData.hiddenOverture) return@enqueue
+            io { phone.deleteHiddenOverture(ovId) }
+            phoneData = phoneData.copy(hiddenOverture = phoneData.hiddenOverture - ovId)
+            mutableHiddenOverture.value = phoneData.hiddenOverture
+        }
 
     /** Reads the user's lists from the homeserver again (the "Add to collection" page asks when it opens). */
     fun refreshLists() = enqueue { loadLists() }
