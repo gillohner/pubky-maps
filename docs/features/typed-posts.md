@@ -3,6 +3,7 @@
 Typed posts are small facts about a place that others can use: that Bitcoin is accepted, that a
 water tap is dry, a star rating, step-free access, a species found. They are public posts on your
 homeserver, as a reply to the place. This is an experiment: the format may change.
+The planned format is in [Maps data model](../design/maps-data-model.md).
 
 ## What you can do
 
