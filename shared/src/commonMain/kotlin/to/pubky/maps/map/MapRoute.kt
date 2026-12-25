@@ -3037,21 +3037,17 @@ private fun rememberMapDetailLayers(
     val layersUi =
         if (photoLayer != null && tileLayers != null) {
             MapLayersUi(
-                // The button counts a layer only once its tiles are on the map.
+                // The button counts a layer only once its tiles or data are on the map.
                 choice =
-                    layerChoice.copy(
-                        notDrawn =
-                            notDrawnLists(
-                                layerChoice,
-                                tileStates,
-                                streetPhotosDrawn = photoTiles.value != null,
-                                bitcoinDrawn = bitcoinDrawn,
-                                wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
-                                veganUnreachable = veganOn && veganState?.unreachable == true,
-                                trailConditionsUnreachable = trailConditionsOn && trailConditionsState?.unreachable == true,
-                                foragingUnreachable =
-                                    foraging.on && foraging.cellsState.value == null && foraging.unreachable,
-                            ),
+                    layerChoice.withNotDrawn(
+                        tileStates = tileStates,
+                        streetPhotosDrawn = photoTiles.value != null,
+                        bitcoinDrawn = bitcoinDrawn,
+                        wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
+                        veganUnreachable = veganOn && veganState?.unreachable == true,
+                        trailConditionsUnreachable = trailConditionsOn && trailConditionsState?.unreachable == true,
+                        foragingUnreachable =
+                            foraging.on && foraging.cellsState.value == null && foraging.unreachable,
                     ),
                 onMapTypeChange = layers.onMapTypeChange,
                 onDetailChange = layers.onMapDetailChange,

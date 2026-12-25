@@ -167,7 +167,7 @@ fun androidPlaceServices(
                 kept = offline,
                 viewer = viewer,
                 localities = localities,
-                // A place the wheelchair access or vegan layer drew says so when its card has no OSM details.
+                // A place the wheelchair access, vegan or trail conditions layer drew says so when its card has no OSM details.
                 details =
                     object : KeptPlaceDetails {
                         override fun detailsOf(osm: to.pubky.maps.links.OsmId): KeptDetails? =

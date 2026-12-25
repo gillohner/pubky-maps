@@ -110,10 +110,15 @@ data class MapLayerChoice(
     /** A connection, and Offline mode off: every layer may ask its servers. */
     val usable: Boolean,
     /**
-     * The server lists of the layers shown that have no tiles on the map yet: their servers are being
-     * asked, or none answered. The Layers button does not count them.
+     * The map types shown that have no tiles on the map yet: their servers are being asked, or none
+     * answered. The Layers button does not count them.
      */
-    val notDrawn: Set<Service> = emptySet(),
+    val notDrawnTypes: Set<MapType> = emptySet(),
+    /**
+     * The map details shown that have no data on the map yet: their servers are being asked, or
+     * none answered. The Layers button does not count them.
+     */
+    val notDrawnDetails: Set<MapDetail> = emptySet(),
 ) {
     /** The map type drawn. */
     val shownType: MapType get() = if (available(type)) type else MapType.Default
@@ -137,14 +142,13 @@ data class MapLayerChoice(
      * What the Layers button says to TalkBack, and whether its icon is tinted: the map type drawn if
      * not the default and each detail drawn that is off by default ("Terrain, Hiking on"); null when
      * the map draws as it starts (also when what was added needs a connection the phone lacks, or its
-     * servers have not answered: see [notDrawn]).
+     * servers have not answered: see [notDrawnTypes] and [notDrawnDetails]).
      */
     val changedFromDefault: String?
         get() {
-            fun drawn(service: Service?) = service == null || service !in notDrawn
             val names =
-                listOfNotNull(shownType.takeIf { it != MapType.Default && drawn(it.service) }?.title) +
-                    shownDetails.filter { !it.onByDefault && drawn(it.service) }.map { it.title }
+                listOfNotNull(shownType.takeIf { it != MapType.Default && it !in notDrawnTypes }?.title) +
+                    shownDetails.filter { !it.onByDefault && it !in notDrawnDetails }.map { it.title }
             return names.takeIf { it.isNotEmpty() }?.joinToString(", ", postfix = " on")
         }
 }
