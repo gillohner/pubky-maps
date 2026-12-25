@@ -226,7 +226,12 @@ fun PlaceSheet(
                             }
 
                             showsRoute && ui != null -> {
-                                RouteStepList(ui.directions, ui.onStep)
+                                RouteStepList(
+                                    ui.directions,
+                                    ui.onStep,
+                                    legArrivals = ui.legArrivals,
+                                    placeName = it.title,
+                                )
                             }
 
                             else -> {
@@ -376,9 +381,22 @@ fun PlacePanel(
             PlaceOrRoute(routeShown) { showsRoute ->
                 val ui = route ?: keptRoute
                 when {
-                    showsRoute && stepsLoading -> RouteStepsLoading(lastSteps)
-                    showsRoute && ui != null -> RouteStepList(ui.directions, ui.onStep)
-                    else -> PlaceSections(page, context, actions, tagEditing = tagEditing, onTagEditingChange = { tagEditing = it })
+                    showsRoute && stepsLoading -> {
+                        RouteStepsLoading(lastSteps)
+                    }
+
+                    showsRoute && ui != null -> {
+                        RouteStepList(
+                            ui.directions,
+                            ui.onStep,
+                            legArrivals = ui.legArrivals,
+                            placeName = page.title,
+                        )
+                    }
+
+                    else -> {
+                        PlaceSections(page, context, actions, tagEditing = tagEditing, onTagEditingChange = { tagEditing = it })
+                    }
                 }
             }
         }

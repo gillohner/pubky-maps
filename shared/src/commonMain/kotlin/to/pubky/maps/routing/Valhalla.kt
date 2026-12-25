@@ -18,12 +18,21 @@ enum class TravelMode(
     Walk("pedestrian"),
 }
 
-/** A route: its line from start to end, how long it takes and how long it is, and its [steps] in order. */
+/** One leg of a route (between two consecutive stops): how long it takes, how long it is, its slice of [Route.steps], and its end point index in [Route.points]. */
+data class RouteLeg(
+    val seconds: Double,
+    val meters: Double,
+    val stepRange: IntRange = 0 until 0,
+    val endPointIndex: Int = -1,
+)
+
+/** A route: its line from start to end, how long it takes and how long it is, its [steps] in order, and its [legs]. */
 data class Route(
     val points: List<GeoPoint>,
     val seconds: Double,
     val meters: Double,
     val steps: List<RouteStep> = emptyList(),
+    val legs: List<RouteLeg> = emptyList(),
 )
 
 /**
@@ -128,20 +137,21 @@ enum class NoRouteReason {
 }
 
 /**
- * Valhalla's route request from [from] to [to] for [mode]: the line and its turn instructions, in
- * English as every other text of the app.
+ * Valhalla's route request through [points] in order (start, any intermediate break stops, end) for
+ * [mode]: the line and its turn instructions, in English as every other text of the app.
  */
 fun valhallaRouteBody(
-    from: GeoPoint,
-    to: GeoPoint,
+    points: List<GeoPoint>,
     mode: TravelMode,
-): String =
-    buildJsonObject {
+): String {
+    require(points.size >= 2) { "A route needs at least two points" }
+    return buildJsonObject {
         putJsonArray("locations") {
-            for (point in listOf(from, to)) {
+            for (point in points) {
                 addJsonObject {
                     put("lat", point.lat)
                     put("lon", point.lon)
+                    put("type", "break")
                 }
             }
         }
@@ -151,16 +161,25 @@ fun valhallaRouteBody(
         put("language", "en-US")
         put("shape_format", "polyline6")
     }.toString()
+}
+
+/** Valhalla's route request from [from] to [to] for [mode]. */
+fun valhallaRouteBody(
+    from: GeoPoint,
+    to: GeoPoint,
+    mode: TravelMode,
+): String = valhallaRouteBody(listOf(from, to), mode)
 
 /**
- * Reads Valhalla's route answer: every leg's line and steps in order (a step without a sentence is
- * left out), the trip's time and length. A step is where its maneuver begins on its leg's line
- * (`begin_shape_index`, the line's end when the index is past it).
+ * Reads Valhalla's route answer: every leg's line, summary and steps in order (a step without a
+ * sentence is left out), the trip's time and length. A step is where its maneuver begins on its
+ * leg's line (`begin_shape_index`, the line's end when the index is past it).
  */
 fun parseValhallaRoute(json: String): Route {
     val trip = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json).trip
     val points = ArrayList<GeoPoint>()
     val steps = ArrayList<RouteStep>()
+    val legs = ArrayList<RouteLeg>()
     for (leg in trip.legs) {
         val line = decodePolyline6(leg.shape)
         if (line.isEmpty()) continue
@@ -168,6 +187,7 @@ fun parseValhallaRoute(json: String): Route {
         val joined = points.isNotEmpty() && line.first() == points.last()
         val offset = if (joined) points.size - 1 else points.size
         points += if (joined) line.drop(1) else line
+        val startStep = steps.size
         for (maneuver in leg.maneuvers) {
             if (maneuver.instruction.isBlank()) continue
             val index = maneuver.beginShapeIndex.coerceIn(0, line.size - 1)
@@ -182,9 +202,22 @@ fun parseValhallaRoute(json: String): Route {
                     spoken = maneuver.spoken(),
                 )
         }
+        val legSeconds =
+            leg.summary?.time
+                ?: if (trip.legs.size == 1) trip.summary.time else leg.maneuvers.sumOf { it.time }
+        val legMeters =
+            leg.summary?.length?.times(1_000)
+                ?: if (trip.legs.size == 1) trip.summary.length * 1_000 else leg.maneuvers.sumOf { it.length * 1_000 }
+        legs +=
+            RouteLeg(
+                seconds = legSeconds,
+                meters = legMeters,
+                stepRange = startStep until steps.size,
+                endPointIndex = points.lastIndex,
+            )
     }
     require(points.size >= 2) { "A route needs two points" }
-    return Route(points = points, seconds = trip.summary.time, meters = trip.summary.length * 1_000, steps = steps)
+    return Route(points = points, seconds = trip.summary.time, meters = trip.summary.length * 1_000, steps = steps, legs = legs)
 }
 
 /** Valhalla's error code of a refused request, or null when [json] is not one. */
@@ -247,6 +280,7 @@ private data class ValhallaTrip(
 private data class ValhallaLeg(
     val shape: String = "",
     val maneuvers: List<ValhallaManeuver> = emptyList(),
+    val summary: ValhallaSummary? = null,
 )
 
 @Serializable

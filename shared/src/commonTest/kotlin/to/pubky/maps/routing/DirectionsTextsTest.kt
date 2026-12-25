@@ -175,4 +175,12 @@ class DirectionsTextsTest {
     fun theTabsAreCarBikeAndWalk() {
         assertEquals(listOf("Car", "Bike", "Walk"), TravelMode.entries.map { it.label })
     }
+
+    @Test
+    fun stopArrivalAndLegTextFormatsWithAndWithoutArrival() {
+        val leg = RouteLeg(seconds = 300.0, meters = 1400.0, stepRange = 0 until 2)
+        assertEquals("5 min · 1.4 km", legSummaryText(leg))
+        assertEquals("Arrive at 14:15 · 5 min · 1.4 km", stopArrivalAndLegText(leg, "14:15"))
+        assertEquals("5 min · 1.4 km", stopArrivalAndLegText(leg, null))
+    }
 }

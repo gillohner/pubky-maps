@@ -158,23 +158,34 @@ class RoutePlanningTest {
     )
 
     @Test
-    fun thePanelHasSevenTapTargetsAndTheSheetThree() {
+    fun thePanelHasEightTapTargetsAndTheSheetThree() {
         show()
         assertEquals(listOf(SHEET_HANDLE, "Start", "More"), sheetTargets())
         val panel = tapTargets() - sheetTargets().toSet() - onTheMap.toSet()
         assertEquals(
-            listOf("Back", "Start: Your location", "Destination: Kunsthaus Zürich", "Swap start and destination", "Car", "Bike", "Walk"),
+            listOf(
+                "Back",
+                "Start: Your location",
+                "Destination: Kunsthaus Zürich",
+                "Swap start and destination",
+                "Add stop",
+                "Car",
+                "Bike",
+                "Walk",
+            ),
             panel,
         )
         // The search bar has left for the panel, and the place's own actions for the route's.
         compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
         compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
-        assertEquals(13, tapTargets().size)
+        assertEquals(14, tapTargets().size)
     }
 
     @Test
     fun theSheetsLowestStopIs108DpHighAndThePanel104() {
-        show()
+        val shortPlace = RouteFixtures.page.copy(place = RouteFixtures.place.copy(name = "Kunsthaus"))
+        compose.setContent { PubkyMapsTheme { RouteScreen(RouteFixtures.ui(tapped = tapped), page = shortPlace) } }
+        compose.waitForIdle()
         // The handle's 48 dp, the time and arrival in 48 dp, 12 dp under them (no navigation bar here).
         assertEquals(108f, sheetHeight().value, 1f)
         // The search bar's 56 dp row and a 48 dp row of tabs: from the top of Back, 40 dp in the middle

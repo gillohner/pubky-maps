@@ -48,14 +48,20 @@ sealed interface RouteAnswer {
     data object Unreachable : RouteAnswer
 }
 
-/** Routes between two points, through the routing servers of the user's list. */
+/** Routes through [points] in order (start, any stops, end), through the routing servers of the user's list. */
 fun interface Routing {
     suspend fun route(
-        from: GeoPoint,
-        to: GeoPoint,
+        points: List<GeoPoint>,
         mode: TravelMode,
     ): RouteAnswer
 }
+
+/** Routes between two points, through the routing servers of the user's list. */
+suspend fun Routing.route(
+    from: GeoPoint,
+    to: GeoPoint,
+    mode: TravelMode,
+): RouteAnswer = route(listOf(from, to), mode)
 
 /**
  * Valhalla over HTTP: asks the servers of the list in order ([servers] is read at every route, so a
@@ -78,11 +84,10 @@ class HttpRouting(
     private val lastRequest = HashMap<String, TimeMark>()
 
     override suspend fun route(
-        from: GeoPoint,
-        to: GeoPoint,
+        points: List<GeoPoint>,
         mode: TravelMode,
     ): RouteAnswer {
-        val body = valhallaRouteBody(from, to, mode)
+        val body = valhallaRouteBody(points, mode)
         var refusal: RouteAnswer.NoRoute? = null
         val answer =
             fallback.first(servers()) { server ->

@@ -127,21 +127,18 @@ private fun StartSearchContent(
             hint = startSearch.hint,
         )
         startSearch.onYourLocation?.let { pick ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(role = Role.Button, onClick = pick)
-                    .heightIn(min = SearchBarHeight)
-                    .padding(horizontal = Space.lg),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Where the list's rows have their icon and their text: under the bar's Back arrow and its field.
-                Box(Modifier.width(TouchTarget), contentAlignment = Alignment.Center) {
-                    Icon(AppIcons.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                }
-                Spacer(Modifier.width(Space.sm))
-                Text(YOUR_LOCATION, style = MaterialTheme.typography.bodyLarge)
-            }
+            StartSearchOptionRow(
+                icon = AppIcons.MyLocation,
+                label = YOUR_LOCATION,
+                onClick = pick,
+            )
+        }
+        startSearch.onChooseOnMap?.let { pickOnMap ->
+            StartSearchOptionRow(
+                icon = AppIcons.Place,
+                label = "Choose on map",
+                onClick = pickOnMap,
+            )
         }
         SearchList(
             search.state,
@@ -154,5 +151,28 @@ private fun StartSearchContent(
             grid = false,
             reach = reach,
         )
+    }
+}
+
+@Composable
+private fun StartSearchOptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = SearchBarHeight)
+            .padding(horizontal = Space.lg),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Where the list's rows have their icon and their text: under the bar's Back arrow and its field.
+        Box(Modifier.width(TouchTarget), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+        Spacer(Modifier.width(Space.sm))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }

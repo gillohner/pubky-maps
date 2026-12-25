@@ -35,6 +35,7 @@ import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.ui.Space
 
 /**
@@ -78,7 +79,7 @@ internal fun rememberStartDirections(
         missingPositionReason(locationState.permission, locationState.status is LocationTrackingStatus.Unavailable)
     }
     return remember(directions, locationState) {
-        start@{ uri, to, osm, reversed ->
+        start@{ uri, to, osm, reversed, stops ->
             val fix = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
             val step =
                 directionsLocationStep(
@@ -88,20 +89,20 @@ internal fun rememberStartDirections(
                     hasFix = fix != null,
                 )
             if (step == null) {
-                directions.start(uri, to, fix, reversed, whyMissing, osm)
+                directions.start(uri, to, fix, reversed, whyMissing, osm, stops)
                 return@start
             }
             when (step) {
                 MyLocationStep.MoveToLastFix -> {
-                    directions.start(uri, to, fix, reversed, whyMissing, osm)
+                    directions.start(uri, to, fix, reversed, whyMissing, osm, stops)
                 }
 
                 MyLocationStep.CenterOnNextFix -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm)
+                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
                 }
 
                 MyLocationStep.RetryThenCenter -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm)
+                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
                     scope.retryLocationFor(
                         directions = directions,
                         retry = locationState::retry,
@@ -110,12 +111,12 @@ internal fun rememberStartDirections(
                 }
 
                 MyLocationStep.ExplainPermissionOff -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm)
+                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
                     directions.locationMissing(NoLocationReason.AccessOff)
                 }
 
                 MyLocationStep.RequestPermission -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm)
+                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
                     locationState.requestPermission()
                 }
             }
@@ -167,18 +168,18 @@ internal fun directionsLocationStep(
  * How a place page opens directions ([rememberStartDirections]): to the place's link at a point, with
  * its OpenStreetMap element, which tells it from a chosen start beside it ([RouteStart.isPlace]).
  */
-internal typealias StartDirections = (uri: String, to: GeoPoint, osm: OsmId?, reversed: Boolean) -> Unit
+internal typealias StartDirections = (uri: String, to: GeoPoint, osm: OsmId?, reversed: Boolean, stops: List<RouteStop>) -> Unit
 
 /** Directions on the page of [place] at [to], from [start]: to the place, none without a point. */
 internal fun directionsAction(
     start: StartDirections,
     place: PlaceRef,
     to: GeoPoint?,
-): (() -> Unit)? = to?.let { point -> { start(place.uri, point, place.osm, false) } }
+): (() -> Unit)? = to?.let { point -> { start(place.uri, point, place.osm, false, emptyList()) } }
 
 /** [directions] asked again (Try again, Your location in the search for the start, back from Settings): the same place, the same way round. */
 internal fun StartDirections.again(directions: Directions) =
-    this(directions.placeUri, directions.place, directions.placeOsm, directions.reversed)
+    this(directions.placeUri, directions.place, directions.placeOsm, directions.reversed, directions.stops)
 
 /**
  * "Start here" on the page of [page]'s place, for [directions]: chosen while [chosen] is the place,
@@ -264,15 +265,19 @@ internal suspend fun routeRoom(
  * the two points with at least [ENDS_MARGIN_DEGREES] around each, so a start a few metres from the
  * place (no road near it) is shown in its street, not at the map's closest zoom.
  */
-internal fun endsBounds(ends: Pair<GeoPoint, GeoPoint>): BoundingBox {
-    val (a, b) = ends
-    return BoundingBox(
-        west = minOf(a.lon, b.lon) - ENDS_MARGIN_DEGREES,
-        south = minOf(a.lat, b.lat) - ENDS_MARGIN_DEGREES,
-        east = maxOf(a.lon, b.lon) + ENDS_MARGIN_DEGREES,
-        north = maxOf(a.lat, b.lat) + ENDS_MARGIN_DEGREES,
+internal fun endsBounds(ends: Pair<GeoPoint, GeoPoint>): BoundingBox = endsBounds(listOf(ends.first, ends.second))
+
+/**
+ * The box that brings all [points] (a route's start, any intermediate stops, and destination) into view
+ * with at least [ENDS_MARGIN_DEGREES] around them.
+ */
+internal fun endsBounds(points: List<GeoPoint>): BoundingBox =
+    BoundingBox(
+        west = points.minOf { it.lon } - ENDS_MARGIN_DEGREES,
+        south = points.minOf { it.lat } - ENDS_MARGIN_DEGREES,
+        east = points.maxOf { it.lon } + ENDS_MARGIN_DEGREES,
+        north = points.maxOf { it.lat } + ENDS_MARGIN_DEGREES,
     )
-}
 
 /** About 100 m, as around a lone search result: a street's worth around each end. */
 private const val ENDS_MARGIN_DEGREES = 0.001

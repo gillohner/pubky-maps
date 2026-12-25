@@ -7,18 +7,32 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.maplibre.compose.expressions.ast.Expression
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.feature
+import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.expressions.dsl.nil
 import org.maplibre.compose.expressions.dsl.step
 import org.maplibre.compose.expressions.value.ColorValue
 import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.LineJoin
+import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.layers.CircleLayer
 import org.maplibre.compose.layers.LineLayer
+import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.sources.GeoJsonData
 import org.maplibre.compose.sources.GeoJsonOptions
 import org.maplibre.compose.sources.rememberGeoJsonSource
@@ -28,10 +42,14 @@ import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.Motion
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Which route's line the map shows, for whether it has drawn in already: another for each request
@@ -86,6 +104,9 @@ internal const val ROUTE_CASING_LAYER_ID = "route-casing"
 internal const val ROUTE_LAYER_ID = "route"
 internal const val ROUTE_STEP_LAYER_ID = "route-step"
 internal const val ROUTE_START_LAYER_ID = "route-start"
+internal const val ROUTE_STOP_LAYER_PREFIX = "route-stop-"
+
+private val STOP_PIN_SIZE = DpSize(28.dp, 28.dp)
 
 @Composable
 internal fun RouteLine(
@@ -168,6 +189,98 @@ internal fun RouteStartMark(point: GeoPoint) {
             color = const(Color.White),
             strokeColor = const(MapColors.RouteStartRing),
             strokeWidth = const(3.dp),
+        )
+    }
+}
+
+/**
+ * The stops whose numbered pins the map draws and their starting number: during guidance only the
+ * stops still ahead are shown (keeping their numbers on the active route), while planning shows all
+ * stops from 1.
+ */
+internal fun visibleRouteStops(directions: Directions?): Pair<List<RouteStop>, Int> {
+    if (directions == null) return emptyList<RouteStop>() to 1
+    return if (directions.guiding) {
+        directions.stopsAhead to (directions.reachedStops + 1)
+    } else {
+        directions.stops to 1
+    }
+}
+
+/**
+ * Numbered pins `1`..`8` for the intermediate stops of a planned or guided route, drawn above the
+ * route line in [MapColors.Route] with a white border so each stop matches its row in the route
+ * panel.
+ */
+@Composable
+internal fun RouteStopPins(
+    stops: List<RouteStop>,
+    firstNumber: Int = 1,
+    onSelect: ((PlaceRef) -> Unit)? = null,
+) {
+    if (stops.isEmpty()) return
+    val textMeasurer = rememberTextMeasurer()
+    val textStyle =
+        TextStyle(
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    stops.forEachIndexed { index, stop ->
+        val number = firstNumber + index
+        key(number, stop.placeUri, stop.point) {
+            val source =
+                rememberGeoJsonSource(
+                    GeoJsonData.Features(Point(Position(longitude = stop.point.lon, latitude = stop.point.lat))),
+                )
+            val painter =
+                remember(number, textMeasurer, textStyle) {
+                    NumberedStopPinPainter(
+                        label = "$number",
+                        textMeasurer = textMeasurer,
+                        textStyle = textStyle,
+                        fillColor = MapColors.Route,
+                        borderColor = Color.White,
+                    )
+                }
+            SymbolLayer(
+                id = "$ROUTE_STOP_LAYER_PREFIX$number",
+                source = source,
+                iconImage = image(painter, STOP_PIN_SIZE),
+                iconAllowOverlap = const(true),
+                iconIgnorePlacement = const(true),
+                onClick = {
+                    if (onSelect != null) {
+                        onSelect(PlaceRef(stop.placeUri, stop.name, stop.point, stop.osm, PlaceSource.Map))
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
+            )
+        }
+    }
+}
+
+private class NumberedStopPinPainter(
+    private val label: String,
+    private val textMeasurer: TextMeasurer,
+    private val textStyle: TextStyle,
+    private val fillColor: Color,
+    private val borderColor: Color,
+) : Painter() {
+    override val intrinsicSize get() = androidx.compose.ui.geometry.Size.Unspecified
+
+    override fun DrawScope.onDraw() {
+        val stroke = size.minDimension * 0.1f
+        val radius = (size.minDimension - stroke) / 2f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(color = fillColor, radius = radius, center = center)
+        drawCircle(color = borderColor, radius = radius, center = center, style = Stroke(width = stroke))
+        val layout = textMeasurer.measure(label, textStyle)
+        drawText(
+            layout,
+            topLeft = Offset((size.width - layout.size.width) / 2f, (size.height - layout.size.height) / 2f),
         )
     }
 }

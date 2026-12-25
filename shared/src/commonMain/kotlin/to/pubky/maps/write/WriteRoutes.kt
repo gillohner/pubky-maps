@@ -11,6 +11,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
@@ -145,6 +147,7 @@ fun SavedRoute(
     onOpen: (place: String, point: PlaceRef?) -> Unit,
     onBack: () -> Unit,
     onShareFile: ((SharedFile) -> Unit)? = null,
+    messages: Flow<String> = emptyFlow(),
 ) {
     val own by writes.own.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -177,6 +180,7 @@ fun SavedRoute(
         onOpen = { place, name -> onOpen(place, savedPagePoint(place, name, own)) },
         onBack = onBack,
         onShareFile = onShareFile,
+        messages = messages,
     )
 }
 

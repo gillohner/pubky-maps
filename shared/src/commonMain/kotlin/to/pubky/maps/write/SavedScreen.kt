@@ -41,6 +41,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.formatCoordinate
@@ -57,6 +59,7 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.ui.makeRoom
 
 /** A bookmark or a collection entry on the Bookmarks page: the place as stored, its name when known. */
 data class SavedRow(
@@ -110,6 +113,7 @@ fun SavedScreen(
     onOpen: (place: String, name: String?) -> Unit,
     onBack: () -> Unit,
     onShareFile: ((SharedFile) -> Unit)? = null,
+    messages: Flow<String> = emptyFlow(),
 ) {
     var openList by rememberSaveable { mutableStateOf<String?>(null) }
     // The take of the account the open collection was last kept or opened for.
@@ -153,6 +157,12 @@ fun SavedScreen(
     val scope = rememberCoroutineScope()
     // A message about one page's file ("… in this collection …") is not about the next page.
     LaunchedEffect(openList, bookmarksOpen) { snackbars.currentSnackbarData?.dismiss() }
+    LaunchedEffect(messages) {
+        messages.collect { text ->
+            snackbars.makeRoom()
+            snackbars.showSnackbar(text, duration = SnackbarDuration.Short)
+        }
+    }
     // The open page's places as a file, and what the message after the share says; null on the
     // overview, which lists collections too, and where no place has a point.
     val share: (() -> PlacesGpx?)? =

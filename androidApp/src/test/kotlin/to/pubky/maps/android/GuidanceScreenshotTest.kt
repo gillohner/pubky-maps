@@ -270,4 +270,38 @@ class GuidanceScreenshotTest {
     @Test
     fun arrivedLargeFontPhoneDark() =
         capture("guidance-arrived", Device.Phone, dark = true, largeFont = true) { Guiding(guidance(arrived)) }
+
+    private val stopArrived =
+        GuidanceUi(
+            directions =
+                Directions(
+                    "osm:relation/3768127",
+                    kunsthaus,
+                    TravelMode.Car,
+                    hb,
+                    RouteFixtures.multiStopFound,
+                    stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2),
+                    guiding = true,
+                    progress = onTheWay.copy(arrived = false, nextStep = 2, toNextStep = 10.0, metersLeft = 1_630.0, secondsLeft = 360.0),
+                ),
+            placeName = RouteFixtures.PLACE_NAME,
+            arrival = "12:09",
+            following = true,
+            onRecenter = {},
+            onRouteAgain = {},
+            onEnd = {},
+            voice = true,
+        )
+
+    @Test
+    fun stopArrivedPhoneLight() = capture("guidance-stop-arrived", Device.Phone, dark = false) { Guiding(stopArrived) }
+
+    @Test
+    fun stopArrivedPhoneDark() = capture("guidance-stop-arrived", Device.Phone, dark = true) { Guiding(stopArrived) }
+
+    @Test
+    fun stopArrivedTabletLight() = capture("guidance-stop-arrived", Device.Tablet, dark = false) { Guiding(stopArrived) }
+
+    @Test
+    fun stopArrivedTabletDark() = capture("guidance-stop-arrived", Device.Tablet, dark = true) { Guiding(stopArrived) }
 }

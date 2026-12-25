@@ -25,8 +25,7 @@ class RouteStartChoiceTest {
     private val noRouting =
         object : Routing {
             override suspend fun route(
-                from: GeoPoint,
-                to: GeoPoint,
+                points: List<GeoPoint>,
                 mode: TravelMode,
             ): RouteAnswer = RouteAnswer.Unreachable
         }

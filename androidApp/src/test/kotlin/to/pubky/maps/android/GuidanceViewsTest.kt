@@ -258,6 +258,33 @@ class GuidanceViewsTest {
         compose.onNodeWithText(" min · ", substring = true).assertDoesNotExist()
         compose.onNodeWithText("End").assertIsDisplayed()
     }
+
+    @Test
+    fun intermediateStopArrivedBannerNamesTheStopInsteadOfDestination() {
+        val multiStopUi =
+            GuidanceFixtures
+                .ui(
+                    GuidanceFixtures.onTheWay.copy(
+                        arrived = false,
+                        nextStep = 2,
+                        toNextStep = 10.0,
+                        metersLeft = 1_630.0,
+                        secondsLeft = 360.0,
+                    ),
+                ).let { ui ->
+                    ui.copy(
+                        directions =
+                            ui.directions.copy(
+                                status = RouteFixtures.multiStopFound,
+                                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2),
+                            ),
+                    )
+                }
+        guiding(multiStopUi)
+        compose.onNodeWithText("You have arrived at Central.").assertIsDisplayed()
+        compose.onNodeWithText("6 min · 1.6 km").assertIsDisplayed()
+        compose.onNodeWithText("destination", substring = true, ignoreCase = true).assertDoesNotExist()
+    }
 }
 
 /**

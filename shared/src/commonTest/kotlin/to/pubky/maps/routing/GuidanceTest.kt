@@ -4,6 +4,7 @@ import kotlinx.datetime.TimeZone
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.arrivalText
 import to.pubky.maps.map.guidanceArrival
+import to.pubky.maps.map.visibleRouteStops
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.formatDistance
 import kotlin.test.Test
@@ -216,5 +217,81 @@ class GuidanceTest {
         val a = route.points[i]
         val b = route.points[i + 1]
         return GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+    }
+
+    @Test
+    fun twoLegBannerNamesIntermediateStopContinuesOntoNextLegAndKeepsPinsAhead() {
+        val start = GeoPoint(47.3779, 8.5403)
+        val stop1 = RouteStop("osm:node/21", GeoPoint(47.3748, 8.5435), "Central")
+        val stop2 = RouteStop("osm:node/22", GeoPoint(47.3722, 8.5446), "Conditorei Schober")
+        val twoLegRoute =
+            Route(
+                points = listOf(start, stop1.point, stop2.point, route.points.last()),
+                seconds = 500.0,
+                meters = 1_500.0,
+                steps =
+                    listOf(
+                        RouteStep("Drive south.", Turn.Depart, 400.0, start, 0),
+                        RouteStep("Your destination is on the left.", Turn.Arrive, 0.0, stop1.point, 1),
+                        RouteStep("Head east onto Münstergasse.", Turn.Depart, 300.0, stop1.point, 1),
+                        RouteStep("Your destination is on the right.", Turn.Arrive, 0.0, stop2.point, 2),
+                        RouteStep("Continue onto Heimplatz.", Turn.Depart, 400.0, stop2.point, 2),
+                        RouteStep("Your destination is on the right.", Turn.Arrive, 0.0, route.points.last(), 3),
+                    ),
+                legs =
+                    listOf(
+                        RouteLeg(seconds = 160.0, meters = 450.0, stepRange = 0 until 2, endPointIndex = 1),
+                        RouteLeg(seconds = 140.0, meters = 350.0, stepRange = 2 until 4, endPointIndex = 2),
+                        RouteLeg(seconds = 200.0, meters = 700.0, stepRange = 4 until 6, endPointIndex = 3),
+                    ),
+            )
+        val base =
+            Directions(
+                "osm:way/1",
+                route.points.last(),
+                TravelMode.Car,
+                start,
+                RouteStatus.Found(twoLegRoute, "https://v.test"),
+                stops = listOf(stop1, stop2),
+                guiding = true,
+            )
+
+        // Approaching stop 1: banner names Central, not "destination".
+        val beforeStop1 = midpoint(start, stop1.point)
+        val pApproach = routeProgress(twoLegRoute, beforeStop1)
+        val approachingText = guidanceText(base.copy(progress = pApproach), "Kunsthaus Zürich")
+        assertEquals("Arrive at Central.", approachingText.detail)
+        assertEquals(GuidanceIcon.Step(Turn.Arrive), approachingText.icon)
+
+        // At stop 1 (< 25 m): banner shows arrival at Central, and visibleRouteStops drops stop 1 once reached.
+        val atStop1 = GeoPoint((stop1.point.lat * 0.99 + start.lat * 0.01), (stop1.point.lon * 0.99 + start.lon * 0.01))
+        val pAtStop1 = routeProgress(twoLegRoute, atStop1, previousAlong = pApproach.onRouteAlong)
+        assertFalse(pAtStop1.arrived)
+        assertEquals(
+            GuidanceText("You have arrived at Central.", null, GuidanceIcon.Arrived),
+            guidanceText(base.copy(progress = pAtStop1), "Kunsthaus Zürich"),
+        )
+        assertEquals(listOf(stop1, stop2) to 1, visibleRouteStops(base))
+        val reached1 = reachedStopCount(twoLegRoute, base.stops, atStop1, pAtStop1, 0)
+        assertEquals(1, reached1)
+        assertEquals(listOf(stop2) to 2, visibleRouteStops(base.copy(reachedStops = reached1)))
+
+        // Past stop 1 onto leg 2, then past stop 2 onto final leg: destination wording returns on final leg only.
+        val onLeg2 = midpoint(stop1.point, stop2.point)
+        val pLeg2 = routeProgress(twoLegRoute, onLeg2, previousAlong = pAtStop1.onRouteAlong)
+        assertEquals(3, pLeg2.nextStep)
+        assertEquals("Arrive at Conditorei Schober.", guidanceText(base.copy(progress = pLeg2), "Kunsthaus Zürich").detail)
+
+        val onFinalLeg = midpoint(stop2.point, route.points.last())
+        val pFinal = routeProgress(twoLegRoute, onFinalLeg, previousAlong = pLeg2.onRouteAlong)
+        assertEquals(5, pFinal.nextStep)
+        assertEquals("Your destination is on the right.", guidanceText(base.copy(progress = pFinal), "Kunsthaus Zürich").detail)
+
+        val pEnd = routeProgress(twoLegRoute, route.points.last(), previousAlong = pFinal.onRouteAlong)
+        assertTrue(pEnd.arrived)
+        assertEquals(
+            GuidanceText("You have arrived", "Kunsthaus Zürich", GuidanceIcon.Arrived),
+            guidanceText(base.copy(progress = pEnd), "Kunsthaus Zürich"),
+        )
     }
 }

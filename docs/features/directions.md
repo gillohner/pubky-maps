@@ -9,6 +9,9 @@ the route with a voice.
 - Switch between Car, Bike and Walk, or swap the route to go back.
 - Raise the route sheet to see each turn; tap a step to see it on the map.
 - Tap an end of the route in the route panel to search for another start or another destination.
+- Add up to 8 intermediate stops with **Add stop** in the route panel (or beside **Directions** on
+  another place's page while a route is open), drag or use TalkBack actions to reorder them, and
+  remove a stop with **Undo**.
 - Tap **Start here** on a place page to route from this place to other places.
 - Tap **Start** to be guided along the route, with voice prompts.
 - Tap **More** → **Share as GPX file** to send the route to a watch, a bike computer, another map
@@ -38,14 +41,23 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | --- | --- |
 | **Back** | Leaves route planning for the place's page |
 | The start and the destination ("Your location → Kunsthaus") | A tap on an end opens the search for that end ([Another start or destination](#another-start-or-destination)) |
-| Swap | Routes the other way ([Swap](#swap)) |
+| **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops) |
+| Swap | Routes the other way, reversing start, destination, and all stops ([Swap](#swap)) |
 | **Car**, **Bike**, **Walk** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked |
 
-- The two ends share one line. When their names do not fit on it (a long name, a large font), the
-  start is on a first line and the arrow and the destination on a second; a name is cut with an
-  ellipsis only where it does not fit a line of its own.
+- Without stops, the two ends share one line. When their names do not fit on it (a long name, a
+  large font), the start is on a first line and the arrow and the destination on a second; a name is
+  cut with an ellipsis only where it does not fit a line of its own.
+- Once one or more stops are added, the panel expands into a bounded vertical list (up to 200 dp
+  tall) of the start, numbered stops (`1`–`8`) and destination, with a pinned **Add stop** row
+  under it (while under 8 stops) and the swap button beside the list. Each stop on the map is
+  marked with its numbered pin (`1`–`8`).
+- Each stop row has a drag handle to reorder (with **Move up** and **Move down** TalkBack actions),
+  taps to replace that stop via search, and has a remove button that drops the stop with an **Undo**
+  snackbar.
 - TalkBack reads the ends as "Start: Your location" and "Destination: Kunsthaus", each with what a
-  tap does ("Choose start", "Choose destination"), and each tab as a tab, selected or not.
+  tap does ("Choose start", "Choose destination"), each stop with its number and "Choose stop",
+  and each tab as a tab, selected or not.
 - The map's notice leaves routing out: a route that fails says so in the route sheet.
 
 ### The route sheet
@@ -73,6 +85,9 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 - At a large font **Start** and **More** go under the route's time when they do not fit beside it.
 - On a wide screen the route is in the side panel under the route panel: its time, **Start** and
   **More** at the top, the steps under them.
+- When the route has intermediate stops, the raised sheet (and side panel) adds a **Stops** section
+  listing each stop and the destination with its arrival time and leg summary (`<duration> · <distance>`),
+  and groups the turn steps under each leg ("To <stop or destination> · <leg summary>").
 
 ### Steps
 
@@ -90,8 +105,9 @@ how far the route then goes.
 
 ### Swap
 
-The swap button in the route panel routes the other way, from the place back to your position, and
-again to the place. The next place starts from you again.
+The swap button in the route panel routes the other way, reversing the start, every intermediate
+stop in order, and the destination. The next place starts from you again without the previous
+stops.
 
 ### Start here
 
@@ -113,17 +129,22 @@ planning, as Google Maps' start and destination fields do. It works also while y
 missing.
 
 - The search opens over route planning (the whole screen on a phone, the side panel's place on a
-  wide screen). It fades in and rises a little. Its empty bar says which end it picks ("Choose
-  start", "Choose destination") and your recent searches are under it. It asks the same servers as
-  the map's search, for the map in view, and leaves the map's search as it was. TalkBack does not
-  reach what is under it.
+  wide screen). It fades in and rises a little. Its empty bar says which point it picks ("Choose
+  start", "Choose destination", "Add stop" or "Choose stop"), with **Choose on map** (returns to
+  the map with a "Tap a place or hold to drop a pin" banner), **Bookmarks** (opens your saved
+  places and picks the chosen bookmark if it has a location, or says "This place has no location."),
+  and your recent searches under it. It asks the same servers as the map's search, for the map in
+  view, and leaves the map's search as it was. TalkBack does not reach what is under it.
 - For the end that is not the place (your position, or a start you chose): a tapped result, a recent
   place or the lone result of **Search** takes that end. The route comes by the same mode and the
   same way round, and the place picked is the chosen start of the places opened next, as **Start
   here** on its page makes it. From a chosen start, the first row is **Your location**, which routes
   from your position again.
 - For the place's own end: the place picked opens in the place's stead, with directions the same
-  way round and from the same other end.
+  way round and from the same other end, keeping existing intermediate stops.
+- While a route is open and has fewer than 8 stops, inspecting another place's page shows **Add
+  stop** beside **Directions**; tapping **Add stop** appends that place as the last intermediate stop
+  and returns to the route.
 - On a wide screen the panels under the search fade out, so their shadows do not show past its edge.
 - The place itself picked as its own start changes nothing. A result with no point (a web page) is
   no end: the list stays for another pick.
@@ -186,7 +207,9 @@ planning fades out under them; when it ends they slide out again and route plann
 
 - A banner on top with the next turn's icon, how far it is ("150 m", "Now" under 10 m) and
   Valhalla's sentence for it. A new turn slides up into place as the old one fades; the distance to
-  the same turn changes in place.
+  the same turn changes in place. Approaching or arriving at an intermediate stop names that stop
+  ("Arrive at Central.", "You have arrived at Central."), keeping "destination" for the last leg
+  only; numbered pins on the map stay visible for the stops still ahead.
 - A bar at the bottom with the time and the way left, when you get there ("Arrive at 14:32"), and
   **End**. The place's name is in the banner when you arrive, and the bar then says only when you
   did ("Arrived at 14:31").
@@ -227,6 +250,10 @@ accuracy when that is worse.
   last was asked. This also holds for one dropped on the way back, as a new route that starts on a
   road out of reach would come again.
 - **Find a new route** in the banner asks at once.
+- When a route has intermediate stops, stops already passed (along the line or within 50 m of
+  the next stop) are left out of a new route asked while guiding and after **End** on another mode
+  or **Try again**, and are dropped from the route's stops once the new route comes; if none
+  comes, the old route and all its stops stay.
 - A new route needs a connection.
 
 ### Arriving and ending
@@ -252,6 +279,8 @@ Guidance speaks through the phone's speech engine, in US English, with Valhalla'
 | Going off the route | Each time; again only after coming back within 35 m of the line | each time |
 
 - What was said is kept with the guidance, so a recreated screen does not say it again.
+- For an intermediate stop, the voice says `"Arrive at <stop>."` at the step's distance when at
+  least 25 m away and `"You have arrived at <stop>."` only within 25 m, spoken once per stop.
 - Other sound is turned down while it speaks.
 - The round speaker button over the bar switches the voice off and on (TalkBack: the switch "Voice
   guidance"). The choice is kept for the next route.

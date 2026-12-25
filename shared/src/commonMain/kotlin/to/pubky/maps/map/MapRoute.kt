@@ -44,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -168,7 +169,9 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.RoutePanel
+import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchArea
@@ -371,6 +374,11 @@ fun MapRoute(
     regions: MapRegionConfig = MapRegionConfig(),
     /** Settings → Privacy → Follow local rules: apply local foraging closed days and limits. */
     followLocalRules: Boolean = true,
+    /** Opens Bookmarks to pick a start, destination or stop for route planning. */
+    onPickRouteBookmark: ((RouteEndChoice) -> Unit)? = null,
+    /** A place picked from Bookmarks for [RouteEndChoice]; cleared by [onConsumeRouteBookmark]. */
+    pickedRouteBookmark: Pair<RouteEndChoice, PlaceRef>? = null,
+    onConsumeRouteBookmark: () -> Unit = {},
 ) {
     val dark = isAppDark
     val phone =
@@ -406,9 +414,21 @@ fun MapRoute(
     val locationState = rememberLocationState(provider = rememberDefaultLocationProvider())
     // A point of interest or Pubky place tapped on the map, or a pin dropped by a long-press; kept on rotation.
     var tapped by rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
+    // The place whose sheet hosts the open route, so browsing another place can return to it.
+    var routeHostPlace by rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
+    var choosingEnd by rememberSaveable(stateSaver = RouteEndChoiceSaver) { mutableStateOf<RouteEndChoice?>(null) }
+    var pickingMapEnd by rememberSaveable(stateSaver = RouteEndChoiceSaver) { mutableStateOf<RouteEndChoice?>(null) }
     val linkedPlace = links.linkedPlace
     // Only a place is pinned: a map view or a search near a point only moves the camera.
-    val pinnedPoint by rememberUpdatedState(linkedPlace.place?.takeIf { it.pinned }?.point ?: tapped?.point)
+    val pinnedPoint by rememberUpdatedState(
+        if (pickingMapEnd !=
+            null
+        ) {
+            null
+        } else {
+            (linkedPlace.place?.takeIf { it.pinned }?.point ?: tapped?.point)
+        },
+    )
     // The point whose pin has grown in: kept while the map is away (another page, a turned phone), so
     // the pin of a place still open stands at its size when the map comes back; forgotten with the pin.
     var grownPin by rememberSaveable { mutableStateOf<String?>(null) }
@@ -459,6 +479,7 @@ fun MapRoute(
     var drawnRoute by rememberSaveable { mutableStateOf<String?>(null) }
     val routeKey by rememberUpdatedState(directionsState?.let(::routeLineKey))
     val markedStep by rememberUpdatedState(directionsState?.markedStep?.at)
+    val visibleStops by rememberUpdatedState(visibleRouteStops(directionsState))
     val routeStart by rememberUpdatedState(directionsState?.from?.point)
     // While a route guides the user a touch on the map opens no place: another place closes the route's
     // directions, and at zoom 17 in a town the map is all labels and pins (Pubky places, bookmarks, the
@@ -475,9 +496,15 @@ fun MapRoute(
     var savedPinJob by remember { mutableStateOf<Job?>(null) }
     val currentLinkedPlace by rememberUpdatedState(linkedPlace)
     LaunchedEffect(linkedPlace.generation) { savedPinJob?.cancel() }
+    var onMapRoutePick by remember { mutableStateOf<((PlaceRef) -> Unit)?>(null) }
 
     fun openTapped(place: PlaceRef) {
         if (guiding) return
+        val pickHandler = onMapRoutePick
+        if (pickHandler != null && place.point != null) {
+            pickHandler(place)
+            return
+        }
         savedPinJob?.cancel()
         search?.controller?.close()
         links.onClosePlace()
@@ -575,6 +602,7 @@ fun MapRoute(
                 RouteLine(points, drawn = routeLineDrawn(drawnRoute, routeKey), onDrawn = { drawnRoute = routeKey })
             }
             routeStart?.let { RouteStartMark(it) }
+            RouteStopPins(visibleStops.first, firstNumber = visibleStops.second, onSelect = if (guiding) null else ::openTapped)
             UserLocationIndicator(locationState)
             // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.
             val pubkyPois = remember(pubkyPlaces, poiTiles.base, poiTiles.found) { poiTiles.split(pubkyPlaces) }
@@ -817,12 +845,61 @@ fun MapRoute(
     // The place page: a search pick, else a place a link opened, else a tapped one.
     val shown: ShownPlace? =
         when {
-            places == null -> null
-            selected != null -> ShownPlace(selected.place, SheetStop.Half, search.controller::closeCard)
-            linkedPlace.opening -> null
-            place != null && !place.viewOnly -> ShownPlace(place, SheetStop.Half, links.onClosePlace, linkedPlace.provider)
-            tapped != null -> tapped?.let { ShownPlace(it, SheetStop.Lowest, onClose = { tapped = null }) }
-            else -> null
+            places == null -> {
+                null
+            }
+
+            selected != null -> {
+                ShownPlace(
+                    selected.place,
+                    SheetStop.Half,
+                    onClose = {
+                        search.controller.closeCard()
+                        if (directionsState != null && selected.place.uri != directionsState.placeUri && routeHostPlace != null) {
+                            tapped = routeHostPlace
+                        }
+                    },
+                )
+            }
+
+            linkedPlace.opening -> {
+                null
+            }
+
+            place != null && !place.viewOnly -> {
+                ShownPlace(
+                    place,
+                    SheetStop.Half,
+                    onClose = {
+                        links.onClosePlace()
+                        if (directionsState != null && place.uri != directionsState.placeUri && routeHostPlace != null) {
+                            tapped = routeHostPlace
+                        }
+                    },
+                    linkedPlace.provider,
+                )
+            }
+
+            tapped != null -> {
+                tapped?.let { current ->
+                    ShownPlace(
+                        current,
+                        SheetStop.Lowest,
+                        onClose = {
+                            tapped =
+                                if (directionsState != null && current.uri != directionsState.placeUri && routeHostPlace != null) {
+                                    routeHostPlace
+                                } else {
+                                    null
+                                }
+                        },
+                    )
+                }
+            }
+
+            else -> {
+                null
+            }
         }
     var movedSinceShown by remember(shown?.place?.uri) { mutableStateOf(false) }
     LaunchedEffect(shown?.place?.uri) {
@@ -848,14 +925,29 @@ fun MapRoute(
     fun pageRoomsOf(uri: String): Flow<PageRoom?> =
         snapshotFlow { uncoveredMap?.takeIf { it.first == uri }?.second?.let { PageRoom(it, sheetAtTop) } }
 
-    // Directions belong to the place they were opened on: another place, or none, closes them.
+    // Directions belong to their host place while open: keep them alive while browsing another
+    // place (for Add stop), close them if the host closed or another place opened while guiding.
     val shownUri = shown?.place?.uri
-    LaunchedEffect(directions, shownUri) {
-        val open = directions?.directions?.value ?: return@LaunchedEffect
-        if (open.placeUri != shownUri) directions.close()
+    LaunchedEffect(directions, directionsState?.placeUri, shownUri, pickingMapEnd != null, linkedPlace.opening, guiding) {
+        val open = directions?.directions?.value
+        if (open == null) {
+            routeHostPlace = null
+            pickingMapEnd = null
+            return@LaunchedEffect
+        }
+        if (shown != null && shown.place.uri == open.placeUri) {
+            routeHostPlace = shown.place
+        }
+        if (guiding) {
+            pickingMapEnd = null
+            if (shownUri != null && shownUri != open.placeUri) directions.close()
+        } else if (shownUri == null && !linkedPlace.opening && pickingMapEnd == null) {
+            directions.close()
+        }
     }
-    // The route panel's search for one of the route's ends is open; kept on rotation, as the search's own text is.
-    var choosingEnd by rememberSaveable { mutableStateOf<RouteEndChoice?>(null) }
+    LaunchedEffect(directionsState?.opening) {
+        if (directionsState == null) snackbarHostState.currentSnackbarData?.dismiss()
+    }
     val startController = search?.start
     // The Map data panel: the credits chip opens it, and so does the route sheet's More.
     val mapDataShown = rememberSaveable { mutableStateOf(false) }
@@ -874,9 +966,76 @@ fun MapRoute(
             onShareFile = links.onShareFile,
             offlineMode = regions.offlineMode,
             onTurnOffOfflineMode = { regions.onOfflineModeChange(false) },
+            snackbarHostState = snackbarHostState,
+            scope = scope,
         )
     val startDirections = mapDirections.startDirections
     val directionsUi = mapDirections.directionsUi
+
+    fun applyPickedRoutePlace(
+        choice: RouteEndChoice,
+        picked: PlaceRef,
+    ) {
+        val dir = directions ?: return
+        val point = picked.point ?: return
+        when (choice) {
+            RouteEndChoice.Other -> {
+                dir.routeFrom(RouteStart(picked.uri, point, picked.title, picked.osm))
+            }
+
+            RouteEndChoice.Place -> {
+                val next = directionsForPickedPlace(picked, dir.directions.value)
+                if (next != null && startDirections != null) {
+                    search?.controller?.close()
+                    links.onClosePlace()
+                    tapped = picked
+                    startDirections(
+                        next.uri,
+                        next.to,
+                        next.osm,
+                        next.reversed,
+                        dir.directions.value
+                            ?.stops
+                            .orEmpty(),
+                    )
+                }
+            }
+
+            RouteEndChoice.AddStop -> {
+                dir.addStop(RouteStop(picked.uri, point, picked.title, picked.osm))
+            }
+
+            is RouteEndChoice.ReplaceStop -> {
+                dir.replaceStop(choice.index, RouteStop(picked.uri, point, picked.title, picked.osm))
+            }
+        }
+    }
+    SideEffect {
+        val choice = pickingMapEnd
+        onMapRoutePick =
+            if (choice != null) {
+                { picked ->
+                    pickingMapEnd = null
+                    applyPickedRoutePlace(choice, picked)
+                }
+            } else {
+                null
+            }
+    }
+    LaunchedEffect(pickedRouteBookmark) {
+        val (choice, pickedPlace) = pickedRouteBookmark ?: return@LaunchedEffect
+        onConsumeRouteBookmark()
+        choosingEnd = null
+        search?.start?.close()
+        applyPickedRoutePlace(choice, pickedPlace)
+    }
+    if (pickingMapEnd != null) {
+        SystemBack {
+            startController?.startEditing()
+            choosingEnd = pickingMapEnd
+            pickingMapEnd = null
+        }
+    }
 
     // A place opened from a link: the map moves to it once per opening, into the middle of the map
     // its page leaves in view. Saved, so returning from Settings or recreating the activity keeps
@@ -954,6 +1113,15 @@ fun MapRoute(
                 writes.onSignInAgainForTypedPosts,
                 startDirections,
                 directionsUi,
+                onAddToRoute =
+                    directions?.takeIf { directionsState != null && directionsState.canAddStop && !directionsState.guiding }?.let { dir ->
+                        { picked, title, point ->
+                            dir.addStop(RouteStop(picked.uri, point, title, picked.osm))
+                            search?.controller?.close()
+                            links.onClosePlace()
+                            tapped = routeHostPlace
+                        }
+                    },
                 onReportProblem,
                 onNotHere =
                     shown?.place?.takeIf { it.source == PlaceSource.Overture }?.overtureId?.let { ovId ->
@@ -1028,7 +1196,7 @@ fun MapRoute(
                     val next = directionsForPickedPlace(picked.place, directionsState)
                     if (next != null && startDirections != null) {
                         openTapped(picked.place)
-                        startDirections(next.uri, next.to, next.osm, next.reversed)
+                        startDirections(next.uri, next.to, next.osm, next.reversed, directionsState?.stops.orEmpty())
                     }
                 },
                 onYourLocation = {
@@ -1038,6 +1206,8 @@ fun MapRoute(
                         startDirections.again(open)
                     }
                 },
+                onOpenBookmarks = onPickRouteBookmark,
+                onChooseOnMap = { choice -> pickingMapEnd = choice },
             )
         } else {
             null
@@ -1246,6 +1416,17 @@ fun MapRoute(
         onCardCover = { cardCover = it },
         guidance = guidance,
         startSearch = startSearch,
+        routePickPrompt =
+            pickingMapEnd?.let { choice ->
+                RoutePickPrompt(
+                    title = "Tap a place or hold to drop a pin",
+                    onBack = {
+                        startController?.startEditing()
+                        choosingEnd = choice
+                        pickingMapEnd = null
+                    },
+                )
+            },
         chrome = chrome,
         mapDataShown = mapDataShown,
         mapData =
@@ -1269,7 +1450,7 @@ fun MapRoute(
                                     if (places != null && !guiding && !pickingArea) {
                                         // Read now: the highlights the map is about to draw count as drawn.
                                         val highlighted = poiTiles.split(pubkyPlaces).highlights
-                                        val coverage = detailLayers.photoTiles.value != null
+                                        val coverage = detailLayers.photoTiles.value != null && onMapRoutePick == null
                                         scope.launch {
                                             // A place at the tap opens; else street view's coverage opens street view there;
                                             // a tap on neither closes an open place sheet (outside route planning) or does nothing.
@@ -1290,13 +1471,19 @@ fun MapRoute(
                                                 }
 
                                                 MapTap.Empty -> {
-                                                    val open = currentShown
-                                                    if (open != null) {
-                                                        closeOnEmptyMapTap(
-                                                            placeOpen = true,
-                                                            routeOpen = open.place.uri == currentRouteUri,
-                                                            closePlace = open.onClose,
-                                                        )
+                                                    val mapPick = onMapRoutePick
+                                                    val at = event.position
+                                                    if (mapPick != null && at != null) {
+                                                        mapPick(droppedPin(at.latitude, at.longitude))
+                                                    } else {
+                                                        val open = currentShown
+                                                        if (open != null) {
+                                                            closeOnEmptyMapTap(
+                                                                placeOpen = true,
+                                                                routeOpen = open.place.uri == currentRouteUri,
+                                                                closePlace = open.onClose,
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1623,6 +1810,7 @@ private fun rememberPlacePage(
     onSignInAgainForTypedPosts: (() -> Unit)?,
     startDirections: StartDirections?,
     directions: DirectionsUi?,
+    onAddToRoute: ((PlaceRef, String, GeoPoint) -> Unit)?,
     onReportProblem: ((NoteTarget) -> Unit)?,
     onNotHere: (() -> Unit)? = null,
     onOpenStreetView: (StreetViewStart) -> Unit,
@@ -1770,6 +1958,14 @@ private fun rememberPlacePage(
                 },
             onDirections =
                 startDirections?.let { start -> directionsAction(start, shown.place, page.place.point ?: page.card?.point) },
+            onAddStop =
+                if (route == null) {
+                    (page.place.point ?: page.card?.point)?.let { point ->
+                        onAddToRoute?.let { add -> { add(shown.place, page.title, point) } }
+                    }
+                } else {
+                    null
+                },
             directions = route,
             onReportProblem = page.noteTarget?.let { target -> onReportProblem?.let { open -> { open(target) } } },
             onNotHere = onNotHere,
@@ -3170,6 +3366,8 @@ private fun rememberMapDirections(
     onShareFile: ((SharedFile) -> Unit)?,
     offlineMode: Boolean,
     onTurnOffOfflineMode: () -> Unit,
+    snackbarHostState: SnackbarHostState,
+    scope: CoroutineScope,
 ): MapDirectionsState {
     // A found route is fitted into the map its place page leaves in view, once per route
     // (Directions.routeToFit): coming back from Settings or a recreated activity (dark mode, language)
@@ -3199,19 +3397,17 @@ private fun rememberMapDirections(
             CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)),
         )
     }
-    // The start and the place of a route that did not come (too far on foot, no server reached) are
-    // brought into the same room once per request (Directions.endsToFit), so a far start's dot is in
-    // view with the place. Keyed on the request and its answer, not on endsToFit: marking the ends
-    // fitted would cancel the move, and a retry failing within its tap leaves the same ends.
+    // The start, any stops, and the place of a route that did not come (too far on foot, no server
+    // reached) are brought into the same room once per request (Directions.pointsToFit).
     LaunchedEffect(directionsState?.request, directionsState?.status) {
         val dir = directions ?: return@LaunchedEffect
         val open = directionsState ?: return@LaunchedEffect
-        val ends = open.endsToFit ?: return@LaunchedEffect
+        val points = open.pointsToFit ?: return@LaunchedEffect
         val room = routeRoom(pageRoomsOf(open.placeUri))
         val now = dir.directions.value
-        if (now?.request != open.request || now.endsToFit != ends) return@LaunchedEffect
+        if (now?.request != open.request || now.pointsToFit != points) return@LaunchedEffect
         dir.endsFitted()
-        moves.toFit(endsBounds(ends), CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
+        moves.toFit(endsBounds(points), CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
     }
     // A step tapped in the route's list: the map moves it into the middle of the map its page leaves
     // in view once the sheet has made room (PlaceSheet lowers it from the top), once per tap
@@ -3239,10 +3435,27 @@ private fun rememberMapDirections(
     }
     val openLink = rememberSafeLinkOpener()
     // When a found route gets there if the user leaves now: the clock ticks only while one is planned.
-    val routeArrival =
-        foundRoute?.takeIf { directionsState != null && !directionsState.guiding }?.let { found ->
+    val clockInstant =
+        foundRoute?.takeIf { directionsState != null && !directionsState.guiding }?.let {
             val now by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
-            arrivalText(now.plus(found.route.seconds.seconds), TimeZone.currentSystemDefault())
+            now
+        }
+    val routeArrival =
+        if (foundRoute != null && clockInstant != null) {
+            arrivalText(clockInstant.plus(foundRoute.route.seconds.seconds), TimeZone.currentSystemDefault())
+        } else {
+            null
+        }
+    val legArrivals =
+        if (foundRoute != null && clockInstant != null && foundRoute.route.legs.size > 1) {
+            val zone = TimeZone.currentSystemDefault()
+            var elapsed = 0.0
+            foundRoute.route.legs.map { leg ->
+                elapsed += leg.seconds
+                arrivalText(clockInstant.plus(elapsed.seconds), zone)
+            }
+        } else {
+            emptyList()
         }
     // Offline mode turned off while a route waits for a connection: the route is asked for again by
     // itself, once the app's clients take requests again. Saved, so the switch on Offline maps or in
@@ -3305,6 +3518,54 @@ private fun rememberMapDirections(
                 onTurnOffOfflineMode = onTurnOffOfflineMode,
                 onOpenMapData = onOpenMapData,
                 onReportMapError = { openLink(ServerDefaults.fixTheMap.url) },
+                onAddStop =
+                    if (startController != null && directionsState.canAddStop) {
+                        {
+                            startController.close()
+                            startController.startEditing()
+                            onChooseEnd(RouteEndChoice.AddStop)
+                        }
+                    } else {
+                        null
+                    },
+                onReplaceStop =
+                    startController?.let { controller ->
+                        { index ->
+                            controller.close()
+                            controller.startEditing()
+                            onChooseEnd(RouteEndChoice.ReplaceStop(index))
+                        }
+                    },
+                onRemoveStop = { index ->
+                    val stop = directionsState.stops.getOrNull(index)
+                    val opening = directionsState.opening
+                    val wasReversed = directionsState.reversed
+                    val remainingStops = directionsState.stops.filterIndexed { i, _ -> i != index }
+                    directions.removeStop(index)
+                    if (stop != null) {
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            val result =
+                                snackbarHostState.showSnackbar(
+                                    message = "Removed ${stop.name}",
+                                    actionLabel = "Undo",
+                                    duration = SnackbarDuration.Short,
+                                )
+                            val now = directions.directions.value
+                            if (result == SnackbarResult.ActionPerformed && now?.opening == opening) {
+                                val restoreAt =
+                                    when {
+                                        now.reversed == wasReversed && now.stops == remainingStops -> index
+                                        now.reversed != wasReversed && now.stops == remainingStops.reversed() -> now.stops.size - index
+                                        else -> null
+                                    }
+                                if (restoreAt != null) directions.restoreStop(restoreAt, stop)
+                            }
+                        }
+                    }
+                },
+                onMoveStop = directions::moveStop,
+                legArrivals = legArrivals,
                 onStart = {
                     val fix = locationState.lastLocation
                     directions.startGuidance(
