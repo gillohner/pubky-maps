@@ -58,6 +58,8 @@ import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.SavedRow
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
+import to.pubky.maps.you.YouScreen
+import to.pubky.maps.you.youUiState
 
 /**
  * Bookmarks and collections are named as pubky.app and the Pubky specs name them: a place is
@@ -176,7 +178,7 @@ class PubkyWordsTest {
     }
 
     @Test
-    fun theAccountPageListsBookmarks() {
+    fun theYouAndAccountPagesUsePubkyWords() {
         val user = AccountUser("8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo", "Ada Lovelace")
         val cached =
             CachedAccount(
@@ -188,6 +190,41 @@ class PubkyWordsTest {
             )
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedIn(user, cached, Connection.Offline),
+                            own =
+                                to.pubky.maps.write.OwnData(
+                                    viewer = user.publicKey,
+                                    known = true,
+                                    saved = listOf(SavedEntry(osm, Kept.Private, "Conditorei Schober")),
+                                    lists = listOf(coffee),
+                                    names = mapOf(osm to "Conditorei Schober"),
+                                ),
+                            placeLabel = { "Conditorei Schober" },
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onOpenAccount = {},
+                    onOpenPlace = {},
+                    onOpenAllBookmarks = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Bookmarks (1)").assertExists()
+        compose.onNodeWithText("All bookmarks").assertExists()
+        compose.onNodeWithText("Showing this phone's copy", substring = true).assertExists()
+        assertNoOldWords()
+    }
+
+    @Test
+    fun theSignedInAccountPageUsesPubkyWords() {
+        val user = AccountUser("8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo", "Ada Lovelace")
+        val cached =
+            CachedAccount(publicKey = user.publicKey, name = user.name, refreshedAt = 1, tags = emptyList(), bookmarks = emptyList())
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
                 AccountScreen(
                     state = AccountState.SignedIn(user, cached, Connection.Offline),
                     ringOnThisPhone = false,
@@ -197,11 +234,9 @@ class PubkyWordsTest {
                     onRefresh = {},
                     onSignOut = {},
                     onBack = {},
-                    placeLabel = { "Conditorei Schober" },
                 )
             }
         }
-        compose.onNodeWithText("Your bookmarks", substring = true).assertExists()
         compose.onNodeWithText("Showing this phone's copy", substring = true).assertExists()
         assertNoOldWords()
     }

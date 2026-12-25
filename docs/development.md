@@ -54,7 +54,7 @@ start. The store bundle reads the same files.
 
 `:baselineprofile` (`BaselineProfileGenerator`) writes them: it starts the release app (not shrunk,
 `nonMinifiedRelease`) cold until the map has drawn its first whole view, which makes the startup
-profile, and then also opens Settings and goes back, and opens search (the bar growing into the
+profile, and then also opens You → Settings and goes back, and opens search (the bar growing into the
 search page with its grid) and goes back, which the Baseline Profile adds, each several times over. It needs a running emulator or phone, so a build never generates them. To
 renew them after a change to what the start runs, run the `baseline-profile` workflow by hand on a
 branch, download its `baseline-profile` artifact and commit the two files there. With a device
@@ -63,7 +63,7 @@ connected, `./gradlew :androidApp:generateDirectReleaseBaselineProfile` does the
 `./gradlew check` fails when the Baseline Profile or the startup profile of the direct or the store
 release build has no rule for `MainActivity` (`checkReleaseProfiles`): the libraries' rules alone
 would still make a profile. It also compiles the generator and both benchmarks; the
-generator finds the map by "Show my location", Settings by its button and "What is stored online",
+generator finds the map by "Show my location", You by its button, Settings by its gear and "What is stored online",
 and search by its bar ("Search") and the grid's first tile ("Restaurants"), so renaming those needs
 it changed too, and a change to what the start runs needs the profile renewed.
 Only the `direct` task generates: `generateStoreReleaseBaselineProfile` and `generateBaselineProfile`
@@ -397,7 +397,7 @@ artifact `region-pack-api35`. The build job checks the bundled style against its
 ### Sign-in probe (`scripts/ci/sign-in-probe.py`)
 
 Pubky Ring cannot run in CI, so a fixture relay on the runner stands in for the sign-in relay. The
-probe opens Settings → Account, starts a sign-in, reads the QR code, checks the link and that the app
+probe opens You → Settings → Account, starts a sign-in, reads the QR code, checks the link and that the app
 listens on the relay. It then opens Ring's return links, kills the app in the middle, and checks the
 same sign-in continues and Ring's cancel ends it.
 

@@ -36,7 +36,7 @@ internal fun PlaceholderMap(
         mapUnavailable = false,
         onRetryMap = {},
         onMyLocation = {},
-        onOpenSettings = {},
+        onOpenYou = {},
         placePage = placePage,
         track = track,
     ) {

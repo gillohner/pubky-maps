@@ -31,18 +31,21 @@ class BaselineProfileGenerator {
         }
 
     /**
-     * The same start, then Settings opened and closed: the Baseline Profile only, as the startup
-     * profile should hold only what runs before the map has drawn.
+     * The same start, then You -> Settings opened and closed: the Baseline Profile only, as the
+     * startup profile should hold only what runs before the map has drawn.
      */
     @Test
     fun settings() =
         rule.collect(packageName = PACKAGE) {
             startUntilMapDrawn()
-            // "Settings" or "Settings, update ready".
-            waitFor(By.descStartsWith("Settings"), "no Settings button").click()
+            // "You" or "You, update ready".
+            waitFor(By.descStartsWith("You"), "no You button").click()
+            waitFor(By.descStartsWith("Settings"), "You did not open").click()
             waitFor(By.text("What is stored online"), "Settings did not open")
             device.pressBack()
-            waitFor(By.desc("Show my location"), "back from Settings did not return to the map")
+            waitFor(By.text("You"), "back from Settings did not return to You")
+            device.pressBack()
+            waitFor(By.desc("Show my location"), "back from You did not return to the map")
         }
 
     /**

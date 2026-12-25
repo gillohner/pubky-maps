@@ -18,7 +18,8 @@ boot), then:
 - the session cannot be restored, so the map's notice chip names the missing part ("Can't reach
   your homeserver", or "Some services can't be reached" when Pubky places are missing too) while the
   map stays usable; a tap on it lists each missing part, and the homeserver is among them;
-- Settings and the Account page show the cached name, tags and saved place;
+- You shows the cached name, tags and bookmarked place, and Settings and the Account page
+  show the cached name and unreachable copy;
 - (`synonym` case) a place saved in airplane mode waits in the outbox, which keeps a JobScheduler
   job; with the app closed (off screen, its process killed) and the network back, Android starts the
   app's process for that job (OutboxJobService). The homeserver stays unreachable, so no run can
@@ -279,6 +280,27 @@ def main():
         dev.fail("Back did not close the list of missing parts")
     log("the notice names what is missing; the map stays")
 
+    if dev.tap_to("You", NAME, 20) is None:
+        dev.fail("You does not show the signed-in user from the cache")
+    if dev.wait_for("Your homeserver can't be reached. Showing this phone's copy.", 5) is None:
+        dev.fail("the You page does not say the homeserver is unreachable")
+    nodes = dev.dump("you")
+    shown = dev.texts(nodes)
+    # No name is stored for the bookmark here, so it reads as its link in words.
+    if "OpenStreetMap way 48210334" not in shown:
+        dev.fail("the cached bookmark is not on the You page")
+    dev.screenshot("you")
+    # Tags sits at the bottom of You under Bookmarks, Collections and Posts; scroll down if off-screen.
+    for _ in range(3):
+        if all(label in shown for _, label in TAGS):
+            break
+        dev.shell("input", "swipe", "540", "1700", "540", "500", "250")
+        nodes = dev.dump("you-tags")
+        shown = dev.texts(nodes)
+    for _, label in TAGS:
+        if label not in shown:
+            dev.fail(f"the cached tag {label!r} is not on the You page")
+    dev.check_alive("you page")
     if dev.tap_to("Settings", NAME, 20) is None:
         dev.fail("Settings does not show the signed-in user from the cache")
     if dev.wait_for("homeserver unreachable", 5, exact=False) is None:
@@ -286,16 +308,9 @@ def main():
     dev.screenshot("settings")
     if dev.tap_to(NAME, "Your homeserver can't be reached. Showing this phone's copy.", 20) is None:
         dev.fail("the Account page does not say it shows saved data")
-    nodes = dev.dump("account")
-    shown = dev.texts(nodes)
-    for _, label in TAGS:
-        if label not in shown:
-            dev.fail(f"the cached tag {label!r} is not on the Account page")
-    # No name is stored for the bookmark here, so it reads as its link in words.
-    if "OpenStreetMap way 48210334" not in shown:
-        dev.fail("the cached bookmark is not on the Account page")
     dev.screenshot("account")
     dev.check_alive("account page")
+    dev.back()
     dev.back()
     dev.back()
     if dev.wait_for("Show my location", 15) is None:

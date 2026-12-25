@@ -87,6 +87,7 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
+import to.pubky.maps.account.AccountUser
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
@@ -160,8 +161,8 @@ import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
-import to.pubky.maps.place.inTransportApiArea
 import to.pubky.maps.place.isTransitStop
+import to.pubky.maps.place.stopKindOf
 import to.pubky.maps.place.summarizeForests
 import to.pubky.maps.place.summary
 import to.pubky.maps.place.summaryPartial
@@ -266,7 +267,7 @@ internal const val USER_LOCATION_LAYER_ID = "user-location"
 /** The zoom a tapped route step is shown at: its crossing and the streets' names, as Google Maps shows a step. */
 private const val STEP_ZOOM = 17.0
 
-/** Update offer and Settings-button badge state for [MapRoute]. */
+/** Update offer and You-button badge state for [MapRoute]. */
 @Immutable
 data class MapUpdateConfig(
     val ready: Boolean = false,
@@ -353,7 +354,8 @@ data class MapRegionConfig(
 @Composable
 fun MapRoute(
     servers: ServerLists,
-    onOpenSettings: () -> Unit,
+    onOpenYou: () -> Unit,
+    you: AccountUser? = null,
     updates: MapUpdateConfig = MapUpdateConfig(),
     health: MapMissingServices = MapMissingServices(),
     links: MapLinkConfig = MapLinkConfig(),
@@ -1186,6 +1188,7 @@ fun MapRoute(
                 typedPosts = writes.typedPosts,
                 typedPostsGrant = writes.typedPostsGrant,
                 opening = linkedPlace.opening,
+                offlineMode = regions.offlineMode,
             ) {
                 sheetMoved = true
             }
@@ -1400,7 +1403,8 @@ fun MapRoute(
         mapUnavailable = styleRetry.unavailable,
         onRetryMap = styleRetry::retryNow,
         onMyLocation = myLocation,
-        onOpenSettings = onOpenSettings,
+        onOpenYou = onOpenYou,
+        you = you,
         updateReady = updates.ready,
         missing = health.missing,
         onTryAgain = health.onTryAgain,
@@ -1854,6 +1858,7 @@ private fun rememberPlacePage(
     typedPosts: Boolean,
     typedPostsGrant: TypedPostsGrant,
     opening: Boolean,
+    offlineMode: Boolean,
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     val currentPlaceUri by rememberUpdatedState(shown?.place?.uri)
@@ -2011,6 +2016,8 @@ private fun rememberPlacePage(
             onOpenStreetPhoto = { photo -> onOpenStreetView(StreetViewStart.AtPhoto(photo, streetPhotos?.point)) },
             departures = departures?.takeIf { it.stop == page.departureStop },
             typed = typedUi,
+            onWebsitePreviewVisible = places.pages::loadWebsitePreview,
+            offlineMode = offlineMode,
         )
     val activeDraft = composer.activeDraft()
     return placePageSlot(
@@ -2142,15 +2149,16 @@ internal val PlacePageState.streetPhotoPoint: GeoPoint? get() = placePoint.takeU
 
 /**
  * The public transport stop whose departures the page shows: a place the card, the map or search names
- * a stop ([isTransitStop]), with its own point in the timetable's area. Not for a point of the user's
- * own, which is asked of no server.
+ * a stop ([isTransitStop]), with its own point. Not for a point of the user's own, which is asked
+ * of no server.
  */
 internal val PlacePageState.departureStop: TransitStop?
     get() {
         if (place.source == PlaceSource.Coordinates) return null
-        val point = placePoint?.takeIf(::inTransportApiArea) ?: return null
-        if (!isTransitStop(card?.category, card?.typePath.orEmpty(), place.category)) return null
-        return TransitStop(card?.name ?: place.name, point)
+        val point = placePoint ?: return null
+        val cardTypes = card?.typePath.orEmpty().ifEmpty { listOfNotNull(card?.type) }
+        if (!isTransitStop(card?.category, cardTypes, place.category)) return null
+        return TransitStop(card?.name ?: place.name, point, stopKindOf(card?.category, cardTypes, place.category))
     }
 
 /**

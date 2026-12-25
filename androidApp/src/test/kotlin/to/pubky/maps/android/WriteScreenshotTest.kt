@@ -241,7 +241,7 @@ class WriteScreenshotTest {
             mapUnavailable = false,
             onRetryMap = {},
             onMyLocation = {},
-            onOpenSettings = {},
+            onOpenYou = {},
             placePage =
                 PlacePageSlot(
                     full = stop == SheetStop.Full,

@@ -47,6 +47,8 @@ data class AccountUser(
     val publicKey: String,
     /** From their profile, null when there is none (or it was not read yet). */
     val name: String?,
+    /** Resolved profile image URI (`https://...` or local file cached from homeserver), when available. */
+    val avatarUrl: String? = null,
 )
 
 /** Whether the app reaches the user's homeserver right now. */
@@ -127,6 +129,8 @@ class AccountController(
     private val retryDelays: List<Duration> = listOf(15.seconds, 30.seconds, 60.seconds, 120.seconds, 300.seconds),
     /** Settings > Experimental's typed posts switch, read as a sign-in starts: on, the sign-in asks for their folder too. */
     private val typedPosts: () -> Boolean = { false },
+    /** Optional disk store for the signed-in user's homeserver avatar picture. */
+    private val avatars: AvatarStore = NoAvatarStore,
 ) {
     private val mutableState = MutableStateFlow<AccountState>(AccountState.Loading)
     val state: StateFlow<AccountState> = mutableState.asStateFlow()
@@ -542,7 +546,10 @@ class AccountController(
         val secret = secrets.read(SecretStore.SESSION)
         val pending = secrets.read(SecretStore.PENDING_SIGN_IN)
         if (secret == null && pending == null) {
-            io { cache.clear() }
+            io {
+                cache.clear()
+                avatars.clear()
+            }
             mutableState.value = AccountState.SignedOut()
             return
         }
@@ -550,17 +557,24 @@ class AccountController(
         if (secret != null) {
             // A sign-in can only start while signed out; a leftover one is stale.
             if (pending != null) secrets.delete(SecretStore.PENDING_SIGN_IN)
-            val cached = io { cache.read() }
+            val (cached, avatar) =
+                io {
+                    val c = cache.read()
+                    c to c?.let { avatars.uri(it.publicKey) }
+                }
             mutableState.value =
                 if (cached != null) {
-                    AccountState.SignedIn(AccountUser(cached.publicKey, cached.name), cached, Connection.Connecting)
+                    AccountState.SignedIn(AccountUser(cached.publicKey, cached.name, avatar), cached, Connection.Connecting)
                 } else {
                     AccountState.Loading
                 }
             restore()
             return
         }
-        io { cache.clear() }
+        io {
+            cache.clear()
+            avatars.clear()
+        }
         mutableState.value = AccountState.SignedOut()
         if (pending != null) {
             try {
@@ -728,10 +742,14 @@ class AccountController(
         secrets.write(SecretStore.SESSION, step.secret)
         secrets.delete(SecretStore.PENDING_SIGN_IN)
         sessionInstalled = true
-        val cached = io { cache.read() } ?: CachedAccount(publicKey, null, null, emptyList(), emptyList())
+        val (cached, avatar) =
+            io {
+                val c = cache.read() ?: CachedAccount(publicKey, null, null, emptyList(), emptyList())
+                c to avatars.uri(publicKey)
+            }
         mutableState.value =
             AccountState.SignedIn(
-                AccountUser(publicKey, cached.name),
+                AccountUser(publicKey, cached.name, avatar),
                 cached,
                 Connection.Online,
                 typedPostsGranted = step.session.typedPosts,
@@ -770,14 +788,18 @@ class AccountController(
     private suspend fun restored(restoredSession: AccountSession) {
         if (state.value !is AccountState.SignedIn && state.value != AccountState.Loading) return
         sessionInstalled = true
-        io { cache.begin(restoredSession.publicKey) }
-        val cached = io { cache.read() } ?: CachedAccount(restoredSession.publicKey, null, null, emptyList(), emptyList())
+        val (cached, avatar) =
+            io {
+                cache.begin(restoredSession.publicKey)
+                val c = cache.read() ?: CachedAccount(restoredSession.publicKey, null, null, emptyList(), emptyList())
+                c to avatars.uri(restoredSession.publicKey)
+            }
         // After the cache calls, as in [refreshed]: when they fail, the next retry waits one step longer.
         retries = 0
         retryAsked = false
         mutableState.value =
             AccountState.SignedIn(
-                AccountUser(cached.publicKey, cached.name),
+                AccountUser(cached.publicKey, cached.name, avatar),
                 cached,
                 Connection.Online,
                 typedPostsGranted = restoredSession.typedPosts,
@@ -854,12 +876,12 @@ class AccountController(
                 val ended = coroutineContext.job
                 try {
                     // The tag files the last refresh read are not read again.
-                    val loaded = call { AccountLoader(core, now).load(publicKey, known = signedIn.cached) }
-                    val known = call { withKnownPlaces(loaded, webPages) }
+                    val loaded = call { AccountLoader(core, avatars, io, now).loadProfiled(publicKey, known = signedIn.cached) }
+                    val known = call { withKnownPlaces(loaded.account, webPages) }
                     enqueue {
                         if (session == current) {
                             refreshEnded(ended)
-                            refreshed(known.account)
+                            refreshed(known.account, loaded.avatarUrl)
                             checkPages(known)
                             refreshFollows()
                         }
@@ -906,16 +928,20 @@ class AccountController(
         if (refreshAgain) refreshData()
     }
 
-    private suspend fun refreshed(loaded: CachedAccount) {
+    private suspend fun refreshed(
+        loaded: CachedAccount,
+        resolvedAvatar: String?,
+    ) {
         val signedIn = state.value as? AccountState.SignedIn ?: return
         if (signedIn.user.publicKey != loaded.publicKey) return
+        val avatar = resolvedAvatar ?: io { avatars.uri(loaded.publicKey) }
         io { cache.replace(loaded) }
         retries = 0
         retryAsked = false
         health.recovered(ServicePart.Homeserver)
         mutableState.value =
             signedIn.copy(
-                user = AccountUser(loaded.publicKey, loaded.name),
+                user = AccountUser(loaded.publicKey, loaded.name, avatar),
                 cached = loaded,
                 connection = Connection.Online,
                 // A newer refresh that started before this result ran still reads.
@@ -973,7 +999,10 @@ class AccountController(
         // Before the steps that can fail: once signed out, no homeserver is missing.
         health.recovered(ServicePart.Homeserver)
         secrets.delete(SecretStore.SESSION)
-        io { cache.clear() }
+        io {
+            cache.clear()
+            avatars.clear()
+        }
         // Also the answers of the collections' checks still running.
         webPages.forget()
         mutableState.value = AccountState.SignedOut(notice = notice)

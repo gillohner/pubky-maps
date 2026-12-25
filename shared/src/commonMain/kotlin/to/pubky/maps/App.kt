@@ -40,7 +40,6 @@ import to.pubky.maps.account.AccountRoute
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.SignInAgain
-import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.account.accountRowTarget
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
@@ -124,9 +123,13 @@ import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
 import to.pubky.maps.write.signInReason
 import to.pubky.maps.write.writesWaiting
+import to.pubky.maps.you.YouRoute
 
 @Serializable
 private data object MapDestination
+
+@Serializable
+private data object YouDestination
 
 @Serializable
 private data object SettingsDestination
@@ -168,6 +171,8 @@ private data object AccountDestination
 @Serializable
 private data class SavedDestination(
     val pickForRoute: Boolean = false,
+    val bookmarks: Boolean = false,
+    val collection: String? = null,
 )
 
 @Serializable
@@ -659,7 +664,8 @@ private fun AppNavigation(
                 }
             MapRoute(
                 servers = settings.servers,
-                onOpenSettings = { navController.open(SettingsDestination) },
+                onOpenYou = { navController.open(YouDestination) },
+                you = (accountState as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user,
                 updates = updateConfig,
                 health = missingServices,
                 links = mapLinks,
@@ -711,6 +717,28 @@ private fun AppNavigation(
                     },
                 pickedRouteBookmark = pickedRouteBookmark,
                 onConsumeRouteBookmark = { pickedRouteBookmark = null },
+            )
+        }
+        composable<YouDestination> {
+            val controller = writes?.controller
+            val normalize: (String) -> String = { controller?.normalize(it) ?: it }
+            YouRoute(
+                account = account,
+                writes = writes,
+                onBack = back,
+                onOpenSettings = { navController.open(SettingsDestination) },
+                onOpenAccount = account?.let { { navController.open(AccountDestination) } },
+                onOpenPlace =
+                    links?.let {
+                        { place ->
+                            val (key, point) = accountRowTarget(place, controller?.own?.value ?: OwnData(), normalize)
+                            openOwnPlace(key, point)
+                        }
+                    },
+                onOpenAllBookmarks = writes?.let { { navController.open(SavedDestination(bookmarks = true)) } },
+                onOpenCollection = writes?.let { { uri -> navController.open(SavedDestination(collection = uri)) } },
+                onOpenAllCollections = writes?.let { { navController.open(SavedDestination()) } },
+                updateReady = updatesState?.readyToInstall != null,
             )
         }
         composable<SettingsDestination> {
@@ -883,32 +911,10 @@ private fun AppNavigation(
                     back()
                 }
                 SystemBack(enabled = waiting != null) { leave() }
-                val controller = writes?.controller
-                val own =
-                    controller
-                        ?.own
-                        ?.collectAsStateWithLifecycle()
-                        ?.value
-                val names = own?.names.orEmpty()
-                val normalize: (String) -> String = { controller?.normalize(it) ?: it }
-                val placeLabel: (String) -> String =
-                    remember(controller, names) {
-                        { place -> accountPlaceLabel(place, names, normalize) }
-                    }
                 AccountRoute(
                     account = account,
                     onBack = leave,
                     reason = waiting?.intent?.signInReason,
-                    placeLabel = placeLabel,
-                    onOpenPlace =
-                        links?.let {
-                            { place ->
-                                val (key, point) = accountRowTarget(place, own ?: OwnData(), normalize)
-                                // Leaving for a place leaves the sign-in, as Back does.
-                                writes?.controller?.leftSignIn()
-                                openOwnPlace(key, point)
-                            }
-                        },
                 )
             }
         }
@@ -951,7 +957,8 @@ private fun AppNavigation(
                 }
             }
             composable<SavedDestination> { entry ->
-                val pickForRoute = entry.toRoute<SavedDestination>().pickForRoute
+                val route = entry.toRoute<SavedDestination>()
+                val pickForRoute = route.pickForRoute
                 val signedIn = accountState as? AccountState.SignedIn
                 val savedMessages = remember { MutableSharedFlow<String>(extraBufferCapacity = 1) }
                 val savedScope = rememberCoroutineScope()
@@ -1032,6 +1039,11 @@ private fun AppNavigation(
                     onBack = back,
                     onShareFile = links?.shareFile,
                     messages = savedMessages,
+                    initialBookmarks = route.bookmarks,
+                    initialCollection = route.collection,
+                    onMissingCollection = {
+                        if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                    },
                 )
             }
         }

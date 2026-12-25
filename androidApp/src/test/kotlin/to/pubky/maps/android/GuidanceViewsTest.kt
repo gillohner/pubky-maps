@@ -101,7 +101,7 @@ class GuidanceViewsTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     missing = missing,
                     mapData = MapDataUi(credits, routing = routeCredits(ServerDefaults.lists, RouteFixtures.found.server)),
                     guidance = ui,
@@ -325,7 +325,7 @@ class GuidanceWithoutAnimationsTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     guidance = guidance,
                 ) {}
             }

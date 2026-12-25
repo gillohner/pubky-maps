@@ -106,7 +106,7 @@ class MapSurfacesContrastTest(
                     mapUnavailable = mapUnavailable,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     missing = setOf(ServicePart.Homeserver),
                     areaPicker = areaPicker,
                     search = MapSearch(search, recents = listOf(RecentSearch(recent)), userLocation = null, actions = SearchActions()),

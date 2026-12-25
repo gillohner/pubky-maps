@@ -114,11 +114,15 @@ fun SavedScreen(
     onBack: () -> Unit,
     onShareFile: ((SharedFile) -> Unit)? = null,
     messages: Flow<String> = emptyFlow(),
+    initialBookmarks: Boolean = false,
+    initialCollection: String? = null,
+    onMissingCollection: () -> Unit = onBack,
 ) {
-    var openList by rememberSaveable { mutableStateOf<String?>(null) }
+    val openedDirectly = rememberSaveable { initialBookmarks || initialCollection != null }
+    var openList by rememberSaveable { mutableStateOf(initialCollection) }
     // The take of the account the open collection was last kept or opened for.
     var openFor by rememberSaveable(stateSaver = AccountTakeSaver) { mutableStateOf<AccountTake?>(null) }
-    var bookmarksOpen by rememberSaveable { mutableStateOf(false) }
+    var bookmarksOpen by rememberSaveable { mutableStateOf(initialBookmarks && initialCollection == null) }
     // Read from the state each time, so the page shows the collection as it changes. A collection
     // missing from it is forgotten once all the collections are known without it (removed on another
     // device, none left, signed out); until then it is kept, as a screen restored after Android
@@ -133,11 +137,12 @@ fun SavedScreen(
             ?.takeUnless { retaken && it.kept != Kept.Phone }
     LaunchedEffect(open, state.listsKnown, state.take) {
         when {
+            open == null && (state.listsKnown || retaken) && openedDirectly && initialCollection != null -> onMissingCollection()
             open == null && (state.listsKnown || retaken) -> openList = null
             state.take != null -> openFor = state.take
         }
     }
-    SystemBack(enabled = open != null || bookmarksOpen) {
+    SystemBack(enabled = !openedDirectly && (open != null || bookmarksOpen)) {
         openList = null
         bookmarksOpen = false
     }
@@ -189,7 +194,12 @@ fun SavedScreen(
                 maxWidth = PageWidth,
                 title = {
                     PageBarTitle(
-                        open?.name ?: if (bookmarksOpen) BOOKMARKED_PLACES else "Bookmarks",
+                        open?.name
+                            ?: when {
+                                openedDirectly && initialCollection != null -> "Collection"
+                                bookmarksOpen -> BOOKMARKED_PLACES
+                                else -> "Bookmarks"
+                            },
                         modifier = Modifier.semantics { heading() },
                     )
                 },
@@ -197,6 +207,7 @@ fun SavedScreen(
                     IconButton(
                         onClick = {
                             when {
+                                openedDirectly -> onBack()
                                 open != null -> openList = null
                                 bookmarksOpen -> bookmarksOpen = false
                                 else -> onBack()
@@ -238,9 +249,25 @@ fun SavedScreen(
     ) { barsPadding ->
         PageColumnBox(barsPadding) { padding ->
             when {
-                open != null -> CollectionPage(open, state, padding, onOpen)
-                bookmarksOpen -> BookmarkedPlacesPage(state, padding, onOpen)
-                else -> BookmarksOverview(state, padding, overviewScroll, openBookmarks, openCollection)
+                open != null -> {
+                    CollectionPage(open, state, padding, onOpen)
+                }
+
+                openedDirectly && initialCollection != null -> {
+                    if (state.refreshing) {
+                        LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
+                            item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                        }
+                    }
+                }
+
+                bookmarksOpen -> {
+                    BookmarkedPlacesPage(state, padding, onOpen)
+                }
+
+                else -> {
+                    BookmarksOverview(state, padding, overviewScroll, openBookmarks, openCollection)
+                }
             }
         }
     }

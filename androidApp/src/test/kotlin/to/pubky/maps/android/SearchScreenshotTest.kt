@@ -240,7 +240,7 @@ class SearchScreenshotTest {
             mapUnavailable = false,
             onRetryMap = {},
             onMyLocation = {},
-            onOpenSettings = {},
+            onOpenYou = {},
             placePage = placePage,
             startSearch =
                 start?.let {

@@ -127,7 +127,7 @@ class MapLayersTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     snackbarHostState = snackbars,
                     foragingCell = foragingCell,
                     foragingRegion = foragingRegion,
@@ -265,7 +265,7 @@ class MapLayersTest {
         // Its handle closes it, for TalkBack too.
         assertTrue(handleActions().contains("Close"))
         // As under a modal sheet, the map's controls behind the shade are out of TalkBack's reach.
-        for (control in listOf("Settings", "Map layers", "Show my location")) {
+        for (control in listOf("You", "Map layers", "Show my location")) {
             compose.onNodeWithContentDescription(control).assertDoesNotExist()
         }
         compose.onNodeWithText("Search").assertDoesNotExist()
@@ -747,7 +747,7 @@ class MapLayersWithoutAnimationsTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     layers =
                         MapLayersUi(
                             MapLayerChoice(type, details, usable = true),

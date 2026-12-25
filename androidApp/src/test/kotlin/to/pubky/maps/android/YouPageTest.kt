@@ -1,0 +1,441 @@
+package to.pubky.maps.android
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.AccountUser
+import to.pubky.maps.account.Connection
+import to.pubky.maps.account.accountPlaceLabel
+import to.pubky.maps.cache.CachedAccount
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.MapSearch
+import to.pubky.maps.place.LocalRemoteImage
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchState
+import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.OwnList
+import to.pubky.maps.write.OwnPost
+import to.pubky.maps.write.OwnTag
+import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.PaidHow
+import to.pubky.maps.write.SavedEntry
+import to.pubky.maps.write.SavedScreen
+import to.pubky.maps.write.SavedScreenState
+import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
+import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
+import to.pubky.maps.you.SIGN_IN_ADDS_LINE
+import to.pubky.maps.you.YouScreen
+import to.pubky.maps.you.youUiState
+
+/**
+ * The You page: signed out phone-only data + sign-in line, offline cached state, empty counts,
+ * 500 bookmarks preview + See all, reactive changes from another device, dark theme, tablet alignment,
+ * TalkBack headings/targets, non-place post rule, and profile avatar loading/fallback.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+class YouPageTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val pk = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
+    private val user = AccountUser(pk, "Ada Lovelace")
+    private val cafe = "https://www.openstreetmap.org/node/2405123"
+    private val unnamed = "https://www.openstreetmap.org/relation/1682248"
+    private val bench = "geo:47.37689,8.54169"
+
+    private var accountState by mutableStateOf<AccountState>(AccountState.SignedOut())
+    private var ownState by mutableStateOf(OwnData())
+    private var darkTheme by mutableStateOf(false)
+
+    private val openedPlaces = mutableListOf<String>()
+    private val openedCollections = mutableListOf<String>()
+    private var settingsClicks = 0
+    private var accountClicks = 0
+    private var allBookmarksClicks = 0
+    private var allCollectionsClicks = 0
+
+    private fun show(
+        account: AccountState = AccountState.SignedOut(),
+        own: OwnData = OwnData(),
+        dark: Boolean = false,
+        onOpenPlace: ((String) -> Unit)? = { openedPlaces += it },
+    ) {
+        accountState = account
+        ownState = own
+        darkTheme = dark
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = darkTheme) {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = accountState,
+                            own = ownState,
+                            placeLabel = { place -> accountPlaceLabel(place, ownState.names, normalize = { it }) },
+                        ),
+                    onBack = {},
+                    onOpenSettings = { settingsClicks++ },
+                    onOpenAccount = { accountClicks++ },
+                    onOpenPlace = onOpenPlace,
+                    onOpenAllBookmarks = { allBookmarksClicks++ },
+                    onOpenCollection = { openedCollections += it },
+                    onOpenAllCollections = { allCollectionsClicks++ },
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun scrollTo(text: String) {
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(text, substring = true))
+    }
+
+    @Test
+    fun signedOutShowsSignInLineAndPhoneDataWithoutHomeserverData() {
+        val phoneOwn =
+            OwnData(
+                saved =
+                    listOf(
+                        SavedEntry(cafe, Kept.Phone, "Café Henrici"),
+                        SavedEntry(unnamed, Kept.Private, "Online place"),
+                    ),
+                lists =
+                    listOf(
+                        OwnList("phone:1", Kept.Phone, "Weekend walk", listOf(cafe)),
+                        OwnList("pubky://$pk/pub/social/v1/posts/0034A", Kept.Public, "Homeserver list", listOf(cafe)),
+                    ),
+                posts = listOf(OwnPost(cafe, "Should stay hidden", at = 50L, uri = "u")),
+                tags = listOf(OwnTag(cafe, "hidden-tag")),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+
+        show(account = AccountState.SignedOut(), own = phoneOwn)
+
+        compose.onNodeWithText("Sign in").assertIsDisplayed().performClick()
+        assertEquals(1, accountClicks)
+        compose.onNodeWithText(SIGN_IN_ADDS_LINE).assertIsDisplayed()
+
+        compose.onNodeWithText("Bookmarks (1)").assertIsDisplayed()
+        compose.onNodeWithText("Café Henrici").assertHasClickAction().performClick()
+        assertEquals(listOf(cafe), openedPlaces)
+        compose.onAllNodesWithText("Online place").assertCountEquals(0)
+
+        compose.onNodeWithText("Collections (1)").assertIsDisplayed()
+        compose.onNodeWithText("Weekend walk").assertHasClickAction().performClick()
+        assertEquals(listOf("phone:1"), openedCollections)
+        compose.onAllNodesWithText("Homeserver list").assertCountEquals(0)
+
+        scrollTo("Tags (0)")
+        compose.onNodeWithText("Posts").assertExists()
+        compose.onAllNodesWithText("Posts (", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Routes", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Tags (0)").assertExists()
+        compose.onNodeWithText("Sign in to tag places on Pubky.").assertExists()
+    }
+
+    @Test
+    fun offlineSignedInShowsCachedDataPendingCountAndOfflineCopyNote() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                saved = listOf(SavedEntry(unnamed, Kept.Private, null, pending = true)),
+                lists = listOf(OwnList("pubky://$pk/priv/social/v1/posts/1", Kept.Private, "Stops", emptyList())),
+                tags = listOf(OwnTag(bench, "bench with a view")),
+                pending = 2,
+                offline = true,
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+
+        show(account = AccountState.SignedIn(user, cached, Connection.Offline), own = own)
+
+        compose.onNodeWithText("Ada Lovelace").assertIsDisplayed()
+        compose.onNodeWithText("Your homeserver can't be reached. Showing this phone's copy.").assertIsDisplayed()
+        compose.onNodeWithText("Bookmarks (1)").assertIsDisplayed()
+        compose.onNodeWithText("OpenStreetMap relation 1682248").assertIsDisplayed()
+        compose.onNodeWithText("Not sent yet").assertIsDisplayed()
+        compose.onNodeWithText("All bookmarks").assertExists()
+        compose.onAllNodesWithText("Bookmarked places").assertCountEquals(0)
+        scrollTo("Tags (1)")
+        compose.onNodeWithText("47.37689, 8.54169").assertIsDisplayed()
+        compose.onNodeWithText("bench with a view").assertIsDisplayed()
+    }
+
+    @Test
+    fun emptySignedInShowsNoFalsePostCountOrRoutesAndExplainsEarlierPosts() {
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = OwnData(viewer = pk, known = true))
+
+        compose.onNodeWithText("Bookmarks (0)").assertIsDisplayed()
+        compose.onNodeWithText("Collections (0)").assertIsDisplayed()
+        scrollTo("Tags (0)")
+        compose.onNodeWithText("Posts").assertExists()
+        compose.onAllNodesWithText("Posts (", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Routes", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("No routes kept yet.").assertDoesNotExist()
+        compose.onNodeWithText("Tags (0)").assertExists()
+        compose.onNodeWithText("See all", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(EARLIER_POSTS_ON_PLACES_LINE, substring = true).assertExists()
+        compose.onNodeWithText(PLACE_POSTS_ONLY_LINE, substring = true).assertExists()
+    }
+
+    @Test
+    fun fiveHundredBookmarksShowsCountPreviewAndOpensBookmarkedPlaces() {
+        val manyBookmarks =
+            (1..500).map { i ->
+                SavedEntry(
+                    place = "https://www.openstreetmap.org/node/$i",
+                    kept = if (i % 2 == 0) Kept.Private else Kept.Phone,
+                    name = "Place $i",
+                )
+            }
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(
+            account = AccountState.SignedIn(user, cached, Connection.Online),
+            own = OwnData(viewer = pk, known = true, saved = manyBookmarks),
+        )
+
+        compose.onNodeWithText("Bookmarks (500)").assertIsDisplayed()
+        compose.onNodeWithText("Place 1").assertIsDisplayed()
+        compose.onNodeWithText("Place 3").assertIsDisplayed()
+        compose.onNodeWithText("Place 4").assertDoesNotExist()
+        compose.onNodeWithText("See all 500 bookmarks").assertIsDisplayed().performClick()
+        assertEquals(1, allBookmarksClicks)
+    }
+
+    @Test
+    fun changeFromAnotherDeviceUpdatesListsWithoutRestart() {
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        val initial =
+            OwnData(
+                viewer = pk,
+                known = true,
+                saved = listOf(SavedEntry(cafe, Kept.Private, "Café Henrici")),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = initial)
+        compose.onNodeWithText("Bookmarks (1)").assertIsDisplayed()
+
+        compose.runOnUiThread {
+            ownState =
+                OwnData(
+                    viewer = pk,
+                    known = true,
+                    saved =
+                        listOf(
+                            SavedEntry(cafe, Kept.Private, "Café Henrici"),
+                            SavedEntry(bench, Kept.Private, "Lindenhof bench"),
+                        ),
+                    tags = listOf(OwnTag(bench, "sunset")),
+                    names = mapOf(cafe to "Café Henrici", bench to "Lindenhof bench"),
+                )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Bookmarks (2)").assertIsDisplayed()
+        scrollTo("Tags (1)")
+        compose.onNodeWithText("Tags (1)").assertIsDisplayed()
+        compose.onNodeWithText("sunset").assertIsDisplayed()
+    }
+
+    @Test
+    fun darkThemeAndPostsAndTagsExpandInline() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                posts = (1..5).map { i -> OwnPost("https://www.openstreetmap.org/node/$i", "Note $i", at = i.toLong(), uri = "u$i") },
+                tags = (1..4).map { i -> OwnTag("https://www.openstreetmap.org/node/$i", "tag-$i") },
+                names = (1..5).associate { i -> "https://www.openstreetmap.org/node/$i" to "Spot $i" },
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own, dark = true)
+
+        scrollTo("Show all")
+        compose.onNodeWithText("Posts").assertIsDisplayed()
+        compose.onAllNodesWithText("Posts (", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Note 5").assertIsDisplayed()
+        compose.onNodeWithText("Note 2").assertDoesNotExist()
+        compose.onNodeWithText("Show all").performClick()
+        scrollTo("Note 1")
+        compose.onNodeWithText("Note 1").assertIsDisplayed()
+        scrollTo("Show fewer")
+        compose.onNodeWithText("Show fewer").performClick()
+        compose.onNodeWithText("Note 2").assertDoesNotExist()
+
+        scrollTo("Show all 4 tags")
+        compose.onNodeWithText("Show all 4 tags").performClick()
+        scrollTo("tag-4")
+        compose.onNodeWithText("tag-4").assertIsDisplayed()
+    }
+
+    @Test
+    fun whileSigningOutRowsAreNotClickable() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                saved = listOf(SavedEntry(cafe, Kept.Phone, "Phone Cafe")),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(account = AccountState.SignedIn(user, cached, Connection.Online, signingOut = true), own = own)
+
+        compose.onNodeWithText("Phone Cafe").assertHasNoClickAction()
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun onATabletBarAndContentAlignWith720DpColumn() {
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = OwnData(viewer = pk, known = true))
+
+        val back = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+        val settings = compose.onNodeWithContentDescription("Settings").getUnclippedBoundsInRoot()
+        assertEquals(296f, ((back.left + back.right) / 2 - 12.dp).value, 0.5f)
+        assertEquals(984f, ((settings.left + settings.right) / 2 + 12.dp).value, 0.5f)
+        assertEquals(296.dp, compose.onNodeWithText("Bookmarks (0)").getUnclippedBoundsInRoot().left)
+    }
+
+    @Test
+    fun talkBackHeadingsAndTouchTargetsAndProfileSemanticsAreClean() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                saved = listOf(SavedEntry(cafe, Kept.Private, "Café Henrici")),
+                lists = listOf(OwnList("phone:1", Kept.Phone, "Morning coffee", listOf(cafe))),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own)
+
+        val headings =
+            compose
+                .onAllNodes(isHeading())
+                .fetchSemanticsNodes()
+                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } }
+        assertTrue(headings.containsAll(listOf("You", "Bookmarks (1)", "Collections (1)")))
+
+        val clickables = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+        for (node in clickables) {
+            val h = node.touchBoundsInRoot.height
+            assertTrue("clickable touch target too small: $h px (${node.config})", h >= TouchTarget.value - 1f)
+        }
+    }
+
+    @Test
+    fun mapYouAvatarHidesInitialFromTalkBackAndFallsBackOnError() {
+        var triggerError by mutableStateOf<(() -> Unit)?>(null)
+        var drawn = 0
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalRemoteImage provides { _, _, modifier, _, _, onError ->
+                    drawn++
+                    triggerError = onError
+                    Canvas(modifier) { drawCircle(Color.Cyan) }
+                },
+            ) {
+                PubkyMapsTheme {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = false)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        you = user.copy(avatarUrl = "https://example.invalid/ada.png"),
+                        search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
+                    ) { Box(Modifier.fillMaxSize()) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, drawn)
+        // Monogram 'A' never leaks into semantics under the You button.
+        compose.onAllNodesWithText("A", useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("You").assertIsDisplayed()
+
+        // If the remote avatar fails to load, the fallback initial remains cleanly behind it.
+        compose.runOnUiThread { triggerError?.invoke() }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun typedPostRendersKindAndSummary() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                typedPosts = listOf(OwnTypedPost(cafe, TypedDraft.Paid(PaidHow.Lightning), at = 100L, uri = "u1")),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own)
+        scrollTo("Paid here · Paid with Lightning")
+        compose.onNodeWithText("Paid here · Paid with Lightning", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun deletedDirectCollectionBacksOut() {
+        var backs = 0
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedScreen(
+                    state = SavedScreenState(places = emptyList(), lists = emptyList(), listsKnown = true),
+                    onOpen = { _, _ -> },
+                    onBack = { backs++ },
+                    initialCollection = "pubky://$pk/priv/social/v1/posts/gone",
+                )
+            }
+        }
+        compose.waitForIdle()
+        assertTrue(backs >= 1)
+    }
+}

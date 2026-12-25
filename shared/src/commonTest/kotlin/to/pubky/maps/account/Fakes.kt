@@ -146,6 +146,15 @@ class FakePubkyCore : PubkyCore {
         return files[uri] ?: throw CoreFailure.NotFound(uri)
     }
 
+    override suspend fun publicGetBounded(
+        uri: String,
+        maxBytes: Int,
+    ): ByteArray {
+        val bytes = publicGet(uri)
+        if (bytes.size > maxBytes) throw CoreFailure.Other("the file is larger than allowed")
+        return bytes
+    }
+
     override suspend fun get(path: String): ByteArray {
         gets += path
         failReads?.let { throw it }

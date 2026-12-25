@@ -92,7 +92,7 @@ class MapStyleRetryTest {
                         mapUnavailable = styleRetry.unavailable,
                         onRetryMap = styleRetry::retryNow,
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         updateReady = false,
                         missing = emptySet(),
                         onTryAgain = {},

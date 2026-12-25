@@ -24,25 +24,29 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.successColor
 import kotlin.time.Instant
 
 /**
  * The next departures from a public transport stop, as Google Maps lists them on a stop's page: each
- * with its line, where it goes, when it leaves (late in red, as the SBB app shows it) and from which
- * platform, and in how many minutes. Under the title, the timetable's name of the stop when the page
- * calls it otherwise (a big station's tram stop is a stop of its own); under the list, the timetable's
- * credit. While the first answer is awaited, a placeholder row per departure it will list holds the
- * list's room, so the sections under it do not jump when the answer comes; with no stop that is the
- * place, or no answer, there is no section.
+ * with its line, where it goes, when it leaves (late in red, as the SBB app shows it; "Live" in
+ * green only when real-time data is present) and from which platform, and in how many minutes.
+ * Times are shown in the stop's own time zone. Under the title, the timetable's name of the stop
+ * when the page calls it otherwise (a big station's tram stop is a stop of its own); under the
+ * list, the timetable's credit. While the first answer is awaited, a placeholder row per departure it
+ * will list holds the list's room, so the sections under it do not jump when the answer comes; with
+ * no stop that is the place, or no answer, there is no section.
  */
 @Composable
 internal fun DeparturesSection(
@@ -62,6 +66,10 @@ internal fun DeparturesSection(
         if (placeName == null || normalizeForMatch(placeName) != normalizeForMatch(board.stop)) {
             SmallText("From ${board.stop}", Modifier.padding(horizontal = Space.lg))
         }
+        val zone =
+            board.timeZoneId?.let { id -> runCatching { TimeZone.of(id) }.getOrNull() }
+                ?: placeTimeZone(state.stop.point)
+                ?: context.timeZone
         val nowSeconds = context.nowMillis / 1000
         val departures = shownDepartures(board, nowSeconds)
         if (departures.isEmpty()) {
@@ -71,15 +79,17 @@ internal fun DeparturesSection(
                 modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
             )
         }
-        // Every badge as wide as the widest line, so the destinations start in one column.
+        // Every badge as wide as the widest line (capped so long line names never starve the destination).
         val measurer = rememberTextMeasurer()
         val badgeStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
         val density = LocalDensity.current
         val badgeWidth =
-            with(density) {
-                (departures.maxOfOrNull { measurer.measure(it.line, badgeStyle, maxLines = 1).size.width } ?: 0).toDp()
-            } + BadgePadding * 2
-        departures.forEach { DepartureRow(it, nowSeconds, TIMETABLE_ZONE, badgeStyle, badgeWidth) }
+            (
+                with(density) {
+                    (departures.maxOfOrNull { measurer.measure(it.line, badgeStyle, maxLines = 1).size.width } ?: 0).toDp()
+                } + BadgePadding * 2
+            ).coerceIn(MinBadgeWidth, MaxBadgeWidth)
+        departures.forEach { DepartureRow(it, nowSeconds, zone, badgeStyle, badgeWidth) }
         Column(Modifier.padding(horizontal = Space.lg)) {
             when (state.notUpdated) {
                 NotUpdated.Unreachable -> {
@@ -93,12 +103,13 @@ internal fun DeparturesSection(
 
                 null -> {}
             }
-            LicenceLine("Timetable: opentransportdata.swiss", TIMETABLE_TERMS, onOpenLink)
+            val credit = board.credit ?: ServerDefaults.opendataChTimetable
+            LicenceLine(credit.label, credit.url, onOpenLink)
         }
     }
 }
 
-/** One departure: its line's badge, where it goes, its time and platform, the minutes until it leaves; one TalkBack stop. */
+/** One departure: its line's badge, where it goes, its time, live mark and platform, and the minutes until it leaves; one TalkBack stop. */
 @Composable
 private fun DepartureRow(
     departure: Departure,
@@ -120,20 +131,27 @@ private fun DepartureRow(
     ) {
         Box(
             Modifier
-                .width(maxOf(badgeWidth, MinBadgeWidth))
+                .width(badgeWidth)
                 .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.small)
                 .padding(horizontal = BadgePadding, vertical = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(departure.line, style = badgeStyle, color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1, softWrap = false)
+            Text(
+                departure.line,
+                style = badgeStyle,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
         }
         Column(Modifier.weight(1f)) {
             Text(departure.to, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            // The time and the platform side by side, the platform under the time when both do not fit.
+            // The time, live mark and platform side by side, wrapping cleanly at large font sizes.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
                 Text(
                     buildAnnotatedString {
-                        append(clockTime(departure.planned, zone))
+                        append(clockTime(departure.planned, zone, nowSeconds))
                         if (late != null) {
                             withStyle(SpanStyle(color = lateColour, fontWeight = FontWeight.Medium)) { append("\u00A0+$late") }
                         }
@@ -141,7 +159,15 @@ private fun DepartureRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                departure.platform?.let { SmallText("Platform\u00A0$it") }
+                if (departure.live) {
+                    Text(
+                        "Live",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = successColor,
+                    )
+                }
+                departure.platform?.let { SmallText(if (it.length <= 3) "Platform\u00A0$it" else "Platform $it") }
             }
         }
         minutesUntil(departure, nowSeconds)?.let {
@@ -189,31 +215,34 @@ internal fun minutesUntil(
     }
 }
 
-/** What TalkBack says of a departure: "S2 to Ziegelbrücke at 14:47, 2 minutes late, platform 32, in 5 min". */
+/** What TalkBack says of a departure: "S2 to Ziegelbrücke at 14:47, 2 minutes late, live, platform 32, in 5 min". */
 internal fun departureDescription(
     departure: Departure,
     nowSeconds: Long,
     zone: TimeZone,
 ): String =
     listOfNotNull(
-        "${departure.line} to ${departure.to} at ${clockTime(departure.planned, zone)}",
+        "${departure.line} to ${departure.to} at ${clockTime(departure.planned, zone, nowSeconds)}",
         departure.delay?.takeIf { it > 0 }?.let { if (it == 1) "1 minute late" else "$it minutes late" },
+        if (departure.live) "live" else null,
         departure.platform?.let { "platform $it" },
         minutesUntil(departure, nowSeconds)?.let { if (it == "Now") "leaving now" else "in $it" },
     ).joinToString(", ")
 
-/** "14:07", in [zone]. */
+/** "14:07", or "Sat 08:18" when on another calendar day than [nowSeconds] in [zone]. */
 internal fun clockTime(
     epochSeconds: Long,
     zone: TimeZone,
+    nowSeconds: Long? = null,
 ): String {
     val time = Instant.fromEpochSeconds(epochSeconds).toLocalDateTime(zone)
-    return "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
+    val hhMm = "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
+    val today = nowSeconds?.let { Instant.fromEpochSeconds(it).toLocalDateTime(zone).date }
+    return if (today != null && time.date != today) "${weekdayShort(time.date)} $hhMm" else hhMm
 }
 
 /**
- * The zone the departures' times are told in: the Swiss timetable's, whatever the phone's is, so a
- * phone set to another zone (or looking at Zürich from abroad) reads the times on the stop's signs.
+ * The zone the departures' times are told in when a Swiss Transport API board has no explicit zone ID.
  * The minutes until a departure do not depend on it.
  */
 internal val TIMETABLE_ZONE: TimeZone = TimeZone.of("Europe/Zurich")
@@ -223,5 +252,5 @@ private val BadgePadding = 6.dp
 /** A short line's badge ("S2") as wide as a thumb's tap, so a list of them reads as one column. */
 private val MinBadgeWidth = 48.dp
 
-/** opentransportdata.swiss' terms of use, which ask for the source to be named. */
-private const val TIMETABLE_TERMS = "https://opentransportdata.swiss/en/terms-of-use/"
+/** Upper bound on a line badge width so long line names never squeeze destination text at 200 % font. */
+private val MaxBadgeWidth = 104.dp

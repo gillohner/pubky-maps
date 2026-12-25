@@ -143,14 +143,14 @@ The idle map has 5 tap targets and 2 texts:
 | Control | Where | What it does |
 | --- | --- | --- |
 | Search bar | Top, 16 dp from the edges and the status bar; 56 dp high | Opens search ([Search](search.md)). Its hint is "Search" |
-| Settings | At the search bar's end | Opens Settings. A red dot while an update is ready |
+| You | At the search bar's end | Opens [You](you.md) (which holds Settings). Your profile avatar when signed in; a red dot while an update is ready |
 | Layers | Bottom end, over My location | Opens the [Layers](#layers) panel |
 | My location | Bottom end, 16 dp from the edges | Moves the map to you and follows you |
 | Credits | Bottom start, 16 dp from the edges | Opens [Map data](#credits-and-map-data) |
 
 The round buttons are 48 dp, on one vertical axis, 12 dp apart. From the top: the compass, the zoom
 buttons, Layers, My location. While the search field has focus or holds text, Back and clear take
-the place of the magnifier, the offline icon and Settings.
+the place of the magnifier, the offline icon and You.
 
 - **Compass**: shows while the map is turned or tilted. Its needle points north; a tap turns the map
   north up and flat.
@@ -162,7 +162,7 @@ the place of the magnifier, the offline icon and Settings.
   app, that comes during that first move leaves the map where it went, and nothing follows. The zoom buttons and the
   compass keep it following. While it follows, the icon is filled
   and TalkBack says "Following".
-- **Offline icon**: a `cloud_off` icon in the search bar, before Settings, while the phone has no
+- **Offline icon**: a `cloud_off` icon in the search bar, before You, while the phone has no
   connection or Offline mode is on; the hint says "Search offline". A tap opens the offline sheet
   ([Offline maps](offline.md#on-the-map)); where the app has no regions (iOS for now) it says "No
   connection. The map shows what this phone has kept." in a snackbar.
@@ -179,7 +179,7 @@ a captive portal) counts as a connection; a server that does not answer is a mis
 
 | When | What happens |
 | --- | --- |
-| Idle map, panning or zooming | The search bar, Settings, Layers, My location, the zoom buttons (when on), the compass (while turned), the credits and the notices always show: nothing fades on a pan or hides on an empty map tap |
+| Idle map, panning or zooming | The search bar, You, Layers, My location, the zoom buttons (when on), the compass (while turned), the credits and the notices always show: nothing fades on a pan or hides on an empty map tap |
 | You tap the map where there is no place or street-level photo | Closes an open place sheet (outside route planning), or does nothing |
 | A results, place, route or track sheet is under its top stop | Layers, My location, the zoom buttons, the compass and the credits ride on the sheet's top edge, 12 dp over it |
 | The sheet rises over half | They fade over the 64 dp before their top would reach under the search bar, and are left out from there up; when the sheet rests in that span, they settle cleanly to hidden (under half opacity) or fully shown |

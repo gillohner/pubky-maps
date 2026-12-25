@@ -333,4 +333,34 @@ class AppSettingsTest {
         assertFalse(SynonymHosts.isSynonymServer("https://pubky.app.example.org"))
         assertFalse(SynonymHosts.isSynonymServer("not an address"))
     }
+
+    @Test
+    fun anAddedDeparturesServerCarriesThePickedApiAndAttribution() {
+        val withMotis =
+            assertIs<AppSettings.AddServerResult.Added>(
+                defaults.withServerAdded(Service.Departures, "https://motis.example.org", "My MOTIS", DeparturesApi.Motis),
+            ).settings
+        val motisEntry = withMotis.servers[Service.Departures].last()
+        assertEquals(DeparturesApi.Motis, motisEntry.departuresApi)
+        assertEquals(listOf(AttributionLink("My MOTIS", "https://motis.example.org")), motisEntry.attribution)
+
+        val transitousMirror =
+            assertIs<AppSettings.AddServerResult.Added>(
+                defaults.withServerAdded(Service.Departures, "https://eu.transitous.org", "Transitous EU", DeparturesApi.Motis),
+            ).settings
+        assertEquals(listOf(ServerDefaults.transitous), transitousMirror.servers[Service.Departures].last().attribution)
+
+        val withTransport =
+            assertIs<AppSettings.AddServerResult.Added>(
+                defaults.withServerAdded(
+                    Service.Departures,
+                    "https://transport.example.ch",
+                    "Local Transport API",
+                    DeparturesApi.TransportApi,
+                ),
+            ).settings
+        val transportEntry = withTransport.servers[Service.Departures].last()
+        assertEquals(DeparturesApi.TransportApi, transportEntry.departuresApi)
+        assertEquals(listOf(ServerDefaults.opendataChTimetable), transportEntry.attribution)
+    }
 }

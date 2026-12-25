@@ -215,7 +215,16 @@ fun androidPlaceServices(
         streetPhotoLayer = StreetPhotoLayer(HttpStreetPhotoTiles(client), main, health),
         streetWalk = StreetWalk(HttpStreetWalk(client, servers = { servers(Service.Panoramax) }), main),
         tileLayers = TileLayers(HttpTileProbe(client, tileUrlRewrite), main, health),
-        departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),
+        departures =
+            DeparturesController(
+                HttpDepartures(
+                    departuresHttpClient(appVersion),
+                    servers = { (settings.settings.value ?: AppSettings()).servers[Service.Departures] },
+                ),
+                main,
+                health,
+                cacheKey = { (settings.settings.value ?: AppSettings()).servers[Service.Departures] },
+            ),
         bitcoin =
             BitcoinLayer(
                 HttpBtcMap(client),

@@ -57,7 +57,7 @@ connection.
 ### On the map
 
 - Offline mode and a phone without a connection look the same: a `cloud_off` icon in the search
-  bar, before Settings, and the hint "Search offline". There is no banner, and the list of
+  bar, before You, and the hint "Search offline". There is no banner, and the list of
   missing services does not show (the icon says it once). Without a connection is the map's one
   state ([Map](map.md#controls)); the region downloads read the same network, with whether it is
   metered.

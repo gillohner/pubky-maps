@@ -220,6 +220,13 @@ private fun ServerRow(
         supportingContent = {
             Column {
                 Text(entry.url.removePrefix("https://"))
+                entry.departuresApi?.let { api ->
+                    Text(
+                        api.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (isSynonym) Badge(SYNONYM_BADGE, Modifier.padding(top = Space.xs))
                 if (note != null) Text(note, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = Space.xs))
             }

@@ -57,8 +57,9 @@ again.
   ([Map](map.md#notices)): a tap installs it. A swipe to the side puts it away until the app starts
   again. Once installed from the chip, or offered in a dialog (also a cancelled one), that version is
   not offered on the map again; the dot and the card stay while it waits.
-- **Settings button:** carries a dot ("Settings, update ready" for TalkBack) while a found update
-  waits to be installed.
+- **You and Settings buttons:** the map's **You** button carries a dot (`"You, update ready"` for
+  TalkBack), and **You**'s top-bar **Settings** gear carries the dot (`"Settings, update ready"`)
+  while a found update waits to be installed.
 - **Settings:** opens with a card at the top: the version, its size, the installed version, and
   **Install**.
 

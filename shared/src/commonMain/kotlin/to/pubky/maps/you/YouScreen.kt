@@ -1,0 +1,663 @@
+package to.pubky.maps.you
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.Connection
+import to.pubky.maps.account.ProfileAvatar
+import to.pubky.maps.account.Signer
+import to.pubky.maps.account.shortPubkyId
+import to.pubky.maps.map.UpdateDot
+import to.pubky.maps.map.settingsLabel
+import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.ListRow
+import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageBarTitle
+import to.pubky.maps.ui.PageColumnBox
+import to.pubky.maps.ui.PageIntro
+import to.pubky.maps.ui.PageWidth
+import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.SectionHeader
+import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.KeptBadge
+import to.pubky.maps.write.KeptLine
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.OwnList
+import to.pubky.maps.write.ROW_LINES
+import to.pubky.maps.write.RowText
+import to.pubky.maps.write.placeText
+import to.pubky.maps.write.rowFactsText
+import to.pubky.maps.write.rowsToTellApart
+import to.pubky.maps.write.savedLine
+import to.pubky.maps.write.title
+import to.pubky.maps.write.whereText
+
+/** How many items each section of the You page shows before a "See all" / "Show all" control. */
+internal const val YOU_PREVIEW_ITEMS = 3
+
+/** Sign-in value proposition shown on You while signed out. */
+const val SIGN_IN_ADDS_LINE =
+    "Keep bookmarks, collections, posts and tags on your homeserver across devices."
+
+/** Plain rule shown under Posts on You so users know non-place Pubky posts stay out. */
+const val PLACE_POSTS_ONLY_LINE =
+    "Only things about places show here; other Pubky posts are not shown."
+
+/** Shown under Posts on You while earlier posts are not yet listed from the homeserver. */
+const val EARLIER_POSTS_ON_PLACES_LINE =
+    "Posts and photos sent earlier are on their places' pages."
+
+private val ACCOUNT_AVATAR_SIZE = 48.dp
+private val PENDING_ICON_SIZE = 16.sp
+private const val SUPPORTING_MAX_LINES = 3
+
+/** One bookmarked place shown on the You page. */
+data class YouBookmarkItem(
+    val place: String,
+    val title: String,
+    val supporting: String?,
+    val kept: Kept,
+    val pending: Boolean = false,
+)
+
+/** One post, photo or typed post written about a place. */
+data class YouPostItem(
+    val place: String,
+    val placeName: String,
+    val text: String,
+    val at: Long,
+    val photo: Boolean = false,
+    val pending: Boolean = false,
+    val typedKindTitle: String? = null,
+)
+
+/** One tag put on a place. */
+data class YouTagItem(
+    val place: String,
+    val placeName: String,
+    val label: String,
+    val pending: Boolean = false,
+)
+
+/** Everything shown on the You page: Profile, Bookmarks, Collections, Posts and Tags. */
+data class YouUiState(
+    val account: AccountState = AccountState.SignedOut(),
+    val bookmarks: List<YouBookmarkItem> = emptyList(),
+    val collections: List<OwnList> = emptyList(),
+    val posts: List<YouPostItem> = emptyList(),
+    val tags: List<YouTagItem> = emptyList(),
+    val pendingWrites: Int = 0,
+    val refreshing: Boolean = false,
+)
+
+/** Builds [YouUiState] from [account] and phone/cached [own] data, without network waits. */
+fun youUiState(
+    account: AccountState,
+    own: OwnData,
+    placeLabel: (String) -> String,
+    refreshing: Boolean = false,
+): YouUiState {
+    val signedOutOrEnding = account !is AccountState.SignedIn || account.signingOut
+    val visibleSaved =
+        if (signedOutOrEnding) {
+            own.saved.filter { it.kept == Kept.Phone }
+        } else {
+            own.saved
+        }
+    val orderedSaved =
+        visibleSaved.sortedWith(
+            compareByDescending<to.pubky.maps.write.SavedEntry> { it.pending }
+                .thenBy { it.kept != Kept.Phone },
+        )
+    val rowTexts =
+        orderedSaved.map { entry ->
+            RowText(entry.place, entry.name ?: own.names[entry.place], entry.summary ?: own.summaries[entry.place])
+        }
+    val toTellApart = rowsToTellApart(rowTexts)
+    val bookmarks =
+        orderedSaved.zip(rowTexts).map { (entry, rowText) ->
+            val title = entry.name ?: own.names[entry.place] ?: placeText(entry.place)
+            val where = whereText(entry.place, entry.point ?: own.points[entry.place]).takeIf { rowText.key() in toTellApart }
+            YouBookmarkItem(
+                place = entry.place,
+                title = title,
+                supporting = savedLine(entry.summary ?: own.summaries[entry.place], where),
+                kept = entry.kept,
+                pending = entry.pending,
+            )
+        }
+    val visibleLists =
+        if (signedOutOrEnding) {
+            own.lists.filter { it.kept == Kept.Phone }
+        } else {
+            own.lists
+        }
+    val collections =
+        visibleLists.sortedWith(
+            compareByDescending<OwnList> { it.pending }
+                .thenByDescending { collectionRecencyKey(it.uri) },
+        )
+    val posts =
+        if (signedOutOrEnding) {
+            emptyList()
+        } else {
+            (
+                own.posts.map { post ->
+                    val trimmed = post.text.trim()
+                    val body =
+                        trimmed.ifEmpty {
+                            val n = post.photoFiles.size
+                            if (n > 0) {
+                                if (n == 1) "1 photo" else "$n photos"
+                            } else {
+                                "Post"
+                            }
+                        }
+                    YouPostItem(
+                        place = post.place,
+                        placeName = placeLabel(post.place),
+                        text = body,
+                        at = post.at,
+                        photo = post.photoFiles.isNotEmpty(),
+                        pending = post.uri == null,
+                    )
+                } +
+                    own.typedPosts.map { typed ->
+                        YouPostItem(
+                            place = typed.place,
+                            placeName = placeLabel(typed.place),
+                            text = typed.summary.ifEmpty { typed.kind.title },
+                            at = typed.at,
+                            photo = false,
+                            pending = typed.uri == null,
+                            typedKindTitle = typed.kind.title,
+                        )
+                    }
+            ).sortedByDescending { it.at }
+        }
+    val tags =
+        if (signedOutOrEnding) {
+            emptyList()
+        } else {
+            val pending = own.tags.filter { it.pending }.asReversed()
+            val synced = own.tags.filterNot { it.pending }
+            (pending + synced).map { tag ->
+                YouTagItem(
+                    place = tag.place,
+                    placeName = placeLabel(tag.place),
+                    label = tag.label,
+                    pending = tag.pending,
+                )
+            }
+        }
+    return YouUiState(
+        account = account,
+        bookmarks = bookmarks,
+        collections = collections,
+        posts = posts,
+        tags = tags,
+        pendingWrites = if (signedOutOrEnding) 0 else own.pending,
+        refreshing = refreshing,
+    )
+}
+
+private fun collectionRecencyKey(uri: String): String = uri.substringAfterLast('/').removePrefix(OwnList.PHONE_PREFIX)
+
+/**
+ * The "You" page: everything that belongs to the user on this phone and on their homeserver in one
+ * place — Profile, Bookmarks, Collections, Posts and Tags — drawn from local data first
+ * and usable offline or signed out, with Settings on the top bar's gear.
+ */
+@Composable
+fun YouScreen(
+    state: YouUiState,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAccount: (() -> Unit)? = null,
+    onOpenPlace: ((place: String) -> Unit)? = null,
+    onOpenAllBookmarks: (() -> Unit)? = null,
+    onOpenCollection: ((uri: String) -> Unit)? = null,
+    onOpenAllCollections: (() -> Unit)? = null,
+    updateReady: Boolean = false,
+) {
+    val account = state.account
+    val signedIn = account as? AccountState.SignedIn
+    val isSignedInActive = signedIn != null && !signedIn.signingOut
+    val openPlace = onOpenPlace.takeUnless { signedIn?.signingOut == true }
+    var showAllPosts by rememberSaveable { mutableStateOf(false) }
+    var showAllTags by rememberSaveable { mutableStateOf(false) }
+    val showSpinner = state.refreshing || signedIn?.refreshing == true || signedIn?.signingOut == true
+
+    Scaffold(
+        topBar = {
+            PageBar(
+                maxWidth = PageWidth,
+                title = { PageBarTitle("You", modifier = Modifier.semantics { heading() }) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(AppIcons.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    Box {
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(AppIcons.Settings, contentDescription = settingsLabel(updateReady))
+                        }
+                        if (updateReady) {
+                            UpdateDot(
+                                ringColor = TopAppBarDefaults.topAppBarColors().containerColor,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(top = Space.xs, end = Space.xs),
+                            )
+                        }
+                    }
+                },
+            )
+        },
+    ) { barsPadding ->
+        PageColumnBox(barsPadding) { columnPadding ->
+            LazyColumn(
+                contentPadding = columnPadding,
+                modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth(),
+            ) {
+                if (showSpinner) {
+                    item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                }
+                item(key = "profile") {
+                    ProfileHeaderRow(
+                        account = account,
+                        pendingWrites = state.pendingWrites,
+                        onOpenAccount = onOpenAccount,
+                    )
+                }
+
+                item(key = "bookmarks-header") { SectionHeader("Bookmarks (${state.bookmarks.size})") }
+                if (state.bookmarks.isEmpty()) {
+                    item(key = "bookmarks-empty") {
+                        PageIntro(
+                            if (isSignedInActive) {
+                                "Places you bookmark show here. Tap Bookmark on a place's page."
+                            } else {
+                                "Places you bookmark on this phone show here. Tap Bookmark on a place's page."
+                            },
+                        )
+                    }
+                } else {
+                    items(state.bookmarks.take(YOU_PREVIEW_ITEMS), key = { "bm:${it.kept}:${it.place}" }) { item ->
+                        BookmarkPreviewRow(
+                            item = item,
+                            showPhoneBadge = isSignedInActive && item.kept == Kept.Phone,
+                            onClick = openPlace?.let { open -> { open(item.place) } },
+                        )
+                    }
+                    if (onOpenAllBookmarks != null) {
+                        item(key = "bookmarks-all") {
+                            ListRow(
+                                title =
+                                    if (state.bookmarks.size > YOU_PREVIEW_ITEMS) {
+                                        "See all ${state.bookmarks.size} bookmarks"
+                                    } else {
+                                        "All bookmarks"
+                                    },
+                                summary = null,
+                                end = RowEnd.Page,
+                                icon = AppIcons.BookmarkBorder,
+                                onClick = onOpenAllBookmarks,
+                                onClickLabel = "Open bookmarks",
+                                titleMaxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                item(key = "collections-header") { SectionHeader("Collections (${state.collections.size})") }
+                if (state.collections.isEmpty()) {
+                    item(key = "collections-empty") {
+                        PageIntro("Collections you make show here. Tap Add to collection on a place's page.")
+                    }
+                } else {
+                    items(state.collections.take(YOU_PREVIEW_ITEMS), key = { "col:${it.uri}" }) { collection ->
+                        CollectionPreviewRow(
+                            collection = collection,
+                            onClick = onOpenCollection?.let { open -> { open(collection.uri) } },
+                        )
+                    }
+                    if (state.collections.size > YOU_PREVIEW_ITEMS && onOpenAllCollections != null) {
+                        item(key = "collections-all") {
+                            ListRow(
+                                title = "See all ${state.collections.size} collections",
+                                summary = null,
+                                end = RowEnd.Page,
+                                icon = AppIcons.SavedList,
+                                onClick = onOpenAllCollections,
+                                onClickLabel = "Open collections",
+                                titleMaxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                item(key = "posts-header") { SectionHeader("Posts") }
+                if (state.posts.isEmpty()) {
+                    item(key = "posts-empty") {
+                        PageIntro(
+                            if (isSignedInActive) {
+                                "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
+                            } else {
+                                "Sign in to write posts and share photos about places. $PLACE_POSTS_ONLY_LINE"
+                            },
+                        )
+                    }
+                } else {
+                    val shownPosts = if (showAllPosts) state.posts else state.posts.take(YOU_PREVIEW_ITEMS)
+                    itemsIndexed(shownPosts, key = { idx, item -> "post:$idx:${item.place}:${item.at}" }) { _, item ->
+                        PostPreviewRow(
+                            item = item,
+                            onClick = openPlace?.let { open -> { open(item.place) } },
+                        )
+                    }
+                    if (state.posts.size > YOU_PREVIEW_ITEMS) {
+                        item(key = "posts-more") {
+                            TextButton(
+                                onClick = { showAllPosts = !showAllPosts },
+                                modifier = Modifier.padding(horizontal = Space.lg),
+                            ) {
+                                Text(if (showAllPosts) "Show fewer" else "Show all")
+                            }
+                        }
+                    }
+                    item(key = "posts-note") { PageIntro("$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE") }
+                }
+
+                item(key = "tags-header") { SectionHeader("Tags (${state.tags.size})") }
+                if (state.tags.isEmpty()) {
+                    item(key = "tags-empty") {
+                        PageIntro(
+                            if (isSignedInActive) "No tags yet." else "Sign in to tag places on Pubky.",
+                        )
+                    }
+                } else {
+                    val shownTags = if (showAllTags) state.tags else state.tags.take(YOU_PREVIEW_ITEMS)
+                    items(shownTags, key = { "tag:${it.place}:${it.label}" }) { item ->
+                        TagPreviewRow(
+                            item = item,
+                            onClick = openPlace?.let { open -> { open(item.place) } },
+                        )
+                    }
+                    if (state.tags.size > YOU_PREVIEW_ITEMS) {
+                        item(key = "tags-more") {
+                            TextButton(
+                                onClick = { showAllTags = !showAllTags },
+                                modifier = Modifier.padding(horizontal = Space.lg),
+                            ) {
+                                Text(if (showAllTags) "Show fewer" else "Show all ${state.tags.size} tags")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileHeaderRow(
+    account: AccountState,
+    pendingWrites: Int,
+    onOpenAccount: (() -> Unit)?,
+) {
+    when (account) {
+        is AccountState.SignedIn -> {
+            val canOpenAccount = onOpenAccount != null && !account.signingOut
+            ListRow(
+                title = account.user.name ?: "No profile name",
+                summary = null,
+                end = if (canOpenAccount) RowEnd.Page else RowEnd.None,
+                leading = { ProfileAvatar(account.user, size = ACCOUNT_AVATAR_SIZE) },
+                supporting = {
+                    Column {
+                        Text(
+                            shortPubkyId(account.user.publicKey),
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.semantics { contentDescription = "Pubky ID ${account.user.publicKey}" },
+                        )
+                        val note =
+                            when {
+                                account.connection == Connection.Offline -> {
+                                    "Your homeserver can't be reached. Showing this phone's copy."
+                                }
+
+                                account.connection == Connection.Connecting -> {
+                                    "Connecting to your homeserver…"
+                                }
+
+                                pendingWrites > 0 -> {
+                                    "$pendingWrites waiting to send"
+                                }
+
+                                else -> {
+                                    null
+                                }
+                            }
+                        if (note != null) Text(note)
+                    }
+                },
+                onClick = if (canOpenAccount) onOpenAccount else null,
+                onClickLabel = "Account",
+                titleMaxLines = ROW_LINES,
+            )
+        }
+
+        is AccountState.SigningIn -> {
+            ListRow(
+                title = "Signing in…",
+                summary =
+                    if (account.signer == Signer.PubkyPassport) {
+                        "Waiting for Pubky Passport"
+                    } else {
+                        "Waiting for Pubky Ring"
+                    },
+                end = RowEnd.Page,
+                icon = AppIcons.AccountCircle,
+                onClick = onOpenAccount,
+                onClickLabel = "Account",
+                titleMaxLines = ROW_LINES,
+            )
+        }
+
+        AccountState.Loading -> {
+            ListRow(
+                title = "Profile",
+                summary = "Signing you in…",
+                end = RowEnd.Page,
+                icon = AppIcons.AccountCircle,
+                onClick = onOpenAccount,
+                onClickLabel = "Account",
+                titleMaxLines = ROW_LINES,
+            )
+        }
+
+        is AccountState.SignedOut -> {
+            ListRow(
+                title = "Sign in",
+                summary = null,
+                supporting = {
+                    Column {
+                        account.notice?.let { Text(it) }
+                        Text(SIGN_IN_ADDS_LINE)
+                    }
+                },
+                end = RowEnd.Page,
+                icon = AppIcons.AccountCircle,
+                onClick = onOpenAccount,
+                onClickLabel = "Sign in",
+                titleMaxLines = ROW_LINES,
+            )
+        }
+
+        is AccountState.Unavailable -> {
+            ListRow(
+                title = "Profile",
+                summary = "Sign-in is not available on this phone. Places kept on this phone work here.",
+                end = RowEnd.Page,
+                icon = AppIcons.AccountCircle,
+                onClick = onOpenAccount,
+                onClickLabel = "Account",
+                titleMaxLines = ROW_LINES,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BookmarkPreviewRow(
+    item: YouBookmarkItem,
+    showPhoneBadge: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    ListItem(
+        headlineContent = { Text(item.title, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
+        supportingContent =
+            if (item.supporting != null || showPhoneBadge || item.pending) {
+                {
+                    Column {
+                        item.supporting?.let { Text(it, maxLines = SUPPORTING_MAX_LINES, overflow = TextOverflow.Ellipsis) }
+                        if (showPhoneBadge || item.pending) {
+                            KeptAndPendingRow(
+                                facts = null,
+                                kept = if (showPhoneBadge) item.kept else null,
+                                pending = item.pending,
+                            )
+                        }
+                    }
+                }
+            } else {
+                null
+            },
+        leadingContent = { Icon(AppIcons.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+    )
+}
+
+@Composable
+private fun CollectionPreviewRow(
+    collection: OwnList,
+    onClick: (() -> Unit)?,
+) {
+    ListRow(
+        title = collection.name,
+        summary = null,
+        end = if (onClick != null) RowEnd.Page else RowEnd.None,
+        icon = AppIcons.SavedList,
+        onClick = onClick,
+        onClickLabel = "Open collection",
+        titleMaxLines = ROW_LINES,
+        supporting = {
+            Column {
+                collection.description?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                KeptAndPendingRow(facts = collection.placesText, kept = collection.kept, pending = collection.pending)
+            }
+        },
+    )
+}
+
+@Composable
+private fun PostPreviewRow(
+    item: YouPostItem,
+    onClick: (() -> Unit)?,
+) {
+    val line = item.typedKindTitle?.takeUnless { it == item.text }?.let { "$it · ${item.text}" } ?: item.text
+    ListItem(
+        headlineContent = { Text(item.placeName, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                Text(line, maxLines = SUPPORTING_MAX_LINES, overflow = TextOverflow.Ellipsis)
+                if (item.pending) KeptAndPendingRow(facts = null, kept = null, pending = true)
+            }
+        },
+        leadingContent = {
+            Icon(
+                if (item.photo) AppIcons.AddPhoto else AppIcons.Post,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+    )
+}
+
+@Composable
+private fun TagPreviewRow(
+    item: YouTagItem,
+    onClick: (() -> Unit)?,
+) {
+    ListItem(
+        headlineContent = { Text(item.placeName, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                Text(item.label, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis)
+                if (item.pending) KeptAndPendingRow(facts = null, kept = null, pending = true)
+            }
+        },
+        leadingContent = { Icon(AppIcons.Tag, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+    )
+}
+
+@Composable
+private fun KeptAndPendingRow(
+    facts: String?,
+    kept: Kept?,
+    pending: Boolean,
+) {
+    val text: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (pending) {
+                TextIcon(AppIcons.Schedule, contentDescription = null, size = PENDING_ICON_SIZE)
+                Spacer(Modifier.width(Space.xs))
+            }
+            Text(rowFactsText(facts, pending))
+        }
+    }
+    when {
+        kept != null && (facts != null || pending) -> KeptLine(kept, text = text)
+        kept != null -> KeptBadge(kept)
+        else -> text()
+    }
+}

@@ -31,6 +31,7 @@ import to.pubky.maps.account.AccountSettingsRow
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.OpenInApp
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SynonymHosts
 import to.pubky.maps.config.ThemeChoice
@@ -50,7 +51,7 @@ import to.pubky.maps.update.UpdateSettingsRows
 import to.pubky.maps.update.UpdatesUiState
 import to.pubky.maps.update.readyToInstall
 
-private const val SOURCE_URL = "https://github.com/gillohner/pubky-maps"
+private const val SOURCE_URL = ServerDefaults.APP_SOURCE_URL
 private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
 
 /**

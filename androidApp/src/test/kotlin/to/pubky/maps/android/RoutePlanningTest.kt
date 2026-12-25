@@ -176,7 +176,7 @@ class RoutePlanningTest {
             panel,
         )
         // The search bar has left for the panel, and the place's own actions for the route's.
-        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
+        compose.onNodeWithContentDescription("You").assertDoesNotExist()
         compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
         assertEquals(14, tapTargets().size)
     }
@@ -392,7 +392,7 @@ class RoutePlanningTest {
         assertEquals(listOf("swap", "close"), tapped)
         // The place's page and the search bar are back.
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("You").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
         compose.onNodeWithText("5 min · 1.4 km").assertDoesNotExist()
     }
@@ -699,14 +699,14 @@ class RoutePlanningWithoutAnimationsTest {
         compose.mainClock.autoAdvance = false
         compose.setContent { PubkyMapsTheme { RouteScreen(route, stop, { stop = it }, startSearch = search) } }
         fewFrames()
-        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("You").assertIsDisplayed()
         val placeHeight = sheetHeight()
         assertTrue("the place's sheet is up: $placeHeight", placeHeight.value > 200f)
 
         set(RouteFixtures.ui())
         fewFrames()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
+        compose.onNodeWithContentDescription("You").assertDoesNotExist()
         compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
         compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
         assertEquals("the route's sheet is at its lowest stop", 108f, sheetHeight().value, 1f)
@@ -745,7 +745,7 @@ class RoutePlanningWithoutAnimationsTest {
 
         set(null)
         fewFrames()
-        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("You").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
         assertEquals(placeHeight.value, sheetHeight().value, 1f)

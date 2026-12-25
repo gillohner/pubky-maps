@@ -5,6 +5,7 @@ import to.pubky.maps.offline.offlineHttpClient
 import to.pubky.maps.offline.overpassHttpClient
 import to.pubky.maps.offline.regions.regionHttpClient
 import to.pubky.maps.osm.osmHttpClient
+import to.pubky.maps.place.departuresHttpClient
 import to.pubky.maps.routing.routingHttpClient
 import to.pubky.maps.search.searchHttpClient
 import kotlin.test.Test
@@ -19,7 +20,13 @@ import kotlin.test.assertNull
 class OfflineModeClientsTest {
     @Test
     fun theServicesClientsAreGated() {
-        for (client in listOf(searchHttpClient("t"), routingHttpClient("t"), overpassHttpClient("t"), osmHttpClient("t"))) {
+        for (client in listOf(
+            searchHttpClient("t"),
+            routingHttpClient("t"),
+            overpassHttpClient("t"),
+            osmHttpClient("t"),
+            departuresHttpClient("t"),
+        )) {
             assertNotNull(client.pluginOrNull(OfflineModeGate))
         }
         assertNull(regionHttpClient("t").pluginOrNull(OfflineModeGate))

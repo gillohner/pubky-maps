@@ -208,4 +208,160 @@ class AccountLoaderTest {
     fun aShortTextShowsWhole() {
         assertEquals("abcdef", shortPubkyId("abcdef"))
     }
+
+    @Test
+    fun profileImageResolvesPubkyFileBlobAndClearsWhenRemoved() =
+        runTest {
+            val store = MemoryAvatarStore()
+            val fileUri = "pubky://$USER/pub/pubky.app/files/avatar1"
+            val blobUri = "pubky://$USER/pub/pubky.app/blobs/blob1"
+            val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3)
+            core.files["pubky://$USER/pub/social/v1/profile.json"] =
+                """{"name":"Ada","image":"$fileUri"}""".encodeToByteArray()
+            core.files[fileUri] = """{"src":"$blobUri","content_type":"image/png","size":${png.size}}""".encodeToByteArray()
+            core.files[blobUri] = png
+
+            val loaded = AccountLoader(core, store, now = { 0 }).loadProfiled(USER)
+            assertEquals("mem://$USER", loaded.avatarUrl)
+            assertEquals(png.toList(), store.stored[USER]?.toList())
+
+            // Non-image payload is refused and clears previously stored avatar.
+            core.files[blobUri] = "not-an-image".encodeToByteArray()
+            val invalid = AccountLoader(core, store, now = { 0 }).loadProfiled(USER)
+            assertNull(invalid.avatarUrl)
+            assertNull(store.stored[USER])
+        }
+
+    @Test
+    fun httpsProfileImageIsKeptDirectly() =
+        runTest {
+            val store = MemoryAvatarStore()
+            store.write(USER, byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            core.files["pubky://$USER/pub/social/v1/profile.json"] =
+                """{"name":"Ada","image":"https://example.invalid/ada.png"}""".encodeToByteArray()
+
+            val loaded = AccountLoader(core, store, now = { 0 }).loadProfiled(USER)
+            assertEquals("https://example.invalid/ada.png", loaded.avatarUrl)
+            assertNull(store.stored[USER])
+        }
+
+    @Test
+    fun webpAvatarIsAcceptedOversizedRefusedAndNetworkErrorPreservesCached() =
+        runTest {
+            val store = MemoryAvatarStore()
+            val blobUri = "pubky://$USER/pub/pubky.app/blobs/webp1"
+            val webp =
+                byteArrayOf(
+                    0x52,
+                    0x49,
+                    0x46,
+                    0x46,
+                    0x10,
+                    0x00,
+                    0x00,
+                    0x00,
+                    0x57,
+                    0x45,
+                    0x42,
+                    0x50,
+                    0x56,
+                    0x50,
+                    0x38,
+                    0x20,
+                )
+            core.files["pubky://$USER/pub/social/v1/profile.json"] =
+                """{"name":"Ada","image":"$blobUri"}""".encodeToByteArray()
+            core.files[blobUri] = webp
+
+            val valid = AccountLoader(core, store, now = { 0 }).loadProfiled(USER)
+            assertEquals("mem://$USER", valid.avatarUrl)
+            assertEquals(webp.toList(), store.stored[USER]?.toList())
+
+            // Network error fetching the avatar returns null without deleting the stored copy.
+            val netFailCore =
+                object : PubkyCore by core {
+                    override suspend fun publicGetBounded(
+                        uri: String,
+                        maxBytes: Int,
+                    ): ByteArray = if (uri == blobUri) throw CoreFailure.Network("offline") else core.publicGetBounded(uri, maxBytes)
+                }
+            val netError = AccountLoader(netFailCore, store, now = { 0 }).loadProfiled(USER)
+            assertNull(netError.avatarUrl)
+            assertEquals(webp.toList(), store.stored[USER]?.toList())
+
+            // Oversized avatar payload is refused and clears the stored copy.
+            core.files[blobUri] = ByteArray(MAX_AVATAR_BYTES + 1)
+            val oversized = AccountLoader(core, store, now = { 0 }).loadProfiled(USER)
+            assertNull(oversized.avatarUrl)
+            assertNull(store.stored[USER])
+        }
+
+    @Test
+    fun nonPrimitiveFieldsInProfileDoNotBreakTagsAndBookmarksRefresh() =
+        runTest {
+            val store = MemoryAvatarStore()
+            tag("a", "https://www.openstreetmap.org/node/1", "coffee", 30)
+            core.tagPaths = listOf(path("a"))
+            core.bookmarks = listOf(SavedPlace("geo:1,2", "/priv/social/v1/bookmarks/a.json"))
+            core.files["pubky://$USER/pub/social/v1/profile.json"] =
+                """{"name":{"first":"Ada"},"image":["https://example.invalid/a.png"]}""".encodeToByteArray()
+
+            val loaded = AccountLoader(core, store, now = { 0 }).loadProfiled(USER)
+
+            assertNull(loaded.account.name)
+            assertNull(loaded.avatarUrl)
+            assertEquals(listOf("coffee"), loaded.account.tags.map { it.label })
+            assertEquals(listOf("geo:1,2"), loaded.account.bookmarks.map { it.place })
+        }
+
+    @Test
+    fun wrongTypedFieldsInAvatarFileMetadataAreInvalidOrMissing() =
+        runTest {
+            val store = MemoryAvatarStore()
+            val fileUri = "pubky://$USER/pub/pubky.app/files/avatar1"
+            val blobUri = "pubky://$USER/pub/pubky.app/blobs/blob1"
+            val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3)
+            tag("a", "https://www.openstreetmap.org/node/1", "coffee", 30)
+            core.tagPaths = listOf(path("a"))
+            core.files["pubky://$USER/pub/social/v1/profile.json"] =
+                """{"name":"Ada","image":"$fileUri"}""".encodeToByteArray()
+            core.files[blobUri] = png
+
+            val badFiles =
+                listOf(
+                    """{"src":"$blobUri","content_type":"image/png","size":{"bytes":11}}""",
+                    """{"src":"$blobUri","content_type":"image/png","size":"11"}""",
+                    """{"src":"$blobUri","content_type":["image/png"],"size":11}""",
+                    """{"src":{"uri":"$blobUri"},"content_type":"image/png","size":11}""",
+                    """{"src":"$blobUri","content_type":123,"size":11}""",
+                    """{"src":["$blobUri"],"content_type":"image/png","size":[11]}""",
+                )
+            for (badFile in badFiles) {
+                store.write(USER, png)
+                core.files[fileUri] = badFile.encodeToByteArray()
+                val loaded = AccountLoader(core, store, now = { 0 }).loadProfiled(USER)
+                assertEquals("Ada", loaded.account.name)
+                assertNull(loaded.avatarUrl, "expected invalid avatar for $badFile")
+                assertNull(store.stored[USER], "expected stored avatar cleared for $badFile")
+                assertEquals(listOf("coffee"), loaded.account.tags.map { it.label })
+            }
+        }
+}
+
+private class MemoryAvatarStore : AvatarStore {
+    val stored = mutableMapOf<String, ByteArray>()
+
+    override fun uri(publicKey: String): String? = if (publicKey in stored) "mem://$publicKey" else null
+
+    override fun write(
+        publicKey: String,
+        bytes: ByteArray,
+    ): String {
+        stored[publicKey] = bytes
+        return "mem://$publicKey"
+    }
+
+    override fun clear() {
+        stored.clear()
+    }
 }

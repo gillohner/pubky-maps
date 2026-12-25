@@ -74,7 +74,6 @@ class PassportSignInRouteTest {
                 AccountRoute(
                     account = AccountUi(controller, NoRingHere, ServiceHealth(), passportOrigin = { "https://passport.example" }),
                     onBack = {},
-                    placeLabel = { it },
                 )
             }
         }

@@ -124,7 +124,8 @@ expect_water() {
 
 open_offline_maps() {
     local xy
-    xy=$(wait_for "Settings" 30) || fail "no Settings button on the map"
+    xy=$(wait_for "You" 30) || fail "no You button on the map"
+    xy=$(tap_to "$xy" "You" "Settings" 15) || fail "You did not open"
     xy=$(tap_to "$xy" "Settings" "Offline maps" 15) || fail "Settings did not open (no Offline maps)"
     tap_to "$xy" "Offline maps" "Custom area" 15 > /dev/null || fail "Offline maps did not open (no Custom area)"
 }
@@ -291,11 +292,11 @@ kill "$server"
 wait "$server" 2> /dev/null || true
 gone=$(adb shell date +"'%m-%d %H:%M:%S.000'" | tr -d '\r')
 open_at "$zurich"
-wait_for "Settings" 30 > /dev/null || fail "the map screen did not appear offline"
+wait_for "You" 30 > /dev/null || fail "the map screen did not appear offline"
 expect_water offline-light "#3c78d8"
 adb shell cmd uimode night yes
 open_at "$zurich"
-wait_for "Settings" 30 > /dev/null || fail "the map screen did not appear offline (dark)"
+wait_for "You" 30 > /dev/null || fail "the map screen did not appear offline (dark)"
 expect_water offline-dark "#1c4587"
 # Three theme switches in this one process, each with the map drawn after it. A switch recreates
 # MainActivity, and Android counts its instances when the old one is destroyed: the old one still
@@ -329,7 +330,7 @@ check_alive "offline map drawn without a connection"
 # only after its cached copy drew.
 open_at "$zurich"
 since=$(adb shell date +"'%m-%d %H:%M:%S.000'" | tr -d '\r')
-wait_for "Settings" 30 > /dev/null || fail "the map screen did not appear offline before the update check"
+wait_for "You" 30 > /dev/null || fail "the map screen did not appear offline before the update check"
 age=$((SECONDS - app_started))
 ((age <= 27)) || fail "the map screen took ${age}s to appear, so the theme switch would miss the update check's walk"
 if ((age < 23)); then sleep $((23 - age)); fi
@@ -397,7 +398,7 @@ sleep 1
 dump=$(dump_ui offline-mode-on) || exit 1
 [ "$(checked_of "$dump" "Offline mode")" = true ] || fail "Offline mode did not switch on"
 open_at "$zurich"
-wait_for "Settings" 30 > /dev/null || fail "the map screen did not appear in Offline mode"
+wait_for "You" 30 > /dev/null || fail "the map screen did not appear in Offline mode"
 if adb shell cmd uimode night | grep -q "yes"; then water="#1c4587"; else water="#3c78d8"; fi
 expect_water offline-mode "$water"
 check_alive "the area in Offline mode"
@@ -421,7 +422,7 @@ back_until_gone() {
     return 1
 }
 open_at "47.3785,8.5405?z=14.8"
-wait_for "Settings" 30 > /dev/null || fail "the map screen did not appear over the bakery in Offline mode"
+wait_for "You" 30 > /dev/null || fail "the map screen did not appear over the bakery in Offline mode"
 wait_for "Directions" 15 > /dev/null || fail "the geo link did not open its place sheet"
 back_until_gone "Directions" 15 || fail "Back did not close the geo place sheet"
 rested=""

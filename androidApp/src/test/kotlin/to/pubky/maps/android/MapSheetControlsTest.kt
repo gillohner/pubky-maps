@@ -160,7 +160,7 @@ class MapSheetControlsTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = { myLocationTaps++ },
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers = MapLayersUi(MapLayerChoice.atStart()),
                     areaPicker = areaPicker,
@@ -207,7 +207,7 @@ class MapSheetControlsTest {
     private fun assertControlsAboveSheet(
         screenWidth: Dp,
         bottomNavBar: Dp = 0.dp,
-        barNode: SemanticsNodeInteraction = compose.onNodeWithContentDescription("Settings"),
+        barNode: SemanticsNodeInteraction = compose.onNodeWithContentDescription("You"),
         sheetNode: SemanticsNodeInteraction = compose.onNodeWithTag("sheet"),
     ) {
         val bar = barNode.getUnclippedBoundsInRoot()

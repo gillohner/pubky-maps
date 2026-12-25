@@ -1,0 +1,141 @@
+package to.pubky.maps.you
+
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.AccountUser
+import to.pubky.maps.account.Connection
+import to.pubky.maps.account.accountPlaceLabel
+import to.pubky.maps.cache.CachedAccount
+import to.pubky.maps.cache.CachedTag
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.OwnList
+import to.pubky.maps.write.OwnPost
+import to.pubky.maps.write.OwnTag
+import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.SavedEntry
+import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.write.TypedKind
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class YouStateTest {
+    private val pk = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
+    private val user = AccountUser(pk, "Ada Lovelace", "https://example.invalid/ada.png")
+    private val coop1 = "https://www.openstreetmap.org/node/1"
+    private val coop2 = "https://www.openstreetmap.org/node/2"
+    private val cafe = "https://www.openstreetmap.org/node/3"
+
+    @Test
+    fun signedOutKeepsOnlyPhoneBookmarksAndCollections() {
+        val own =
+            OwnData(
+                saved =
+                    listOf(
+                        SavedEntry(coop1, Kept.Phone, "Coop", point = GeoPoint(47.37, 8.54)),
+                        SavedEntry(cafe, Kept.Private, "Cafe", pending = true),
+                    ),
+                lists =
+                    listOf(
+                        OwnList("phone:1", Kept.Phone, "Phone spots", listOf(coop1)),
+                        OwnList("pubky://$pk/pub/social/v1/posts/0034B", Kept.Public, "Online spots", listOf(cafe)),
+                    ),
+                posts = listOf(OwnPost(cafe, "Nice espresso", at = 20L, uri = "pubky://$pk/pub/social/v1/posts/1")),
+                tags = listOf(OwnTag(cafe, "coffee")),
+            )
+
+        val state = youUiState(AccountState.SignedOut(), own, placeLabel = { it })
+
+        assertEquals(listOf("Coop"), state.bookmarks.map { it.title })
+        assertEquals(listOf("Phone spots"), state.collections.map { it.name })
+        assertTrue(state.posts.isEmpty())
+        assertTrue(state.tags.isEmpty())
+        assertEquals(0, state.pendingWrites)
+    }
+
+    @Test
+    fun pendingBookmarksPhoneItemsNewestCollectionsPostsAndTagsAppearFirst() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                saved =
+                    listOf(
+                        SavedEntry(coop1, Kept.Private, "Coop", point = GeoPoint(47.3711, 8.5411)),
+                        SavedEntry(coop2, Kept.Phone, "Coop", point = GeoPoint(47.3822, 8.5522)),
+                        SavedEntry(cafe, Kept.Private, "Cafe", pending = true),
+                    ),
+                lists =
+                    listOf(
+                        OwnList("pubky://$pk/pub/social/v1/posts/0034A", Kept.Public, "Older", listOf(cafe)),
+                        OwnList("phone:10", Kept.Phone, "Newer", emptyList()),
+                        OwnList("pubky://$pk/priv/social/v1/posts/0034Z", Kept.Private, "Draft", emptyList(), pending = true),
+                    ),
+                posts =
+                    listOf(
+                        OwnPost(coop1, "Quiet corner", at = 100L, uri = null),
+                        OwnPost(cafe, "", at = 300L, uri = "pubky://$pk/pub/social/v1/posts/p2", photoFile = "/tmp/p.jpg"),
+                    ),
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(cafe, TypedDraft.Review(rating = 5, text = "Best"), at = 200L, uri = "u"),
+                    ),
+                tags =
+                    listOf(
+                        OwnTag(coop1, "older", pending = false),
+                        OwnTag(cafe, "newest", pending = true),
+                    ),
+                names = mapOf(coop1 to "Coop", coop2 to "Coop", cafe to "Cafe"),
+                pending = 2,
+            )
+        val cached =
+            CachedAccount(
+                publicKey = pk,
+                name = user.name,
+                refreshedAt = 1L,
+                tags = listOf(CachedTag("/pub/social/v1/tags/1.json", coop1, "older", 10L)),
+                bookmarks = emptyList(),
+            )
+
+        val state =
+            youUiState(
+                account = AccountState.SignedIn(user, cached, Connection.Online),
+                own = own,
+                placeLabel = { accountPlaceLabel(it, own.names) { s -> s } },
+            )
+
+        assertEquals(listOf("Cafe", "Coop", "Coop"), state.bookmarks.map { it.title })
+        // Duplicate names show coordinates to tell them apart cleanly.
+        assertEquals("47.3822, 8.5522", state.bookmarks[1].supporting)
+        assertEquals("47.3711, 8.5411", state.bookmarks[2].supporting)
+        assertEquals(listOf("Draft", "Newer", "Older"), state.collections.map { it.name })
+        assertEquals(listOf("1 photo", "★★★★★ · Best", "Quiet corner"), state.posts.map { it.text })
+        assertEquals(listOf("newest", "older"), state.tags.map { it.label })
+        assertEquals(2, state.pendingWrites)
+    }
+
+    @Test
+    fun signingOutHidesHomeserverDataImmediately() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                saved = listOf(SavedEntry(coop1, Kept.Phone, "Phone"), SavedEntry(cafe, Kept.Private, "Online")),
+                lists =
+                    listOf(
+                        OwnList("phone:1", Kept.Phone, "Phone list", listOf(coop1)),
+                        OwnList("u", Kept.Public, "Online list", emptyList()),
+                    ),
+                posts = listOf(OwnPost(cafe, "Hi", at = 1L, uri = "u")),
+                tags = listOf(OwnTag(cafe, "coffee")),
+            )
+        val cached = CachedAccount(pk, user.name, 1L, emptyList(), emptyList())
+        val state = youUiState(AccountState.SignedIn(user, cached, Connection.Online, signingOut = true), own, { it })
+
+        assertEquals(listOf("Phone"), state.bookmarks.map { it.title })
+        assertEquals(listOf("Phone list"), state.collections.map { it.name })
+        assertTrue(state.posts.isEmpty())
+        assertTrue(state.tags.isEmpty())
+    }
+}

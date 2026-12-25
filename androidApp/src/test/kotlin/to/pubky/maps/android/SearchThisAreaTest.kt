@@ -81,7 +81,7 @@ class SearchThisAreaTest {
                 mapUnavailable = mapUnavailable,
                 onRetryMap = {},
                 onMyLocation = {},
-                onOpenSettings = {},
+                onOpenYou = {},
                 missing = missing,
                 track = track,
                 placePage = page,

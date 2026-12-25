@@ -96,6 +96,15 @@ class ServerConfigTest {
     }
 
     @Test
+    fun departuresDefaultsIncludeOpendataChAndTransitous() {
+        val departures = defaults[Service.Departures]
+        assertEquals(listOf("https://transport.opendata.ch", "https://api.transitous.org"), departures.map { it.url })
+        assertEquals(listOf(DeparturesApi.TransportApi, DeparturesApi.Motis), departures.map { it.departuresApi })
+        assertEquals(listOf(ServerDefaults.opendataChTimetable), departures[0].attribution)
+        assertEquals(listOf(ServerDefaults.transitous), departures[1].attribution)
+    }
+
+    @Test
     fun serviceKeysAreStableAndUnique() {
         assertEquals(
             Service.entries.size,

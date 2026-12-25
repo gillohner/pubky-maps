@@ -116,7 +116,7 @@ class UncoveredMapTest {
                         onRetryMap = {},
                         missing = missing,
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         layers = if (withLayers) MapLayersUi(MapLayerChoice.atStart()) else null,
                         placePage =
                             if (shown) {
@@ -150,10 +150,10 @@ class UncoveredMapTest {
     fun onAPhoneTheMapInViewEndsAboveTheSheetAndItsControls() {
         show(placeShown = true)
         val room = checkNotNull(reported)
-        val settings = bounds("Settings")
+        val you = bounds("You")
         val myLocation = bounds("Show my location")
         val name = compose.onNodeWithText("Conditorei Schober").getUnclippedBoundsInRoot()
-        assertTrue("the room starts at ${room.top}, under the bar at ${settings.bottom}", room.top >= settings.bottom)
+        assertTrue("the room starts at ${room.top}, under the bar at ${you.bottom}", room.top >= you.bottom)
         // The controls ride on the sheet: the room ends where my location starts, above the sheet.
         assertEquals(myLocation.top.value, room.bottom.value, 1f)
         assertTrue("the room ends at ${room.bottom}, the sheet's header at ${name.top}", room.bottom < name.top)
@@ -183,7 +183,7 @@ class UncoveredMapTest {
         // The panel's edge: the margin and its width.
         assertEquals(416f, room.left.value, 0f)
         assertTrue("the room ends at ${room.bottom}, my location starts at ${myLocation.top}", room.bottom <= myLocation.top)
-        assertTrue("the room starts at ${room.top}, under the bar at ${bounds("Settings").bottom}", room.top >= bounds("Settings").bottom)
+        assertTrue("the room starts at ${room.top}, under the bar at ${bounds("You").bottom}", room.top >= bounds("You").bottom)
         assertEquals(1280f, room.right.value, 0f)
     }
 
@@ -279,7 +279,7 @@ class UncoveredMapTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     placePage =
                         PlacePageSlot(
                             full = false,

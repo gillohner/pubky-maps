@@ -35,8 +35,9 @@ import to.pubky.maps.update.UpdateStatus
 import to.pubky.maps.update.UpdatesUiState
 
 /**
- * An update ready to install shows outside Settings > About: a dot on the map's Settings button (named
- * to TalkBack) and a card at the top of Settings whose Install starts the install.
+ * An update ready to install shows outside Settings > About: a dot on the map's You button and on
+ * You's Settings button (each named to TalkBack), and a card at the top of Settings whose Install
+ * starts the install.
  */
 @RunWith(RobolectricTestRunner::class)
 class UpdateReadyTest {
@@ -45,6 +46,7 @@ class UpdateReadyTest {
 
     private val update = AvailableUpdate(versionCode = 1_000_012, versionName = "0.1.0-edge.12", sizeBytes = 14_236_512)
     private var installs = 0
+    private var youOpened = 0
     private var settingsOpened = 0
 
     private fun map(updateReady: Boolean) {
@@ -59,9 +61,24 @@ class UpdateReadyTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = { settingsOpened++ },
+                    onOpenYou = { youOpened++ },
                     updateReady = updateReady,
                 ) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+    }
+
+    private fun you(updateReady: Boolean) {
+        compose.setContent {
+            PubkyMapsTheme {
+                to.pubky.maps.you.YouScreen(
+                    state =
+                        to.pubky.maps.you
+                            .YouUiState(),
+                    onBack = {},
+                    onOpenSettings = { settingsOpened++ },
+                    updateReady = updateReady,
+                )
             }
         }
     }
@@ -93,15 +110,29 @@ class UpdateReadyTest {
     }
 
     @Test
-    fun theMapsSettingsButtonSaysAnUpdateIsReady() {
+    fun theMapsYouButtonSaysAnUpdateIsReady() {
         map(updateReady = true)
+        compose.onNodeWithContentDescription("You, update ready").performClick()
+        assertEquals(1, youOpened)
+    }
+
+    @Test
+    fun theMapsYouButtonIsPlainWithoutAnUpdate() {
+        map(updateReady = false)
+        compose.onNodeWithContentDescription("You").assertIsDisplayed()
+        compose.onNodeWithContentDescription("You, update ready").assertDoesNotExist()
+    }
+
+    @Test
+    fun yousSettingsButtonSaysAnUpdateIsReady() {
+        you(updateReady = true)
         compose.onNodeWithContentDescription("Settings, update ready").performClick()
         assertEquals(1, settingsOpened)
     }
 
     @Test
-    fun theMapsSettingsButtonIsPlainWithoutAnUpdate() {
-        map(updateReady = false)
+    fun yousSettingsButtonIsPlainWithoutAnUpdate() {
+        you(updateReady = false)
         compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
         compose.onNodeWithContentDescription("Settings, update ready").assertDoesNotExist()
     }

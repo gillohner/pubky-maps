@@ -99,7 +99,7 @@ class NoticeChipTest {
                         mapUnavailable = mapUnavailable,
                         onRetryMap = { retries++ },
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         updateReady = offered,
                         missing = missing,
                         onTryAgain = { onTryAgain() },
@@ -401,7 +401,7 @@ class NoticeChipWithoutAnimationsTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     missing = missing,
                 ) { Box(Modifier.fillMaxSize()) }
             }
@@ -446,7 +446,7 @@ class NoticesTapTargetsTest {
                     mapUnavailable = mapUnavailable,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     updateReady = true,
                     missing = setOf(ServicePart.Homeserver, ServicePart.Pinakes),
                     update = UpdateNotice(onInstall = {}, onDismiss = {}),

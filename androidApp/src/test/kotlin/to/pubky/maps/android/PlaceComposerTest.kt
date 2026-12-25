@@ -259,7 +259,7 @@ class PlaceComposerTest {
                         mapUnavailable = false,
                         onRetryMap = {},
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         snackbarHostState = host,
                         placePage =
                             PlacePageSlot(

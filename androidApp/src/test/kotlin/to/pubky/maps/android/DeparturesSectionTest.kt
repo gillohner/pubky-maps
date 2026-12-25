@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.Departure
 import to.pubky.maps.place.DeparturesState
@@ -189,5 +190,144 @@ class DeparturesSectionTest {
     fun aPlaceThatIsNoStopNoSection() {
         show(null)
         compose.onAllNodesWithText("Departures").assertCountEquals(0)
+    }
+
+    @Test
+    fun aLiveDepartureShowsLiveMarkAndTalkBackReadsIt() {
+        val mixedBoard =
+            StopBoard(
+                stop = "Berlin Hbf",
+                departures =
+                    listOf(
+                        Departure("M10", "U Turmstr.", now + 120, delay = 1, platform = "Pos. 4", live = true),
+                        Departure("M8", "Moabit, Lüneburger Str.", now + 180, live = false),
+                    ),
+                timeZoneId = "Europe/Berlin",
+                credit = ServerDefaults.transitous,
+            )
+        show(
+            DeparturesState(
+                TransitStop("Berlin Hauptbahnhof", GeoPoint(52.5255, 13.3695)),
+                mixedBoard,
+                loading = false,
+            ),
+        )
+        compose.onAllNodesWithText("Live", useUnmergedTree = true).assertCountEquals(1)
+        compose
+            .onNodeWithContentDescription("M10 to U Turmstr. at 13:02, 1 minute late, live, platform Pos. 4, in 3 min")
+            .assertExists()
+        compose
+            .onNodeWithContentDescription("M8 to Moabit, Lüneburger Str. at 13:03, in 3 min")
+            .assertExists()
+    }
+
+    @Test
+    fun internationalStopShowsTimesInItsOwnZoneAndTransitousCredit() {
+        val tokyoStop = TransitStop("東京", GeoPoint(35.6812546, 139.766706))
+        val tokyoPage =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        "https://www.openstreetmap.org/node/2149761647",
+                        "東京",
+                        tokyoStop.point,
+                        null,
+                        PlaceSource.Map,
+                        category = "Subway",
+                    ),
+                loading = emptySet(),
+            )
+        val tokyoBoard =
+            StopBoard(
+                stop = "東京 Tōkyō",
+                departures =
+                    listOf(
+                        Departure("RE9 (4842)", "Takao", now + 120),
+                    ),
+                timeZoneId = "Asia/Tokyo",
+                credit = ServerDefaults.transitous,
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = { opened += it },
+                onLoadMorePosts = {},
+                departures = DeparturesState(tokyoStop, tokyoBoard, loading = false),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    // Phone zone is New York (07:02 EST), Tokyo board zone is Asia/Tokyo (21:02 JST).
+                    PlaceSections(tokyoPage, context.copy(timeZone = TimeZone.of("America/New_York")), actions)
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("21:02", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithText("07:02", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("13:02", useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithText("Timetable: Transitous sources").performScrollTo().performClick()
+        assertEquals(listOf("https://transitous.org/sources/"), opened)
+    }
+
+    @Test
+    fun nextDayDepartureShowsShortWeekdayInVisualTextAndTalkBack() {
+        // Friday 2026-12-25 12:50 EST in New York -> Saturday 08:18 EST departure shows "Sat 08:18".
+        val nyNowMillis =
+            kotlin.time.Instant
+                .parse("2026-12-25T17:50:00Z")
+                .toEpochMilliseconds()
+        val nyTomorrowSec =
+            kotlin.time.Instant
+                .parse("2026-12-26T13:18:00Z")
+                .epochSeconds
+        val nyStop = TransitStop("E 42nd St & Park Ave", GeoPoint(40.7518, -73.9776))
+        val nyBoard =
+            StopBoard(
+                stop = "E 42nd St & Park Ave",
+                departures = listOf(Departure("42nd St", "E 42nd St & 3rd Ave", nyTomorrowSec)),
+                timeZoneId = "America/New_York",
+                credit = ServerDefaults.transitous,
+            )
+        val nyPage =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        "https://www.openstreetmap.org/node/1",
+                        "E 42nd St & Park Ave",
+                        nyStop.point,
+                        null,
+                        PlaceSource.Map,
+                        category = "Bus stop",
+                    ),
+                loading = emptySet(),
+            )
+        val nyContext =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-12-25"), LocalTime(17, 50)),
+                nowMillis = nyNowMillis,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departures = DeparturesState(nyStop, nyBoard, loading = false),
+            )
+        compose.setContent {
+            PubkyMapsTheme { Column(Modifier.verticalScroll(rememberScrollState())) { PlaceSections(nyPage, nyContext, actions) } }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Sat 08:18", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("42nd St to E 42nd St & 3rd Ave at Sat 08:18").assertExists()
     }
 }

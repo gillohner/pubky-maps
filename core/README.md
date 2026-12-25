@@ -48,7 +48,7 @@ Typed posts (experimental) come from the namespaced-posts fork of the specs, a s
   `currentSessionSecret()` returns it again. `signOut()` revokes the
   grant, and `forgetSession()` only drops it locally.
 - Storage: `put`, `get`, `exists`, `delete` and `list` (with cursor pages) on `/pub/…` and
-  `/priv/…`, plus `publicGet` and `publicList` for other users' `/pub` data.
+  `/priv/…`, plus `publicGet`, `publicGetBounded` and `publicList` for other users' `/pub` data.
 - Places: `normalizePlaceUri`, `osmPlaceUri` and `geoPlaceUri`. Places are canonical OSM URLs,
   `geo:lat,lon` with at most 5 fraction digits, or the link the user pasted (an Android
   search link `geo:0,0?q=<name or address>` is kept as it is, never moved to 0,0).

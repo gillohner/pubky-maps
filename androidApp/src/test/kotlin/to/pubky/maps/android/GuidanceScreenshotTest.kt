@@ -146,7 +146,7 @@ class GuidanceScreenshotTest {
             mapUnavailable = false,
             onRetryMap = {},
             onMyLocation = {},
-            onOpenSettings = {},
+            onOpenYou = {},
             missing = missing,
             guidance = ui,
         ) {

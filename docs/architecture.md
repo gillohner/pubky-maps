@@ -32,7 +32,7 @@ These shape most of the design:
 - Versions of every tool and library are in `gradle/libs.versions.toml`.
 - `shared` code is under `shared/src/commonMain/kotlin/to/pubky/maps/`, one folder per area:
   `account`, `cache`, `config`, `links`, `map`, `offline`, `osm`, `place`, `routing`, `search`,
-  `settings`, `status`, `tracks`, `typed`, `ui`, `update`, `write`.
+  `settings`, `status`, `tracks`, `typed`, `ui`, `update`, `write`, `you`.
 
 ## The Rust core
 
@@ -81,6 +81,7 @@ in an Android backup.
 | `recent-searches.json` | Recent searches | Kept |
 | `secrets/` | The session and a running sign-in, encrypted with an Android Keystore key | Session removed |
 | `account-cache.db` | The user's Profile name, Tags, Bookmarks and Collections; the names, points and summaries kept for homeserver Bookmarks and collection items; the outbox of writes; Pinakes' no-place and no-name answers (SQLDelight) | Deleted |
+| `avatars/` | The signed-in user's cached Profile picture (`<publicKey>-<hash>.img`) | Deleted |
 | `outbox-photos/` | Photos waiting in the outbox | Deleted |
 | `phone-data.db` | What the user keeps on the phone only (Bookmarks, Collections) with their names, points and summaries; which `geo:` places were Bookmarked from a dropped pin or typed coordinates; locally hidden Overture places (`hidden_overture`) | Kept |
 | `place-cache.db` | What each place page showed, for reopening offline | Kept (own Tags and collections shown only to the account that saw them) |

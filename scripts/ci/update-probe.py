@@ -300,17 +300,33 @@ def is_(text):
     return lambda n: re.search(r'(text|content-desc)="' + re.escape(text) + '"', n) is not None
 
 
+def has_any(*labels):
+    return lambda n: any(is_(label)(n) for label in labels)
+
+
+def open_settings_from_map(dot=False, timeout=120):
+    """Opens Settings from the map: via You on builds that moved Settings into You, or directly."""
+    suffix = ", update ready" if dot else ""
+    node = find(has_any(f"Settings{suffix}", f"You{suffix}"), timeout, f"the map button{' with its dot' if dot else ''}")
+    if is_(f"You{suffix}")(node):
+        tap(node, "You")
+        tap(find(is_(f"Settings{suffix}"), 30, "Settings on You"), "Settings")
+    else:
+        tap(node, "Settings")
+
+
 def update_offered(button, reads):
     """Whether the map offers an update, read `reads` times 3 s apart: True at the first read that
-    shows an offer, False when none does and a read showed the map (its Settings button, labelled
-    `button`), None when no read showed the map (a failed read, a dialog over it)."""
+    shows an offer, False when none does and a read showed the map (its You or Settings button,
+    labelled `button`), None when no read showed the map (a failed read, a dialog over it)."""
+    buttons = (button,) if isinstance(button, str) else tuple(button)
     seen = False
     for _ in range(reads):
         time.sleep(3)
         nodes = ui_nodes()
         if any(has("Update available")(n) or has("Update ready")(n) for n in nodes):
             return True
-        seen = seen or any(is_(button)(n) for n in nodes)
+        seen = seen or any(is_(b)(n) for b in buttons for n in nodes)
     return False if seen else None
 
 
@@ -419,15 +435,15 @@ def main():
         report["steps"]["tampered_feed_refused"] = bool(refused)
         if not refused:
             failures.append("tampered feed: the start-up check did not refuse it")
-        find(is_("Settings"), 120, "the map screen")
+        find(has_any("Settings", "You"), 120, "the map screen")
         err = no_offer_failure(
-            update_offered("Settings", 1),
+            update_offered(("Settings", "You"), 1),
             "tampered feed: the screen could not be read to check that nothing was offered",
             "tampered feed: an update was offered",
         )
         if err:
             failures.append(err)
-        tap(find(is_("Settings"), 120, "the Settings button"), "Settings")
+        open_settings_from_map(dot=False, timeout=120)
         scroll_to(has("not signed with the Pubky Maps key"), "the refused feed's reason in Settings")
         shot("1-tampered-feed")
 
@@ -465,15 +481,16 @@ def main():
             failures.append("restart: the update found before was not read again from its kept feed")
         if not wait_log(r"updates: automatic check: \S+ \(\d+\) is available", 120):
             failures.append("restart: no start-up check confirmed the kept update")
-        find(is_("Settings, update ready"), 120, "the Settings button with its update dot after a restart")
+        find(has_any("Settings, update ready", "You, update ready"), 120,
+             "the You or Settings button with its update dot after a restart")
         err = no_offer_failure(
-            update_offered("Settings, update ready", 2),
+            update_offered(("Settings, update ready", "You, update ready"), 2),
             "restart: the screen could not be read to check that the update was not offered again",
             "restart: the update was offered again over the map after the dialog had offered it",
         )
         if err:
             failures.append(err)
-        tap(find(is_("Settings, update ready"), 30, "the Settings button with its dot"), "Settings")
+        open_settings_from_map(dot=True, timeout=30)
         card = f"Pubky Maps {NEW_NAME} is ready"
         find(lambda n: has(card)(n) and not has(card + " to install")(n), 60,
              "the update card at the top of Settings after a restart")
@@ -520,7 +537,7 @@ def main():
                 failures.append("update: the app's data did not survive (automatic checks are on again)")
             if not wait_log(r"updates: the update found before is no longer offered: this is the newest version", 30):
                 failures.append("update: N+1 did not drop the kept feed of the update it is")
-            tap(find(is_("Settings"), 120, "the Settings button in N+1 (no update dot)"), "Settings")
+            open_settings_from_map(dot=False, timeout=120)
             check_for_updates(has("Up to date"), "N+1 finding itself the newest")
             shot("4-up-to-date")
     except Exception as e:  # noqa: BLE001 (reported with the evidence)

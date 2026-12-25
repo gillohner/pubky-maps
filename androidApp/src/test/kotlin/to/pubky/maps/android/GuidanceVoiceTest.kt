@@ -139,7 +139,7 @@ class GuidanceVoiceTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     guidance = ui,
                 ) {}
             }
@@ -157,7 +157,7 @@ class GuidanceVoiceTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     guidance = GuidanceFixtures.ui(voice = voice, onVoiceChange = { voice = it }),
                 ) {}
             }

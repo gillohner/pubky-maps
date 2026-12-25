@@ -189,7 +189,7 @@ wait_for "5 min · 1.4 km" 40 > /dev/null || fail "no route time and length afte
 # the sheet says when the route gets there.
 wait_for "Start: Your location" 5 > /dev/null || fail "the route panel does not name the user's location as the start"
 wait_for "Destination: Conditorei schober" 5 > /dev/null || fail "the route panel does not name the place as the destination"
-wait_gone "Settings" 5 || fail "the search bar stayed with the route panel"
+wait_gone "You" 5 || fail "the search bar stayed with the route panel"
 wait_for_start "Arrive at " 5 > /dev/null || fail "the route sheet does not say when the route gets there"
 # A server the user added carries no credits of its own: OpenStreetMap's, and where to report errors.
 # Map data names them while the route shows; it opens from the credits chip riding on the sheet,
@@ -296,7 +296,7 @@ check_alive "next step"
 # lowest stop it was dragged to before Directions, and the search bar over the map.
 xy=$(wait_for "Back" 5) || fail "no Back in the route panel"
 tap_to "$xy" "Back" "Directions" 10 > /dev/null || fail "Back in the route panel did not return to the place's page"
-wait_for "Settings" 5 > /dev/null || fail "the search bar did not come back after route planning"
+wait_for "You" 5 > /dev/null || fail "the search bar did not come back after route planning"
 kill $gps 2> /dev/null || true
 if wait_for "Step 6 of 9 · 210 m" 1 > /dev/null; then fail "leaving route planning left its step on the sheet"; fi
 # The handle raises the sheet a stop at a time, up to the top, where the controls riding on it go:

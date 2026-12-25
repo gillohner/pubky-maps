@@ -244,6 +244,7 @@ data class AppSettings(
         service: Service,
         url: String,
         name: String = "",
+        departuresApi: DeparturesApi? = null,
     ): AddServerResult {
         val parsed = ServerUrl.parse(url)
         if (parsed is ServerUrl.Invalid) return AddServerResult.Refused(parsed.reason)
@@ -257,6 +258,7 @@ data class AppSettings(
         val list = servers[service]
         if (list.any { ServerUrl.parse(it.url) == parsed }) return AddServerResult.Refused("This server is already in the list.")
         val shownName = name.trim().ifEmpty { parsed.host }
+        val api = if (service == Service.Departures) (departuresApi ?: DeparturesApi.Motis) else null
         // Search and routing servers are credited like a map style: Photon indexes OpenStreetMap,
         // Valhalla routes over its roads.
         // A layer's tiles credit their host; the overlays draw OpenStreetMap data too.
@@ -275,11 +277,33 @@ data class AppSettings(
                     listOf(AttributionLink(shownName, parsed.origin, chipLabel = shownName))
                 }
 
+                service == Service.Departures -> {
+                    when (api) {
+                        DeparturesApi.TransportApi -> {
+                            listOf(ServerDefaults.opendataChTimetable)
+                        }
+
+                        DeparturesApi.Motis -> {
+                            if (parsed.host == "api.transitous.org" || parsed.host.endsWith(".transitous.org")) {
+                                listOf(ServerDefaults.transitous)
+                            } else {
+                                listOf(AttributionLink(shownName, parsed.origin))
+                            }
+                        }
+
+                        null -> {
+                            emptyList()
+                        }
+                    }
+                }
+
                 else -> {
                     emptyList()
                 }
             }
-        return AddServerResult.Added(withServerList(service, list + ServerEntry(shownName, parsed.url, attribution)))
+        return AddServerResult.Added(
+            withServerList(service, list + ServerEntry(shownName, parsed.url, attribution, departuresApi = api)),
+        )
     }
 
     /**

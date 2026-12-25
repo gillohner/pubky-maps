@@ -1,0 +1,58 @@
+# You
+
+**You** puts everything that belongs to you on this phone and on your homeserver in one place,
+and holds **Settings** on its top bar's gear. It opens in one tap from the map's search bar.
+
+## Opening You
+
+At the end of the map's search bar (or top-end when search is unavailable):
+
+- **Signed out:** a person icon (`AccountCircle`).
+- **Signed in:** your circular Profile picture (fetched from your homeserver's profile or shown
+  as your Profile name's first letter on `primaryContainer`, falling back to `AccountCircle`).
+- **Update badge:** when an app update waits to be installed, a 10 dp error dot ringed in the
+  surface colour marks both the map's **You** button (`You, update ready` for TalkBack) and **You**'s
+  **Settings** gear (`Settings, update ready`).
+
+## What You shows
+
+All sections are drawn from this phone's local copy first (`PhoneData`, cached `AccountCache`,
+and pending or confirmed writes in the outbox), so **You** opens without waiting for the network
+and works offline. Opening **You** refreshes your signed-in account and collections from your
+homeserver in the background.
+
+Sections appear in this order:
+
+1. **Profile:** when signed in, your avatar, Profile name (or `No profile name`), shortened pubky
+   (`8pin…5ewo`), and your homeserver connection status or pending write count; tapping opens
+   [Account](pubky-social.md#the-account-page) for Refresh and Sign out. When signed out, a person
+   icon, **Sign in**, and one line on what signing in adds (`Keep bookmarks, collections, posts and
+   tags on your homeserver across devices.`).
+2. **Bookmarks (`N`):** newest preview items (up to 3), each opening its place on the map. Two
+   places with the same name show their summary or coordinates so you can tell them apart. When
+   signed in, items kept only on this phone carry the **On this phone** badge, and unsent writes
+   show **Not sent yet**. When there is at least one bookmark, **All bookmarks** (or
+   **See all `N` bookmarks** past 3) opens the full list directly (Back returns to **You**).
+3. **Collections (`N`):** newest collections (up to 3) with their badge (`On this phone`,
+   `Private`, `Public`) and place count; tapping opens that collection's page directly (Back returns
+   to **You**). Past 3 collections, **See all `N` collections** opens the collections overview.
+4. **Posts:** posts, photos and typed posts about places written in this session or waiting in the
+   outbox, newest first. Past 3 posts, **Show all** expands inline. Notes state that posts and
+   photos sent earlier are on their places' pages, and that only things about places show here
+   (other Pubky posts are left out).
+5. **Tags (`N`):** Tags you placed on map places, newest first, showing each place's name (or its
+   link in words) and Tag label; tapping opens the place on the map. Past 3 tags, **Show all `N`
+   tags** expands inline. While signing out, place rows are disabled.
+
+While signed out, only phone-only Bookmarks and Collections are shown; homeserver Posts and Tags
+stay out and note how signing in adds them.
+
+On screens wider than 720 dp (tablets and phones in landscape), **You** uses the same centred
+720 dp column as Settings, Account and Bookmarks (`ui/PageBar.kt`).
+
+## Code
+
+- `shared/src/commonMain/kotlin/to/pubky/maps/you/`: `YouScreen.kt`, `YouRoute.kt`
+- `shared/src/commonMain/kotlin/to/pubky/maps/account/`: `AccountAvatar.kt` (`ProfileAvatar`,
+  `AvatarStore`), `AccountLoader.kt`, `AndroidAvatarStore.kt`
+- `shared/src/commonMain/kotlin/to/pubky/maps/map/`: `MapScreen.kt` (`YouInBar`, `YouMapButton`)

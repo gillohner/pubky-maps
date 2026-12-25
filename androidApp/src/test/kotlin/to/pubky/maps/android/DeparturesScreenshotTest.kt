@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.Departure
 import to.pubky.maps.place.DeparturesState
@@ -153,5 +154,56 @@ class DeparturesScreenshotTest {
     fun tramStopAskedPhoneDark() =
         capture("place-departures-asked-phone", 412, 915, dark = true) {
             pages.Page(tram, SheetStop.Half, actions(DeparturesState(TransitStop("Bahnhofplatz/HB", tramPoint))))
+        }
+
+    private val berlinPoint = GeoPoint(52.5255, 13.3695)
+    private val berlin =
+        stopPage("Berlin Hauptbahnhof", "Station", berlinPoint).let {
+            it.copy(place = it.place.copy(locality = "Moabit, Berlin"))
+        }
+    private val berlinBoard =
+        StopBoard(
+            stop = "Berlin Hbf",
+            departures =
+                listOf(
+                    Departure("M10", "U Turmstr.", now + 60, delay = 2, platform = "Pos. 4", live = true),
+                    Departure("U5", "U Tierpark (Berlin)", now + 180, delay = 0, platform = "2 (U5)", live = true),
+                    Departure("RE9 (4842)", "Angermünde, Bahnhof", now + 240, platform = "7", live = true),
+                    Departure("M8", "Moabit, Lüneburger Str.", now + 300, live = false),
+                    Departure("S5", "S Westkreuz (Berlin)", now + 420, delay = 0, platform = "16", live = true),
+                ),
+            timeZoneId = "Europe/Berlin",
+            credit = ServerDefaults.transitous,
+        )
+    private val berlinActions = actions(DeparturesState(TransitStop("Berlin Hauptbahnhof", berlinPoint), berlinBoard, loading = false))
+
+    @Test
+    fun internationalPhoneLight() =
+        capture("place-departures-berlin-phone", 412, 915, dark = false) {
+            pages.Page(berlin, SheetStop.Full, berlinActions)
+        }
+
+    @Test
+    fun internationalPhoneDark() =
+        capture("place-departures-berlin-phone", 412, 915, dark = true) {
+            pages.Page(berlin, SheetStop.Full, berlinActions)
+        }
+
+    @Test
+    fun internationalTabletLight() =
+        capture("place-departures-berlin-tablet", 1280, 800, dark = false) {
+            pages.Page(berlin, SheetStop.Full, berlinActions)
+        }
+
+    @Test
+    fun internationalTabletDark() =
+        capture("place-departures-berlin-tablet", 1280, 800, dark = true) {
+            pages.Page(berlin, SheetStop.Full, berlinActions)
+        }
+
+    @Test
+    fun internationalLargeFontPhoneLight() =
+        capture("place-departures-berlin-large-font-phone", 412, 915, dark = false, largeFont = true) {
+            pages.Page(berlin, SheetStop.Full, berlinActions)
         }
 }

@@ -34,6 +34,7 @@ class AccountControllerTest {
     private fun TestScope.controller(
         webPages: WebPagePlaces = FakeWebPagePlaces(),
         io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        avatars: AvatarStore = NoAvatarStore,
         createCore: suspend () -> PubkyCore = { core },
     ): AccountController =
         AccountController(
@@ -45,6 +46,7 @@ class AccountControllerTest {
             io = io,
             now = { 1_000L },
             webPages = webPages,
+            avatars = avatars,
         )
 
     private fun profile(
@@ -1065,11 +1067,23 @@ class AccountControllerTest {
     /** [core], counting each read of the data (its first step reads the profile at its first path), also one that fails. */
     private fun countingReads(): Pair<PubkyCore, () -> Int> {
         var reads = 0
+
+        fun record(uri: String) {
+            if (uri.endsWith(PROFILE_PATHS.first())) reads++
+        }
         val counting =
             object : PubkyCore by core {
                 override suspend fun publicGet(uri: String): ByteArray {
-                    if (uri.endsWith(PROFILE_PATHS.first())) reads++
+                    record(uri)
                     return core.publicGet(uri)
+                }
+
+                override suspend fun publicGetBounded(
+                    uri: String,
+                    maxBytes: Int,
+                ): ByteArray {
+                    record(uri)
+                    return core.publicGetBounded(uri, maxBytes)
                 }
             }
         return counting to { reads }
@@ -1932,4 +1946,56 @@ class AccountControllerTest {
         assertEquals(false, AccountState.SigningIn(link.url).toString().contains("secret"))
         assertEquals(false, SignInStep.SignedIn(AccountSession(USER, null), "grant-secret").toString().contains("grant-secret"))
     }
+
+    @Test
+    fun avatarNetworkErrorRetainsCachedAvatarAndSignOutClearsIt() =
+        runTest {
+            val avatars =
+                object : AvatarStore {
+                    val map = mutableMapOf<String, ByteArray>()
+
+                    override fun uri(publicKey: String): String? = map[publicKey]?.let { "mem://$publicKey" }
+
+                    override fun write(
+                        publicKey: String,
+                        bytes: ByteArray,
+                    ): String {
+                        map[publicKey] = bytes
+                        return "mem://$publicKey"
+                    }
+
+                    override fun clear() {
+                        map.clear()
+                    }
+                }
+            val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1)
+            val blobUri = "pubky://$USER/pub/pubky.app/blobs/a"
+            avatars.write(USER, png)
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            core.files["pubky://$USER/pub/social/v1/profile.json"] =
+                """{"name":"Ada","image":"$blobUri"}""".encodeToByteArray()
+            core.restore = { AccountSession(USER, "homeserver") }
+
+            val blobFailCore =
+                object : PubkyCore by core {
+                    override suspend fun publicGetBounded(
+                        uri: String,
+                        maxBytes: Int,
+                    ): ByteArray =
+                        if (uri == blobUri) throw CoreFailure.Network("avatar unreachable") else core.publicGetBounded(uri, maxBytes)
+                }
+            val account = controller(avatars = avatars, createCore = { blobFailCore })
+            account.start()
+            account.onForeground()
+            runCurrent()
+
+            val online = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals("mem://$USER", online.user.avatarUrl)
+
+            account.signOut()
+            runCurrent()
+            assertIs<AccountState.SignedOut>(account.state.value)
+            assertNull(avatars.uri(USER))
+        }
 }

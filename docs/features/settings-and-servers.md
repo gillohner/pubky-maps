@@ -1,7 +1,8 @@
 # Settings and servers
 
-Settings holds your account, the server lists of every service, privacy choices, which apps a place
-opens in, the theme, offline maps, and information about the app.
+Settings opens from the gear at the top of [You](you.md) and holds your account, the server lists
+of every service, privacy choices, which apps a place opens in, the theme, offline maps, and
+information about the app.
 
 ## What you can do
 
@@ -11,7 +12,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 
 | Group | Row | What it does | Details |
 | --- | --- | --- | --- |
-| Account | Your name, or **Sign in with Pubky Ring** | Sign in with Pubky Ring or Pubky Passport, see your Profile, Tags and Bookmarks, sign out | [Pubky social](pubky-social.md#the-account-page) |
+| Account | Your name, or **Sign in with Pubky Ring** | Sign in with Pubky Ring or Pubky Passport, see Profile and homeserver status, refresh or sign out ([You](you.md) holds your Bookmarks, Collections, Posts and Tags) | [Pubky social](pubky-social.md#the-account-page) |
 | Map | Theme | Same as the phone, Light or Dark (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
@@ -83,7 +84,7 @@ Every service has an ordered list of servers:
 - Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)
 - Bitcoin layer (BTC Map)
 - Foraging forecast (Open-Meteo)
-- Departures (Transport API)
+- Departures (Transport API and Transitous / MOTIS)
 - Pkarr relays
 - sign-in relay
 - Pubky Passport (the web page that approves a sign-in without Ring)
@@ -127,8 +128,9 @@ that names none, a limit that is no whole number above 0, or a server whose info
 gets the app's own.
 
 It also says which kinds of link it reads on demand (`resolves`). A place page asks a server to
-read a place's OpenStreetMap element only when that server lists `osm`; one that lists other kinds
-only is skipped for these reads, and the next server of the list is asked. A server whose info has no
+read a place's OpenStreetMap element only when that server lists `osm`, and a place's own website
+for its preview card only when that server lists `web`; one that lists other kinds only is skipped
+for those reads, and the next server of the list is asked. A server whose info has no
 `resolves` (an older Pinakes), or whose info is not read yet, is asked; one whose `resolves` is
 empty reads none and is skipped. When no server of the list
 reads them, the page asks nothing and shows no card.
@@ -158,7 +160,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Directions | Valhalla | The same way |
 | Map notes | OpenStreetMap API | The same way |
 | A place page's street-level photos | Panoramax | The same way |
-| A stop's [departures](departures.md) | Departures | The same way |
+| A stop's [departures](departures.md) | Departures | Each server is marked as Transport API (Switzerland; skipped outside the Swiss box) or Transitous / MOTIS (worldwide); when Transport API fails or has no stop in its border box, later MOTIS servers are asked; adding a Departures server picks its server type |
 | The [Layers panel](map.md#layers)'s Terrain, Transit, Cycling and Hiking | Terrain map, Transit layer, Cycling layer, Hiking layer | While the layer is on: the first server that serves a tile (zoom 2 over Europe) draws it for the rest of the run, or until its list changes; none answering is said in the panel with Try again |
 | The [Layers panel](map.md#layers)'s Satellite | Satellite map | Bounded regional and national aerial entries draw inside their boxes from zoom 12 (IGN France, Flanders, Berlin, NRW, Bavaria, basemap.at, swisstopo, PDOK, PNOA, Poland, Japan GSI, New South Wales, USGS) over the first global server answering zoom 2 (Sentinel-2); no request leaves the phone for a regional source outside its box, and if the global layer fails or is removed, regional sources are probed inside their own boxes |
 | The Layers panel's Bitcoin | Bitcoin layer | When the map shows the layer online and the list on the phone is a day old: the first server that answers with a list of places; none answering, with no list on the phone yet, is said in the panel with Try again |
