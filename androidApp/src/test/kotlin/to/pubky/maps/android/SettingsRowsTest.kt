@@ -64,6 +64,7 @@ class SettingsRowsTest {
                 onThemeChange = {},
                 onOpenLicences = { opened += "licences" },
                 onBack = {},
+                onOpenMushroomPickingBans = { opened += "mushroom picking bans" },
                 updates =
                     UpdatesUiState(
                         UpdateChannel.Edge,
@@ -87,19 +88,21 @@ class SettingsRowsTest {
             .label
 
     @Test
-    fun fiveGroups() {
+    fun sixGroups() {
         compose.setContent { Settings() }
         val titles = compose.onAllNodes(isHeading()).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].joinToString() }
-        assertEquals(listOf("Account", "Map", "Privacy", "Servers", "About"), titles)
+        assertEquals(listOf("Account", "Map", "Privacy", "Local rules", "Servers", "About"), titles)
     }
 
     @Test
     fun aPageRowOpensItsPage() {
         compose.setContent { Settings() }
         assertEquals("Open", clickLabel("Offline maps"))
+        assertEquals("Open", clickLabel("Mushroom picking bans"))
         compose.onNodeWithText("Offline maps").performClick()
+        compose.onNodeWithText("Mushroom picking bans").performClick()
         compose.onNodeWithText("Server lists").performClick()
-        assertEquals(listOf("offline maps", "servers"), opened)
+        assertEquals(listOf("offline maps", "mushroom picking bans", "servers"), opened)
     }
 
     @Test
@@ -116,10 +119,25 @@ class SettingsRowsTest {
             .onNodeWithText("Zoom buttons")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
-        compose
-            .onNodeWithText("Follow local rules")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+    }
+
+    @Test
+    fun mushroomPickingBansSummaryReflectsState() {
+        compose.setContent {
+            PubkyMapsTheme {
+                SettingsScreen(
+                    appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
+                    settings = AppSettings(mushroomPickingBans = false),
+                    onOpenServers = {},
+                    onOpenStoredOnline = {},
+                    onOpenOpenIn = {},
+                    onThemeChange = {},
+                    onOpenLicences = {},
+                    onBack = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Off: only show the rule.").assertExists()
     }
 
     @Test

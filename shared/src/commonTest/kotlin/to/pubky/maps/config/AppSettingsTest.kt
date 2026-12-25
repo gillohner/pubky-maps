@@ -136,8 +136,8 @@ class AppSettingsTest {
     }
 
     @Test
-    fun followLocalRulesIsOnByDefault() {
-        assertTrue(defaults.followLocalRules)
+    fun mushroomPickingBansIsOnByDefault() {
+        assertTrue(defaults.mushroomPickingBans)
     }
 
     @Test

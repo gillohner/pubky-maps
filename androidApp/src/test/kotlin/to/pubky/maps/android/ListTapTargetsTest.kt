@@ -84,8 +84,8 @@ class ListTapTargetsTest {
                 )
             }
         // Back; Account; Theme, Zoom buttons, Offline maps, Open in other apps, Map data; What is stored
-        // online, Follow local rules, Clear search history; Server lists, Experimental; Check for updates,
-        // Check automatically, Licence, Source code, Open-source licences.
+        // online, Clear search history; Mushroom picking bans; Server lists, Experimental; Check for
+        // updates, Check automatically, Licence, Source code, Open-source licences.
         assertEquals(17, found)
     }
 

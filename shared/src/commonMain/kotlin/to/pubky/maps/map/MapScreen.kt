@@ -286,7 +286,8 @@ fun MapScreen(
     foragingPicker: ForagingGridPickerUi? = null,
     onOpenForagingPlace: ((to.pubky.maps.place.PlaceRef) -> Unit)? = null,
     foragingRegion: to.pubky.maps.place.CellRegionLookup? = null,
-    followLocalRules: Boolean = true,
+    mushroomPickingBans: Boolean = true,
+    onOpenMushroomPickingBans: () -> Unit = {},
     foragingNow: kotlin.time.Instant? = null,
     foragingCredits: List<AttributionLink> = emptyList(),
     onCloseForagingCell: () -> Unit = {},
@@ -521,6 +522,7 @@ fun MapScreen(
                     foragingPicker,
                     attribution,
                     onOpenMapData = openMapData,
+                    onOpenMushroomPickingBans = onOpenMushroomPickingBans,
                     snackbars = { if (snackbarOwner == SnackbarOwner.Picker) PanelSnackbars(snackbarHostState) },
                 )
             } else {
@@ -1028,7 +1030,8 @@ fun MapScreen(
             onShareFind = onShareForagingFind,
             onOpenForestPlace = onOpenForagingPlace,
             region = foragingRegion,
-            followLocalRules = followLocalRules,
+            mushroomPickingBans = mushroomPickingBans,
+            onOpenMushroomPickingBans = onOpenMushroomPickingBans,
             now = foragingNow,
             credits = foragingCredits,
             snackbars = { if (snackbarOwner == SnackbarOwner.Foraging) PanelSnackbars(snackbarHostState) },

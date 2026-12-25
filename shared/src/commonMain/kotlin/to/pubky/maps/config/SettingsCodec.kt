@@ -10,7 +10,27 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** The settings file's format version. Raise it, and add a migration, whenever a stored field changes meaning. */
-const val SETTINGS_SCHEMA_VERSION = 1
+const val SETTINGS_SCHEMA_VERSION = 2
+
+/**
+ * Default migrations applied on read when opening older settings files.
+ *
+ * v1 -> v2: renames the old global `followLocalRules` key to `mushroomPickingBans` so an old `off`
+ * choice stays off for mushroom picking only and never disables future local-rule switches.
+ */
+internal val DEFAULT_SETTINGS_MIGRATIONS: Map<Int, SettingsMigration> =
+    mapOf(
+        1 to
+            SettingsMigration { document ->
+                val legacy = document["followLocalRules"]
+                val cleaned = document - "followLocalRules"
+                if (legacy != null && "mushroomPickingBans" !in cleaned) {
+                    JsonObject(cleaned + ("mushroomPickingBans" to legacy))
+                } else {
+                    JsonObject(cleaned)
+                }
+            },
+    )
 
 /** Turns a settings file written by an older version into the shape of the next version. */
 fun interface SettingsMigration {
@@ -35,7 +55,7 @@ class UnreadableSettingsException(
  */
 class SettingsCodec(
     private val schemaVersion: Int = SETTINGS_SCHEMA_VERSION,
-    private val migrations: Map<Int, SettingsMigration> = emptyMap(),
+    private val migrations: Map<Int, SettingsMigration> = DEFAULT_SETTINGS_MIGRATIONS,
 ) {
     private val json =
         Json {
@@ -96,16 +116,16 @@ private data class StoredSettings(
     val storage: Map<String, String> = emptyMap(),
     val openIn: Map<String, Boolean> = emptyMap(),
     /** Written only when off, so the default (on) can change for users who never touched it. */
-    val followLocalRules: Boolean? = null,
-    /** Written only when off, as [followLocalRules]. */
+    val mushroomPickingBans: Boolean? = null,
+    /** Written only when off, as [mushroomPickingBans]. */
     val voiceGuidance: Boolean? = null,
-    /** Written only when on (its default is off), as [followLocalRules]. */
+    /** Written only when on (its default is off), as [mushroomPickingBans]. */
     val streetPhotosLayer: Boolean? = null,
     /** A [ThemeChoice] key, written only when not [ThemeChoice.System]; a key this version does not know reads as it. */
     val theme: String? = null,
     /** Written only when on (its default is off), as [streetPhotosLayer]. */
     val typedPosts: Boolean? = null,
-    /** Written only when off, as [followLocalRules]. */
+    /** Written only when off, as [mushroomPickingBans]. */
     val regionsWifiOnly: Boolean? = null,
     /** Written only when on (its default is off), as [streetPhotosLayer]. */
     val regionsOnRemovable: Boolean? = null,
@@ -136,7 +156,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
                 },
         storage = storageChoices.entries.associate { it.key.key to it.value.key },
         openIn = openInChoices.mapKeys { it.key.key },
-        followLocalRules = if (followLocalRules) null else false,
+        mushroomPickingBans = if (mushroomPickingBans) null else false,
         voiceGuidance = if (voiceGuidance) null else false,
         streetPhotosLayer = if (streetPhotosLayer) true else null,
         theme = theme.takeUnless { it == ThemeChoice.System }?.key,
@@ -198,7 +218,7 @@ private fun StoredSettings.toSettings(): AppSettings {
         serverOverrides,
         storageChoices,
         openInChoices,
-        followLocalRules ?: true,
+        mushroomPickingBans ?: true,
         voiceGuidance ?: true,
         streetPhotosLayer ?: false,
         theme?.let { ThemeChoice.fromKey(it) } ?: ThemeChoice.System,

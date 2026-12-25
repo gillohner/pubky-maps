@@ -27,7 +27,7 @@ class SettingsResetTest {
             .withStorage(DataKind.PhotoLocations, StorageChoice.Public)
             .withOpenIn(OpenInApp.Waze, false)
             .copy(
-                followLocalRules = false,
+                mushroomPickingBans = false,
                 voiceGuidance = false,
                 streetPhotosLayer = true,
                 theme = ThemeChoice.Dark,
@@ -88,7 +88,7 @@ class SettingsResetTest {
                 "Keep new regions on the SD card",
                 "Open in other apps",
                 "What is stored online: Bookmarks and Collections to Homeserver, private; Photo locations to Phone only",
-                "Follow local rules",
+                "Mushroom picking bans",
                 "Voice guidance",
                 "2 server lists",
                 "Typed posts (experimental)",

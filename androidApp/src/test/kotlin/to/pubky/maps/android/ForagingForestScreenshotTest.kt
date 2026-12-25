@@ -82,7 +82,7 @@ class ForagingForestScreenshotTest {
                     foragingForestSummary = foragingForestSummary,
                     onOpenForagingPlace = { openedPlace = it },
                     foragingRegion = foragingRegion,
-                    followLocalRules = true,
+                    mushroomPickingBans = true,
                     foragingNow = foragingNow,
                     onCloseForagingCell = {
                         foragingCell = null

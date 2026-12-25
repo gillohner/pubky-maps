@@ -386,8 +386,9 @@ fun MapRoute(
     /** Settings → Zoom buttons: the map shows zoom in and out (they show anyway while an assistive service is on). */
     zoomButtons: Boolean = false,
     regions: MapRegionConfig = MapRegionConfig(),
-    /** Settings → Privacy → Follow local rules: apply local foraging closed days and limits. */
-    followLocalRules: Boolean = true,
+    /** Settings → Local rules → Mushroom picking bans: mark banned days/hours closed and block sharing finds. */
+    mushroomPickingBans: Boolean = true,
+    onOpenMushroomPickingBans: () -> Unit = {},
     /** Opens Bookmarks to pick a start, destination or stop for route planning. */
     onPickRouteBookmark: ((RouteEndChoice) -> Unit)? = null,
     /** A place picked from Bookmarks for [RouteEndChoice]; cleared by [onConsumeRouteBookmark]. */
@@ -1432,7 +1433,7 @@ fun MapRoute(
                 ForagingGridPickerUi(
                     cell = cell,
                     region = foraging.regions[cell.parentCell],
-                    followLocalRules = followLocalRules,
+                    mushroomPickingBans = mushroomPickingBans,
                     onShareHere = {
                         foraging.finishPicker()
                         openTapped(cell.toPlaceRef())
@@ -1445,7 +1446,8 @@ fun MapRoute(
             openTapped(ref)
         },
         foragingRegion = foraging.activeCell?.let { foraging.regions[it] },
-        followLocalRules = followLocalRules,
+        mushroomPickingBans = mushroomPickingBans,
+        onOpenMushroomPickingBans = onOpenMushroomPickingBans,
         foragingCredits = servers[Service.OpenMeteo].flatMap { it.attribution }.distinct(),
         onCloseForagingCell = foraging.closeSheets,
         imageryNote = NO_SHARPER_IMAGERY_TEXT.takeIf { satellite.noSharperImagery },

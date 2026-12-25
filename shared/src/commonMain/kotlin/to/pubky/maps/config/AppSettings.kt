@@ -142,10 +142,11 @@ data class AppSettings(
     val storageChoices: Map<DataKind, StorageChoice> = emptyMap(),
     val openInChoices: Map<OpenInApp, Boolean> = emptyMap(),
     /**
-     * Enforce verified local picking rules (such as closed days and night bans on the Foraging
-     * layer), on by default; off shows the rules as reminders. Toggled in Settings → Privacy.
+     * On days or hours when mushroom picking is banned, mark the Foraging area closed and turn off
+     * sharing finds; off shows the rule without blocking sharing. Toggled in
+     * Settings → Local rules → Mushroom picking bans.
      */
-    val followLocalRules: Boolean = true,
+    val mushroomPickingBans: Boolean = true,
     /** A route guiding the user says its turns aloud; switched on the guidance bar, kept for the next route. */
     val voiceGuidance: Boolean = true,
     /** The map draws where Panoramax has street-level photos; switched in the map's layers, off until the user turns it on. */

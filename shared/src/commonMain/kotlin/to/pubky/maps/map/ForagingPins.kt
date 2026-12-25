@@ -108,6 +108,7 @@ import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.FOREST_GLYPH
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TAG_GLYPH
@@ -500,7 +501,7 @@ private fun ForagingPickerSquareLayer(features: FeatureCollection<Polygon, JsonO
 data class ForagingGridPickerUi(
     val cell: ForagingFindCell,
     val region: CellRegionLookup?,
-    val followLocalRules: Boolean,
+    val mushroomPickingBans: Boolean,
     val now: Instant? = null,
     val onShareHere: () -> Unit,
     val onCancel: () -> Unit,
@@ -516,13 +517,15 @@ internal fun ForagingGridPickerOverlay(
     picker: ForagingGridPickerUi,
     attribution: List<AttributionLink>,
     onOpenMapData: () -> Unit,
+    onOpenMushroomPickingBans: () -> Unit = {},
     snackbars: @Composable () -> Unit = {},
 ) {
     SystemBack { picker.onCancel() }
     val evaluatedAt = remember(picker.cell, picker.now) { picker.now ?: Clock.System.now() }
     val rule = (picker.region as? CellRegionLookup.Ready)?.region?.let(::foragingRuleFor)
     val status = rule?.statusAt(evaluatedAt)
-    val closedEnforced = picker.followLocalRules && status is ForagingRuleStatus.Closed
+    val closedStatus = status as? ForagingRuleStatus.Closed
+    val closedEnforced = picker.mushroomPickingBans && closedStatus != null
     val ruleNote =
         when (picker.region) {
             CellRegionLookup.Loading -> {
@@ -531,12 +534,12 @@ internal fun ForagingGridPickerOverlay(
 
             is CellRegionLookup.Ready -> {
                 when {
-                    closedEnforced -> {
-                        "${rule.regionLabel} · ${status.bannerTitle}. Sharing is paused here."
+                    closedStatus != null && picker.mushroomPickingBans -> {
+                        "${rule.regionLabel} · ${closedStatus.bannerTitle}. Sharing is paused here."
                     }
 
-                    status is ForagingRuleStatus.Closed -> {
-                        "${rule.regionLabel} · ${status.reason} (Follow local rules is off)."
+                    closedStatus != null -> {
+                        "${rule.regionLabel} · ${closedStatus.reason}"
                     }
 
                     rule != null && status is ForagingRuleStatus.Open -> {
@@ -618,6 +621,24 @@ internal fun ForagingGridPickerOverlay(
                         color = if (closedEnforced) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = Space.xs),
                     )
+                    if (closedStatus != null && !picker.mushroomPickingBans) {
+                        NoteWithAction(
+                            note = {
+                                Text(
+                                    foragingBanOverrideText(closedStatus),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = Space.sm),
+                                )
+                            },
+                            action = {
+                                TextButton(onClick = onOpenMushroomPickingBans) {
+                                    Text("Change")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
+                        )
+                    }
                     Row(
                         Modifier.fillMaxWidth().padding(top = Space.sm),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -811,7 +832,8 @@ internal fun ForagingForecastPanel(
     onShareFind: (() -> Unit)? = null,
     onOpenForestPlace: ((PlaceRef) -> Unit)? = null,
     region: CellRegionLookup? = null,
-    followLocalRules: Boolean = true,
+    mushroomPickingBans: Boolean = true,
+    onOpenMushroomPickingBans: () -> Unit = {},
     now: Instant? = null,
     credits: List<AttributionLink> = ServerDefaults.lists[Service.OpenMeteo].first().attribution,
     snackbars: @Composable () -> Unit = {},
@@ -855,7 +877,7 @@ internal fun ForagingForecastPanel(
         val evaluatedAt = now ?: openedAt
         val rule = (shownRegion as? CellRegionLookup.Ready)?.region?.let(::foragingRuleFor)
         val status = rule?.statusAt(evaluatedAt)
-        val closedEnforced = followLocalRules && status is ForagingRuleStatus.Closed
+        val closedEnforced = mushroomPickingBans && status is ForagingRuleStatus.Closed
         val matchedPill = active?.let { foragingPillScore(it, activeForest) }
         val (pillBg, pillFg, pillText) =
             when {
@@ -1178,7 +1200,7 @@ internal fun ForagingForecastPanel(
                 }
             }
             Spacer(Modifier.height(Space.md))
-            ForagingLocalRulesBlock(shownRegion, followLocalRules, evaluatedAt)
+            ForagingLocalRulesBlock(shownRegion, mushroomPickingBans, evaluatedAt, onOpenMushroomPickingBans)
             Spacer(Modifier.height(Space.sm))
             Text(
                 FORAGING_DISCLAIMER,
@@ -1215,11 +1237,19 @@ internal fun ForagingForecastPanel(
     }
 }
 
+internal fun foragingBanOverrideText(status: ForagingRuleStatus.Closed): String =
+    if (status.bannerTitle == "Picking closed at night") {
+        "Sharing is on although picking is banned at night"
+    } else {
+        "Sharing is on although picking is banned today"
+    }
+
 @Composable
 private fun ForagingLocalRulesBlock(
     lookup: CellRegionLookup?,
-    followLocalRules: Boolean,
+    mushroomPickingBans: Boolean,
     now: Instant,
+    onOpenMushroomPickingBans: () -> Unit,
 ) {
     when (lookup) {
         CellRegionLookup.Loading -> {
@@ -1246,12 +1276,11 @@ private fun ForagingLocalRulesBlock(
             val status = rule.statusAt(now)
             if (status is ForagingRuleStatus.Closed) {
                 val container =
-                    if (followLocalRules) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                    if (mushroomPickingBans) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh
                 val onContainer =
-                    if (followLocalRules) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+                    if (mushroomPickingBans) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
                 val detailColor =
-                    if (followLocalRules) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                val headingText = if (followLocalRules) status.bannerTitle else "Local rule (Follow local rules is off)"
+                    if (mushroomPickingBans) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
                 val regionLine =
                     if (status.reason in rule.summary) rule.regionLabel else "${rule.regionLabel} · ${status.reason}"
                 Surface(
@@ -1261,12 +1290,31 @@ private fun ForagingLocalRulesBlock(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(Space.md), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                        Text(
-                            headingText,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.semantics { heading() },
-                        )
+                        if (mushroomPickingBans) {
+                            Text(
+                                status.bannerTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                        } else {
+                            NoteWithAction(
+                                note = {
+                                    Text(
+                                        foragingBanOverrideText(status),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(end = Space.sm).semantics { heading() },
+                                    )
+                                },
+                                action = {
+                                    TextButton(onClick = onOpenMushroomPickingBans) {
+                                        Text("Change")
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                         Text(
                             regionLine,
                             style = MaterialTheme.typography.bodyMedium,

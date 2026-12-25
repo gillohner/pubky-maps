@@ -13,8 +13,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -61,6 +59,7 @@ class ThemeSettingTest {
 
     private var settings by mutableStateOf(AppSettings())
     private val reported = mutableListOf<Boolean>()
+    private var openedBans = 0
 
     /** The Settings page in the theme [settings] picks, as the app shows it. */
     private fun showSettings() {
@@ -73,7 +72,7 @@ class ThemeSettingTest {
                     onOpenStoredOnline = {},
                     onOpenOpenIn = {},
                     onThemeChange = { choice -> settings = settings.copy(theme = choice) },
-                    onFollowLocalRulesChange = { on -> settings = settings.copy(followLocalRules = on) },
+                    onOpenMushroomPickingBans = { openedBans++ },
                     onOpenLicences = {},
                     onBack = {},
                 )
@@ -111,17 +110,15 @@ class ThemeSettingTest {
 
     @Test
     @Config(qualifiers = "$PHONE-notnight-mdpi")
-    fun settingsShowFollowLocalRulesUnderPrivacyWhileKeepingThemeFirst() {
+    fun settingsShowMushroomPickingBansUnderLocalRulesWhileKeepingThemeFirst() {
         showSettings()
 
-        // Theme stays on the phone's first screen; Follow local rules lives under Privacy.
+        // Theme stays on the phone's first screen; Mushroom picking bans lives under Local rules.
         compose.onNodeWithText("Theme").assertIsDisplayed()
         val list = compose.onNode(hasScrollAction())
-        list.performScrollToNode(hasText("Follow local rules"))
-        compose.onNodeWithText("Follow local rules").assertIsOn()
-        compose.onNodeWithText("Follow local rules").performClick()
-        assertFalse(settings.followLocalRules)
-        compose.onNodeWithText("Follow local rules").assertIsOff()
+        list.performScrollToNode(hasText("Mushroom picking bans"))
+        compose.onNodeWithText("Mushroom picking bans").performClick()
+        assertEquals(1, openedBans)
     }
 
     @Test
