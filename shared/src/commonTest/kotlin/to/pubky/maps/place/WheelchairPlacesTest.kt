@@ -121,6 +121,35 @@ class WheelchairPlacesTest {
         val unmapped = assertNotNull(parseOverpassWheelchair("probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n", cell.box))
         assertFalse(unmapped.mapped)
         assertEquals(emptyList(), unmapped.places)
+
+        val badCoords =
+            "node\t1\tNaN\t8.54\tNaN Lat\t\tyes\n" +
+                "node\t2\t47.365\tNaN\tNaN Lon\t\tyes\n" +
+                "node\t3\tInfinity\t8.54\tInf Lat\t\tyes\n" +
+                "node\t4\t-Infinity\t8.54\tNegInf Lat\t\tyes\n" +
+                "node\t5\t47.365\tInfinity\tInf Lon\t\tyes\n" +
+                "node\t6\t47.365\t-Infinity\tNegInf Lon\t\tyes\n" +
+                "node\t7\t47.359\t8.54\tSouth Out\t\tyes\n" +
+                "node\t8\t47.365\t8.531\tWest Out\t\tyes\n" +
+                "node\t9\t47.375\t8.54\tNorth Edge\t\tyes\n" +
+                "node\t10\t47.365\t8.546875\tEast Edge\t\tyes\n" +
+                "node\t11\t47.359375\t8.53125\tSouth West Edge\t\tyes\n" +
+                "probe\t1\t\t\t1\t\t\n" +
+                "end\t2\t\t\t\t\t\n"
+        assertEquals(listOf(11L), assertNotNull(parseOverpassWheelchair(badCoords, cell.box)).places.map { it.osm.id })
+        val earthBounds =
+            "node\t12\t-90.0\t-180.0\tSouth Pole West\t\tyes\n" +
+                "node\t13\t90.0\t180.0\tNorth Pole East\t\tyes\n" +
+                "node\t14\t-91.0\t8.54\tToo South\t\tyes\n" +
+                "node\t15\t91.0\t8.54\tToo North\t\tyes\n" +
+                "node\t16\t47.365\t-181.0\tToo West\t\tyes\n" +
+                "node\t17\t47.365\t181.0\tToo East\t\tyes\n" +
+                "probe\t1\t\t\t1\t\t\n" +
+                "end\t2\t\t\t\t\t\n"
+        assertEquals(
+            listOf(12L, 13L),
+            assertNotNull(parseOverpassWheelchair(earthBounds, GeoBox(-200.0, -100.0, 200.0, 100.0))).places.map { it.osm.id },
+        )
     }
 
     @Test

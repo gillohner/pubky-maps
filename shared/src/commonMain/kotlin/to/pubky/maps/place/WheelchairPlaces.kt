@@ -14,6 +14,7 @@ import to.pubky.maps.offline.degrees
 import to.pubky.maps.offline.overpassRecords
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.time.Clock
@@ -107,13 +108,24 @@ internal fun parseOverpassWheelchair(
         val id = cells[1].toLongOrNull()?.takeIf { it > 0 } ?: continue
         val lat = cells[2].toDoubleOrNull() ?: continue
         val lon = cells[3].toDoubleOrNull() ?: continue
-        if (lat < box.south || lat >= box.north || lon < box.west || lon >= box.east) continue
+        val point = overpassPointInBox(lat, lon, box) ?: continue
         val access = OsmDetails.wheelchairOf(cells[6]) ?: continue
-        places += WheelchairPlace(OsmId(type, id), lat, lon, cells[4].trim().ifEmpty { null }, access, cells[5].trim() == "toilets")
+        places +=
+            WheelchairPlace(OsmId(type, id), point.lat, point.lon, cells[4].trim().ifEmpty { null }, access, cells[5].trim() == "toilets")
     }
     val probed = roads ?: return null
     return WheelchairAnswer(places, mapped = probed > 0).takeIf { complete }
 }
+
+/**
+ * Validates Overpass CSV coordinates against Earth bounds ([geoPointOrNull], rejecting `NaN` and
+ * infinities) and [box] using a half-open range check.
+ */
+internal fun overpassPointInBox(
+    lat: Double,
+    lon: Double,
+    box: GeoBox,
+): GeoPoint? = geoPointOrNull(lat, lon)?.takeIf { it.lat in box.south..<box.north && it.lon in box.west..<box.east }
 
 /**
  * Places with known wheelchair access held on the phone (downloaded regions and custom offline
