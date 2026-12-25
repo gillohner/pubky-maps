@@ -172,10 +172,11 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) or
    [Trail conditions](map.md#trail-conditions) layer got for the place.
    Open or closed is judged at the place's own time: a Zürich café looked at from a phone set to
-   New York says whether it is open in Zürich now. The app knows the zone of most places on Central
-   European Time: Switzerland, Germany, Austria, Italy, France, most of Spain, the Benelux, Czechia,
-   western Poland and Hungary, Slovenia and Croatia. Elsewhere, including Denmark, Sweden, Galicia,
-   eastern Poland and Belgrade, it uses the phone's zone.
+   New York, or a New York or Tokyo shop looked at from Zürich, says whether it is open there
+   now. The app looks up the place's IANA time zone worldwide offline from bundled simplified
+   timezone boundaries (`place/timezones.tsv.gz`), falling back to the phone's zone over open
+   ocean or when no point is known (and to Central European boxes while the file finishes loading at
+   start).
 9. **Posts**: a single section holding a **Share your experience** prompt row at the top (opening
    the composer bottom sheet when signed in, or sign-in when signed out) followed by the posts
    about the place from Nexus and your own posts written here, newest first. Each post card shows its author's picture and name,
@@ -319,7 +320,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/PlaceQuickLinks.kt`: the Book/Reserve, Menu, Call, Website, Instagram and Facebook quick-action buttons.
 - `place/PlaceCache.kt`: the kept copy.
 - `place/OpeningHours.kt`, `place/OsmDetails.kt`: details and opening hours.
-- `place/PlaceClock.kt`: the time at a place, for its opening hours.
+- `place/PlaceClock.kt`, `place/PlaceTimeZones.kt`, `place/PolygonBoundary.kt`: worldwide offline
+  time zones for opening hours and events.
 - `map/KeepInView.kt`, `map/ShowPlace.kt`, `map/DroppedPin.kt`, `map/PlacePin.kt`: moving the map,
   dropped pins, the open place's pin.
 

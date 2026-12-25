@@ -32,6 +32,7 @@ import to.pubky.maps.config.RUN_SETTINGS_WAIT
 import to.pubky.maps.config.ServerConfigRepository
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.androidSettingsRepository
+import to.pubky.maps.config.registerBundledAssets
 import to.pubky.maps.links.CoreMapLinks
 import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.MapLinks
@@ -57,6 +58,7 @@ import to.pubky.maps.offline.startOfflinePlaceDetails
 import to.pubky.maps.offline.startOfflinePlaceIndexer
 import to.pubky.maps.offline.startOfflinePubkyPlaces
 import to.pubky.maps.place.PlaceServices
+import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.TypedPostsInputs
 import to.pubky.maps.place.androidPlaceServices
 import to.pubky.maps.search.PinakesCardShapes
@@ -282,6 +284,8 @@ class PubkyMapsApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        registerBundledAssets { path -> assets.open(path).use { it.readBytes() } }
+        scope.launch { PlaceTimeZones.ensureLoaded() }
         configureMapRuntime(
             this,
             BuildConfig.VERSION_NAME,

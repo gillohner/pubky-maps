@@ -152,6 +152,7 @@ import to.pubky.maps.place.PlaceRefSaver
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.StreetPhotoTiles
@@ -1772,7 +1773,8 @@ private fun rememberMapSearch(
     val now =
         if (rowsTellTime(state.listed)) {
             val instant by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
-            PlaceClock(instant, TimeZone.currentSystemDefault())
+            val tzVersion by PlaceTimeZones.version.collectAsStateWithLifecycle()
+            PlaceClock(instant, TimeZone.currentSystemDefault(), tzVersion)
         } else {
             null
         }
@@ -1962,6 +1964,7 @@ private fun rememberPlacePage(
         }
     }
     val now by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
+    val tzVersion by PlaceTimeZones.version.collectAsStateWithLifecycle()
     // The phone's sheet is on the screen: Back slides it out first, and the place closes once it is off.
     var sheetShown by remember { mutableStateOf(false) }
     val pendingInlineTag = writes?.inlineTagRequested?.collectAsStateWithLifecycle()?.value
@@ -2001,11 +2004,12 @@ private fun rememberPlacePage(
         val zone = TimeZone.currentSystemDefault()
         val context =
             PlacePageContext(
-                now = PlaceClock(now, zone).at(null),
+                now = PlaceClock(now, zone, tzVersion).at(null),
                 nowMillis = now.toEpochMilliseconds(),
                 timeZone = zone,
                 language = Locale.current.language,
                 distance = null,
+                zonesVersion = tzVersion,
             )
         val actions =
             PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
@@ -2031,12 +2035,13 @@ private fun rememberPlacePage(
     val context =
         PlacePageContext(
             // Opening hours are the place's own times: judged at its local time, not the phone's.
-            now = PlaceClock(now, zone).at(shown.place.point ?: page.card?.point),
+            now = PlaceClock(now, zone, tzVersion).at(shown.place.point ?: page.card?.point),
             nowMillis = now.toEpochMilliseconds(),
             timeZone = zone,
             language = Locale.current.language,
             distance = distanceText(userLocation, shown.place.point ?: page.card?.point),
             provider = shown.provider,
+            zonesVersion = tzVersion,
         )
     val canWrite = shown.place.hasPubkyUri
     if (writes != null && own != null && canWrite) RememberOwnPlace(page, own, writes)
