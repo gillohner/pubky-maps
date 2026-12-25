@@ -138,8 +138,9 @@ internal val Service.description: String
             }
 
             Service.Departures -> {
-                "Transport API servers: the next departures from the public transport stops you open in and around Switzerland. " +
-                    "They learn where each of those stops is."
+                "Timetable servers: the next departures from the public transport stops you open. " +
+                    "Transport API covers Switzerland and border towns; Transitous / MOTIS covers stops worldwide. " +
+                    "They learn where each opened stop is."
             }
 
             Service.PkarrRelay -> {

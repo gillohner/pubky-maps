@@ -72,6 +72,16 @@ object ServerDefaults {
     private val btcMap = AttributionLink("BTC Map", "https://btcmap.org")
     private val openMeteo = AttributionLink("Open-Meteo (CC BY 4.0)", "https://open-meteo.com/en/terms")
 
+    /** Public source repository URL (also sent in Transitous' contact User-Agent). */
+    const val APP_SOURCE_URL = "https://github.com/gillohner/pubky-maps"
+
+    /** Swiss national timetable credit required by opentransportdata.swiss. */
+    val opendataChTimetable =
+        AttributionLink("Timetable: opentransportdata.swiss", "https://opentransportdata.swiss/en/terms-of-use/")
+
+    /** Transitous source attribution required by Transitous' API policy. */
+    val transitous = AttributionLink("Timetable: Transitous sources", "https://transitous.org/sources/")
+
     /** Where users report a wrong road or a missing path in OpenStreetMap. */
     val fixTheMap = AttributionLink("Report a map error", "https://www.openstreetmap.org/fixthemap")
 
@@ -425,13 +435,27 @@ object ServerDefaults {
                 // grid cell centroid (~11 km) for the past 14 days of rain and temperature, never the
                 // exact view or user point.
                 Service.OpenMeteo to listOf(ServerEntry("Open-Meteo", "https://api.open-meteo.com", listOf(openMeteo))),
-                // Departures from public transport stops: Opendata.ch's Transport API, keyless, the Swiss
-                // national timetable and its real-time data (opentransportdata.swiss, credited under the
-                // departures). No fixed limit per client; it asks apps to cache and not to ask the same every
-                // few seconds (transport.opendata.ch/docs.html), so an open stop is asked once a minute. It
-                // passes no request on and keeps its access log 30 days (transport.opendata.ch/privacy.html).
-                // No other keyless server answers the same API; the list lets a user add one.
-                Service.Departures to listOf(ServerEntry("Transport API (Opendata.ch)", "https://transport.opendata.ch")),
+                // Departures from public transport stops: Opendata.ch's Transport API first inside the
+                // Swiss box (real-time data from opentransportdata.swiss), and Transitous (MOTIS 2,
+                // keyless, worldwide) outside Switzerland and as fallback inside the box. Transitous
+                // asks for an open-source non-commercial client, a User-Agent with app name, version and
+                // contact URL, a visible link to transitous.org/sources/, and light use (asked only
+                // while a stop page is open, at most once a minute, cached).
+                Service.Departures to
+                    listOf(
+                        ServerEntry(
+                            name = "Transport API (Opendata.ch)",
+                            url = "https://transport.opendata.ch",
+                            attribution = listOf(opendataChTimetable),
+                            departuresApi = DeparturesApi.TransportApi,
+                        ),
+                        ServerEntry(
+                            name = "Transitous (MOTIS)",
+                            url = "https://api.transitous.org",
+                            attribution = listOf(transitous),
+                            departuresApi = DeparturesApi.Motis,
+                        ),
+                    ),
                 // The Pubky SDK's default relays (pkarr::DEFAULT_RELAYS).
                 Service.PkarrRelay to
                     listOf(

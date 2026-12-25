@@ -60,7 +60,7 @@ internal val HOTEL_TOURISM = setOf("hotel", "hostel", "guest_house", "motel")
 internal val TRANSIT_TAGS =
     mapOf(
         "highway" to setOf("bus_stop", "platform"),
-        "railway" to setOf("station", "halt", "stop", "tram_stop", "platform", "subway_entrance"),
+        "railway" to setOf("station", "halt", "stop", "tram_stop", "platform", "subway_entrance", "subway", "light_rail", "monorail"),
         "amenity" to setOf("bus_station", "ferry_terminal"),
         "aeroway" to setOf("aerodrome", "terminal"),
     )

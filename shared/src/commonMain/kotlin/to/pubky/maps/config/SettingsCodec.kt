@@ -85,6 +85,7 @@ private data class StoredServer(
     val name: String = "",
     val url: String,
     val attribution: List<StoredLink> = emptyList(),
+    val kind: String? = null,
 )
 
 /** The file format. Maps are keyed by the stable keys of [Service], [DataKind] and [OpenInApp]. */
@@ -129,6 +130,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
                             entry.name,
                             entry.url,
                             entry.attribution.map { StoredLink(it.label, it.url, it.chipLabel) },
+                            entry.departuresApi?.key,
                         )
                     }
                 },
@@ -158,6 +160,14 @@ private fun StoredSettings.toSettings(): AppSettings {
                         .mapNotNull { server ->
                             val url = ServerUrl.parse(server.url) as? ServerUrl.Valid ?: return@mapNotNull null
                             val builtIn = defaults.firstOrNull { it.url == url.url }
+                            val departuresApi =
+                                if (service == Service.Departures) {
+                                    server.kind?.let(DeparturesApi::fromKey)
+                                        ?: builtIn?.departuresApi
+                                        ?: DeparturesApi.TransportApi
+                                } else {
+                                    null
+                                }
                             ServerEntry(
                                 name = server.name.ifBlank { url.host },
                                 url = url.url,
@@ -171,6 +181,7 @@ private fun StoredSettings.toSettings(): AppSettings {
                                             AttributionLink(link.label, link.url, chipLabel)
                                         },
                                 tile = builtIn?.tile,
+                                departuresApi = departuresApi,
                             )
                         }.distinctBy { it.url }
                 if (list.isEmpty() || list == defaults) null else service to list

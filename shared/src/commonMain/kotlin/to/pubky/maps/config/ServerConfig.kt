@@ -70,14 +70,44 @@ data class RasterTileSpec(
 }
 
 /**
- * One server of a [Service]: its address, a name to show, (for map styles and overlays) the credits
- * for what it draws, and (for raster/terrain tile layers) its [RasterTileSpec].
+ * Which timetable protocol a [Service.Departures] server speaks.
+ */
+enum class DeparturesApi(
+    val key: String,
+    val title: String,
+    val summary: String,
+) {
+    /** Opendata.ch's Transport API (`/v1/locations`, `/v1/stationboard`), covering Switzerland and border towns. */
+    TransportApi(
+        key = "transport_api",
+        title = "Transport API (Switzerland)",
+        summary = "Swiss national timetable and border towns (Opendata.ch).",
+    ),
+
+    /** MOTIS 2 / Transitous API (`/api/v1/map/stops`, `/api/v1/stoptimes`), covering stops worldwide. */
+    Motis(
+        key = "motis",
+        title = "Transitous / MOTIS (worldwide)",
+        summary = "Open international timetable (MOTIS 2 API).",
+    ),
+    ;
+
+    companion object {
+        fun fromKey(key: String): DeparturesApi? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * One server of a [Service]: its address, a name to show, (for map styles, overlays and departures)
+ * the credits for what it draws, (for raster/terrain tile layers) its [RasterTileSpec], and (for
+ * [Service.Departures]) which timetable API it speaks.
  */
 data class ServerEntry(
     val name: String,
     val url: String,
     val attribution: List<AttributionLink> = emptyList(),
     val tile: RasterTileSpec? = null,
+    val departuresApi: DeparturesApi? = null,
 )
 
 /** Fallback [RasterTileSpec] when a [ServerEntry] omits [ServerEntry.tile] (e.g. a user-added server). */

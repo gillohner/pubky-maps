@@ -1,9 +1,11 @@
 package to.pubky.maps.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -28,10 +30,13 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DeparturesApi
 import to.pubky.maps.config.ServerCheck
 import to.pubky.maps.config.ServerChecker
 import to.pubky.maps.config.Service
 import to.pubky.maps.ui.PageIntro
+import to.pubky.maps.ui.RadioRow
+import to.pubky.maps.ui.SectionHeader
 
 /**
  * Adds a server at the end of [service]'s list: its address and an optional name. An address that
@@ -50,24 +55,26 @@ fun AddServerScreen(
 ) {
     var url by rememberSaveable { mutableStateOf("https://") }
     var name by rememberSaveable { mutableStateOf("") }
+    var departuresApi by rememberSaveable { mutableStateOf(DeparturesApi.Motis) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     // The address did not answer its check: it may still be added, by the user's choice.
     var mayAddAnyway by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf<Job?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val selectedApi = departuresApi.takeIf { service == Service.Departures }
     val add: () -> Unit = {
         checking?.cancel()
         checking = null
         val (address, label) = url to name
         onUpdate { current ->
-            (current.withServerAdded(service, address, label) as? AppSettings.AddServerResult.Added)?.settings ?: current
+            (current.withServerAdded(service, address, label, selectedApi) as? AppSettings.AddServerResult.Added)?.settings ?: current
         }
         onDone()
     }
     val submit: () -> Unit = submit@{
         if (checking != null) return@submit
-        when (val result = settings.withServerAdded(service, url, name)) {
+        when (val result = settings.withServerAdded(service, url, name, selectedApi)) {
             is AppSettings.AddServerResult.Refused -> {
                 error = result.reason
             }
@@ -149,6 +156,23 @@ fun AddServerScreen(
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
+        }
+        if (service == Service.Departures) {
+            item {
+                SectionHeader("Server type")
+            }
+            item {
+                Column(Modifier.selectableGroup().padding(horizontal = 16.dp)) {
+                    for (option in DeparturesApi.entries) {
+                        RadioRow(
+                            selected = departuresApi == option,
+                            title = option.title,
+                            summary = option.summary,
+                            onSelect = { departuresApi = option },
+                        )
+                    }
+                }
+            }
         }
         item {
             Row(

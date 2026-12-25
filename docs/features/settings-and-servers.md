@@ -83,7 +83,7 @@ Every service has an ordered list of servers:
 - Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)
 - Bitcoin layer (BTC Map)
 - Foraging forecast (Open-Meteo)
-- Departures (Transport API)
+- Departures (Transport API and Transitous / MOTIS)
 - Pkarr relays
 - sign-in relay
 - Pubky Passport (the web page that approves a sign-in without Ring)
@@ -158,7 +158,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Directions | Valhalla | The same way |
 | Map notes | OpenStreetMap API | The same way |
 | A place page's street-level photos | Panoramax | The same way |
-| A stop's [departures](departures.md) | Departures | The same way |
+| A stop's [departures](departures.md) | Departures | Each server is marked as Transport API (Switzerland; skipped outside the Swiss box) or Transitous / MOTIS (worldwide); when Transport API fails or has no stop in its border box, later MOTIS servers are asked; adding a Departures server picks its server type |
 | The [Layers panel](map.md#layers)'s Terrain, Transit, Cycling and Hiking | Terrain map, Transit layer, Cycling layer, Hiking layer | While the layer is on: the first server that serves a tile (zoom 2 over Europe) draws it for the rest of the run, or until its list changes; none answering is said in the panel with Try again |
 | The [Layers panel](map.md#layers)'s Satellite | Satellite map | Bounded national aerial entries draw inside their country boxes from zoom 12 (IGN France and basemap.at above swisstopo, followed by PDOK, PNOA, USGS) over the first global server answering zoom 2 (Sentinel-2); no request leaves the phone for a national source outside its box, and if the global layer fails or is removed, national sources are probed inside their own boxes |
 | The Layers panel's Bitcoin | Bitcoin layer | When the map shows the layer online and the list on the phone is a day old: the first server that answers with a list of places; none answering, with no list on the phone yet, is said in the panel with Try again |
