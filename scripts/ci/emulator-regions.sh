@@ -137,7 +137,7 @@ xy=$(wait_for "Europe" 60) || fail "the list of regions did not load (no Europe)
 xy=$(tap_to "$xy" "Europe" "Liechtenstein" 15) || fail "Europe's page did not open"
 start=$SECONDS
 adb shell input tap $xy  # not tap_to: a second tap would open the row's menu
-if xy=$(wait_for "Download now" 3); then adb shell input tap $xy; fi  # not tap_to: it downloads
+if wait_for "Download now" 3 > "$out/xy"; then read -r xy < "$out/xy"; adb shell input tap $xy; fi  # not tap_to: it downloads
 wait_text "December 2026" 300 || fail "Liechtenstein did not finish downloading; see wait-text.xml"
 took=$((SECONDS - start))
 bytes=$(python3 -I -c "import os,sys; print(sum(os.path.getsize(os.path.join(sys.argv[1], f)) for f in ('liechtenstein.openmaptiles.pmtiles', 'liechtenstein.search.db', 'world.osm-vector.pmtiles')))" "$out/fixture/serve")
@@ -318,7 +318,7 @@ for query in bahnhofstrasse "zurich%shb" cafe "restaurant%skrone" migros "bahnho
     "rue%sde%sberne%s5" matterhorn apotheke "coop%sbern" "hauptstrasse%s1%sbern" kunsthaus "pizzeria%swinterthur"; do
     searches=$((searches + 1))
     # The bar keeps the text before: each search starts from an empty bar, so it is the text meant.
-    if xy=$(wait_for "Clear search" 3); then adb shell input tap $xy; fi  # not tap_to: it empties the bar, it opens no page
+    if wait_for "Clear search" 3 > "$out/xy"; then read -r xy < "$out/xy"; adb shell input tap $xy; fi  # not tap_to: it empties the bar, it opens no page
     before=$(logged)
     adb shell input text "$query"
     for _ in $(seq 1 15); do

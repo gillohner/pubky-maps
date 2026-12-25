@@ -312,8 +312,9 @@ PY
 }
 # "photos" when Map data (opened from the credits chip) names Panoramax, "outage" when the map's notice
 # says no Panoramax server answered; returns 1 while neither shows yet. Leaves Map data closed again.
-# It runs in a command substitution, so it does not fail itself: it returns 2 when Back did not close
-# Map data, and the caller fails with that; a screen it could not read ends only this try (exit 1).
+# Writes "photos" or "outage" when found (returns 0), returns 1 while neither shows yet, or 2 when
+# Back did not close Map data. Runs in the main shell (`> "$out/street-photos-shown"`) so this
+# app's own ANR stops the script at once instead of ending only a command substitution.
 street_photos_shown() {
     local dump xy
     local data
@@ -367,8 +368,11 @@ switch_street_photos true
 shown=""
 for _ in $(seq 1 15); do
     rc=0
-    shown=$(street_photos_shown) || rc=$?
-    ((rc == 0)) && break
+    street_photos_shown > "$out/street-photos-shown" || rc=$?
+    if ((rc == 0)); then
+        read -r shown < "$out/street-photos-shown"
+        break
+    fi
     ((rc == 2)) && fail "Back did not close Map data"
     sleep 2
 done
