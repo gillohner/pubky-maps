@@ -93,6 +93,7 @@ private fun PinakesCardRead.info(): PlaceCardInfo {
         facts = card.facts?.textValues().orEmpty(),
         typePath = card.typePath,
         event = card.event(),
+        site = card.site?.trim()?.ifEmpty { null },
     )
 }
 
@@ -284,6 +285,7 @@ private data class PinakesCardRead(
     @SerialName("event_status") val eventStatus: String? = null,
     val venue: PinakesVenue? = null,
     val organizer: PinakesOrganizer? = null,
+    val site: String? = null,
 )
 
 @Serializable

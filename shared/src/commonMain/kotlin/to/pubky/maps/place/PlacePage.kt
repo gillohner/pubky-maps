@@ -49,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -56,6 +57,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -77,10 +79,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -109,6 +113,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -175,6 +181,10 @@ data class PlacePageActions(
     val typed: to.pubky.maps.typed.TypedPlaceUi? = null,
     /** Hides an Overture Maps place marked "Not here?" on this phone; null for other places. */
     val onNotHere: (() -> Unit)? = null,
+    /** Called once the Details website row scrolls into view, to resolve a preview card via Pinakes. */
+    val onWebsitePreviewVisible: (String) -> Unit = {},
+    /** Whether Offline mode is currently on, so turning it off re-triggers visible preview loads. */
+    val offlineMode: Boolean = false,
 )
 
 /** "Start here" on a place page: the place as the start of directions to the places opened next. */
@@ -463,26 +473,77 @@ typealias RemoteImageContent = @Composable (
 ) -> Unit
 
 /**
+ * Optional observer invoked when the default [LocalRemoteImage] loader decodes an image's pixel
+ * dimensions, used to reject tracking pixels, tiny logos, and extreme banner shapes.
+ */
+val LocalRemoteImageSizeObserver =
+    staticCompositionLocalOf<((url: String, widthPx: Float, heightPx: Float) -> Unit)?> { null }
+
+/**
  * Draws a remote image: a grey placeholder while it loads when [placeholder] is set (else nothing, so
  * what is under it shows), scaled into its bounds by `contentScale` (pages crop, the photo viewer fits),
  * [onError] when it cannot be loaded (the caller then leaves it out). The app uses Coil; screenshot
  * tests provide a local stand-in, since images load over the network.
  */
+private const val PREVIEW_IMAGE_DECODE_PX = 800
+
 val LocalRemoteImage =
     staticCompositionLocalOf<RemoteImageContent> {
         { url, contentDescription, modifier, placeholder, contentScale, onError ->
             val grey = if (placeholder) ColorPainter(MapSurfaces.skeleton) else null
+            val sizeObserver = LocalRemoteImageSizeObserver.current
+            val model: Any =
+                if (sizeObserver != null) {
+                    val platformContext = LocalPlatformContext.current
+                    remember(platformContext, url) {
+                        ImageRequest
+                            .Builder(platformContext)
+                            .data(url)
+                            .size(PREVIEW_IMAGE_DECODE_PX, PREVIEW_IMAGE_DECODE_PX)
+                            .build()
+                    }
+                } else {
+                    url
+                }
             AsyncImage(
-                model = url,
+                model = model,
                 contentDescription = contentDescription,
                 modifier = modifier,
                 placeholder = grey,
                 error = grey,
+                onSuccess = { success ->
+                    val size = success.painter.intrinsicSize
+                    if (size.width.isFinite() && size.height.isFinite()) {
+                        sizeObserver?.invoke(url, size.width, size.height)
+                    }
+                },
                 onError = { onError() },
                 contentScale = contentScale,
             )
         }
     }
+
+/**
+ * Wraps [content] with [LocalRemoteImageSizeObserver] so only the website preview image uses
+ * [PREVIEW_IMAGE_DECODE_PX] and rejects tracking pixels, tiny icons, or extreme banner shapes.
+ */
+@Composable
+private fun ObserveWebsiteImageSize(
+    expectedUrl: String,
+    onGenericSize: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val parentSizeObserver = LocalRemoteImageSizeObserver.current
+    CompositionLocalProvider(
+        LocalRemoteImageSizeObserver provides { url, widthPx, heightPx ->
+            parentSizeObserver?.invoke(url, widthPx, heightPx)
+            if (url == expectedUrl && isGenericImageSize(widthPx, heightPx)) {
+                onGenericSize()
+            }
+        },
+        content = content,
+    )
+}
 
 /** A remote image that is left out once it fails to load. */
 @Composable
@@ -522,6 +583,13 @@ fun PlaceSections(
     tagEditing: Boolean? = null,
     onTagEditingChange: ((Boolean) -> Unit)? = null,
 ) {
+    val websiteUrl = websitePreviewTarget(page)
+    val rawWebsitePreview = page.websitePreview?.takeIf { websiteUrl != null && sameWebLink(it.url, websiteUrl) }
+    var websiteImageRejected by remember(page.place.uri, rawWebsitePreview?.imageUrl) { mutableStateOf(false) }
+    val activeWebsitePreview =
+        rawWebsitePreview?.let { preview ->
+            if (websiteImageRejected) preview.copy(imageUrl = null) else preview
+        }
     Column(modifier) {
         val writes = actions.writes
         val viewer = writes?.viewer ?: page.viewer
@@ -574,6 +642,8 @@ fun PlaceSections(
         PhotoStrip(
             cardImage = card?.image,
             cardCredit = card?.credit("image"),
+            websitePreview = activeWebsitePreview,
+            onWebsiteImageFailed = { websiteImageRejected = true },
             photos = photos,
             actions = actions,
         )
@@ -596,8 +666,20 @@ fun PlaceSections(
                 // stay, so its coordinates show at once: waiting for the fresh card would push every section
                 // under Details down by a row when it comes.
                 val coordinates = page.coordinatesText
-                if (osm != null || organizer != null || coordinates != null) {
-                    DetailsSection(osm, organizer, coordinates, context, actions)
+                if (osm != null || organizer != null || coordinates != null || websiteUrl != null) {
+                    DetailsSection(
+                        placeUri = page.place.uri,
+                        osm = osm,
+                        organizer = organizer,
+                        coordinates = coordinates,
+                        websitePreviewTarget = websiteUrl,
+                        websitePreview = activeWebsitePreview,
+                        websitePreviewAsked = page.isWebsitePreviewAsked(websiteUrl),
+                        onWebsiteImageFailed = { websiteImageRejected = true },
+                        onWebsiteVisible = { websiteUrl?.let(actions.onWebsitePreviewVisible) },
+                        context = context,
+                        actions = actions,
+                    )
                 }
             }
         }
@@ -660,7 +742,7 @@ fun PlaceSections(
                 actions.onNotHere?.let { NotHereButton(it) }
             }
         }
-        DataCredits(page)
+        DataCredits(page, activeWebsitePreview != null && (activeWebsitePreview.text != null || activeWebsitePreview.imageUrl != null))
     }
 }
 
@@ -854,6 +936,8 @@ internal fun SmallText(
 private fun PhotoStrip(
     cardImage: String?,
     cardCredit: PlaceCredit?,
+    websitePreview: WebsitePreview?,
+    onWebsiteImageFailed: () -> Unit,
     photos: List<PlacePhoto>,
     actions: PlacePageActions,
 ) {
@@ -861,9 +945,31 @@ private fun PhotoStrip(
     val failedPhotos = remember(photos) { mutableStateListOf<String>() }
     val showCard = cardImage != null && !cardFailed
     val shownPhotos = photos.filterNot { it.url in failedPhotos }
-    if (!showCard && shownPhotos.isEmpty()) return
+    val websitePhotoUrl = websitePreview?.imageUrl?.takeIf { !showCard && shownPhotos.isEmpty() }
+    if (!showCard && shownPhotos.isEmpty() && websitePhotoUrl == null) return
+    if (websitePhotoUrl != null) {
+        val preview = checkNotNull(websitePreview)
+        ObserveWebsiteImageSize(websitePhotoUrl, onWebsiteImageFailed) {
+            CardImage(
+                url = websitePhotoUrl,
+                creditText = preview.photoCreditText(),
+                creditLink = preview.photoCreditLink(),
+                creditLabel = preview.photoCreditLabel(),
+                actions = actions,
+                onFailed = onWebsiteImageFailed,
+            )
+        }
+        return
+    }
     if (showCard && shownPhotos.isEmpty()) {
-        CardImage(cardImage, cardCredit, actions, onFailed = { cardFailed = true })
+        CardImage(
+            url = cardImage,
+            creditText = cardCredit?.let { creditText("Photo", it) },
+            creditLink = cardCredit?.link,
+            creditLabel = cardCredit?.linkLabel,
+            actions = actions,
+            onFailed = { cardFailed = true },
+        )
         return
     }
     LazyRow(
@@ -875,7 +981,9 @@ private fun PhotoStrip(
             item(key = "card-image") {
                 CardImageContent(
                     url = cardImage,
-                    credit = cardCredit,
+                    creditText = cardCredit?.let { creditText("Photo", it) },
+                    creditLink = cardCredit?.link,
+                    creditLabel = cardCredit?.linkLabel,
                     actions = actions,
                     modifier =
                         Modifier
@@ -911,17 +1019,21 @@ private fun PhotoStrip(
     }
 }
 
-/** The card's image with its credit as a small strip over its bottom edge; tapping the strip opens the licence. */
+/** The card's or website's image with its credit as a small strip over its bottom edge; tapping the strip opens the link. */
 @Composable
 private fun CardImage(
     url: String,
-    credit: PlaceCredit?,
+    creditText: String?,
+    creditLink: String?,
+    creditLabel: String?,
     actions: PlacePageActions,
     onFailed: () -> Unit = {},
 ) {
     CardImageContent(
         url = url,
-        credit = credit,
+        creditText = creditText,
+        creditLink = creditLink,
+        creditLabel = creditLabel,
         actions = actions,
         modifier =
             Modifier
@@ -936,7 +1048,9 @@ private fun CardImage(
 @Composable
 private fun CardImageContent(
     url: String,
-    credit: PlaceCredit?,
+    creditText: String?,
+    creditLink: String?,
+    creditLabel: String?,
     actions: PlacePageActions,
     modifier: Modifier,
     onFailed: () -> Unit,
@@ -947,9 +1061,9 @@ private fun CardImageContent(
         modifier = modifier,
         onFailed = onFailed,
     ) {
-        credit?.let {
+        creditText?.let { text ->
             Text(
-                creditText("Photo", it),
+                text,
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White,
                 maxLines = 1,
@@ -960,7 +1074,7 @@ private fun CardImageContent(
                         .fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.6f))
                         .then(
-                            it.link?.let { link -> Modifier.clickable(onClickLabel = it.linkLabel) { actions.onOpenLink(link) } }
+                            creditLink?.let { link -> Modifier.clickable(onClickLabel = creditLabel) { actions.onOpenLink(link) } }
                                 ?: Modifier,
                         ).padding(horizontal = Space.sm, vertical = Space.xs),
             )
@@ -1078,16 +1192,45 @@ private fun WikiSummarySection(
 /** OpenStreetMap's details and event organiser of the place, then its coordinates (last, as CoMaps and OsmAnd list them). */
 @Composable
 private fun DetailsSection(
+    placeUri: String,
     osm: OsmDetails?,
     organizer: EventOrganizer?,
     coordinates: String?,
+    websitePreviewTarget: String?,
+    websitePreview: WebsitePreview?,
+    websitePreviewAsked: Boolean,
+    onWebsiteImageFailed: () -> Unit,
+    onWebsiteVisible: () -> Unit,
     context: PlacePageContext,
     actions: PlacePageActions,
 ) {
     Column {
         SectionTitle("Details")
         organizer?.let { OrganizerRow(it, actions) }
-        osm?.let { OsmDetailRows(it, context, actions) }
+        if (osm != null) {
+            OsmDetailRows(
+                placeUri = placeUri,
+                osm = osm,
+                websitePreviewTarget = websitePreviewTarget,
+                websitePreview = websitePreview,
+                websitePreviewAsked = websitePreviewAsked,
+                onWebsiteImageFailed = onWebsiteImageFailed,
+                onWebsiteVisible = onWebsiteVisible,
+                context = context,
+                actions = actions,
+            )
+        } else if (websitePreviewTarget != null) {
+            WebsiteDetailBlock(
+                placeUri = placeUri,
+                site = websitePreviewTarget,
+                previewTarget = websitePreviewTarget,
+                preview = websitePreview,
+                previewAsked = websitePreviewAsked,
+                onWebsiteImageFailed = onWebsiteImageFailed,
+                onWebsiteVisible = onWebsiteVisible,
+                actions = actions,
+            )
+        }
         coordinates?.let { CoordinatesRow(it) }
     }
 }
@@ -1109,7 +1252,13 @@ private fun OrganizerRow(
 
 @Composable
 private fun OsmDetailRows(
+    placeUri: String,
     osm: OsmDetails,
+    websitePreviewTarget: String?,
+    websitePreview: WebsitePreview?,
+    websitePreviewAsked: Boolean,
+    onWebsiteImageFailed: () -> Unit,
+    onWebsiteVisible: () -> Unit,
     context: PlacePageContext,
     actions: PlacePageActions,
 ) {
@@ -1118,12 +1267,18 @@ private fun OsmDetailRows(
         osm.phone?.let { phone ->
             DetailRow(AppIcons.Phone, phone, "Call") { actions.onOpenLink("tel:" + phone.filter { it.isDigit() || it == '+' }) }
         }
-        osm.website?.let { site ->
-            DetailRow(
-                AppIcons.Website,
-                webUrlDisplayText(site),
-                "Open the website",
-            ) { actions.onOpenLink(site) }
+        val shownWebsite = osm.website ?: websitePreviewTarget
+        shownWebsite?.let { site ->
+            WebsiteDetailBlock(
+                placeUri = placeUri,
+                site = site,
+                previewTarget = websitePreviewTarget,
+                preview = websitePreview,
+                previewAsked = websitePreviewAsked,
+                onWebsiteImageFailed = onWebsiteImageFailed,
+                onWebsiteVisible = onWebsiteVisible,
+                actions = actions,
+            )
         }
         osm.email?.let { mail -> DetailRow(AppIcons.Mail, mail, "Write an email") { actions.onOpenLink("mailto:$mail") } }
         osm.wheelchair?.let { DetailRow(AppIcons.Accessible, it.text) }
@@ -1139,16 +1294,131 @@ private fun OsmDetailRows(
 }
 
 @Composable
+private fun WebsiteDetailBlock(
+    placeUri: String,
+    site: String,
+    previewTarget: String?,
+    preview: WebsitePreview?,
+    previewAsked: Boolean,
+    onWebsiteImageFailed: () -> Unit,
+    onWebsiteVisible: () -> Unit,
+    actions: PlacePageActions,
+) {
+    val windowSize = LocalWindowInfo.current.containerSize
+    var inView by remember(placeUri, site, previewTarget) { mutableStateOf(false) }
+    var askedForView by remember(placeUri, previewTarget, actions.offlineMode) { mutableStateOf(false) }
+    val currentOnVisible by rememberUpdatedState(onWebsiteVisible)
+    LaunchedEffect(inView, previewAsked, previewTarget, actions.offlineMode) {
+        if (inView && previewTarget != null && !previewAsked && !actions.offlineMode && !askedForView) {
+            askedForView = true
+            currentOnVisible()
+        }
+    }
+    Column {
+        DetailRow(
+            icon = AppIcons.Website,
+            text = webUrlDisplayText(site),
+            clickLabel = "Open the website",
+            modifier =
+                if (previewTarget != null) {
+                    Modifier.onGloballyPositioned { coords ->
+                        val bounds = if (coords.isAttached) coords.boundsInWindow() else Rect.Zero
+                        val visible =
+                            coords.isAttached &&
+                                bounds.width > 0f &&
+                                bounds.height > 0f &&
+                                bounds.bottom > 0f &&
+                                bounds.top < windowSize.height.toFloat() &&
+                                bounds.right > 0f &&
+                                bounds.left < windowSize.width.toFloat()
+                        if (visible != inView) inView = visible
+                    }
+                } else {
+                    Modifier
+                },
+            onClick = { actions.onOpenLink(site) },
+        )
+        if (preview != null && (preview.text != null || preview.imageUrl != null)) {
+            WebsitePreviewCard(preview, actions, onImageFailed = onWebsiteImageFailed)
+        }
+    }
+}
+
+@Composable
+private fun WebsitePreviewCard(
+    preview: WebsitePreview,
+    actions: PlacePageActions,
+    onImageFailed: () -> Unit,
+) {
+    val text = preview.text
+    val imageUrl = preview.imageUrl
+    if (text == null && imageUrl == null) return
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.lg, vertical = Space.xs)
+                .clip(MaterialTheme.shapes.medium)
+                .clickable(onClickLabel = "Open the website", role = Role.Button) { actions.onOpenLink(preview.url) }
+                .semantics(mergeDescendants = true) {},
+    ) {
+        Row(
+            Modifier.padding(Space.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
+                Text(
+                    preview.siteName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (text != null) {
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (imageUrl != null) {
+                Spacer(Modifier.width(Space.md))
+                ObserveWebsiteImageSize(imageUrl, onImageFailed) {
+                    RemoteImage(
+                        imageUrl,
+                        contentDescription = null,
+                        modifier =
+                            Modifier
+                                .size(72.dp)
+                                .clip(MaterialTheme.shapes.small),
+                        onFailed = onImageFailed,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DetailRow(
     icon: ImageVector,
     text: String,
     /** What TalkBack says a tap does ("Call"); set with [onClick]. */
     clickLabel: String? = null,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .heightIn(min = TouchTarget)
                 .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, onClick = onClick) else Modifier)
@@ -2213,7 +2483,10 @@ private fun NothingOnPubky() {
  * Where the page's data came from, as the sources' licences ask: one line per source at the end.
  */
 @Composable
-private fun DataCredits(page: PlacePageState) {
+private fun DataCredits(
+    page: PlacePageState,
+    hasWebsitePreview: Boolean = false,
+) {
     val pubkyCredit =
         when {
             page.tags.isEmpty() && page.posts.isEmpty() && page.photos.isEmpty() -> null
@@ -2226,8 +2499,14 @@ private fun DataCredits(page: PlacePageState) {
         } else {
             listOfNotNull(page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" })
         }
+    val pinakesLine =
+        when {
+            page.card != null -> "Place card: Pinakes"
+            hasWebsitePreview -> "Website preview: Pinakes"
+            else -> null
+        }
     val lines =
-        listOfNotNull(page.card?.let { "Place card: Pinakes" }) +
+        listOfNotNull(pinakesLine) +
             mapLines +
             listOfNotNull(
                 pubkyCredit,

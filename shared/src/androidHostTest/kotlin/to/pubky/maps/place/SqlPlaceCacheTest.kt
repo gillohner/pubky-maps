@@ -105,6 +105,13 @@ class SqlPlaceCacheTest {
                     wikivoyageAt = 8_000,
                     mangroveReviews = reviews,
                     mangroveAt = 7_500,
+                    websitePreview =
+                        WebsitePreview(
+                            url = "https://www.schweizerhof-luzern.ch/",
+                            siteName = "Hotel Schweizerhof Luzern",
+                            text = "Five-star hotel on Lake Lucerne.",
+                            imageUrl = "https://www.schweizerhof-luzern.ch/hero.jpg",
+                        ),
                 ),
             )
             val read = assertNotNull(cache.read(FakePlaceData.SCHOBER))
@@ -114,5 +121,7 @@ class SqlPlaceCacheTest {
             assertEquals(8_000, read.wikivoyageAt)
             assertEquals(reviews, read.mangroveReviews)
             assertEquals(7_500, read.mangroveAt)
+            assertEquals("Hotel Schweizerhof Luzern", read.websitePreview?.siteName)
+            assertEquals("https://www.schweizerhof-luzern.ch/hero.jpg", read.websitePreview?.imageUrl)
         }
 }

@@ -68,6 +68,8 @@ data class PlaceCardInfo(
     val typePath: List<String> = emptyList(),
     /** When and where it takes place, for the card of an event whose start Pinakes read; null for any other card. */
     val event: CardEvent? = null,
+    /** Website or publisher name reported by Pinakes (`site`), e.g. `"Hotel Schweizerhof Luzern"`; null when omitted. */
+    val site: String? = null,
 ) {
     val point: GeoPoint? get() = if (lat != null && lon != null) geoPointOrNull(lat, lon) else null
 
@@ -204,6 +206,16 @@ data class PlaceSocial(
     val embedCount: Int,
 )
 
+/** Preview card resolved from a place's own website via Pinakes. */
+@Serializable
+data class WebsitePreview(
+    val url: String,
+    val siteName: String,
+    val text: String? = null,
+    val imageUrl: String? = null,
+    val imageCredit: PlaceCredit? = null,
+)
+
 /** Everything the page showed, as cached for offline reopening. */
 @Serializable
 data class PlaceSnapshot(
@@ -243,6 +255,8 @@ data class PlaceSnapshot(
     val mangroveReviews: List<MangroveReview> = emptyList(),
     /** When [mangroveReviews] were fetched (epoch ms); null when empty or in older copies ([savedAt]). */
     val mangroveAt: Long? = null,
+    /** Website preview card resolved from the place's own website via Pinakes; null when absent. */
+    val websitePreview: WebsitePreview? = null,
 ) {
     /**
      * This snapshot as [viewer] may see it: for someone else (another account, or signed out), nothing

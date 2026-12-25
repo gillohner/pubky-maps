@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.search.SourceAnswer
 import kotlin.time.Clock
 
@@ -80,6 +81,10 @@ data class PlacePageState(
     val mangroveReviews: List<MangroveReview> = emptyList(),
     /** When [mangroveReviews] were fetched (epoch ms), when they came from the cache; null when fetched now or empty. */
     val mangroveAt: Long? = null,
+    /** Preview card resolved from the place's own website when Details came into view; null when absent or not yet loaded. */
+    val websitePreview: WebsitePreview? = null,
+    /** The website URL whose preview request has been started or finished for this page; null when none yet. */
+    val websitePreviewAskedFor: String? = null,
     /**
      * Nexus could not be reached, so tags and posts shown here include those read directly from
      * the homeservers of people the signed-in user follows.
@@ -106,6 +111,9 @@ data class PlacePageState(
                 wikivoyage?.let { wikivoyageAt },
                 mangroveReviews.takeIf { it.isNotEmpty() }?.let { mangroveAt },
             ).minOrNull()
+
+    /** Whether a website preview request has already been started for [url]. */
+    fun isWebsitePreviewAsked(url: String?): Boolean = url != null && sameWebLink(websitePreviewAskedFor, url)
 
     /** Nexus answered and nobody tagged or wrote about the place. */
     val nothingOnPubky: Boolean
@@ -165,6 +173,7 @@ class PlacePageController(
      * cannot be reached.
      */
     private val followed: FollowedPlaceSource? = null,
+    private val offlineMode: () -> Boolean = { OfflineMode.on },
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
 
@@ -174,6 +183,7 @@ class PlacePageController(
     private var job: Job? = null
     private var moreJob: Job? = null
     private var localityJob: Job? = null
+    private var websiteJob: Job? = null
 
     /** Per Nexus resource and stream (replies vs embeds): how many items it has and how many were loaded. */
     private val postPages = mutableMapOf<PostStream, PageProgress>()
@@ -221,7 +231,9 @@ class PlacePageController(
         job?.cancel()
         moreJob?.cancel()
         localityJob?.cancel()
+        websiteJob?.cancel()
         localityJob = null
+        websiteJob = null
         postPages.clear()
         beforeFollowed = null
         _state.value = PlacePageState(place, viewer = viewer())
@@ -233,10 +245,47 @@ class PlacePageController(
         job?.cancel()
         moreJob?.cancel()
         localityJob?.cancel()
+        websiteJob?.cancel()
         job = null
         localityJob = null
+        websiteJob = null
         beforeFollowed = null
         _state.value = null
+    }
+
+    /**
+     * Resolves a preview card for [websiteUrl] via Pinakes when the place's Details section comes into
+     * view. Asked at most once per open page and skipped in Offline mode.
+     */
+    fun loadWebsitePreview(websiteUrl: String) {
+        val current = _state.value ?: return
+        if (current.isWebsitePreviewAsked(websiteUrl) || websitePreviewTarget(current) != websiteUrl) return
+        if (offlineMode()) return
+        val place = current.place
+        update(place) { it.copy(websitePreviewAskedFor = websiteUrl) }
+        websiteJob?.cancel()
+        websiteJob =
+            scope.launch {
+                when (val answer = data.resolveWebsite(websiteUrl)) {
+                    is SourceAnswer.Answered -> {
+                        val preview = answer.value?.let { websitePreviewFromCard(websiteUrl, it) }
+                        var changed = false
+                        update(place) { state ->
+                            if (websitePreviewTarget(state) == websiteUrl) {
+                                changed = state.websitePreview != preview
+                                state.copy(websitePreview = preview)
+                            } else {
+                                state
+                            }
+                        }
+                        if (place.hasPubkyUri && changed) {
+                            save(place, websiteUpdated = true)
+                        }
+                    }
+
+                    SourceAnswer.Unreachable -> {}
+                }
+            }
     }
 
     /** Loads the next posts of the open page. */
@@ -339,6 +388,7 @@ class PlacePageController(
                     wikivoyageAt = cached.wikivoyage?.let { cached.wikivoyageAt ?: cached.savedAt },
                     mangroveReviews = cached.mangroveReviews,
                     mangroveAt = cached.mangroveReviews.takeIf { it.isNotEmpty() }?.let { cached.mangroveAt ?: cached.savedAt },
+                    websitePreview = cached.websitePreview,
                 )
             }
         }
@@ -664,13 +714,17 @@ class PlacePageController(
         update(place) { it.copy(people = mergePeople(it.people, answer.value.associateBy { p -> p.id })) }
     }
 
-    private suspend fun save(place: PlaceRef) {
+    private suspend fun save(
+        place: PlaceRef,
+        websiteUpdated: Boolean = false,
+    ) {
         val page = _state.value?.takeIf { it.place.uri == place.uri } ?: return
-        // Nothing new to keep when every part failed and no fresh guide summary came in.
+        // Nothing new to keep when every part failed and no fresh guide summary or website preview came in.
         if (page.failed.containsAll(listOf(PlacePart.Card, PlacePart.Social)) &&
             (page.wikipedia == null || page.wikipediaAt != null) &&
             (page.wikivoyage == null || page.wikivoyageAt != null) &&
-            (page.mangroveReviews.isEmpty() || page.mangroveAt != null)
+            (page.mangroveReviews.isEmpty() || page.mangroveAt != null) &&
+            !websiteUpdated
         ) {
             return
         }
@@ -714,6 +768,7 @@ class PlacePageController(
                 wikivoyageAt = page.wikivoyage?.let { page.wikivoyageAt ?: now },
                 mangroveReviews = page.mangroveReviews,
                 mangroveAt = page.mangroveReviews.takeIf { it.isNotEmpty() }?.let { page.mangroveAt ?: now },
+                websitePreview = page.websitePreview,
             )
         cache?.let { withContext(io) { runCatching { it.write(snapshot) } } }
     }
