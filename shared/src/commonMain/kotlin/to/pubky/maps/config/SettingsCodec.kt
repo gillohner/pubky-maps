@@ -170,9 +170,10 @@ private fun StoredSettings.toSettings(): AppSettings {
                                                     ?: builtIn?.attribution?.firstOrNull { it.url == link.url }?.chipLabel
                                             AttributionLink(link.label, link.url, chipLabel)
                                         },
+                                tile = builtIn?.tile,
                             )
                         }.distinctBy { it.url }
-                if (list.isEmpty()) null else service to list
+                if (list.isEmpty() || list == defaults) null else service to list
             }.toMap()
     val storageChoices =
         storage.entries

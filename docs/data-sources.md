@@ -23,9 +23,9 @@ The app uses only public sources that need no key. Each one is credited where it
   departures.
 - Street-level photos: Panoramax (CC BY-SA 4.0, Etalab 2.0), credited under each photo.
 - The Layers panel's tiles, each credited in Map data while drawn: elevation for Terrain from
+  [Mapterhorn](https://mapterhorn.com/attribution), then
   [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen and its
-  [sources](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)), then
-  [Mapterhorn](https://mapterhorn.com/attribution); Satellite imagery from
+  [sources](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)); Satellite imagery from
   [swisstopo](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) (OGD),
   [IGN France](https://cartes.gouv.fr/cgu) (Licence Ouverte 2.0), [basemap.at](https://basemap.at)
   (CC BY 4.0), [PDOK](https://www.pdok.nl) (CC BY 4.0), [PNOA Spain](https://www.ign.es)

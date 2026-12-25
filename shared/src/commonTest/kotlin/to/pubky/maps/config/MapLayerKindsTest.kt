@@ -115,8 +115,11 @@ class MapLayerKindsTest {
                 assertIs<ServerUrl.Valid>(ServerUrl.parse(entry.url))
             }
         }
-        // Terrain has a fallback; Satellite has the six national aerial sources (IGN France and basemap.at above swisstopo) over Sentinel-2.
-        assertEquals(2, ServerDefaults.lists[Service.Terrain].size)
+        // Terrain tries Mapterhorn (512 px to z17) first, AWS Open Data (256 px to z15) as fallback.
+        val terrainServers = ServerDefaults.lists[Service.Terrain]
+        assertEquals(2, terrainServers.size)
+        assertEquals("Mapterhorn", terrainServers.first().name)
+        assertEquals("Terrain Tiles (AWS Open Data)", terrainServers.last().name)
         val satelliteUrls = ServerDefaults.lists[Service.Satellite].map { it.url }
         assertEquals(ServerDefaults.IGN_FRANCE_URL, satelliteUrls.first())
         assertTrue(ServerDefaults.SWISSTOPO_URL in satelliteUrls)
@@ -157,5 +160,46 @@ class MapLayerKindsTest {
                 it.label
             },
         )
+    }
+
+    @Test
+    fun declaredTileSizesAndZoomCapsFollowServerEntryAndScreenDensity() {
+        val mapterhorn = ServerDefaults.lists[Service.Terrain].first()
+        val aws = ServerDefaults.lists[Service.Terrain].last()
+        val orm = ServerDefaults.lists[Service.Transit].first()
+        val wmtCycle = ServerDefaults.lists[Service.Cycling].first()
+        val wmtHike = ServerDefaults.lists[Service.Hiking].first()
+
+        // Mapterhorn (512 px DEM to z17): 512 dp below 2x, 256 dp at 2x+.
+        val mapterhornSpec = effectiveTileSpec(Service.Terrain, mapterhorn)
+        assertEquals(0, mapterhornSpec.minZoom)
+        assertEquals(17, mapterhornSpec.maxZoom)
+        for (low in listOf(1f, 1.5f)) assertEquals(512, mapterhornSpec.declaredTileSize(low))
+        for (high in listOf(2f, 2.625f, 3f, 4f)) assertEquals(256, mapterhornSpec.declaredTileSize(high))
+
+        // AWS Terrain (256 px DEM to z15): 256 dp below 2x, 128 dp at 2x+ (asks one zoom deeper).
+        val awsSpec = effectiveTileSpec(Service.Terrain, aws)
+        assertEquals(15, awsSpec.maxZoom)
+        assertEquals(256, awsSpec.declaredTileSize(1.5f))
+        for (high in listOf(2f, 2.625f, 3f)) assertEquals(128, awsSpec.declaredTileSize(high))
+
+        // OpenRailwayMap (512 px to z19, baked labels): capped at 256 dp across densities so labels stay readable and sharp.
+        val ormSpec = effectiveTileSpec(Service.Transit, orm)
+        assertEquals(19, ormSpec.maxZoom)
+        for (d in listOf(1f, 1.5f, 2f, 2.625f, 3f, 4f)) assertEquals(256, ormSpec.declaredTileSize(d))
+
+        // Waymarked Trails (256 px to z18, baked guidepost labels): stays 256 dp so ~2.7 dp labels stay legible until vectors.
+        for ((service, entry) in listOf(Service.Cycling to wmtCycle, Service.Hiking to wmtHike)) {
+            val spec = effectiveTileSpec(service, entry)
+            assertEquals(18, spec.maxZoom)
+            for (d in listOf(1f, 1.5f, 2f, 2.625f, 3f)) assertEquals(256, spec.declaredTileSize(d))
+        }
+
+        // User-added servers without built-in specs use the service fallback and scale down on 2x+.
+        val customOverlay = ServerEntry("Custom overlay", "https://tiles.example.org/{z}/{x}/{y}.png")
+        val customSpec = effectiveTileSpec(Service.Cycling, customOverlay)
+        assertEquals(18, customSpec.maxZoom)
+        assertEquals(256, customSpec.declaredTileSize(1f))
+        assertEquals(128, customSpec.declaredTileSize(2.625f))
     }
 }
