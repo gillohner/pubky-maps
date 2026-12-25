@@ -259,9 +259,11 @@ Wheelchair access over Enge at zoom 16, against a recorded Overpass answer for i
 places): the cell asked by its box with the app's User-Agent, green badges drawn without two
 touching, and a green badge's tap opening a place "Wheelchair accessible". Vegan over
 Sihlporte at zoom 16 against a recorded Overpass answer for the same cell: green badges drawn and a
-badge's tap opening a place saying "Vegan only" or "Vegan options". Last, Foraging over Zürich cell
+badge's tap opening a place saying "Vegan only" or "Vegan options". Foraging over Zürich cell
 (473, 85) against a recorded Open-Meteo answer: the forecast badge drawn and its tap opening the
-Foraging forecast sheet with the Open-Meteo credit.
+Foraging forecast sheet with the Open-Meteo credit. Last, Trail conditions over Uetliberg at zoom 14
+against a recorded Overpass answer for cell `(543, 3030)`: yellow, red or blue trail lines drawn
+and a trail tap opening its page with its SAC difficulty grade.
 
 ### Place page (`scripts/ci/emulator-place.sh`)
 

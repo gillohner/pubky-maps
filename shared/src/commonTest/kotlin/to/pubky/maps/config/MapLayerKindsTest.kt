@@ -78,6 +78,7 @@ class MapLayerKindsTest {
             offline.shownDetails,
         )
         assertTrue(offline.available(MapDetail.Vegan))
+        assertFalse(offline.available(MapDetail.TrailConditions))
         assertFalse(offline.available(MapDetail.Foraging))
         assertTrue(offline.available(MapType.Default))
         assertFalse(offline.available(MapType.Terrain))
@@ -95,10 +96,10 @@ class MapLayerKindsTest {
         )
         // Turning off what is on by default adds nothing.
         assertNull(MapLayerChoice(MapType.Default, emptySet(), true).changedFromDefault)
-        // A layer whose tiles are not on the map yet (asked, or no server answered) is not counted.
-        val waiting = MapLayerChoice(MapType.Satellite, setOf(MapDetail.Hiking), usable = true, notDrawn = setOf(Service.Satellite))
+        // A layer whose tiles or data are not on the map yet (asked, or no server answered) is not counted.
+        val waiting = MapLayerChoice(MapType.Satellite, setOf(MapDetail.Hiking), usable = true, notDrawnTypes = setOf(MapType.Satellite))
         assertEquals("Hiking on", waiting.changedFromDefault)
-        assertNull(waiting.copy(notDrawn = setOf(Service.Satellite, Service.Hiking)).changedFromDefault)
+        assertNull(waiting.copy(notDrawnDetails = setOf(MapDetail.Hiking)).changedFromDefault)
         // Without a connection the map draws as it starts: the button says nothing was added.
         assertNull(MapLayerChoice(MapType.Terrain, setOf(MapDetail.Hiking), usable = false).changedFromDefault)
     }
@@ -137,6 +138,8 @@ class MapLayerKindsTest {
         assertFalse(MapDetail.Wheelchair.needsConnection)
         assertEquals(Service.Overpass, MapDetail.Vegan.service)
         assertFalse(MapDetail.Vegan.needsConnection)
+        assertEquals(Service.Overpass, MapDetail.TrailConditions.service)
+        assertTrue(MapDetail.TrailConditions.needsConnection)
         assertEquals(Service.OpenMeteo, MapDetail.Foraging.service)
         assertTrue(MapDetail.Foraging.needsConnection)
         assertFalse(Service.OpenMeteo.isTileTemplate)

@@ -241,38 +241,40 @@ fun MapLayerChoice.tileServices(): Set<Service> =
     (listOfNotNull(shownType.service) + shownDetails.mapNotNull { it.service }).filter { it in TILE_LAYER_SERVICES }.toSet()
 
 /**
- * The lists of the layers shown whose tiles are not on the map, which the Layers button does not
- * count ([MapLayerChoice.notDrawn]): a tile list until it is [TileLayerState.Shown] (asked, or no
- * server answered), Panoramax while street-level photos are on without tiles ([streetPhotosDrawn]), and
- * BTC Map while Bitcoin is on with no places on the map ([bitcoinDrawn]), and Overpass while
- * wheelchair access is on and no server answered for the view ([wheelchairUnreachable]).
+ * Copies this [MapLayerChoice] with [MapLayerChoice.notDrawnTypes] and
+ * [MapLayerChoice.notDrawnDetails] filled in for the layers shown that have no data on the map yet:
+ * a tile list until it is [TileLayerState.Shown] (asked, or no server answered), Panoramax while
+ * street-level photos are on without tiles ([streetPhotosDrawn]), BTC Map while Bitcoin is on with
+ * no places on the map ([bitcoinDrawn]), and each Overpass / Open-Meteo detail while no server
+ * answered for the view.
  */
-fun notDrawnLists(
-    choice: MapLayerChoice,
+fun MapLayerChoice.withNotDrawn(
     tileStates: Map<Service, TileLayerState>,
     streetPhotosDrawn: Boolean,
     bitcoinDrawn: Boolean = false,
     wheelchairUnreachable: Boolean = false,
     veganUnreachable: Boolean = false,
+    trailConditionsUnreachable: Boolean = false,
     foragingUnreachable: Boolean = false,
-): Set<Service> {
-    val overpassDetails = choice.shownDetails.filter { it.service == Service.Overpass }
-    val overpassNotDrawn =
-        overpassDetails.isNotEmpty() &&
-            overpassDetails.all { detail ->
+): MapLayerChoice {
+    val notDrawnTypes =
+        setOfNotNull(
+            shownType.takeIf { it.service in TILE_LAYER_SERVICES && tileStates[it.service] !is TileLayerState.Shown },
+        )
+    val notDrawnDetails =
+        shownDetails
+            .filter { detail ->
                 when (detail) {
+                    MapDetail.StreetPhotos -> !streetPhotosDrawn
+                    MapDetail.Bitcoin -> !bitcoinDrawn
                     MapDetail.Wheelchair -> wheelchairUnreachable
                     MapDetail.Vegan -> veganUnreachable
-                    else -> false
+                    MapDetail.TrailConditions -> trailConditionsUnreachable
+                    MapDetail.Foraging -> foragingUnreachable
+                    else -> detail.service in TILE_LAYER_SERVICES && tileStates[detail.service] !is TileLayerState.Shown
                 }
-            }
-    return choice.tileServices().filter { tileStates[it] !is TileLayerState.Shown }.toSet() +
-        listOfNotNull(
-            Service.Panoramax.takeIf { MapDetail.StreetPhotos in choice.shownDetails && !streetPhotosDrawn },
-            Service.BtcMap.takeIf { MapDetail.Bitcoin in choice.shownDetails && !bitcoinDrawn },
-            Service.Overpass.takeIf { overpassNotDrawn },
-            Service.OpenMeteo.takeIf { MapDetail.Foraging in choice.shownDetails && foragingUnreachable },
-        )
+            }.toSet()
+    return copy(notDrawnTypes = notDrawnTypes, notDrawnDetails = notDrawnDetails)
 }
 
 /** The names of the layers shown whose servers did not answer, in the panel's order, for its one line. */
@@ -286,6 +288,8 @@ fun unreachableLayers(
     wheelchairUnreachable: Boolean = false,
     /** Vegan is on and no Overpass server answered for a part of the view. */
     veganUnreachable: Boolean = false,
+    /** Trail conditions is on and no Overpass server answered for a part of the view. */
+    trailConditionsUnreachable: Boolean = false,
     /** Foraging is on and no Open-Meteo server answered for a part of the view. */
     foragingUnreachable: Boolean = false,
 ): List<String> {
@@ -298,6 +302,7 @@ fun unreachableLayers(
                 MapDetail.Bitcoin -> bitcoinUnreachable
                 MapDetail.Wheelchair -> wheelchairUnreachable
                 MapDetail.Vegan -> veganUnreachable
+                MapDetail.TrailConditions -> trailConditionsUnreachable
                 MapDetail.Foraging -> foragingUnreachable
                 else -> unreachable(detail.service)
             }
@@ -320,6 +325,7 @@ internal val MapDetail.reachName: String
         when (this) {
             MapDetail.StreetPhotos -> "street-level photos"
             MapDetail.Bitcoin -> "the Bitcoin layer"
+            MapDetail.TrailConditions -> "trail conditions"
             MapDetail.Foraging -> "the foraging forecast"
             else -> "the ${title.lowercase()} layer"
         }

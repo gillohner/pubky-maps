@@ -4,6 +4,7 @@ import android.content.Context
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
@@ -22,6 +23,7 @@ import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.HttpRouting
 import to.pubky.maps.routing.routingHttpClient
 import to.pubky.maps.search.PinakesLimits
+import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.searchHttpClient
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.typed.androidTypedServices
@@ -117,10 +119,39 @@ fun androidPlaceServices(
                 },
             )
         }
-    val wheelchair = WheelchairLayer(OverpassWheelchair(client), main, health, offline = wheelchairOffline)
-    val vegan = VeganLayer(OverpassVegan(client), main, health, offline = veganOffline)
+    val overpassMutex = Mutex()
+    val overpassFallback = ServerFallback()
+    val wheelchair =
+        WheelchairLayer(
+            OverpassWheelchair(client, fallback = overpassFallback),
+            main,
+            health,
+            offline = wheelchairOffline,
+            requestMutex = overpassMutex,
+        )
+    val vegan =
+        VeganLayer(
+            OverpassVegan(client, fallback = overpassFallback),
+            main,
+            health,
+            offline = veganOffline,
+            requestMutex = overpassMutex,
+        )
+    val trailConditions =
+        TrailConditionsLayer(
+            OverpassTrailConditions(client, fallback = overpassFallback),
+            main,
+            health,
+            requestMutex = overpassMutex,
+        )
     val foraging = ForagingLayer(HttpOpenMeteo(client), main, health, regionSource = HttpForagingRegionSource(client))
-    val foragingForests = ForagingForestLayer(OverpassForagingForests(client), main, health)
+    val foragingForests =
+        ForagingForestLayer(
+            OverpassForagingForests(client, fallback = overpassFallback),
+            main,
+            health,
+            requestMutex = overpassMutex,
+        )
     val foragingFinds =
         ForagingFindLayer(
             HttpForagingFindSource(client, { readablePinakes(servers(Service.Pinakes)) }, pinakesLimits),
@@ -136,11 +167,16 @@ fun androidPlaceServices(
                 kept = offline,
                 viewer = viewer,
                 localities = localities,
-                // A place the wheelchair access or vegan layer drew says so when its card has no OSM details.
+                // A place the wheelchair access, vegan or trail conditions layer drew says so when its card has no OSM details.
                 details =
                     object : KeptPlaceDetails {
                         override fun detailsOf(osm: to.pubky.maps.links.OsmId): KeptDetails? =
-                            mergeKeptDetails(details.detailsOf(osm), wheelchair.detailsOf(osm), vegan.detailsOf(osm))
+                            mergeKeptDetails(
+                                details.detailsOf(osm),
+                                wheelchair.detailsOf(osm),
+                                vegan.detailsOf(osm),
+                                trailConditions.detailsOf(osm),
+                            )
 
                         override fun detailsOfOverture(
                             overtureId: String,
@@ -188,6 +224,7 @@ fun androidPlaceServices(
             ),
         wheelchair = wheelchair,
         vegan = vegan,
+        trailConditions = trailConditions,
         foraging = foraging,
         foragingForests = foragingForests,
         foragingFinds = foragingFinds,

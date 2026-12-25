@@ -39,6 +39,9 @@ enum class ServicePart(
     /** The vegan layer is on and no Overpass server answered for a part of the map in view. */
     Vegan("Can't reach the vegan layer"),
 
+    /** The trail conditions layer is on and no Overpass server answered for a part of the map in view. */
+    TrailConditions("Can't reach trail conditions"),
+
     /** The foraging layer is on and no Open-Meteo server answered for a part of the map in view. */
     Foraging("Can't reach the foraging forecast"),
 }

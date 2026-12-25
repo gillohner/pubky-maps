@@ -147,6 +147,18 @@ object MapColors {
     val ForagingFind = Color(0xFF00695C)
 
     /**
+     * Mountain trail conditions (`sac_scale`): deep orange toggle (5.1:1 with white icon), and
+     * Swiss SAC trail colours on the map (yellow T0–T1, red T2–T3, blue T4–T6), each with a dark casing.
+     */
+    val TrailConditionsLayer = Color(0xFFC93B10)
+    val TrailEasy = Color(0xFFFBC02D)
+    val TrailEasyCasing = Color(0xFF5D4037)
+    val TrailMountain = Color(0xFFE53935)
+    val TrailMountainCasing = Color(0xFF7F0000)
+    val TrailAlpine = Color(0xFF1E88E5)
+    val TrailAlpineCasing = Color(0xFF0D47A1)
+
+    /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for
      * Satellite. One set for both themes, as a map's thumbnail is a picture.

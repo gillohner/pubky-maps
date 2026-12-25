@@ -222,21 +222,27 @@ class TileLayersTest {
                 Service.Transit to shown,
             )
         // Being asked and no server answering are not drawn; street photos without tiles neither.
-        assertEquals(
-            setOf(Service.Terrain, Service.Hiking, Service.Panoramax),
-            notDrawnLists(chosen, states, streetPhotosDrawn = false),
-        )
-        val notDrawn = notDrawnLists(chosen, states, streetPhotosDrawn = true)
-        assertEquals(setOf(Service.Terrain, Service.Hiking), notDrawn)
-        assertEquals("Street view, Transit on", chosen.copy(notDrawn = notDrawn).changedFromDefault)
+        val waitingPhotos = chosen.withNotDrawn(states, streetPhotosDrawn = false)
+        assertEquals(setOf(MapType.Terrain), waitingPhotos.notDrawnTypes)
+        assertEquals(setOf(MapDetail.Hiking, MapDetail.StreetPhotos), waitingPhotos.notDrawnDetails)
+        assertEquals("Transit on", waitingPhotos.changedFromDefault)
+        val withPhotos = chosen.withNotDrawn(states, streetPhotosDrawn = true)
+        assertEquals(setOf(MapType.Terrain), withPhotos.notDrawnTypes)
+        assertEquals(setOf(MapDetail.Hiking), withPhotos.notDrawnDetails)
+        assertEquals("Street view, Transit on", withPhotos.changedFromDefault)
         // A list with no state yet (its question not started) is not drawn either.
-        assertEquals(setOf(Service.Terrain, Service.Hiking, Service.Transit), notDrawnLists(chosen, emptyMap(), true))
+        val notStarted = chosen.withNotDrawn(emptyMap(), streetPhotosDrawn = true)
+        assertEquals(setOf(MapType.Terrain), notStarted.notDrawnTypes)
+        assertEquals(setOf(MapDetail.Transit, MapDetail.Hiking), notStarted.notDrawnDetails)
         // Everything shown: the button names it all.
-        val all = notDrawnLists(chosen, states.mapValues { shown }, streetPhotosDrawn = true)
-        assertEquals(emptySet(), all)
-        assertEquals("Terrain, Street view, Transit, Hiking on", chosen.copy(notDrawn = all).changedFromDefault)
+        val all = chosen.withNotDrawn(states.mapValues { shown }, streetPhotosDrawn = true)
+        assertEquals(emptySet(), all.notDrawnTypes)
+        assertEquals(emptySet(), all.notDrawnDetails)
+        assertEquals("Terrain, Street view, Transit, Hiking on", all.changedFromDefault)
         // Street photos off or unusable are not counted as missing.
-        assertEquals(emptySet(), notDrawnLists(chosen.copy(usable = false), emptyMap(), streetPhotosDrawn = false))
+        val unusable = chosen.copy(usable = false).withNotDrawn(emptyMap(), streetPhotosDrawn = false)
+        assertEquals(emptySet(), unusable.notDrawnTypes)
+        assertEquals(emptySet(), unusable.notDrawnDetails)
     }
 
     @Test
@@ -264,10 +270,12 @@ class TileLayersTest {
         assertEquals(listOf(MapDetail.Bitcoin), offline.shownDetails)
         assertEquals(emptySet(), offline.tileServices())
         // The button counts it once its places are on the map.
-        assertEquals(setOf(Service.BtcMap), notDrawnLists(offline, emptyMap(), streetPhotosDrawn = false, bitcoinDrawn = false))
-        val drawn = notDrawnLists(offline, emptyMap(), streetPhotosDrawn = false, bitcoinDrawn = true)
-        assertEquals("Bitcoin on", offline.copy(notDrawn = drawn).changedFromDefault)
-        assertEquals(null, offline.copy(notDrawn = setOf(Service.BtcMap)).changedFromDefault)
+        val notDrawn = offline.withNotDrawn(emptyMap(), streetPhotosDrawn = false, bitcoinDrawn = false)
+        assertEquals(setOf(MapDetail.Bitcoin), notDrawn.notDrawnDetails)
+        assertEquals(null, notDrawn.changedFromDefault)
+        val drawn = offline.withNotDrawn(emptyMap(), streetPhotosDrawn = false, bitcoinDrawn = true)
+        assertEquals(emptySet(), drawn.notDrawnDetails)
+        assertEquals("Bitcoin on", drawn.changedFromDefault)
         assertEquals(
             "Can't reach the Bitcoin layer",
             cantReachLine(unreachableLayers(offline, streetPhotosUnreachable = false, tileStates = emptyMap(), bitcoinUnreachable = true)),
@@ -292,13 +300,13 @@ class TileLayersTest {
         val offline = online.copy(usable = false)
         assertEquals(listOf(MapDetail.Wheelchair), offline.shownDetails)
         assertEquals("Wheelchair access on", offline.changedFromDefault)
-        assertEquals(emptySet(), notDrawnLists(offline, emptyMap(), streetPhotosDrawn = false))
+        assertEquals(emptySet(), offline.withNotDrawn(emptyMap(), streetPhotosDrawn = false).notDrawnDetails)
         // Online, the button counts it unless no server answered for the view.
-        assertEquals(emptySet(), notDrawnLists(online, emptyMap(), streetPhotosDrawn = false))
+        assertEquals(emptySet(), online.withNotDrawn(emptyMap(), streetPhotosDrawn = false).notDrawnDetails)
         assertEquals("Wheelchair access on", online.changedFromDefault)
-        val failed = notDrawnLists(online, emptyMap(), streetPhotosDrawn = false, wheelchairUnreachable = true)
-        assertEquals(setOf(Service.Overpass), failed)
-        assertEquals(null, online.copy(notDrawn = failed).changedFromDefault)
+        val failed = online.withNotDrawn(emptyMap(), streetPhotosDrawn = false, wheelchairUnreachable = true)
+        assertEquals(setOf(MapDetail.Wheelchair), failed.notDrawnDetails)
+        assertEquals(null, failed.changedFromDefault)
         assertEquals(
             "Can't reach the wheelchair access layer",
             cantReachLine(
@@ -307,7 +315,10 @@ class TileLayersTest {
         )
         assertEquals(emptyList(), unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap()))
         // Switched off, a failure it had is not named.
-        assertEquals(emptySet(), notDrawnLists(online.copy(details = emptySet()), emptyMap(), false, wheelchairUnreachable = true))
+        assertEquals(
+            emptySet(),
+            online.copy(details = emptySet()).withNotDrawn(emptyMap(), false, wheelchairUnreachable = true).notDrawnDetails,
+        )
     }
 
     @Test
@@ -318,21 +329,25 @@ class TileLayersTest {
         val offline = online.copy(usable = false)
         assertEquals(listOf(MapDetail.Vegan), offline.shownDetails)
         assertEquals("Vegan on", offline.changedFromDefault)
-        assertEquals(emptySet(), notDrawnLists(offline, emptyMap(), streetPhotosDrawn = false))
+        assertEquals(emptySet(), offline.withNotDrawn(emptyMap(), streetPhotosDrawn = false).notDrawnDetails)
         assertEquals("Vegan on", online.changedFromDefault)
-        val failed = notDrawnLists(online, emptyMap(), streetPhotosDrawn = false, veganUnreachable = true)
-        assertEquals(setOf(Service.Overpass), failed)
-        assertEquals(null, online.copy(notDrawn = failed).changedFromDefault)
+        val failed = online.withNotDrawn(emptyMap(), streetPhotosDrawn = false, veganUnreachable = true)
+        assertEquals(setOf(MapDetail.Vegan), failed.notDrawnDetails)
+        assertEquals(null, failed.changedFromDefault)
         assertEquals(
             "Can't reach the vegan layer",
             cantReachLine(
                 unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap(), veganUnreachable = true),
             ),
         )
-        // With both Overpass layers on, if only one failed the service stays drawn.
+        // With two Overpass layers on, each is counted or omitted independently.
         val both = MapLayerChoice(MapType.Default, setOf(MapDetail.Wheelchair, MapDetail.Vegan), usable = true)
-        assertEquals(emptySet(), notDrawnLists(both, emptyMap(), streetPhotosDrawn = false, veganUnreachable = true))
-        assertEquals(setOf(Service.Overpass), notDrawnLists(both, emptyMap(), false, wheelchairUnreachable = true, veganUnreachable = true))
+        val onlyVeganFailed = both.withNotDrawn(emptyMap(), streetPhotosDrawn = false, veganUnreachable = true)
+        assertEquals(setOf(MapDetail.Vegan), onlyVeganFailed.notDrawnDetails)
+        assertEquals("Wheelchair access on", onlyVeganFailed.changedFromDefault)
+        val bothFailed = both.withNotDrawn(emptyMap(), false, wheelchairUnreachable = true, veganUnreachable = true)
+        assertEquals(setOf(MapDetail.Wheelchair, MapDetail.Vegan), bothFailed.notDrawnDetails)
+        assertEquals(null, bothFailed.changedFromDefault)
     }
 
     @Test
@@ -341,10 +356,10 @@ class TileLayersTest {
         val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Foraging), usable = true)
         assertEquals(listOf(MapDetail.Foraging), online.shownDetails)
         assertEquals("Foraging on", online.changedFromDefault)
-        assertEquals(emptySet(), notDrawnLists(online, emptyMap(), streetPhotosDrawn = false))
-        val failed = notDrawnLists(online, emptyMap(), streetPhotosDrawn = false, foragingUnreachable = true)
-        assertEquals(setOf(Service.OpenMeteo), failed)
-        assertEquals(null, online.copy(notDrawn = failed).changedFromDefault)
+        assertEquals(emptySet(), online.withNotDrawn(emptyMap(), streetPhotosDrawn = false).notDrawnDetails)
+        val failed = online.withNotDrawn(emptyMap(), streetPhotosDrawn = false, foragingUnreachable = true)
+        assertEquals(setOf(MapDetail.Foraging), failed.notDrawnDetails)
+        assertEquals(null, failed.changedFromDefault)
         assertEquals(
             "Can't reach the foraging forecast",
             cantReachLine(
@@ -356,6 +371,35 @@ class TileLayersTest {
         assertEquals(emptyList(), offline.shownDetails)
         assertEquals(null, offline.changedFromDefault)
         assertEquals(emptyList(), unreachableLayers(offline, false, emptyMap(), foragingUnreachable = true))
+    }
+
+    @Test
+    fun trailConditionsIsAskedOnlineOnlyAndNamedWhenUnreachable() {
+        val online = MapLayerChoice(MapType.Default, setOf(MapDetail.TrailConditions), usable = true)
+        assertEquals(listOf(MapDetail.TrailConditions), online.shownDetails)
+        assertEquals("Trail conditions on", online.changedFromDefault)
+        assertEquals(emptySet(), online.withNotDrawn(emptyMap(), streetPhotosDrawn = false).notDrawnDetails)
+        val failed = online.withNotDrawn(emptyMap(), streetPhotosDrawn = false, trailConditionsUnreachable = true)
+        assertEquals(setOf(MapDetail.TrailConditions), failed.notDrawnDetails)
+        assertEquals(null, failed.changedFromDefault)
+        assertEquals(
+            "Can't reach trail conditions",
+            cantReachLine(
+                unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap(), trailConditionsUnreachable = true),
+            ),
+        )
+        // Vegan drawn + Trail conditions unreachable -> summary names Vegan only, and the reverse.
+        val veganAndTrails = MapLayerChoice(MapType.Default, setOf(MapDetail.TrailConditions, MapDetail.Vegan), usable = true)
+        val trailsFailed = veganAndTrails.withNotDrawn(emptyMap(), streetPhotosDrawn = false, trailConditionsUnreachable = true)
+        assertEquals(setOf(MapDetail.TrailConditions), trailsFailed.notDrawnDetails)
+        assertEquals("Vegan on", trailsFailed.changedFromDefault)
+        val veganFailed = veganAndTrails.withNotDrawn(emptyMap(), streetPhotosDrawn = false, veganUnreachable = true)
+        assertEquals(setOf(MapDetail.Vegan), veganFailed.notDrawnDetails)
+        assertEquals("Trail conditions on", veganFailed.changedFromDefault)
+        val offline = online.copy(usable = false)
+        assertEquals(emptyList(), offline.shownDetails)
+        assertEquals(null, offline.changedFromDefault)
+        assertEquals(emptyList(), unreachableLayers(offline, false, emptyMap(), trailConditionsUnreachable = true))
     }
 
     @Test

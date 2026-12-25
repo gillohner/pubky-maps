@@ -60,9 +60,11 @@ FORAGING_FINDS = {
 }
 WHEELCHAIR_CELL = "[bbox:47.359375,8.531250,47.375000,8.546875]"
 FORAGING_FOREST_CELL = "[bbox:47.343750,8.546875,47.359375,8.562500]"
+TRAIL_CONDITIONS_CELL = "[bbox:47.343750,8.484375,47.359375,8.500000]"
 NO_MAP_WHEELCHAIR = "probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n"
 NO_MAP_VEGAN = "probe\t1\t\t\t0\t\nend\t2\t\t\t\t\n"
 NO_MAP_FOREST = "probe\t1\t\t\t0\t\nend\t2\t\t\t\t\n"
+NO_MAP_TRAILS = json.dumps({"elements": [{"type": "probe", "id": 1, "tags": {"name": "0"}}, {"type": "end", "id": 2}]})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -121,6 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         bbox = re.search(r"\[bbox:([^\]]*)\]", query)
         vegan = "diet:vegan" in query
         forest = "leaf_type" in query
+        trails = "sac_scale" in query
         with open(log_path, "a", encoding="utf-8") as log:
             line = {
                 "path": url.path,
@@ -129,12 +132,21 @@ class Handler(BaseHTTPRequestHandler):
                 "bbox": bbox and bbox.group(1),
                 "ua": self.headers.get("User-Agent", ""),
                 "leaf_type": forest,
+                "sac_scale": trails,
             }
             log.write(json.dumps(line) + "\n")
         if url.path != "/api/interpreter":
             self.send_error(404)
             return
-        if forest:
+        content_type = "text/csv; charset=utf-8"
+        if trails:
+            content_type = "application/json; charset=utf-8"
+            if TRAIL_CONDITIONS_CELL in query:
+                with open(f"{fixtures}/../overpass/trails-uetliberg-cell.json", "rb") as f:
+                    body = f.read()
+            else:
+                body = NO_MAP_TRAILS.encode("utf-8")
+        elif forest:
             if FORAGING_FOREST_CELL in query:
                 with open(f"{fixtures}/../overpass/forest-zurich-cell.tsv", "rb") as f:
                     body = f.read()
@@ -147,7 +159,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             body = (NO_MAP_VEGAN if vegan else NO_MAP_WHEELCHAIR).encode()
         self.send_response(200)
-        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

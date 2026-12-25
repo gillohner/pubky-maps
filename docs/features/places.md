@@ -150,11 +150,13 @@ With Android's animations removed the sheet stands at each stop on the frame aft
      read again the next time its page opens; a card kept from an earlier visit stays on the page
      while it is.
 7. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
-   cuisine, vegan options. They come from the card's facts when Pinakes serves them, or, when the
+   cuisine, vegan options, and trail difficulty (`sac_scale`), trail visibility and surface when the
+   place is a trail. They come from the card's facts when Pinakes serves them, or, when the
    card brings none, from those a downloaded region or a custom area
    [keeps on the phone](offline.md#place-details-without-a-connection), together with any missing
-   wheelchair access or vegan options that a newer answer of the [Wheelchair access](map.md#wheelchair-access)
-   or [Vegan](map.md#vegan) layer got for the place.
+   wheelchair access, vegan options or trail conditions that a newer answer of the
+   [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) or
+   [Trail conditions](map.md#trail-conditions) layer got for the place.
    Open or closed is judged at the place's own time: a Zürich café looked at from a phone set to
    New York says whether it is open in Zürich now. The app knows the zone of most places on Central
    European Time: Switzerland, Germany, Austria, Italy, France, most of Spain, the Benelux, Czechia,

@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -173,9 +174,8 @@ fun interface ForagingForestSource {
 class OverpassForagingForests(
     private val client: HttpClient,
     clock: Clock = Clock.System,
+    private val fallback: ServerFallback = ServerFallback(clock),
 ) : ForagingForestSource {
-    private val fallback = ServerFallback(clock)
-
     override suspend fun forestsIn(
         servers: List<String>,
         box: GeoBox,
@@ -201,6 +201,7 @@ class ForagingForestLayer(
     retryAfter: Duration = 1.minutes,
     maxCells: Int = MAX_CELLS,
     io: CoroutineDispatcher = Dispatchers.IO,
+    requestMutex: Mutex? = null,
 ) {
     private val runner =
         OverpassCellLayer(
@@ -218,7 +219,8 @@ class ForagingForestLayer(
             osmOf = ForagingForest::osm,
             latOf = ForagingForest::lat,
             lonOf = ForagingForest::lon,
-            detailFactOf = { "leaf_type" to it.leafType.osmValue },
+            detailFactsOf = { mapOf("leaf_type" to it.leafType.osmValue) },
+            requestMutex = requestMutex,
         )
 
     val state: StateFlow<ForagingForestLayerState> get() = runner.state

@@ -23,6 +23,33 @@ enum class Vegan(
     Limited("Limited vegan options"),
 }
 
+/** Difficulty tier of an OpenStreetMap `sac_scale` hiking trail. */
+enum class TrailDifficultyTier {
+    /** Strolling and T1 hiking trails (yellow). */
+    Easy,
+
+    /** T2 mountain and T3 demanding mountain trails (red). */
+    Mountain,
+
+    /** T4–T6 alpine trails (blue). */
+    Alpine,
+}
+
+/** Mountain hiking scale from OpenStreetMap `sac_scale`. */
+enum class SacScale(
+    val osmValue: String,
+    val title: String,
+    val tier: TrailDifficultyTier,
+) {
+    Strolling("strolling", "Strolling path", TrailDifficultyTier.Easy),
+    Hiking("hiking", "Hiking trail (T1)", TrailDifficultyTier.Easy),
+    MountainHiking("mountain_hiking", "Mountain trail (T2)", TrailDifficultyTier.Mountain),
+    DemandingMountainHiking("demanding_mountain_hiking", "Demanding mountain trail (T3)", TrailDifficultyTier.Mountain),
+    AlpineHiking("alpine_hiking", "Alpine trail (T4)", TrailDifficultyTier.Alpine),
+    DemandingAlpineHiking("demanding_alpine_hiking", "Demanding alpine trail (T5)", TrailDifficultyTier.Alpine),
+    DifficultAlpineHiking("difficult_alpine_hiking", "Difficult alpine trail (T6)", TrailDifficultyTier.Alpine),
+}
+
 /**
  * A place's OpenStreetMap details, from the OSM tags on its Pinakes card or those an offline area
  * keeps for it. Only what the page shows;
@@ -43,11 +70,15 @@ data class OsmDetails(
     /** Payments in bitcoin, as OSM `payment:lightning`, `payment:onchain` and `currency:XBT` say. */
     val bitcoin: List<String>,
     val vegan: Vegan? = null,
+    val sacScale: SacScale? = null,
+    val trailVisibility: String? = null,
+    val surface: String? = null,
 ) {
     val isEmpty: Boolean
         get() =
             openingHours == null && phone == null && website == null && email == null && wheelchair == null &&
-                cuisine.isEmpty() && operator == null && level == null && bitcoin.isEmpty() && vegan == null
+                cuisine.isEmpty() && operator == null && level == null && bitcoin.isEmpty() && vegan == null &&
+                sacScale == null && trailVisibility == null && surface == null
 
     companion object {
         /** Every OSM tag [from] reads: the offline areas keep these of their places. */
@@ -80,6 +111,9 @@ data class OsmDetails(
                         ?.map { it.trim() }
                         ?.firstOrNull { it.isNotEmpty() }
                 }
+            val sacScale = sacScaleOf(facts["sac_scale"])
+            val trailVisibility = trailVisibilityOf(facts["trail_visibility"])
+            val surface = if (sacScale != null || trailVisibility != null) trailSurfaceOf(facts["surface"]) else null
             val details =
                 OsmDetails(
                     openingHours = facts["opening_hours"]?.trim()?.ifEmpty { null },
@@ -98,6 +132,9 @@ data class OsmDetails(
                     level = first("level")?.let { "Floor $it" },
                     bitcoin = bitcoinPayments(facts),
                     vegan = veganOf(facts["diet:vegan"]),
+                    sacScale = sacScale,
+                    trailVisibility = trailVisibility,
+                    surface = surface,
                 )
             return details.takeUnless { it.isEmpty }
         }
@@ -141,6 +178,29 @@ data class OsmDetails(
                 "limited" -> Vegan.Limited
                 else -> null
             }
+
+        /** How [value] (an OpenStreetMap `sac_scale` tag) maps to [SacScale]; null when unknown. */
+        internal fun sacScaleOf(value: String?): SacScale? {
+            val trimmed = value?.trim()?.lowercase() ?: return null
+            return SacScale.entries.firstOrNull { it.osmValue == trimmed }
+        }
+
+        /** Humanized OpenStreetMap `trail_visibility`, or null when blank. */
+        internal fun trailVisibilityOf(value: String?): String? =
+            value
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let(::humanize)
+
+        /** Humanized OpenStreetMap `surface` for a trail, or null when blank. */
+        internal fun trailSurfaceOf(value: String?): String? =
+            value
+                ?.trim()
+                ?.split(';')
+                ?.map { it.trim().lowercase() }
+                ?.firstOrNull { it.isNotEmpty() }
+                ?.let(::humanize)
     }
 }
 

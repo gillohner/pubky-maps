@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -176,9 +177,8 @@ fun interface WheelchairSource {
 class OverpassWheelchair(
     private val client: HttpClient,
     clock: Clock = Clock.System,
+    private val fallback: ServerFallback = ServerFallback(clock),
 ) : WheelchairSource {
-    private val fallback = ServerFallback(clock)
-
     override suspend fun placesIn(
         servers: List<String>,
         box: GeoBox,
@@ -214,6 +214,7 @@ class WheelchairLayer(
     maxCells: Int = MAX_CELLS,
     private val offline: KeptWheelchairPlaces? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
+    requestMutex: Mutex? = null,
 ) : KeptPlaceDetails {
     private val runner =
         OverpassCellLayer(
@@ -232,7 +233,8 @@ class WheelchairLayer(
             osmOf = WheelchairPlace::osm,
             latOf = WheelchairPlace::lat,
             lonOf = WheelchairPlace::lon,
-            detailFactOf = { "wheelchair" to it.access.tag },
+            detailFactsOf = { mapOf("wheelchair" to it.access.tag) },
+            requestMutex = requestMutex,
         )
 
     val state: StateFlow<WheelchairLayerState> get() = runner.state

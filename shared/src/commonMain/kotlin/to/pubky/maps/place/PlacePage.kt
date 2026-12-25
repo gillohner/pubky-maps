@@ -1125,6 +1125,9 @@ private fun OsmDetailRows(
         }
         osm.email?.let { mail -> DetailRow(AppIcons.Mail, mail, "Write an email") { actions.onOpenLink("mailto:$mail") } }
         osm.wheelchair?.let { DetailRow(AppIcons.Accessible, it.text) }
+        osm.sacScale?.let { DetailRow(AppIcons.Landscape, it.title) }
+        osm.trailVisibility?.let { DetailRow(AppIcons.Landscape, "Trail visibility: $it") }
+        osm.surface?.let { DetailRow(AppIcons.Landscape, "Surface: $it") }
         if (osm.cuisine.isNotEmpty()) DetailRow(AppIcons.Restaurant, osm.cuisine.joinToString(", "))
         osm.vegan?.let { DetailRow(AppIcons.Eco, it.text) }
         osm.level?.let { DetailRow(AppIcons.Floor, it) }

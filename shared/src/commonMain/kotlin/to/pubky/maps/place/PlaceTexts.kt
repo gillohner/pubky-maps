@@ -200,7 +200,8 @@ private val NO_HOURS_CATEGORIES: Set<String> =
                 categoryOf("highway", "residential", photonType = "street"),
                 categoryOf("mountain_pass", "yes", photonType = null),
                 categoryOf("landuse", "forest", photonType = null),
-            )
+            ) +
+            SacScale.entries.map { it.title }
     ).toSet()
 
 /**

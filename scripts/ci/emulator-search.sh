@@ -672,6 +672,89 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from Foraging forecast did not return to the map"
 layer_switch "Foraging" false
 
+# Trail conditions: over Uetliberg cell (543, 3030) at zoom 14, turning Trail conditions on asks
+# Overpass for sac_scale ways and draws yellow/red/blue trail lines; tapping a line opens its
+# OpenStreetMap way page with the SAC difficulty in Details.
+xy=$(wait_for "Search" 10) || fail "no search bar for Trail conditions"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+sleep 1
+adb shell input text "'geo:47.35,8.49?z=14'"
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Coordinates" 15 > /dev/null || fail "Trail conditions geo link did not open a card"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "no search bar after Trail conditions coordinates"
+sleep 5
+screenshot trails-before
+trail_spots() {
+    # MapLibre draws the line or at 90 % while its fade finishes (like category marks above), so both
+    # the full and faded fill/casing shades count.
+    python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 \
+        '#FBC02D,#E1AC28,#E53935,#CE3330,#1E88E5,#1B7ACE,#5D4037,#543931,#7F0000,#720000,#0D47A1,#0C4091' 120
+}
+trail_spots trails-before > "$out/trails-before.txt" || fail "png_spots could not read trails-before.png"
+before=$(head -1 "$out/trails-before.txt")
+layer_switch "Trail conditions" true
+for take in 1 2 3 4 5 6; do
+    sleep 2
+    screenshot trails
+    found=$(trail_spots trails) || fail "png_spots could not read trails.png"
+    lines=$(head -1 <<< "$found")
+    echo "trail lines, take $take: $lines (before the layer: $before)"
+    [ "$((lines - before))" -ge 1 ] && grep -q '"sac_scale": true' "$log" && break
+done
+check_alive "trails"
+[ "$((lines - before))" -ge 1 ] || fail "no trail lines drawn over Uetliberg zoom 14 (trails.png)"
+python3 -I -c "
+import json, sys
+asked = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+trails = [l for l in asked if l['path'] == '/api/interpreter' and l.get('sac_scale')]
+assert trails, 'Trail conditions layer did not query Overpass for sac_scale at zoom 14'
+assert all(l['ua'].startswith('PubkyMaps/') for l in trails), 'a trail Overpass request without the app User-Agent'
+" "$log" || fail "the trail conditions layer did not query Overpass as expected"
+trail_tap=$(python3 -I -c "
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('png_stats', Path(sys.argv[1]) / 'png_stats.py')
+png_stats = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(png_stats)
+w, h, bpp, rows = png_stats.read_png(sys.argv[2])
+_, _, bbpp, brows = png_stats.read_png(sys.argv[3])
+shades = [bytes.fromhex(c) for c in ('FBC02D', 'E1AC28', 'E53935', 'CE3330', '1E88E5', '1B7ACE')]
+left, top, right, bottom = int(0.03 * w), int(0.11 * h), int(0.97 * w), int(0.78 * h)
+hits = []
+for y in range(top, bottom):
+    row = rows[y]
+    brow = brows[y]
+    for x in range(left, right):
+        px = row[x * bpp : x * bpp + 3]
+        bpx = brow[x * bbpp : x * bbpp + 3]
+        if any(all(abs(a - b) <= 12 for a, b in zip(px, want)) for want in shades):
+            if not any(all(abs(a - b) <= 12 for a, b in zip(bpx, want)) for want in shades):
+                hits.append((x, y))
+assert hits, 'no new trail pixel found'
+x, y = hits[len(hits) // 2]
+print(x, y)
+" "$here" "$out/trails.png" "$out/trails-before.png") || fail "no trail line pixel to tap"
+adb shell input tap $trail_tap  # not tap_to: a line on the map, with no accessibility node
+wait_for "Directions" 15 > /dev/null || fail "tapping a trail line opened no place page (no Directions)"
+shown=""
+for _ in 1 2 3; do
+    dump=$(dump_ui "trail-card") || exit 1
+    if grep -qE 'text="(Strolling path|Hiking trail \(T1\)|Mountain trail \(T2\)|Demanding mountain trail \(T3\)|Alpine trail \(T4\)|Demanding alpine trail \(T5\)|Difficult alpine trail \(T6\))( ·[^"]*)?"' "$dump"; then
+        shown=1
+        break
+    fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the trail place sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
+done
+[ -n "$shown" ] || fail "tapping a trail line opened no place saying its SAC grade (trail-card.xml)"
+screenshot trail-card
+check_alive "trail card"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "back from the trail place did not return to the map"
+layer_switch "Trail conditions" false
+
 check_alive "end"
 
 adb logcat -d > "$out/logcat.txt"
