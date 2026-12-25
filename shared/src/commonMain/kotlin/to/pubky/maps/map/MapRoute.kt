@@ -2906,7 +2906,8 @@ private fun rememberSatelliteImageryState(
             if (updated != windowState.value) windowState.value = updated
         }
     }
-    val credits by remember(satelliteServers, satelliteWinner) {
+    val density = LocalDensity.current.density
+    val credits by remember(satelliteServers, satelliteWinner, density) {
         derivedStateOf {
             if (satelliteWinner == null) return@derivedStateOf emptyList()
             val cam = mapState.cameraPosition
@@ -2915,10 +2916,11 @@ private fun rememberSatelliteImageryState(
                 winner = satelliteWinner,
                 center = mapPoint(cam.center.latitude, cam.center.longitude),
                 zoom = cam.zoom,
+                density = density,
             )
         }
     }
-    val noSharperImagery by remember(satelliteServers, satelliteWinner) {
+    val noSharperImagery by remember(satelliteServers, satelliteWinner, density) {
         derivedStateOf {
             if (satelliteWinner == null) return@derivedStateOf false
             val cam = mapState.cameraPosition
@@ -2928,6 +2930,7 @@ private fun rememberSatelliteImageryState(
                 winner = satelliteWinner,
                 center = mapPoint(cam.center.latitude, cam.center.longitude),
                 zoom = cam.zoom,
+                density = density,
             )
         }
     }

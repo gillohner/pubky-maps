@@ -184,6 +184,48 @@ class SatelliteImageryTest {
     private val melbourne = GeoPoint(-37.8136, 144.9631)
     private val nairobi = GeoPoint(-1.2921, 36.8219)
     private val saoPaulo = GeoPoint(-23.5505, -46.6333)
+    private val rio = GeoPoint(-22.9068, -43.1729)
+    private val curitiba = GeoPoint(-25.4284, -49.2733)
+    private val hamburg = GeoPoint(53.5511, 9.9937)
+    private val bremen = GeoPoint(53.0793, 8.8017)
+    private val hannover = GeoPoint(52.3759, 9.7320)
+    private val kiel = GeoPoint(54.3233, 10.1228)
+    private val luebeck = GeoPoint(53.8655, 10.6866)
+    private val leipzig = GeoPoint(51.3397, 12.3731)
+    private val magdeburg = GeoPoint(52.1205, 11.6276)
+    private val rostock = GeoPoint(54.0924, 12.0991)
+    private val schwerin = GeoPoint(53.6355, 11.4012)
+    private val mainz = GeoPoint(49.9929, 8.2473)
+    private val erfurt = GeoPoint(50.9848, 11.0299)
+    private val karlsruhe = GeoPoint(49.0069, 8.4037)
+    private val rome = GeoPoint(41.9028, 12.4964)
+    private val venice = GeoPoint(45.4408, 12.3155)
+    private val padua = GeoPoint(45.4064, 11.8768)
+    private val bolzano = GeoPoint(46.4983, 11.3548)
+    private val bergamo = GeoPoint(45.6983, 9.6773)
+    private val naples = GeoPoint(40.8518, 14.2681)
+    private val bari = GeoPoint(41.1171, 16.8719)
+    private val palermo = GeoPoint(38.1157, 13.3615)
+    private val cagliari = GeoPoint(39.2238, 9.1217)
+    private val helsinki = GeoPoint(60.1699, 24.9384)
+    private val tampere = GeoPoint(61.4978, 23.7610)
+    private val oulu = GeoPoint(65.0121, 25.4651)
+    private val stockholm = GeoPoint(59.3293, 18.0686)
+    private val gothenburg = GeoPoint(57.7089, 11.9746)
+    private val hobart = GeoPoint(-42.8821, 147.3272)
+    private val townsville = GeoPoint(-19.2590, 146.8169)
+    private val copenhagen = GeoPoint(55.6761, 12.5683)
+    private val oslo = GeoPoint(59.9139, 10.7522)
+    private val malmo = GeoPoint(55.6050, 13.0038)
+    private val perth = GeoPoint(-31.9505, 115.8605)
+    private val adelaide = GeoPoint(-34.9285, 138.6007)
+    private val montreal = GeoPoint(45.5017, -73.5673)
+    private val ottawa = GeoPoint(45.4215, -75.6972)
+    private val vancouver = GeoPoint(49.2827, -123.1207)
+    private val brasilia = GeoPoint(-15.7975, -47.8919)
+    private val beloHorizonte = GeoPoint(-19.9167, -43.9345)
+    private val dubai = GeoPoint(25.2048, 55.2708)
+    private val bangkok = GeoPoint(13.7563, 100.5018)
     private val london = GeoPoint(51.5072, -0.1276)
 
     @Test
@@ -196,13 +238,35 @@ class SatelliteImageryTest {
         val nrwIdx = urls.indexOf(ServerDefaults.NRW_URL)
         val pdokIdx = urls.indexOf(ServerDefaults.PDOK_NL_URL)
         val swissIdx = urls.indexOf(ServerDefaults.SWISSTOPO_URL)
+        val berlinIdx = urls.indexOf(ServerDefaults.BERLIN_URL)
+        val brandenburgIdx = urls.indexOf(ServerDefaults.BRANDENBURG_URL)
+        val hamburgIdx = urls.indexOf(ServerDefaults.HAMBURG_URL)
+        val bremenIdx = urls.indexOf(ServerDefaults.BREMEN_URL)
+        val lowerSaxonyIdx = urls.indexOf(ServerDefaults.LOWER_SAXONY_URL)
+        val shIdx = urls.indexOf(ServerDefaults.SCHLESWIG_HOLSTEIN_URL)
+        val venetoIdx = urls.indexOf(ServerDefaults.VENETO_URL)
+        val southTyrolIdx = urls.indexOf(ServerDefaults.SOUTH_TYROL_URL)
+        val lombardyIdx = urls.indexOf(ServerDefaults.LOMBARDY_URL)
+        val italyPcnIdx = urls.indexOf(ServerDefaults.ITALY_PCN_URL)
+        val actIdx = urls.indexOf(ServerDefaults.ACT_URL)
+        val nswIdx = urls.indexOf(ServerDefaults.NSW_URL)
+        val qldIdx = urls.indexOf(ServerDefaults.QUEENSLAND_URL)
         assertTrue(ignIdx >= 0 && basemapIdx >= 0 && swissIdx >= 0)
         assertTrue(ignIdx < swissIdx, "IGN France must sit above swisstopo")
         assertTrue(basemapIdx < swissIdx, "basemap.at must sit above swisstopo")
         assertTrue(bavariaIdx < basemapIdx && bavariaIdx < swissIdx, "Bavaria must sit above basemap.at and swisstopo")
         assertTrue(flandersIdx < pdokIdx && nrwIdx < pdokIdx, "Flanders and NRW must sit above PDOK")
+        assertTrue(berlinIdx < brandenburgIdx, "Berlin must sit above Brandenburg")
+        assertTrue(hamburgIdx < lowerSaxonyIdx && hamburgIdx < shIdx, "Hamburg must sit above Lower Saxony and SH")
+        assertTrue(bremenIdx < lowerSaxonyIdx, "Bremen must sit above Lower Saxony")
+        assertTrue(
+            venetoIdx < italyPcnIdx && southTyrolIdx < italyPcnIdx && lombardyIdx < italyPcnIdx,
+            "Italian regional sources must sit above Italy PCN",
+        )
+        assertTrue(actIdx < nswIdx, "ACT must sit above NSW for Canberra")
+        assertTrue(nswIdx < qldIdx, "NSW must sit above Queensland so border towns keep NSW")
         assertEquals(ServerDefaults.SENTINEL2_URL, defaultList.last().url)
-        assertEquals(14, defaultList.size)
+        assertEquals(42, defaultList.size)
     }
 
     @Test
@@ -449,6 +513,170 @@ class SatelliteImageryTest {
         assertFalse(nswSpec.covers(melbourne))
         assertEquals(20, nswSpec.maxZoom)
 
+        val hamburgSpec = satelliteSpecOf(ServerDefaults.HAMBURG_URL)
+        assertTrue(hamburgSpec.covers(hamburg))
+        assertFalse(hamburgSpec.covers(berlin))
+        assertEquals(12, hamburgSpec.minZoom)
+        assertEquals(19, hamburgSpec.maxZoom)
+
+        val bremenSpec = satelliteSpecOf(ServerDefaults.BREMEN_URL)
+        assertTrue(bremenSpec.covers(bremen))
+        assertFalse(bremenSpec.covers(hamburg))
+        assertEquals(19, bremenSpec.maxZoom)
+
+        val bwSpec = satelliteSpecOf(ServerDefaults.BADEN_WUERTTEMBERG_URL)
+        assertTrue(bwSpec.covers(stuttgart))
+        assertTrue(bwSpec.covers(freiburg))
+        assertTrue(bwSpec.covers(karlsruhe))
+        assertTrue(bwSpec.covers(konstanz))
+        assertFalse(bwSpec.covers(frankfurt))
+        assertFalse(bwSpec.covers(munich))
+        assertEquals(19, bwSpec.maxZoom)
+
+        val hesseSpec = satelliteSpecOf(ServerDefaults.HESSE_URL)
+        assertTrue(hesseSpec.covers(frankfurt))
+        assertFalse(hesseSpec.covers(stuttgart))
+        assertEquals(16, hesseSpec.minZoom)
+        assertEquals(19, hesseSpec.maxZoom)
+
+        val lowerSaxonySpec = satelliteSpecOf(ServerDefaults.LOWER_SAXONY_URL)
+        assertTrue(lowerSaxonySpec.covers(hannover))
+        assertFalse(lowerSaxonySpec.covers(berlin))
+        assertEquals(19, lowerSaxonySpec.maxZoom)
+
+        val shSpec = satelliteSpecOf(ServerDefaults.SCHLESWIG_HOLSTEIN_URL)
+        assertTrue(shSpec.covers(kiel))
+        assertTrue(shSpec.covers(luebeck))
+        assertFalse(shSpec.covers(hannover))
+        assertEquals(19, shSpec.maxZoom)
+
+        val brandenburgSpec = satelliteSpecOf(ServerDefaults.BRANDENBURG_URL)
+        assertTrue(brandenburgSpec.covers(potsdam))
+        assertTrue(brandenburgSpec.covers(oranienburg))
+        assertFalse(brandenburgSpec.covers(dresden))
+        assertEquals(19, brandenburgSpec.maxZoom)
+
+        val saxonySpec = satelliteSpecOf(ServerDefaults.SAXONY_URL)
+        assertTrue(saxonySpec.covers(dresden))
+        assertTrue(saxonySpec.covers(leipzig))
+        assertFalse(saxonySpec.covers(berlin))
+        assertEquals(19, saxonySpec.maxZoom)
+
+        val saxonyAnhaltSpec = satelliteSpecOf(ServerDefaults.SAXONY_ANHALT_URL)
+        assertTrue(saxonyAnhaltSpec.covers(magdeburg))
+        assertFalse(saxonyAnhaltSpec.covers(berlin))
+        assertEquals(19, saxonyAnhaltSpec.maxZoom)
+
+        val mvSpec = satelliteSpecOf(ServerDefaults.MECKLENBURG_URL)
+        assertTrue(mvSpec.covers(rostock))
+        assertTrue(mvSpec.covers(schwerin))
+        assertFalse(mvSpec.covers(berlin))
+        assertEquals(19, mvSpec.maxZoom)
+
+        val rlpSpec = satelliteSpecOf(ServerDefaults.RLP_URL)
+        assertTrue(rlpSpec.covers(mainz))
+        assertFalse(rlpSpec.covers(munich))
+        assertEquals(19, rlpSpec.maxZoom)
+
+        val saarlandSpec = satelliteSpecOf(ServerDefaults.SAARLAND_URL)
+        assertTrue(saarlandSpec.covers(saarbruecken))
+        assertFalse(saarlandSpec.covers(munich))
+        assertEquals(19, saarlandSpec.maxZoom)
+
+        val thuringiaSpec = satelliteSpecOf(ServerDefaults.THURINGIA_URL)
+        assertTrue(thuringiaSpec.covers(erfurt))
+        assertFalse(thuringiaSpec.covers(munich))
+        assertEquals(19, thuringiaSpec.maxZoom)
+
+        val venetoSpec = satelliteSpecOf(ServerDefaults.VENETO_URL)
+        assertTrue(venetoSpec.covers(venice))
+        assertTrue(venetoSpec.covers(padua))
+        assertFalse(venetoSpec.covers(rome))
+        assertEquals(14, venetoSpec.minZoom)
+        assertEquals(20, venetoSpec.maxZoom)
+
+        val southTyrolSpec = satelliteSpecOf(ServerDefaults.SOUTH_TYROL_URL)
+        assertTrue(southTyrolSpec.covers(bolzano))
+        assertFalse(southTyrolSpec.covers(rome))
+        assertEquals(19, southTyrolSpec.maxZoom)
+
+        val lombardySpec = satelliteSpecOf(ServerDefaults.LOMBARDY_URL)
+        assertTrue(lombardySpec.covers(milan))
+        assertTrue(lombardySpec.covers(bergamo))
+        assertFalse(lombardySpec.covers(rome))
+        assertEquals(20, lombardySpec.maxZoom)
+
+        val italyPcnSpec = satelliteSpecOf(ServerDefaults.ITALY_PCN_URL)
+        assertTrue(italyPcnSpec.covers(rome))
+        assertTrue(italyPcnSpec.covers(turin))
+        assertTrue(italyPcnSpec.covers(naples))
+        assertTrue(italyPcnSpec.covers(bari))
+        assertTrue(italyPcnSpec.covers(palermo))
+        assertTrue(italyPcnSpec.covers(cagliari))
+        assertFalse(italyPcnSpec.covers(nice))
+        assertFalse(italyPcnSpec.covers(maribor))
+        assertEquals(19, italyPcnSpec.maxZoom)
+
+        val finlandSpec = satelliteSpecOf(ServerDefaults.FINLAND_MML_URL)
+        assertTrue(finlandSpec.covers(helsinki))
+        assertTrue(finlandSpec.covers(tampere))
+        assertTrue(finlandSpec.covers(oulu))
+        assertFalse(finlandSpec.covers(stockholm))
+        assertFalse(finlandSpec.covers(oslo))
+        assertEquals(18, finlandSpec.maxZoom)
+
+        val stockholmSpec = satelliteSpecOf(ServerDefaults.STOCKHOLM_URL)
+        assertTrue(stockholmSpec.covers(stockholm))
+        assertFalse(stockholmSpec.covers(gothenburg))
+        assertEquals(19, stockholmSpec.maxZoom)
+
+        val gothenburgSpec = satelliteSpecOf(ServerDefaults.GOTHENBURG_URL)
+        assertTrue(gothenburgSpec.covers(gothenburg))
+        assertFalse(gothenburgSpec.covers(stockholm))
+        assertEquals(20, gothenburgSpec.maxZoom)
+
+        val actSpec = satelliteSpecOf(ServerDefaults.ACT_URL)
+        assertTrue(actSpec.covers(canberra))
+        assertFalse(actSpec.covers(sydney))
+        assertEquals(20, actSpec.maxZoom)
+
+        val qldSpec = satelliteSpecOf(ServerDefaults.QUEENSLAND_URL)
+        assertTrue(qldSpec.covers(brisbane))
+        assertTrue(qldSpec.covers(goldCoast))
+        assertTrue(qldSpec.covers(townsville))
+        assertFalse(qldSpec.covers(sydney))
+        assertEquals(20, qldSpec.maxZoom)
+
+        val melbourneSpec = satelliteSpecOf(ServerDefaults.MELBOURNE_URL)
+        assertTrue(melbourneSpec.covers(melbourne))
+        assertFalse(melbourneSpec.covers(sydney))
+        assertEquals(20, melbourneSpec.maxZoom)
+
+        val tasSpec = satelliteSpecOf(ServerDefaults.TASMANIA_URL)
+        assertTrue(tasSpec.covers(hobart))
+        assertFalse(tasSpec.covers(melbourne))
+        assertEquals(19, tasSpec.maxZoom)
+
+        val torontoSpec = satelliteSpecOf(ServerDefaults.TORONTO_URL)
+        assertTrue(torontoSpec.covers(toronto))
+        assertFalse(torontoSpec.covers(ottawa))
+        assertEquals(20, torontoSpec.maxZoom)
+
+        val saoPauloSpec = satelliteSpecOf(ServerDefaults.SAO_PAULO_URL)
+        assertTrue(saoPauloSpec.covers(saoPaulo))
+        assertFalse(saoPauloSpec.covers(rio))
+        assertEquals(20, saoPauloSpec.maxZoom)
+
+        val rioSpec = satelliteSpecOf(ServerDefaults.RIO_URL)
+        assertTrue(rioSpec.covers(rio))
+        assertFalse(rioSpec.covers(saoPaulo))
+        assertEquals(20, rioSpec.maxZoom)
+
+        val curitibaSpec = satelliteSpecOf(ServerDefaults.CURITIBA_URL)
+        assertTrue(curitibaSpec.covers(curitiba))
+        assertFalse(curitibaSpec.covers(saoPaulo))
+        assertEquals(20, curitibaSpec.maxZoom)
+
         val s2 = satelliteSpecOf(ServerDefaults.SENTINEL2_URL)
         assertFalse(s2.isRegional)
         assertEquals(0, s2.minZoom)
@@ -465,7 +693,14 @@ class SatelliteImageryTest {
         val urls = drawn.map { it.url }
         assertTrue(urls.indexOfLast { it == ServerDefaults.IGN_FRANCE_URL } > urls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL })
         assertTrue(urls.indexOfLast { it == ServerDefaults.BASEMAP_AT_URL } > urls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL })
-        assertEquals(1 + 20 + 2 + 1 + 2 + 2 + 4 + 1 + 6 + 20 + 2 + 7 + 6 + 19, drawn.size)
+        assertTrue(urls.indexOfLast { it == ServerDefaults.BERLIN_URL } > urls.indexOfLast { it == ServerDefaults.BRANDENBURG_URL })
+        assertTrue(urls.indexOfLast { it == ServerDefaults.ACT_URL } > urls.indexOfLast { it == ServerDefaults.NSW_URL })
+        assertTrue(urls.indexOfLast { it == ServerDefaults.NSW_URL } > urls.indexOfLast { it == ServerDefaults.QUEENSLAND_URL })
+        assertTrue(urls.indexOfLast { it == ServerDefaults.VENETO_URL } > urls.indexOfLast { it == ServerDefaults.ITALY_PCN_URL })
+        assertEquals(
+            1 + defaultList.filter(::isRegionalSatellite).sumOf { satelliteSpecOf(it).boxes.size },
+            drawn.size,
+        )
         assertTrue(drawn.all { it.idSuffix.startsWith("satellite") })
     }
 
@@ -473,7 +708,10 @@ class SatelliteImageryTest {
     fun viewBoxAndZoomDeclareOnlyTouchedRegionalBoxesInsteadOfAllSeventyOneLayers() {
         val lucerneBoxes = listOf(fallbackSatelliteViewBox(lucerne))
         val lucerneDrawn = satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = lucerneBoxes, includeRegional = true)
-        assertEquals(listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.SWISSTOPO_URL), lucerneDrawn.map { it.url })
+        assertEquals(
+            listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.LOMBARDY_URL, ServerDefaults.SWISSTOPO_URL),
+            lucerneDrawn.map { it.url },
+        )
 
         val kansas = GeoPoint(38.5, -98.0)
         val kansasBoxes = listOf(fallbackSatelliteViewBox(kansas))
@@ -482,7 +720,15 @@ class SatelliteImageryTest {
 
         val berlinBoxes = listOf(fallbackSatelliteViewBox(berlin))
         val berlinDrawn = satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = berlinBoxes, includeRegional = true)
-        assertEquals(listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.BERLIN_URL), berlinDrawn.map { it.url }.distinct())
+        assertEquals(
+            listOf(
+                ServerDefaults.SENTINEL2_URL,
+                ServerDefaults.SAXONY_ANHALT_URL,
+                ServerDefaults.BRANDENBURG_URL,
+                ServerDefaults.BERLIN_URL,
+            ),
+            berlinDrawn.map { it.url }.distinct(),
+        )
 
         val tokyoDrawn =
             satelliteLayersToDraw(
@@ -511,11 +757,11 @@ class SatelliteImageryTest {
             )
         assertEquals(listOf(ServerDefaults.SENTINEL2_URL), nairobiDrawn.map { it.url })
 
-        // Border area (Basel) still declares IGN above swisstopo over Sentinel-2 while staying small.
+        // Border area (Basel) still declares IGN and Baden-Württemberg alongside swisstopo over Sentinel-2 while staying small.
         val baselBoxes = listOf(fallbackSatelliteViewBox(basel))
         val baselDrawn = satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = baselBoxes, includeRegional = true)
         val baselUrls = baselDrawn.map { it.url }
-        assertTrue(baselDrawn.size in 3..6, "Expected only local Basel boxes (was ${baselDrawn.size})")
+        assertTrue(baselDrawn.size in 4..8, "Expected only local Basel boxes (was ${baselDrawn.size})")
         assertTrue(
             baselUrls.indexOfLast { it == ServerDefaults.IGN_FRANCE_URL } > baselUrls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL },
         )
@@ -720,8 +966,13 @@ class SatelliteImageryTest {
             worldAtRest,
             SatelliteViewBounds(13.39, 52.51, 13.42, 52.53),
             berlin,
-            2..5,
-            listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.BERLIN_URL),
+            3..8,
+            listOf(
+                ServerDefaults.SENTINEL2_URL,
+                ServerDefaults.SAXONY_ANHALT_URL,
+                ServerDefaults.BRANDENBURG_URL,
+                ServerDefaults.BERLIN_URL,
+            ),
         )
 
         val europeZoom5 =
@@ -737,7 +988,7 @@ class SatelliteImageryTest {
             europeZoom5,
             SatelliteViewBounds(7.57, 47.55, 7.60, 47.57),
             basel,
-            3..6,
+            4..8,
         )
 
         // Pan inside the buffered box keeps the exact same window.
@@ -800,8 +1051,10 @@ class SatelliteImageryTest {
 
         for (entry in defaultList.filter(::isRegionalSatellite)) {
             val tile = assertNotNull(regionalProbeTile(entry))
-            assertEquals(12, tile.first)
+            assertEquals(satelliteSpecOf(entry).minZoom, tile.first)
         }
+        assertEquals(16, assertNotNull(regionalProbeTile(defaultList.first { it.url == ServerDefaults.HESSE_URL })).first)
+        assertEquals(14, assertNotNull(regionalProbeTile(defaultList.first { it.url == ServerDefaults.VENETO_URL })).first)
         assertNull(regionalProbeTile(sentinel2))
     }
 
@@ -811,30 +1064,32 @@ class SatelliteImageryTest {
         val outsideCities =
             listOf(
                 nairobi,
-                saoPaulo,
                 london,
-                turin,
                 brighton,
-                toronto,
                 braganca,
                 lisbon,
-                milan,
                 algiers,
                 mostaganem,
                 tangier,
                 monterrey,
                 chihuahua,
                 whitehorse,
-                freiburg,
-                saarbruecken,
                 bratislava,
                 maribor,
-                potsdam,
-                dresden,
                 seoul,
                 shanghai,
-                melbourne,
-                brisbane,
+                copenhagen,
+                oslo,
+                malmo,
+                perth,
+                adelaide,
+                montreal,
+                ottawa,
+                vancouver,
+                brasilia,
+                beloHorizonte,
+                dubai,
+                bangkok,
             )
         for (city in outsideCities) {
             assertEquals(
@@ -860,13 +1115,22 @@ class SatelliteImageryTest {
         assertEquals(listOf(sentinelLabel), lucerneZ10.map { it.label })
 
         val berlinZ15 = satelliteCreditsOf(defaultList, sentinel2, berlin, zoom = 15.0)
-        assertEquals(listOf("© Geoportal Berlin", sentinelLabel), berlinZ15.map { it.label })
+        assertEquals(listOf("© Geoportal Berlin", "© GeoBasis-DE/LGB (dl-de/by-2-0)", sentinelLabel), berlinZ15.map { it.label })
 
         val tokyoZ15 = satelliteCreditsOf(defaultList, sentinel2, tokyo, zoom = 15.0)
         assertEquals(listOf("Geospatial Information Authority of Japan (GSI)", sentinelLabel), tokyoZ15.map { it.label })
 
         val sydneyZ15 = satelliteCreditsOf(defaultList, sentinel2, sydney, zoom = 15.0)
         assertEquals(listOf("© NSW Spatial Services (CC BY 4.0)", sentinelLabel), sydneyZ15.map { it.label })
+
+        val canberraZ15 = satelliteCreditsOf(defaultList, sentinel2, canberra, zoom = 15.0)
+        assertEquals(
+            listOf("© ACT Government / Aerometrex", "© NSW Spatial Services (CC BY 4.0)", sentinelLabel),
+            canberraZ15.map { it.label },
+        )
+
+        val romeZ15 = satelliteCreditsOf(defaultList, sentinel2, rome, zoom = 15.0)
+        assertEquals(listOf("© Ministero dell'Ambiente (Geoportale Nazionale)", sentinelLabel), romeZ15.map { it.label })
 
         val nairobiZ15 = satelliteCreditsOf(defaultList, sentinel2, nairobi, zoom = 15.0)
         assertEquals(listOf(sentinelLabel), nairobiZ15.map { it.label })
@@ -880,11 +1144,47 @@ class SatelliteImageryTest {
     }
 
     @Test
+    fun creditsAndSharpNoteFollowTileZoomAndScreenDensity() {
+        val sentinelLabel = sentinel2.attribution.single().label
+
+        // Swisstopo starts at tile zoom 12. At map zoom 11.0 (above 10.5 regional declare threshold),
+        // 256 dp tiles (1f) fetch z12 and 128 dp tiles (2.625f) fetch z13, so swisstopo is drawn and credited on both.
+        assertEquals(
+            listOf("© swisstopo", sentinelLabel),
+            satelliteCreditsOf(defaultList, sentinel2, lucerne, zoom = 11.0, density = 1f).map { it.label },
+        )
+        assertEquals(
+            listOf("© swisstopo", sentinelLabel),
+            satelliteCreditsOf(defaultList, sentinel2, lucerne, zoom = 11.0, density = 2.625f).map { it.label },
+        )
+        assertFalse(showNoSharperImageryNote(true, defaultList, sentinel2, lucerne, zoom = 11.0, density = 1f))
+        assertFalse(showNoSharperImageryNote(true, defaultList, sentinel2, lucerne, zoom = 11.0, density = 2.625f))
+
+        // At map zoom 10.0 (below 10.5), regional sources are not declared regardless of density.
+        assertEquals(
+            listOf(sentinelLabel),
+            satelliteCreditsOf(defaultList, sentinel2, lucerne, zoom = 10.0, density = 2.625f).map { it.label },
+        )
+
+        // Hesse starts at tile zoom 16. At map zoom 14.1, 1f uses tile z15 (Sentinel-2 only + note) while 2.625f fetches tile z16.
+        assertEquals(
+            listOf(sentinelLabel),
+            satelliteCreditsOf(defaultList, sentinel2, frankfurt, zoom = 14.1, density = 1f).map { it.label },
+        )
+        assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, frankfurt, zoom = 14.1, density = 1f))
+        assertEquals(
+            listOf("© HVBG Hessen (dl-de/zero-2-0)", sentinelLabel),
+            satelliteCreditsOf(defaultList, sentinel2, frankfurt, zoom = 14.1, density = 2.625f).map { it.label },
+        )
+        assertFalse(showNoSharperImageryNote(true, defaultList, sentinel2, frankfurt, zoom = 14.1, density = 2.625f))
+    }
+
+    @Test
     fun noSharperImageryNoteShowsOnlyPastZoom14WhereOnlySentinel2Exists() {
         assertFalse(showNoSharperImageryNote(false, defaultList, sentinel2, nairobi, 16.0))
         assertFalse(showNoSharperImageryNote(true, defaultList, sentinel2, nairobi, 14.0))
         assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, nairobi, 14.1))
-        assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, milan, 15.0))
+        assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, copenhagen, 15.0))
         assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, lisbon, 15.0))
         assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, london, 18.0))
 
@@ -940,6 +1240,33 @@ class SatelliteImageryTest {
                 osaka,
                 sydney,
                 canberra,
+                hamburg,
+                bremen,
+                stuttgart,
+                frankfurt,
+                hannover,
+                kiel,
+                potsdam,
+                dresden,
+                magdeburg,
+                rostock,
+                mainz,
+                saarbruecken,
+                erfurt,
+                milan,
+                rome,
+                venice,
+                bolzano,
+                helsinki,
+                stockholm,
+                gothenburg,
+                brisbane,
+                melbourne,
+                hobart,
+                toronto,
+                saoPaulo,
+                rio,
+                curitiba,
             )
         for (covered in coveredCities) {
             assertFalse(
@@ -966,9 +1293,23 @@ class SatelliteImageryTest {
         assertEquals(AerialBorderColor.PnoaVoid, aerialBorderColorOf(ServerDefaults.PNOA_SPAIN_URL))
         assertEquals(AerialBorderColor.Black, aerialBorderColorOf(ServerDefaults.POLAND_URL))
         assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.USGS_URL))
+        assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.FINLAND_MML_URL))
+        assertEquals(AerialBorderColor.Black, aerialBorderColorOf(ServerDefaults.ACT_URL))
+        assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.MELBOURNE_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.BERLIN_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.NRW_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.BAVARIA_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.HAMBURG_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.LOMBARDY_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.ITALY_PCN_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.STOCKHOLM_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.GOTHENBURG_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.QUEENSLAND_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.TASMANIA_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.TORONTO_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.SAO_PAULO_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.RIO_URL))
+        assertNull(aerialBorderColorOf(ServerDefaults.CURITIBA_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.FLANDERS_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.JAPAN_GSI_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.NSW_URL))
