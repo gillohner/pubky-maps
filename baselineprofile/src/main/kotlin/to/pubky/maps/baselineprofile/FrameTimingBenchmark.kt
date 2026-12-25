@@ -36,8 +36,9 @@ class FrameTimingBenchmark {
     val rule = MacrobenchmarkRule()
 
     /**
-     * Swipes over the idle map, each way and back, then a pinch out and in: the map draws itself on
-     * its own thread, so a pan alone gives the app next to no frames, while a zoom shows the scale bar.
+     * Swipes over the idle map, each way and back, then pinches out and in [PAN_PINCHES] times: the
+     * map draws itself on its own thread, so a pan alone gives the app next to no frames, while
+     * zooming shows the scale bar and [PAN_PINCHES] pinch pairs draw enough frames for steady percentiles.
      */
     @Test
     fun mapPan() =
@@ -47,10 +48,12 @@ class FrameTimingBenchmark {
                 swipeMap(towardsStart = false)
             }
             val map = waitFor(By.pkg(PACKAGE).depth(0), "the app has no window")
-            map.pinchClose(PINCH_SHARE, PINCH_SPEED)
-            settle(SWIPE_SETTLE_MS)
-            map.pinchOpen(PINCH_SHARE, PINCH_SPEED)
-            settle(ZOOM_SETTLE_MS)
+            repeat(PAN_PINCHES) {
+                map.pinchClose(PINCH_SHARE, PINCH_SPEED)
+                settle(SWIPE_SETTLE_MS)
+                map.pinchOpen(PINCH_SHARE, PINCH_SPEED)
+                settle(ZOOM_SETTLE_MS)
+            }
         }
 
     /** A place opened from its link, its sheet dragged to each stop, then closed by a drag down. */
@@ -462,6 +465,7 @@ class FrameTimingBenchmark {
             listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
 
         const val PAN_SWIPES = 6
+        const val PAN_PINCHES = 4
         const val NOTICE_ROUNDS = 2
         const val LAYERS_ROUNDS = 3
 
