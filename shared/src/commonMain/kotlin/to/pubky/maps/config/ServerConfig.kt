@@ -4,6 +4,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.wrapLongitude
 import to.pubky.maps.update.UpdateChannel
 
 /**
@@ -25,12 +28,75 @@ data class AttributionLink(
     internal val chipText: String get() = (chipLabel ?: lineLabel).replace("© ", "©\u00A0").removeSuffix(" contributors")
 }
 
-/** One server of a [Service]: its address, a name to show, and (for map styles) the credits for what it draws. */
+/**
+ * Tile pixel size, zoom range, coverage bounds, and declared-size limits of a raster or terrain
+ * tile source on a [ServerEntry].
+ *
+ * Halving [imageSizePx] when screen density reaches 2x (clamped to `[minTileSizeDp, maxTileSizeDp]`)
+ * lets MapLibre request one zoom deeper so imagery and hillshade render sharply instead of stretching
+ * 256 px tiles across 2x-3x screens, while baked-text overlays can set [minTileSizeDp] = 256 to
+ * stay readable.
+ */
+data class RasterTileSpec(
+    val imageSizePx: Int = 256,
+    val minZoom: Int = 0,
+    val maxZoom: Int = 18,
+    val boxes: List<GeoBox> = emptyList(),
+    val minTileSizeDp: Int = 128,
+    val maxTileSizeDp: Int = Int.MAX_VALUE,
+) {
+    /** True when [boxes] restricts requests and drawing to specific regions. */
+    val isRegional: Boolean get() = boxes.isNotEmpty()
+
+    /** True when [point] lies inside any box of [boxes]. */
+    fun covers(point: GeoPoint): Boolean {
+        val wrapped =
+            if (point.lon in -180.0..180.0) {
+                point
+            } else {
+                point.copy(lon = wrapLongitude(point.lon))
+            }
+        return boxes.any { it.contains(wrapped) }
+    }
+
+    /**
+     * MapLibre `tileSize` for a screen of [density]: divides [imageSizePx] by 2 on `density >= 2f`
+     * (320 dpi+ screens) and by 1 below, clamped to `[minTileSizeDp, maxTileSizeDp]`.
+     */
+    fun declaredTileSize(density: Float): Int {
+        val scale = if (density >= 2f) 2 else 1
+        return (imageSizePx / scale).coerceIn(minTileSizeDp, maxTileSizeDp)
+    }
+}
+
+/**
+ * One server of a [Service]: its address, a name to show, (for map styles and overlays) the credits
+ * for what it draws, and (for raster/terrain tile layers) its [RasterTileSpec].
+ */
 data class ServerEntry(
     val name: String,
     val url: String,
     val attribution: List<AttributionLink> = emptyList(),
+    val tile: RasterTileSpec? = null,
 )
+
+/** Fallback [RasterTileSpec] when a [ServerEntry] omits [ServerEntry.tile] (e.g. a user-added server). */
+fun Service.defaultTileSpec(): RasterTileSpec =
+    when (this) {
+        Service.Terrain -> RasterTileSpec(imageSizePx = 256, minZoom = 0, maxZoom = 15)
+        Service.Satellite -> RasterTileSpec(imageSizePx = 256, minZoom = 0, maxZoom = CUSTOM_SATELLITE_MAX_ZOOM)
+        Service.Transit, Service.Cycling, Service.Hiking -> RasterTileSpec(imageSizePx = 256, minZoom = 0, maxZoom = 18)
+        else -> RasterTileSpec()
+    }
+
+/** Effective [RasterTileSpec] for [entry] under [service]: its own spec, matching built-in spec, or service fallback. */
+fun effectiveTileSpec(
+    service: Service,
+    entry: ServerEntry,
+): RasterTileSpec =
+    entry.tile
+        ?: ServerDefaults.lists[service].firstOrNull { it.url == entry.url }?.tile
+        ?: service.defaultTileSpec()
 
 /**
  * Every kind of server the app talks to. Each one has its own ordered list of servers: the first is

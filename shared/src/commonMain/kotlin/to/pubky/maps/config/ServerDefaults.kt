@@ -1,5 +1,7 @@
 package to.pubky.maps.config
 
+import to.pubky.maps.place.GeoBox
+
 /** The servers the app starts with. Every default server address lives here. */
 object ServerDefaults {
     /**
@@ -179,16 +181,23 @@ object ServerDefaults {
                         ServerEntry("Panoramax IGN", "https://panoramax.ign.fr"),
                     ),
                 // The Terrain map type: elevation as Terrarium tiles, which MapLibre shades into hills.
-                // AWS' Terrain Tiles are open data (Registry of Open Data, keyless, to zoom 15);
-                // Mapterhorn serves the same encoding from its own open sources when AWS does not answer.
+                // Mapterhorn serves 512 px WebP tiles (zoom 12 worldwide, up to zoom 17 in some
+                // countries; sharper at 256 dp on 2x+ phones); AWS' Terrain Tiles (256 px PNG to
+                // zoom 15 worldwide, Registry of Open Data) act as fallback.
                 Service.Terrain to
                     listOf(
+                        ServerEntry(
+                            "Mapterhorn",
+                            "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
+                            listOf(mapterhorn),
+                            tile = RasterTileSpec(imageSizePx = 512, minZoom = 0, maxZoom = 17),
+                        ),
                         ServerEntry(
                             "Terrain Tiles (AWS Open Data)",
                             "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
                             listOf(terrainTiles),
+                            tile = RasterTileSpec(imageSizePx = 256, minZoom = 0, maxZoom = 15),
                         ),
-                        ServerEntry("Mapterhorn", "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp", listOf(mapterhorn)),
                     ),
                 // The Satellite map type: national aerial orthophotos inside their countries and zoom
                 // ranges (IGN France and basemap.at draw over swisstopo so their blank border tiles
@@ -197,22 +206,196 @@ object ServerDefaults {
                 // for the world, low zooms and any tile that falls through.
                 Service.Satellite to
                     listOf(
-                        ServerEntry("IGN France", IGN_FRANCE_URL, listOf(ignFrance)),
-                        ServerEntry("basemap.at", BASEMAP_AT_URL, listOf(basemapAt)),
-                        ServerEntry("swisstopo SWISSIMAGE", SWISSTOPO_URL, listOf(swisstopo)),
-                        ServerEntry("PDOK Netherlands", PDOK_NL_URL, listOf(pdok)),
-                        ServerEntry("PNOA Spain", PNOA_SPAIN_URL, listOf(pnoa)),
-                        ServerEntry("USGS The National Map", USGS_URL, listOf(usgs)),
-                        ServerEntry("Sentinel-2 cloudless 2016 (EOX)", SENTINEL2_URL, listOf(sentinel2)),
+                        ServerEntry(
+                            "IGN France",
+                            IGN_FRANCE_URL,
+                            listOf(ignFrance),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Metropolitan France + Corsica stepped along Belgium/Channel/Pyrenees/Alps/German/Swiss
+                                    // borders (central strip first so regionalProbeTile lands inland; including Mulhouse,
+                                    // Strasbourg, Lauterbourg, Forbach, Creutzwald, Stiring-Wendel, Petite-Rosselle, Seltz,
+                                    // Rhinau, Saint-Lary-Soulan, Osseja, Prats-de-Mollo, Annecy and Chamonix; excluding
+                                    // Brighton, Brussels, Luxembourg, Saarbruecken, Freiburg, Turin, Aosta, Andorra,
+                                    // Puigcerda, Pamplona and Irun).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 1.78, south = 42.44, east = 3.70, north = 51.10),
+                                            GeoBox(west = -5.20, south = 43.36, east = -1.78, north = 50.12),
+                                            GeoBox(west = -1.78, south = 42.85, east = 0.50, north = 50.12),
+                                            GeoBox(west = 0.50, south = 42.75, east = 1.40, north = 50.12),
+                                            GeoBox(west = 1.40, south = 42.62, east = 1.78, north = 51.10),
+                                            GeoBox(west = 3.70, south = 42.95, east = 5.95, north = 50.32),
+                                            GeoBox(west = 5.95, south = 49.20, east = 6.55, north = 49.50),
+                                            GeoBox(west = 6.55, south = 49.20, east = 6.72, north = 49.26),
+                                            GeoBox(west = 6.85, south = 49.20, east = 6.94, north = 49.225),
+                                            GeoBox(west = 5.95, south = 48.90, east = 8.24, north = 49.20),
+                                            GeoBox(west = 5.95, south = 48.35, east = 8.05, north = 48.90),
+                                            GeoBox(west = 8.05, south = 48.82, east = 8.13, north = 48.90),
+                                            GeoBox(west = 5.95, south = 47.45, east = 7.62, north = 48.35),
+                                            GeoBox(west = 7.62, south = 48.28, east = 7.72, north = 48.35),
+                                            GeoBox(west = 5.95, south = 44.30, east = 7.12, north = 47.45),
+                                            GeoBox(west = 5.95, south = 42.95, east = 7.65, north = 44.30),
+                                            GeoBox(west = 0.28, south = 42.78, east = 0.36, north = 42.85),
+                                            GeoBox(west = 1.935, south = 42.40, east = 2.02, north = 42.44),
+                                            GeoBox(west = 2.42, south = 42.36, east = 2.66, north = 42.44),
+                                            GeoBox(west = 8.50, south = 41.30, east = 9.60, north = 43.05),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "basemap.at",
+                            BASEMAP_AT_URL,
+                            listOf(basemapAt),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // West Austria (Vorarlberg/Tyrol, excluding Munich/Rosenheim/Bolzano), Central Austria/Carinthia,
+                                    // and Styria/East Austria (excluding Maribor and Bratislava while keeping Spielfeld, Kittsee,
+                                    // Berg and Hainburg).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 9.52, south = 46.85, east = 12.75, north = 47.72),
+                                            GeoBox(west = 12.15, south = 46.37, east = 14.95, north = 49.02),
+                                            GeoBox(west = 14.95, south = 46.64, east = 17.00, north = 49.02),
+                                            GeoBox(west = 14.95, south = 46.64, east = 17.16, north = 48.104),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "swisstopo SWISSIMAGE",
+                            SWISSTOPO_URL,
+                            listOf(swisstopo),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    boxes = listOf(GeoBox(west = 5.95, south = 45.81, east = 10.50, north = 47.81)),
+                                ),
+                        ),
+                        ServerEntry(
+                            "PDOK Netherlands",
+                            PDOK_NL_URL,
+                            listOf(pdok),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Netherlands stepped along the Belgian and German borders (excluding Brussels, Antwerp,
+                                    // Ghent, Assenede, Kleve and Aachen while keeping Sas van Gent, Venlo, Nijmegen, Vaals and Kerkrade).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 3.35, south = 51.84, east = 7.23, north = 53.56),
+                                            GeoBox(west = 3.35, south = 51.65, east = 6.00, north = 51.84),
+                                            GeoBox(west = 3.35, south = 51.25, east = 6.24, north = 51.65),
+                                            GeoBox(west = 3.76, south = 51.20, east = 4.02, north = 51.25),
+                                            GeoBox(west = 5.55, south = 50.83, east = 6.12, north = 51.25),
+                                            GeoBox(west = 5.55, south = 50.75, east = 6.04, north = 50.83),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "PNOA Spain",
+                            PNOA_SPAIN_URL,
+                            listOf(pnoa),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Mainland Spain stepped along Portugal, the Pyrenees and Gibraltar/Tarifa (including
+                                    // Aviles, Bera, Llivia, Olivenza, Valencia de Alcantara, La Codosera, Alcantara and
+                                    // Rosal de la Frontera; excluding Braganca, Chaves, Lisbon, Porto, Portalegre, Elvas,
+                                    // Mourao, Amareleja, Faro, Andorra, French border towns, Tangier, Algiers and Mostaganem), plus
+                                    // Balearics, Ceuta, Melilla and Canary Islands.
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = -9.35, south = 41.88, east = -6.55, north = 43.82),
+                                            GeoBox(west = -6.55, south = 40.80, east = -1.75, north = 43.70),
+                                            GeoBox(west = -6.80, south = 40.80, east = -6.55, north = 41.25),
+                                            GeoBox(west = -6.85, south = 39.50, east = -1.75, north = 40.80),
+                                            GeoBox(west = -6.95, south = 40.15, east = -6.85, north = 40.27),
+                                            GeoBox(west = -6.95, south = 39.68, east = -6.85, north = 39.90),
+                                            GeoBox(west = -7.05, south = 37.80, east = -1.75, north = 39.50),
+                                            GeoBox(west = -7.28, south = 39.15, east = -7.05, north = 39.46),
+                                            GeoBox(west = -7.30, south = 38.45, east = -7.05, north = 38.78),
+                                            GeoBox(west = -7.22, south = 38.22, east = -7.05, north = 38.45),
+                                            GeoBox(west = -7.26, south = 37.92, east = -7.05, north = 38.00),
+                                            GeoBox(west = -7.45, south = 35.98, east = -1.75, north = 37.80),
+                                            GeoBox(west = -1.75, south = 37.30, east = 3.35, north = 42.45),
+                                            GeoBox(west = -1.75, south = 42.45, east = 1.35, north = 42.86),
+                                            GeoBox(west = -1.78, south = 42.86, east = -1.45, north = 43.31),
+                                            GeoBox(west = 1.93, south = 42.44, east = 2.02, north = 42.49),
+                                            GeoBox(west = 1.15, south = 38.60, east = 4.40, north = 40.15),
+                                            GeoBox(west = -5.38, south = 35.87, east = -5.27, north = 35.92),
+                                            GeoBox(west = -3.00, south = 35.25, east = -2.90, north = 35.33),
+                                            GeoBox(west = -18.20, south = 27.60, east = -13.30, north = 29.50),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "USGS The National Map",
+                            USGS_URL,
+                            listOf(usgs),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 16,
+                                    // CONUS stepped along both the Canadian border (including Houghton and Oswego; excluding
+                                    // Toronto, Ottawa, Montreal and Vancouver) and the Mexican border (including San Diego,
+                                    // El Paso, Big Bend, Laredo and Brownsville; excluding Ensenada, Hermosillo, Chihuahua
+                                    // and Monterrey), plus Alaska split at -141 to keep Whitehorse/Yukon outside, Hawaii,
+                                    // and Puerto Rico / USVI.
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = -125.0, south = 32.47, east = -114.5, north = 49.00),
+                                            GeoBox(west = -114.5, south = 31.30, east = -106.7, north = 49.00),
+                                            GeoBox(west = -106.7, south = 31.25, east = -105.0, north = 49.00),
+                                            GeoBox(west = -105.0, south = 28.95, east = -101.5, north = 49.00),
+                                            GeoBox(west = -101.5, south = 28.20, east = -99.9, north = 49.00),
+                                            GeoBox(west = -99.9, south = 27.35, east = -99.3, north = 49.00),
+                                            GeoBox(west = -99.3, south = 26.35, east = -98.8, north = 49.00),
+                                            GeoBox(west = -98.8, south = 25.80, east = -95.2, north = 49.00),
+                                            GeoBox(west = -95.2, south = 28.80, east = -89.5, north = 49.00),
+                                            GeoBox(west = -89.5, south = 24.40, east = -82.4, north = 46.85),
+                                            GeoBox(west = -89.50, south = 46.85, east = -87.60, north = 47.50),
+                                            GeoBox(west = -82.4, south = 24.40, east = -76.2, north = 43.35),
+                                            GeoBox(west = -76.75, south = 43.35, east = -76.20, north = 43.65),
+                                            GeoBox(west = -76.2, south = 35.00, east = -70.5, north = 45.01),
+                                            GeoBox(west = -70.5, south = 41.20, east = -66.9, north = 47.46),
+                                            GeoBox(west = -179.9, south = 51.00, east = -141.0, north = 71.50),
+                                            GeoBox(west = -141.0, south = 54.50, east = -129.9, north = 60.30),
+                                            GeoBox(west = -160.6, south = 18.80, east = -154.7, north = 22.40),
+                                            GeoBox(west = -67.4, south = 17.60, east = -64.5, north = 18.60),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Sentinel-2 cloudless 2016 (EOX)",
+                            SENTINEL2_URL,
+                            listOf(sentinel2),
+                            tile = RasterTileSpec(imageSizePx = 256, minZoom = 0, maxZoom = SENTINEL_MAX_ZOOM),
+                        ),
                     ),
                 // The Layers panel's overlays, keyless volunteer tile servers drawing OpenStreetMap data:
-                // OpenRailwayMap for transit, Waymarked Trails for signed cycle routes and hiking trails.
+                // OpenRailwayMap serves 512 px tiles to z19 (capped at 256 dp on all screens so labels stay
+                // readable and crisp); Waymarked Trails serves 256 px tiles to z18 whose baked guidepost labels
+                // become unreadable (~2.7 dp) at 128 dp, so minTileSizeDp = 256 preserves legibility until vectors.
                 Service.Transit to
                     listOf(
                         ServerEntry(
                             "OpenRailwayMap",
                             "https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png",
                             listOf(openRailwayMap, openStreetMap),
+                            tile = RasterTileSpec(imageSizePx = 512, minZoom = 0, maxZoom = 19, minTileSizeDp = 256, maxTileSizeDp = 256),
                         ),
                     ),
                 Service.Cycling to
@@ -221,6 +404,7 @@ object ServerDefaults {
                             "Waymarked Trails cycling",
                             "https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png",
                             listOf(waymarkedTrails, openStreetMap),
+                            tile = RasterTileSpec(imageSizePx = 256, minZoom = 0, maxZoom = 18, minTileSizeDp = 256),
                         ),
                     ),
                 Service.Hiking to
@@ -229,6 +413,7 @@ object ServerDefaults {
                             "Waymarked Trails hiking",
                             "https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png",
                             listOf(waymarkedTrails, openStreetMap),
+                            tile = RasterTileSpec(imageSizePx = 256, minZoom = 0, maxZoom = 18, minTileSizeDp = 256),
                         ),
                     ),
                 // The Bitcoin layer: BTC Map's places API, keyless, the OpenStreetMap elements tagged as

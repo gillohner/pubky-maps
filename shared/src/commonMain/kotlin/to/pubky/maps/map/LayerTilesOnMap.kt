@@ -2,6 +2,7 @@ package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalDensity
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.layers.Anchor
 import org.maplibre.compose.layers.HillshadeLayer
@@ -13,22 +14,15 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.config.Service
+import to.pubky.maps.config.effectiveTileSpec
 import to.pubky.maps.config.satelliteLayersToDraw
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.ui.MapColors
 import kotlin.time.Duration.Companion.milliseconds
 
-/** Every tile list of the Layers panel serves 256 px tiles, or tiles MapLibre reads at any size (a DEM). */
-private const val TILE_SIZE = 256
-
-/** AWS' Terrarium tiles end at zoom 15; MapLibre shades their hills larger beyond it. */
-private const val TERRAIN_MAX_ZOOM = 15
-
 /** Prefix of the raster and hillshade layers [MapTypeTiles] and [DetailTiles] add to the map. */
 internal const val TILE_LAYER_PREFIX = "layers-"
-
-/** Waymarked Trails and OpenRailwayMap draw to zoom 18 (their pages' zoom range). */
-private const val OVERLAY_MAX_ZOOM = 18
 
 /** How long a new tile of a layer takes to fade in; none with animations removed. */
 private val TILE_FADE = 300.milliseconds
@@ -51,19 +45,25 @@ internal fun MapTypeTiles(
     reducedMotion: Boolean,
 ) {
     val anchor = if (type == MapType.Satellite) satelliteAnchor else labels
+    val density = LocalDensity.current.density
     UnderLabels(anchor) {
         when (type) {
             // The base map alone: nothing to add.
             MapType.Default -> {}
 
             MapType.Terrain -> {
-                key(type, server.url) {
+                val spec = effectiveTileSpec(Service.Terrain, server)
+                val tileSize = spec.declaredTileSize(density)
+                key(type, server.url, tileSize, spec.minZoom, spec.maxZoom) {
                     val dem =
                         rememberRasterDemTileSource(
                             tiles = listOf(server.url),
-                            tileSize = TILE_SIZE,
+                            tileSize = tileSize,
                             encoding = RasterDemEncoding.Terrarium,
-                        ) { maxZoom = TERRAIN_MAX_ZOOM }
+                        ) {
+                            minZoom = spec.minZoom
+                            maxZoom = spec.maxZoom
+                        }
                     HillshadeLayer(
                         id = "${TILE_LAYER_PREFIX}terrain",
                         source = dem,
@@ -84,9 +84,10 @@ internal fun MapTypeTiles(
                         includeRegional = satelliteIncludeRegional,
                     )
                 for (layer in drawn) {
-                    key(layer.idSuffix, layer.url, layer.minZoom, layer.maxZoom, layer.boundingBox) {
+                    val tileSize = layer.declaredTileSize(density)
+                    key(layer.idSuffix, layer.url, tileSize, layer.minZoom, layer.maxZoom, layer.boundingBox) {
                         val imagery =
-                            rememberRasterTileSource(listOf(layer.url), TILE_SIZE) {
+                            rememberRasterTileSource(listOf(layer.url), tileSize) {
                                 minZoom = layer.minZoom
                                 maxZoom = layer.maxZoom
                                 layer.boundingBox?.let { box ->
@@ -113,9 +114,17 @@ internal fun DetailTiles(
     labels: String?,
     reducedMotion: Boolean,
 ) {
+    val service = detail.service ?: return
+    val density = LocalDensity.current.density
+    val spec = effectiveTileSpec(service, server)
+    val tileSize = spec.declaredTileSize(density)
     UnderLabels(labels) {
-        key(detail, server.url) {
-            val tiles = rememberRasterTileSource(listOf(server.url), TILE_SIZE) { maxZoom = OVERLAY_MAX_ZOOM }
+        key(detail, server.url, tileSize, spec.minZoom, spec.maxZoom) {
+            val tiles =
+                rememberRasterTileSource(listOf(server.url), tileSize) {
+                    minZoom = spec.minZoom
+                    maxZoom = spec.maxZoom
+                }
             RasterLayer(
                 id = "$TILE_LAYER_PREFIX${detail.key}",
                 source = tiles,

@@ -352,15 +352,15 @@ again pois-z16-versatiles-dark expect_shortbread_dense pois-z16-versatiles-dark 
 adb shell cmd uimode night no
 unset settings
 
-# Satellite hybrid overlay in Lucerne (47.0502, 8.3093 at zoom 15): dark and light themes, plus
-# restoring back to Default, with no layer edit refused by MapLibre.
-open_satellite() {
+# Open the app with a pushed settings JSON and map view, wait for the map, and screenshot it.
+open_with_settings() {
     local name=$1
-    local lat=${2:-47.0502}
-    local lon=${3:-8.3093}
-    local zoom=${4:-15.0}
+    local settings_file=$2
+    local lat=${3:-47.0502}
+    local lon=${4:-8.3093}
+    local zoom=${5:-15.0}
     adb shell am force-stop "$pkg"
-    adb push "$out/settings-satellite.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
+    adb push "$settings_file" /data/local/tmp/pubky-maps-settings.json > /dev/null
     adb shell chmod 644 /data/local/tmp/pubky-maps-settings.json
     adb shell run-as "$pkg" mkdir -p files/datastore no_backup
     adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-settings.json files/datastore/settings.json
@@ -373,6 +373,14 @@ open_satellite() {
     sleep 8
     screenshot "$name"
     check_alive "$name"
+}
+
+open_satellite() {
+    local name=$1
+    local lat=${2:-47.0502}
+    local lon=${3:-8.3093}
+    local zoom=${4:-15.0}
+    open_with_settings "$name" "$out/settings-satellite.json" "$lat" "$lon" "$zoom"
 }
 
 check_no_refused_edits() {
@@ -585,6 +593,100 @@ screenshot satellite-restored-light
 again satellite-restored-light expect_restored_light satellite-restored-light
 check_alive "satellite restored to default"
 check_no_refused_edits satellite-restore
+
+# Verify each remaining raster/terrain layer (Terrain -> Mapterhorn, Transit -> OpenRailwayMap,
+# Cycling/Hiking -> Waymarked Trails) draws without errors and capture screenshots.
+cat > "$out/settings-terrain.json" <<JSON
+{"schemaVersion": 1, "mapType": "terrain", "servers": {
+  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
+JSON
+open_with_settings terrain-light-lucerne "$out/settings-terrain.json" 47.0502 8.3093 15.0
+check_no_refused_edits terrain-light-lucerne
+dump=$(dump_ui terrain-lucerne) || exit 1
+grep -q "Mapterhorn" "$dump" || fail "Lucerne Terrain credits chip did not show Mapterhorn"
+
+# Mapterhorn serves zoom 12 worldwide and deeper zooms only in some countries (404 past z12 in
+# most of the world, e.g. Kathmandu, Nairobi, Lima). Verify on a slope north of Kathmandu
+# (Shivapuri, 27.8000, 85.3850) at zoom 15 that z12 exists (200) and z13 is absent (404), yet
+# Terrain still draws visible hills over Default by overzooming the z12 parent tile.
+expect_terrain_hills() {
+    local stats diff_share default_colours
+    stats=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+w1, h1, bpp1, r1 = png_stats.read_png(sys.argv[2])
+w2, h2, bpp2, r2 = png_stats.read_png(sys.argv[3])
+assert (w1, h1) == (w2, h2), f"size mismatch: {(w1, h1)} vs {(w2, h2)}"
+diff = total = 0
+colours = set()
+for y in range(int(0.15 * h1), int(0.86 * h1), 2):
+    row1, row2 = r1[y], r2[y]
+    for x in range(int(0.05 * w1), int(0.82 * w1), 2):
+        p1 = row1[x * bpp1 : x * bpp1 + 3]
+        p2 = row2[x * bpp2 : x * bpp2 + 3]
+        colours.add(p2)
+        total += 1
+        if max(abs(a - b) for a, b in zip(p1, p2)) >= 12:
+            diff += 1
+print(f"{diff / total:.4f} {len(colours)}")
+' "$here" "$out/$1.png" "$out/$2.png") || fail "png_stats could not compare $1.png and $2.png"
+    read -r diff_share default_colours <<< "$stats"
+    echo "$1 vs $2: map diff share (>=12 RGB) $diff_share, default distinct colours $default_colours"
+    python3 -I -c "import sys; sys.exit(0 if int(sys.argv[1]) >= 5 else 1)" "$default_colours" ||
+        fail "Default map did not draw over Kathmandu ($2; distinct colours: $default_colours)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.08 else 1)" "$diff_share" ||
+        fail "Terrain hills missing over Kathmandu at z15 ($1 vs $2; diff share: $diff_share)"
+}
+
+expect_default_drawn() {
+    local stats distinct
+    stats=$(python3 -I "$here/png_stats.py" "$out/$1.png" 0.05 0.15 0.82 0.86) ||
+        fail "png_stats could not read $1.png"
+    distinct=$(awk '{print $1}' <<< "$stats")
+    echo "$1: distinct map colours $distinct"
+    python3 -I -c "import sys; sys.exit(0 if int(sys.argv[1]) >= 5 else 1)" "$distinct" ||
+        fail "Default map did not draw over Kathmandu ($1; distinct colours: $distinct)"
+}
+
+ktm_z12=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -I "https://tiles.mapterhorn.com/12/3019/1718.webp" || true)
+ktm_z13=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -I "https://tiles.mapterhorn.com/13/6038/3437.webp" || true)
+echo "Kathmandu Mapterhorn probe: z12=$ktm_z12 z13=$ktm_z13"
+[ "$ktm_z12" = 200 ] || fail "Mapterhorn z12 tile missing near Kathmandu (HTTP $ktm_z12)"
+[ "$ktm_z13" = 404 ] || fail "Mapterhorn z13 tile expected 404 near Kathmandu for parent-overzoom check (HTTP $ktm_z13)"
+
+cat > "$out/settings-default.json" <<JSON
+{"schemaVersion": 1, "mapType": "default", "servers": {
+  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
+JSON
+open_with_settings default-light-kathmandu "$out/settings-default.json" 27.8000 85.3850 15.0
+again default-light-kathmandu expect_default_drawn default-light-kathmandu
+open_with_settings terrain-light-kathmandu "$out/settings-terrain.json" 27.8000 85.3850 15.0
+again terrain-light-kathmandu expect_terrain_hills terrain-light-kathmandu default-light-kathmandu
+check_no_refused_edits terrain-light-kathmandu
+dump=$(dump_ui terrain-kathmandu) || exit 1
+grep -q "Mapterhorn" "$dump" || fail "Kathmandu Terrain credits chip did not show Mapterhorn"
+
+for layer_spec in \
+    "transit transit-light-zurich Transit 47.3779 8.5402 15.0" \
+    "cycling cycling-light-lucerne Cycling 47.0502 8.3093 14.0" \
+    "hiking hiking-light-lucerne Hiking 47.0502 8.3093 14.0"; do
+    read -r key shot label lat lon zoom <<< "$layer_spec"
+    cat > "$out/settings-$key.json" <<JSON
+{"schemaVersion": 1, "mapDetails": {"$key": true}, "servers": {
+  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
+JSON
+    open_with_settings "$shot" "$out/settings-$key.json" "$lat" "$lon" "$zoom"
+    check_no_refused_edits "$shot"
+    xy=$(wait_for "Map layers" 10) || fail "no Map layers button on $label"
+    xy=$(tap_to "$xy" "Map layers" "$label" 10) || fail "the layers panel did not open on $label"
+    dump=$(dump_ui "$key-panel") || exit 1
+    [ "$(checked_of "$dump" "$label")" = true ] || fail "$label is not checked in the layers panel"
+    if grep -q "Can't reach" "$dump"; then fail "$label is unreachable in the layers panel"; fi
+done
 
 check_strict_mode "Pubky points of interest"
 echo "Pubky points of interest test passed"

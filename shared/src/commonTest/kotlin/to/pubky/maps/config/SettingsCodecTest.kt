@@ -296,4 +296,22 @@ class SettingsCodecTest {
 
         assertFailsWith<UnreadableSettingsException> { v2.decode("""{ "schemaVersion": 1 }""") }
     }
+
+    @Test
+    fun reorderedBuiltInRasterServersKeepTheirTileSpecsAcrossPersistence() {
+        val awsFirst = AppSettings().withServerMoved(Service.Terrain, ServerDefaults.lists[Service.Terrain].last().url, -1)
+        val restored = codec.decode(codec.encode(awsFirst))
+        assertEquals(awsFirst, restored)
+        assertEquals(ServerDefaults.lists[Service.Terrain].reversed(), restored.servers[Service.Terrain])
+        // Moving the server back clears the override cleanly because tile specs matched ServerDefaults.
+        val movedBack = restored.withServerMoved(Service.Terrain, ServerDefaults.lists[Service.Terrain].first().url, -1)
+        assertTrue(movedBack.isDefaultServerList(Service.Terrain))
+        assertEquals(AppSettings(), movedBack)
+        // A persisted override whose entries match the new default order drops the override on decode.
+        val legacyMatchingOverride =
+            AppSettings(serverOverrides = mapOf(Service.Terrain to ServerDefaults.lists[Service.Terrain]))
+        val decodedDefault = codec.decode(codec.encode(legacyMatchingOverride))
+        assertTrue(decodedDefault.isDefaultServerList(Service.Terrain))
+        assertEquals(AppSettings(), decodedDefault)
+    }
 }

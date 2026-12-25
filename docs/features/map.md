@@ -252,11 +252,11 @@ sheet:
 
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
-| Terrain | Hillshade from elevation tiles, to zoom 15, drawn larger beyond | Terrain map: AWS Terrain Tiles, then Mapterhorn |
+| Terrain | Hillshade from elevation tiles, to zoom 12 worldwide and up to zoom 17 in some countries (Mapterhorn), or zoom 15 worldwide (AWS fallback), drawn larger beyond | Terrain map: Mapterhorn, then AWS Terrain Tiles |
 | Satellite | National aerial orthophotos from zoom 12 inside their coverage boxes (to zoom 20 in Switzerland, 19 in France, Austria, the Netherlands and Spain, 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, basemap.at, swisstopo, PDOK, PNOA, USGS, then Sentinel-2 cloudless 2016 by EOX |
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
-| Transit | Tiles at 90 % opacity, to zoom 18 | Transit layer: OpenRailwayMap |
+| Transit | Tiles at 90 % opacity, to zoom 19 | Transit layer: OpenRailwayMap |
 | Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
 | Bitcoin | Amber badges, dots where they crowd ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
@@ -275,7 +275,12 @@ sheet:
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
   photos", Bitcoin "Can't reach the Bitcoin layer", Wheelchair access "Can't reach wheelchair
   access", Vegan "Can't reach the vegan layer" and Foraging "Can't reach the foraging forecast") until a server answers or the layer is
-  switched off. Bitcoin counts as missing only while the phone has none of BTC Map's places: with
+  switched off. Each raster and elevation server carries its own pixel tile size, zoom range, and
+  (where bounded) coverage boxes: on 2x+ phone screens, `512 px` Mapterhorn
+  elevation tiles declare `256 dp` and `256 px` AWS/Satellite imagery declare `128 dp` so
+  MapLibre draws sharply (at the cost of four times the tiles for `256 px` Satellite/AWS sources,
+  cached on disk across opens), while OpenRailwayMap stays capped at `256 dp` and Waymarked Trails
+  stays at `256 dp` so baked labels and route shields remain readable. Bitcoin counts as missing only while the phone has none of BTC Map's places: with
   a BTC Map list on the phone it keeps drawing that one, and with kept OpenStreetMap places in
   view it still draws those while reporting that BTC Map could not be reached.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
@@ -583,7 +588,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapTap.kt`: which place a tap opens.
 - `map/MapLayers.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, style list fallback,
   the list tried again by itself.
-- `config/SatelliteImagery.kt`, `map/SatelliteOverlay.kt`: Satellite aerial coverage specs, zoom ranges and the hybrid overlay built from the loaded style's layers.
+- `config/ServerConfig.kt`, `config/ServerDefaults.kt`, `config/SatelliteImagery.kt`, `map/SatelliteOverlay.kt`, `map/LayerTilesOnMap.kt`: per-server raster tile size/zoom/coverage specs (`RasterTileSpec`), Satellite aerial layers and the hybrid overlay built from the loaded style's layers.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 - `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.
 - `place/OverpassCells.kt`, `place/VeganPlaces.kt`, `map/VeganPins.kt`: shared Overpass cell grid and the vegan layer.

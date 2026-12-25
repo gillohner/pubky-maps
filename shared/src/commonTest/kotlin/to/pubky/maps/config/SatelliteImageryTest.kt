@@ -799,4 +799,28 @@ class SatelliteImageryTest {
         )
         assertFalse(showNoSharperImageryNote(true, defaultList, sentinel2, shiftedLucerne, zoom = 16.0))
     }
+
+    @Test
+    fun satelliteDrawLayersDeclareHighDpiTileSizesAndHonorCustomSpecs() {
+        val switzerlandView = satelliteViewBoxes(SatelliteViewBounds(8.2, 47.0, 8.4, 47.1))
+        val drawn = satelliteLayersToDraw(defaultList, sentinel2, switzerlandView, includeRegional = true)
+        assertEquals(2, drawn.size)
+        for (layer in drawn) {
+            assertEquals(256, layer.declaredTileSize(1f))
+            assertEquals(256, layer.declaredTileSize(1.5f))
+            assertEquals(128, layer.declaredTileSize(2f))
+            assertEquals(128, layer.declaredTileSize(2.625f))
+            assertEquals(128, layer.declaredTileSize(3f))
+        }
+        val customBox = GeoBox(west = 0.0, south = 0.0, east = 1.0, north = 1.0)
+        val customRegional =
+            ServerEntry(
+                "Custom 512px",
+                "https://custom.example.org/{z}/{x}/{y}.jpg",
+                tile = RasterTileSpec(imageSizePx = 512, minZoom = 11, maxZoom = 17, boxes = listOf(customBox)),
+            )
+        assertTrue(isRegionalSatellite(customRegional))
+        assertEquals(11, satelliteSpecOf(customRegional).minZoom)
+        assertEquals(256, satelliteSpecOf(customRegional).declaredTileSize(3f))
+    }
 }
