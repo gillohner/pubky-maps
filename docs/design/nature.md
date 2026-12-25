@@ -46,9 +46,9 @@ GBIF counts say where people looked, not where a species is common. The page say
 
 ## How social data ties to a species
 
-A species is an external resource: one web address that everyone's posts point to. Nature writes the
-Wikidata page, because it is stable, has names in many languages, and links to GBIF, iNaturalist and
-Wikipedia.
+A species is an external resource: one web address that everyone's posts point to. For a species picked
+in the app, Nature writes the Wikidata page, because it is stable, has names in many languages, and links
+to GBIF, iNaturalist and Wikipedia. A link the user pasted is kept as it is.
 
 | The user | Object | Points to the species with |
 | --- | --- | --- |
@@ -59,8 +59,10 @@ Wikipedia.
 | Comments on someone's find | Social post, `parent` the find | |
 
 People may also comment on the same species from another app, using its Wikipedia, GBIF or iNaturalist
-page. Pinakes knows which pages are the same species. The Species screen asks Nexus about each of them
-and shows one list, with the page each comment was written on. Nothing is rewritten.
+page. Pinakes knows which pages are the same species. The Species screen asks Nexus about the exact matches,
+at most 10 pages, and shows one list, with the page each comment was written on. Nothing is rewritten.
+Comments need a Nexus that serves replies to external resources. Finds need one that indexes the `maps`
+namespace.
 
 ## Safety
 
