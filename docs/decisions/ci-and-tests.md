@@ -17,6 +17,7 @@ Format and how to add one: [README](README.md).
 - 2026-12-15 **CI's `GRADLE_OPTS` asks a refused request up to 6 times (`org.gradle.internal.repository.max.tentatives`), with a pause that doubles from 2 s.** The `max.retries` CI set before is not read by Gradle, so each request had Gradle's default 3 tries within about 6 s; `download-dependencies-check.py` fails a workflow that sets a repository property Gradle does not read.
 - 2026-11-26 **No Maven Central mirror.** Gradle fails on a repository error instead of trying the next repository, so a mirror would be a new single point of failure.
 - 2026-11-28 **`android.yml` tests a branch merged with main's commit as the run starts; a conflict fails; `core.yml` stays head-only.** Main went red several times after merging pull requests that were each green on their own head, and a re-run of the head alone could never show it.
+- 2026-12-25 **Every workflow and composite action pins external actions to 40-character commit SHAs (`scripts/ci/action-pins-check.py`, build job).** Mutable tags or branches let an upstream change alter what runs with repository caches, build artifacts or release inputs; `core.yml` now matches the rest of `.github/`.
 - 2026-11-26 **An `apt-get update` failure in the emulator jobs is a warning.** A third-party package source of the runner image is not what the jobs need, and the install still fails when a package is missing.
 
 ## Emulator tests

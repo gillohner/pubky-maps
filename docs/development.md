@@ -637,6 +637,9 @@ The `changes` job also picks which jobs a change needs: the Synonym-blocked test
 the core or CI changed, frame timing then or when `baselineprofile/` changed, and the update probe
 when the updater or the release changed.
 
+Every workflow and composite action pins external actions to 40-character commit SHAs, enforced by
+`scripts/ci/action-pins-check.py` in the build job.
+
 ### Libraries and Maven Central
 
 Maven Central answers GitHub's runners with "429 Too Many Requests" at times. So CI downloads the
