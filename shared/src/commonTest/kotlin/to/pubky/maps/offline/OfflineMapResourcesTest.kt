@@ -703,6 +703,10 @@ class OfflineMapResourcesTest {
             assertTrue(provider.accepts(ServerDefaults.PDOK_NL_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.PNOA_SPAIN_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.USGS_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.POLAND_URL, MapResourceKind.Tile))
+            assertFalse(provider.accepts(ServerDefaults.BERLIN_URL, MapResourceKind.Tile))
+            assertFalse(provider.accepts(ServerDefaults.JAPAN_GSI_URL, MapResourceKind.Tile))
+            assertFalse(provider.accepts(ServerDefaults.NSW_URL, MapResourceKind.Tile))
             assertFalse(provider.accepts("https://data.geopf.fr/wmts?LAYER=GEOGRAPHICALGRIDSYSTEMS", MapResourceKind.Tile))
             assertFalse(provider.accepts(sentinelTile, MapResourceKind.Tile))
 

@@ -168,8 +168,8 @@ enum class Service(
     ;
 
     /**
-     * A list of tile addresses with `{z}`, `{x}` and `{y}` in them (a map layer's tiles), not of
-     * servers: an address added to it must have the three.
+     * A list of tile addresses with `{z}`, `{x}` and `{y}`, or `{bbox-epsg-3857}`, in them
+     * (a map layer's tiles), not of servers: an address added to it must have one of those forms.
      */
     val isTileTemplate: Boolean get() = this == Terrain || this == Satellite || this == Transit || this == Cycling || this == Hiking
 

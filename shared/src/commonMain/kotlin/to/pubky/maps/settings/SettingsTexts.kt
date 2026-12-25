@@ -103,28 +103,28 @@ internal val Service.description: String
 
             Service.Terrain -> {
                 "Elevation tiles the Terrain map shades hills from, while you show it. " +
-                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
             }
 
             Service.Satellite -> {
-                "Imagery tiles of the Satellite map, while you show it. National aerial layers cover their countries " +
-                    "only inside their bounds and zoom range; Sentinel-2 covers the rest. " +
-                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+                "Imagery tiles of the Satellite map, while you show it. National and regional aerial layers cover their " +
+                    "regions only inside their bounds and zoom range; Sentinel-2 covers the rest. " +
+                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
             }
 
             Service.Transit -> {
                 "Tiles of railways, trams, subways and their stations, while the Transit layer is on. " +
-                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
             }
 
             Service.Cycling -> {
                 "Tiles of signed cycle routes, while the Cycling layer is on. " +
-                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
             }
 
             Service.Hiking -> {
                 "Tiles of signed hiking trails, while the Hiking layer is on. " +
-                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
             }
 
             Service.BtcMap -> {

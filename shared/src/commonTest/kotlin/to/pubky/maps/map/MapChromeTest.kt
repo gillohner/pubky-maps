@@ -83,9 +83,25 @@ class MapChromeTest {
             ServerDefaults.lists[to.pubky.maps.config.Service.Satellite]
                 .last()
                 .attribution
+        val berlin =
+            ServerDefaults.lists[to.pubky.maps.config.Service.Satellite]
+                .first { it.url == ServerDefaults.BERLIN_URL }
+                .attribution
+        val japan =
+            ServerDefaults.lists[to.pubky.maps.config.Service.Satellite]
+                .first { it.url == ServerDefaults.JAPAN_GSI_URL }
+                .attribution
         assertEquals(
             "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap ©\u00A0swisstopo Sentinel-2 by EOX",
             creditsChipText((openFreeMap + swisstopo + sentinel2).distinctBy { it.url }),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap ©\u00A0Berlin Sentinel-2 by EOX",
+            creditsChipText((openFreeMap + berlin + sentinel2).distinctBy { it.url }),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap GSI Japan Sentinel-2 by EOX",
+            creditsChipText((openFreeMap + japan + sentinel2).distinctBy { it.url }),
         )
         assertEquals(
             "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap Sentinel-2 by EOX",

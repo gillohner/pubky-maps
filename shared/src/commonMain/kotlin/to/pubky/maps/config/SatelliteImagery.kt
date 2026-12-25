@@ -56,6 +56,7 @@ internal const val CUSTOM_SATELLITE_MAX_ZOOM = 19
 enum class AerialBorderColor {
     White,
     PnoaVoid,
+    Black,
 }
 
 /** Hosts of regional aerial services that can return solid white border tiles (at all zooms or z12 JPEG) instead of 404. */
@@ -84,6 +85,8 @@ fun isSentinel2Url(url: String): Boolean = url == ServerDefaults.SENTINEL2_URL
 fun aerialBorderColorOf(url: String): AerialBorderColor? =
     when {
         url.startsWith("https://www.ign.es/wmts/pnoa-ma?") -> AerialBorderColor.PnoaVoid
+
+        url.startsWith("https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/") -> AerialBorderColor.Black
 
         WhiteBlankAerialUrlPrefixes.any { url.startsWith(it) } ||
             (url.startsWith("https://data.geopf.fr/wmts?") && "ORTHOIMAGERY.ORTHOPHOTOS" in url) -> AerialBorderColor.White
@@ -224,7 +227,7 @@ private fun isMuchLargerSatelliteWindow(
  * while sharp French/Austrian photos cover swisstopo's blurry out-of-country mosaic), so
  * higher-priority regional layers draw over lower-priority ones and over the global base layer
  * underneath. When [viewBoxes] is given, only regional boxes overlapping any box in [viewBoxes]
- * (and only when [includeRegional] is true) are included, avoiding declaring all 70 regional
+ * (and only when [includeRegional] is true) are included, avoiding declaring all regional
  * raster layers when viewing a single area.
  */
 fun satelliteLayersToDraw(

@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 
 private const val WHITE_CHANNEL_MIN = 250
+private const val BLACK_CHANNEL_MAX = 10
 private const val PNOA_VOID_R = 0x20
 private const val PNOA_VOID_G = 0x1a
 private const val PNOA_VOID_B = 0x26
@@ -16,13 +17,13 @@ private const val BORDER_DILATE_PX = 2
 
 /**
  * Strips solid opaque edge-connected border pixels ([AerialBorderColor.White] for
- * IGN/swisstopo/basemap.at/PDOK/USGS z12, [AerialBorderColor.PnoaVoid] `#201A26` for PNOA Spain)
- * to transparent alpha in a PNG—plus a 2 px 8-connected fringe around that cleared border to
- * remove JPEG ringing dots—so layers underneath (swisstopo or Sentinel-2) show through without
- * holes or white fringes, while leaving interior white snow or roofs and already-transparent PNGs
- * (such as USGS z13+ alpha tiles) untouched. Whole-tile blanks return [AerialTileFilter.Empty];
- * normal photo tiles and PNGs with alpha borders return [AerialTileFilter.Keep] after a quick
- * edge-only check without re-encoding.
+ * IGN/swisstopo/basemap.at/PDOK/USGS z12, [AerialBorderColor.PnoaVoid] `#201A26` for PNOA Spain,
+ * [AerialBorderColor.Black] for Poland ORTO) to transparent alpha in a PNG—plus a 2 px 8-connected
+ * fringe around that cleared border to remove JPEG ringing dots—so layers underneath (swisstopo or
+ * Sentinel-2) show through without holes or border fringes, while leaving interior white snow or
+ * roofs, dark shadows and already-transparent PNGs (such as USGS z13+ alpha tiles) untouched.
+ * Whole-tile blanks return [AerialTileFilter.Empty]; normal photo tiles and PNGs with alpha borders
+ * return [AerialTileFilter.Keep] after a quick edge-only check without re-encoding.
  */
 actual fun filterAerialTileBorder(
     bytes: ByteArray,
@@ -158,6 +159,10 @@ private fun isBorderPixel(
             abs(r - PNOA_VOID_R) <= VOID_TOLERANCE &&
                 abs(g - PNOA_VOID_G) <= VOID_TOLERANCE &&
                 abs(b - PNOA_VOID_B) <= VOID_TOLERANCE
+        }
+
+        AerialBorderColor.Black -> {
+            r <= BLACK_CHANNEL_MAX && g <= BLACK_CHANNEL_MAX && b <= BLACK_CHANNEL_MAX
         }
     }
 }
