@@ -220,10 +220,11 @@ check them against a fake adb).
   missing network if DNS still fails; checked by `scripts/ci/emulator-smoke-check.py`).
 - The map draws, Settings opens, back returns.
 - After a map link moved the map to Zürich, the next start opens it there.
-- A theme switch during a pan (the finger still down, so the map reports its camera moving) and Back
-  right after a pan still store the new view. For the theme switch, the view must be first written
-  within 1 s of MainActivity's destroy, so it was stored on leaving and not by the new map's 1 s
-  rest.
+- A theme switch during a pan (the finger still down), a second theme switch right after a fast
+  800 px fling's finger has lifted (requiring >0.012° south read immediately on write, beyond an
+  800 px drag's ~0.0092° max), and Back right after a pan still store the new view. For both theme
+  switches, the view must be first written within 1 s of MainActivity's destroy, so it was stored on
+  leaving and not by the new map's 1 s rest.
 - Start time: the app calls `reportFullyDrawn` once the map has drawn its first whole view (MapLibre
   idle with a style from the list). The test reads Android's "Displayed" and "Fully drawn" times of
   the first start and of a restart (`scripts/ci/start_time.py`), and fails when the map took longer

@@ -424,6 +424,190 @@ if len(smoke_steps) == 2:
 expect("python3 -I scripts/ci/emulator-smoke-check.py" in yml,
        "android.yml build job does not run scripts/ci/emulator-smoke-check.py")
 
+
+# Extracted helpers for theme-switch save-on-leaving checks (finger down + after-lift fling).
+def extract_smoke_fn(name):
+    m = re.search(rf"^{name}\(\) \{{(?:\n.*?\n|[^\n]*)\}}", smoke_text, re.M | re.DOTALL)
+    if not m:
+        raise AssertionError(f"missing {name}() in emulator-smoke.sh")
+    return m.group(0)
+
+
+FAKE_MOVE_ADB = r"""#!/usr/bin/env bash
+state="$FAKE_ADB_STATE"
+echo "$*" >> "$state/calls"
+n=$(cat "$state/switch_count" 2>/dev/null || echo 0)
+if [[ "$*" == "shell run-as "*stat\ * ]]; then
+    if [ "$n" -eq 0 ]; then
+        echo "2026-12-25 21:30:00.000000000 +0000"
+    else
+        sec=$(cat "$state/write_sec")
+        frac=$(cat "$state/write_frac")
+        printf "2026-12-25 21:30:%02d.%s +0000\n" "$((n * 10 + sec))" "$frac"
+    fi
+    exit 0
+fi
+if [[ "$*" == "shell run-as "*cat\ * ]]; then
+    if [ "$n" -eq 0 ]; then
+        cat "$state/json_before"
+    elif [ -e "$state/slept_8" ] && [ -e "$state/rested_delta" ]; then
+        delta=$(cat "$state/rested_delta")
+        python3 -I -c "import sys; n, d = int(sys.argv[1]), float(sys.argv[2]); print(f'{{\"version\":1,\"view\":{{\"lat\":{47.357 - n * d:.6f},\"lon\":8.54,\"zoom\":14.0,\"bearing\":0.0,\"pitch\":0.0}}}}')" "$n" "$delta"
+    else
+        delta=$(cat "$state/after_delta")
+        python3 -I -c "import sys; n, d = int(sys.argv[1]), float(sys.argv[2]); print(f'{{\"version\":1,\"view\":{{\"lat\":{47.357 - n * d:.6f},\"lon\":8.54,\"zoom\":14.0,\"bearing\":0.0,\"pitch\":0.0}}}}')" "$n" "$delta"
+    fi
+    exit 0
+fi
+if [[ "$*" == logcat\ -d\ -v\ epoch* ]]; then
+    cat "$state/logcat"
+    exit 0
+fi
+if [[ "$*" == "shell "*cmd\ uimode\ night* ]]; then
+    n=$((n + 1))
+    echo "$n" > "$state/switch_count"
+    rm -f "$state/slept_8"
+    tag=$(sed -n "s/.*'switch \([^']*\)'.*/\1/p" <<< "$*")
+    base=$((1798234200 + n * 10))
+    printf "%d.000  1000  1000 I PubkyMapsSmoke: switch %s\n" "$base" "$tag" >> "$state/logcat"
+    printf "%d.350  1000  1000 I wm_on_destroy_called: [1,to.pubky.maps.android.MainActivity,performDestroy,0]\n" "$base" >> "$state/logcat"
+    exit 0
+fi
+exit 0
+"""
+
+FAKE_SLEEP = r"""#!/usr/bin/env bash
+state="$FAKE_ADB_STATE"
+if [ "${1:-}" = "8" ]; then
+    touch "$state/slept_8"
+fi
+exit 0
+"""
+
+
+def run_switch_theme(kind, label, write_sec, write_frac, after_delta, rested_delta=None, last_lat="47.357"):
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bin").mkdir()
+        adb = tmp / "bin" / "adb"
+        adb.write_text(FAKE_MOVE_ADB)
+        adb.chmod(0o755)
+        slp = tmp / "bin" / "sleep"
+        slp.write_text(FAKE_SLEEP)
+        slp.chmod(0o755)
+        state = tmp / "state"
+        state.mkdir()
+        (state / "calls").write_text("")
+        (state / "logcat").write_text("")
+        (state / "switch_count").write_text("0")
+        (state / "write_sec").write_text(str(write_sec))
+        (state / "write_frac").write_text(write_frac)
+        (state / "json_before").write_text(
+            f'{{"version":1,"view":{{"lat":{last_lat},"lon":8.54,"zoom":14.0,"bearing":0.0,"pitch":0.0}}}}\n'
+        )
+        (state / "after_delta").write_text(str(after_delta))
+        if rested_delta is not None:
+            (state / "rested_delta").write_text(str(rested_delta))
+        out = tmp / "out"
+        out.mkdir()
+        fns = "\n".join(
+            extract_smoke_fn(name)
+            for name in (
+                "save_view",
+                "check_view_file",
+                "expect_view",
+                "view_lat",
+                "south_range",
+                "south_of",
+                "flung_south_of",
+                "mark_to_destroy",
+                "written_at",
+                "first_write_after",
+                "ms_after",
+                "pan_down",
+                "switch_theme_during_move",
+            )
+        )
+        script = tmp / "test_switch.sh"
+        script.write_text(
+            f"""#!/usr/bin/env bash
+set -euo pipefail
+pkg=to.pubky.maps
+out={out}
+fail() {{ echo "FAIL_MSG: $1" >&2; exit 1; }}
+wait_for() {{ return 0; }}
+check_alive() {{ return 0; }}
+{fns}
+night=no
+last={last_lat}
+switch_theme_during_move {kind} {label}
+echo "FINAL_LAST=$last"
+""",
+            encoding="utf-8",
+        )
+        env = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "FAKE_ADB_STATE": str(state), "TZ": "UTC"}
+        done = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env, timeout=15)
+        calls = (state / "calls").read_text().splitlines()
+        return done.returncode, done.stdout, done.stderr, calls
+
+
+# 1) flung_south_of rejects a non-flung 800 px drag (0.009 deg south) that south_of accepts.
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    out = tmp / "out"
+    out.mkdir()
+    (out / "map-view-drag.json").write_text('{"version":1,"view":{"lat":47.3608,"lon":8.54,"zoom":14.0}}')
+    (out / "map-view-fling.json").write_text('{"version":1,"view":{"lat":47.345,"lon":8.54,"zoom":14.0}}')
+    range_script = tmp / "range_check.sh"
+    range_script.write_text(
+        "\n".join([
+            "#!/usr/bin/env bash",
+            "set -euo pipefail",
+            f"out={out}",
+            extract_smoke_fn("check_view_file"),
+            extract_smoke_fn("south_range"),
+            extract_smoke_fn("south_of"),
+            extract_smoke_fn("flung_south_of"),
+            "check_view_file drag $(south_of 47.37)",
+            "if check_view_file drag $(flung_south_of 47.37); then exit 11; fi",
+            "check_view_file fling $(flung_south_of 47.37)",
+        ]),
+        encoding="utf-8",
+    )
+    range_res = subprocess.run(["bash", str(range_script)], capture_output=True, text=True, timeout=10)
+    expect(range_res.returncode == 0, f"flung_south_of vs south_of check failed: rc={range_res.returncode} {range_res.stdout} {range_res.stderr}")
+
+# 2) After-lift fling passes when stat updates +100 ms after destroy and immediate cat holds flung view.
+rc, out_s, err_s, calls = run_switch_theme("fling", "fling", write_sec=0, write_frac="450000000", after_delta=0.022)
+expect(rc == 0 and "destroy to the view's first write 100 ms" in out_s, f"fling pass case failed: rc={rc} out={out_s!r} err={err_s!r}")
+expect(any("input swipe 540 1600 540 800 60; sleep 0.2;" in c and "cmd uimode night yes" in c for c in calls),
+       f"fling swipe+sleep command missing: {calls}")
+
+# 3) After-lift fling fails if cameraMoveReason reset at lift (immediate cat holds frozen 0.009 deg
+# pre-lift position, even when the recreated map later writes the 0.022 deg post-fling position).
+rc, out_s, err_s, _ = run_switch_theme(
+    "fling", "fling", write_sec=0, write_frac="450000000", after_delta=0.009, rested_delta=0.022
+)
+expect(rc != 0 and "no theme switch (fling) first wrote the view within 1 s of the destroy" in err_s,
+       f"frozen pre-lift fling view should fail even if rested view moved: rc={rc} out={out_s!r} err={err_s!r}")
+
+# 4) After-lift fling fails when write comes from the recreated map's 1 s rest (+1400 ms after destroy).
+rc, out_s, err_s, _ = run_switch_theme("fling", "fling", write_sec=1, write_frac="750000000", after_delta=0.022)
+expect(rc != 0 and "destroy to the view's first write 1400 ms" in out_s,
+       f"late rest write on fling should fail: rc={rc} out={out_s!r} err={err_s!r}")
+
+# 5) Finger-down switch still passes and lifts the finger only after first_write_after.
+rc, out_s, err_s, calls = run_switch_theme("switch", "switched", write_sec=0, write_frac="430000000", after_delta=0.013)
+expect(rc == 0 and "destroy to the view's first write 80 ms" in out_s, f"finger-down switch case failed: rc={rc} out={out_s!r} err={err_s!r}")
+up_idx = next((i for i, c in enumerate(calls) if c == "shell input motionevent UP 540 600"), None)
+stat_idx = next((i for i, c in enumerate(calls) if "stat -c %y" in c), None)
+expect(up_idx is not None and stat_idx is not None and stat_idx < up_idx, f"finger lifted before stat check: {calls}")
+
+# 6) check_reopened_view runs both finger-down and after-lift theme switches.
+reopened_fn = extract_smoke_fn("check_reopened_view")
+expect("switch_theme_during_move switch switched" in reopened_fn and "switch_theme_during_move fling fling" in reopened_fn,
+       f"check_reopened_view missing switch/fling calls: {reopened_fn}")
+
 if failures:
     for f in failures:
         print(f"FAIL: {f}")
