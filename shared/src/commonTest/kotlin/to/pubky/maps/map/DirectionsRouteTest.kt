@@ -302,7 +302,7 @@ class DirectionsRouteTest {
 
     /** A controller whose directions wait for a position, as after a tap on Directions with location unavailable. */
     private fun TestScope.waitingDirections(): DirectionsController {
-        val directions = DirectionsController(Routing { _, _, _ -> RouteAnswer.Unreachable }, backgroundScope)
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope)
         directions.start("osm:node/1", kunsthaus, null)
         return directions
     }
@@ -386,7 +386,7 @@ class DirectionsRouteTest {
     @Test
     fun aPagesDirectionsAndTheirAskingAgainTellThePlacesElement() {
         val asked = mutableListOf<List<Any?>>()
-        val start: StartDirections = { uri, to, osm, reversed -> asked += listOf(uri, to, osm, reversed) }
+        val start: StartDirections = { uri, to, osm, reversed, _ -> asked += listOf(uri, to, osm, reversed) }
         val florist = GeoPoint(47.37002, 8.54002)
         val place = PlaceRef("osm:node/22", "Florist", florist, osm = OsmId(OsmType.Node, 22), source = PlaceSource.Map)
         assertNull(directionsAction(start, place, null))

@@ -1,5 +1,6 @@
 package to.pubky.maps.map
 
+import androidx.compose.runtime.saveable.SaverScope
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -60,12 +61,11 @@ class StartSearchPickTest {
         val asked = ArrayList<Pair<GeoPoint, GeoPoint>>()
 
         override suspend fun route(
-            from: GeoPoint,
-            to: GeoPoint,
+            points: List<GeoPoint>,
             mode: TravelMode,
         ): RouteAnswer {
-            asked += from to to
-            return RouteAnswer.Found(Route(listOf(from, to), 600.0, 900.0), "s")
+            asked += points.first() to points.last()
+            return RouteAnswer.Found(Route(points, 600.0, 900.0), "s")
         }
     }
 
@@ -170,5 +170,59 @@ class StartSearchPickTest {
             assertEquals(SearchMode.Idle, start.state.value.mode)
             // Not opened: nothing to close.
             assertFalse(closeLeftStartSearch(choosing = false, null, start))
+        }
+
+    @Test
+    fun addingAndReplacingStopsViaSearchUpdatesStopsAndHints() =
+        runTest {
+            val routing = FakeRouting()
+            val directions = DirectionsController(routing, this)
+            directions.start("osm:node/1", kunsthaus, GeoPoint(47.3779, 8.5403))
+            advanceUntilIdle()
+            val open = directions.directions.value!!
+            assertEquals("Add stop", endSearchHint(RouteEndChoice.AddStop, open))
+            assertEquals("Choose stop", endSearchHint(RouteEndChoice.ReplaceStop(0), open))
+
+            val search = search()
+            search.startEditing()
+            search.selectRecent(RecentSearch("hb", station), area)
+            assertTrue(takeStartPick(search, directions, RouteEndChoice.AddStop))
+            assertEquals(
+                1,
+                directions.directions.value
+                    ?.stops
+                    ?.size,
+            )
+            assertEquals(
+                "Zürich HB",
+                directions.directions.value
+                    ?.stops
+                    ?.single()
+                    ?.name,
+            )
+
+            val other =
+                PlaceRef("osm:node/31", "Limmatquai", GeoPoint(47.372, 8.543), osm = null, source = PlaceSource.Photon)
+            search.startEditing()
+            search.selectRecent(RecentSearch("lq", other), area)
+            assertTrue(takeStartPick(search, directions, RouteEndChoice.ReplaceStop(0)))
+            assertEquals(
+                "Limmatquai",
+                directions.directions.value
+                    ?.stops
+                    ?.single()
+                    ?.name,
+            )
+
+            for (choice in listOf(
+                null,
+                RouteEndChoice.Other,
+                RouteEndChoice.Place,
+                RouteEndChoice.AddStop,
+                RouteEndChoice.ReplaceStop(3),
+            )) {
+                val saved = with(RouteEndChoiceSaver) { SaverScope { true }.save(choice) }
+                assertEquals(choice, RouteEndChoiceSaver.restore(saved!!))
+            }
         }
 }

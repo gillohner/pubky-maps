@@ -54,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -198,6 +199,13 @@ data class StartSearch(
     val search: MapSearch,
     val hint: String,
     val onYourLocation: (() -> Unit)? = null,
+    val onChooseOnMap: (() -> Unit)? = null,
+)
+
+/** Top prompt shown over the map while picking a route end or stop on the map. */
+data class RoutePickPrompt(
+    val title: String,
+    val onBack: () -> Unit,
 )
 
 /**
@@ -243,6 +251,8 @@ fun MapScreen(
     layers: MapLayersUi? = null,
     /** The search for one end of the open directions, over route planning; null while closed. */
     startSearch: StartSearch? = null,
+    /** When non-null, hides the route panel/sheet and prompts the user to tap a place or drop a pin. */
+    routePickPrompt: RoutePickPrompt? = null,
     /** The credits of what the map shows, for the Map data panel; null: the map style's [attribution] alone. */
     mapData: MapDataUi? = null,
     controls: MapControlsUi = MapControlsUi(),
@@ -336,8 +346,8 @@ fun MapScreen(
         val panelWidth = sidePanelWidth(maxWidth)
         val mode = search?.state?.mode ?: SearchMode.Idle
         // A place's page, else an open track's: one sheet or panel at a time.
-        val page = placePage ?: track
-        val sheetShown = search != null && !wide && mode == SearchMode.Results && page == null
+        val page = if (routePickPrompt != null) null else (placePage ?: track)
+        val sheetShown = routePickPrompt == null && search != null && !wide && mode == SearchMode.Results && page == null
         val pageSheet = page != null && !wide
         val pagePanel = page != null && wide
         val screenHeight = maxHeight
@@ -350,7 +360,38 @@ fun MapScreen(
         // (the notices, the side panel, a sheet's top stop) starts under the panel, as high as it is
         // measured. The last one stays while it slides away.
         // (Not taken away for guidance: what the map shows outside it fades out as it is.)
-        val routeBar = page?.bar?.takeIf { !pickingMode }
+        val routeBar: (@Composable (modifier: Modifier) -> Unit)? =
+            when {
+                pickingMode -> {
+                    null
+                }
+
+                routePickPrompt != null -> {
+                    { mod ->
+                        Surface(
+                            modifier = mod.fillMaxWidth().heightIn(min = SearchBarHeight),
+                            shape = pillShape(SearchBarHeight),
+                            color = MapSurfaces.control,
+                            border = MapSurfaces.edge,
+                            shadowElevation = Elevation.raised,
+                        ) {
+                            Row(
+                                Modifier.heightIn(min = SearchBarHeight).padding(end = Space.lg),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(onClick = routePickPrompt.onBack) {
+                                    Icon(AppIcons.ArrowBack, contentDescription = "Back")
+                                }
+                                Text(routePickPrompt.title, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    page?.bar
+                }
+            }
         var keptRouteBar by remember { mutableStateOf(routeBar) }
         if (routeBar != null) keptRouteBar = routeBar
         var routeBarHeight by remember { mutableStateOf(0.dp) }

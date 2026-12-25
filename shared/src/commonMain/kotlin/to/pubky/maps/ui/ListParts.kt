@@ -1,6 +1,7 @@
 package to.pubky.maps.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -22,6 +24,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -243,4 +247,53 @@ fun ListRow(
 @Composable
 private fun EndMark(icon: ImageVector) {
     Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics { })
+}
+
+/**
+ * TalkBack custom actions for a reorderable row (Move up, Move down, and optionally Remove), used
+ * where a drag handle cannot be dragged by TalkBack (WCAG 2.5.7).
+ */
+internal fun reorderAccessibilityActions(
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: (() -> Unit)? = null,
+): List<CustomAccessibilityAction> =
+    buildList {
+        if (canMoveUp) {
+            add(
+                CustomAccessibilityAction("Move up") {
+                    onMoveUp()
+                    true
+                },
+            )
+        }
+        if (canMoveDown) {
+            add(
+                CustomAccessibilityAction("Move down") {
+                    onMoveDown()
+                    true
+                },
+            )
+        }
+        if (onRemove != null) {
+            add(
+                CustomAccessibilityAction("Remove") {
+                    onRemove()
+                    true
+                },
+            )
+        }
+    }
+
+/** The 48 dp drag handle box at the end of a reorderable row; TalkBack uses [reorderAccessibilityActions] instead. */
+@Composable
+internal fun DragHandleBox(
+    handleModifier: Modifier,
+    tag: String,
+) {
+    Box(handleModifier.size(TouchTarget).testTag(tag), contentAlignment = Alignment.Center) {
+        Icon(AppIcons.DragHandle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }

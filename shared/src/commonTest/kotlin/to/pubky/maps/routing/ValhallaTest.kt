@@ -169,7 +169,46 @@ class ValhallaTest {
         val locations = body["locations"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf(47.0, 47.5), locations.map { it["lat"]!!.jsonPrimitive.double })
         assertEquals(listOf(8.0, 8.5), locations.map { it["lon"]!!.jsonPrimitive.double })
+        assertEquals(listOf("break", "break"), locations.map { it["type"]!!.jsonPrimitive.content })
         assertEquals(listOf("auto", "bicycle", "pedestrian"), TravelMode.entries.map { it.costing })
+    }
+
+    @Test
+    fun multiStopRequestSendsBreakLocationsAndParsesPerLegSummaries() {
+        val stop = GeoPoint(47.3722, 8.5446)
+        val body =
+            Json
+                .parseToJsonElement(
+                    valhallaRouteBody(listOf(GeoPoint(47.3779, 8.5403), stop, GeoPoint(47.3702, 8.5486)), TravelMode.Car),
+                ).jsonObject
+        val locations = body["locations"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(3, locations.size)
+        assertEquals(listOf("break", "break", "break"), locations.map { it["type"]!!.jsonPrimitive.content })
+
+        val leg0Shape = encode(GeoPoint(47.3779, 8.5403), stop)
+        val leg1Shape = encode(stop, GeoPoint(47.3702, 8.5486))
+        val json =
+            """{"trip":{"legs":[""" +
+                """{"shape":"$leg0Shape","summary":{"time":180.0,"length":0.9},"maneuvers":[""" +
+                """{"type":1,"instruction":"Drive south.","length":0.9,"time":180.0,"begin_shape_index":0},""" +
+                """{"type":5,"instruction":"You have arrived at stop 1.","length":0.0,"time":0.0,"begin_shape_index":1}]},""" +
+                """{"shape":"$leg1Shape","summary":{"time":120.0,"length":0.6},"maneuvers":[""" +
+                """{"type":1,"instruction":"Continue east.","length":0.6,"time":120.0,"begin_shape_index":0},""" +
+                """{"type":4,"instruction":"You have arrived.","length":0.0,"time":0.0,"begin_shape_index":1}]}],""" +
+                """"summary":{"time":300.0,"length":1.5}}}"""
+        val route = parseValhallaRoute(json)
+        assertEquals(3, route.points.size)
+        assertEquals(300.0, route.seconds, 0.001)
+        assertEquals(1500.0, route.meters, 0.001)
+        assertEquals(
+            listOf(
+                RouteLeg(seconds = 180.0, meters = 900.0, stepRange = 0 until 2),
+                RouteLeg(seconds = 120.0, meters = 600.0, stepRange = 2 until 4),
+            ),
+            route.legs,
+        )
+        assertEquals("Drive south.", route.steps[route.legs[0].stepRange.first].instruction)
+        assertEquals("Continue east.", route.steps[route.legs[1].stepRange.first].instruction)
     }
 
     @Test

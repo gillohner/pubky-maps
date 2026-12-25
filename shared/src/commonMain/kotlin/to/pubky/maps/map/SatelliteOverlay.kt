@@ -99,6 +99,7 @@ private val APP_LAYER_PREFIXES =
         SEARCH_RESULTS_LAYER_PREFIX,
         STREET_PHOTOS_LAYER_PREFIX,
         CONDITION_LAYER_PREFIX,
+        ROUTE_STOP_LAYER_PREFIX,
     )
 
 /** Whether [id] belongs to an app-composed layer or a style slot placeholder rather than base style content. */

@@ -33,8 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -47,11 +45,13 @@ import to.pubky.maps.config.SynonymHosts
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Badge
+import to.pubky.maps.ui.DragHandleBox
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.reorderAccessibilityActions
 
 /**
  * One service's servers in the order the app tries them: drag a row (by its handle, or anywhere after
@@ -205,11 +205,13 @@ private fun ServerRow(
     val lift by animateDpAsState(if (dragging) Elevation.dragged else Elevation.none, Motion.effects())
     // Move up and Move down stand in for the drag, which TalkBack cannot do; Remove is also in the menu.
     val actions =
-        buildList {
-            if (canMoveUp) add(accessibilityAction("Move up", onMoveUp))
-            if (canMoveDown) add(accessibilityAction("Move down", onMoveDown))
-            if (canRemove) add(accessibilityAction("Remove", onRemove))
-        }
+        reorderAccessibilityActions(
+            canMoveUp = canMoveUp,
+            canMoveDown = canMoveDown,
+            onMoveUp = onMoveUp,
+            onMoveDown = onMoveDown,
+            onRemove = onRemove.takeIf { canRemove },
+        )
     ListItem(
         leadingContent = {
             Text("$position", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -241,9 +243,7 @@ private fun ServerRow(
                 }
                 if (handle != null) {
                     // Not a TalkBack stop: the row's Move up and Move down do what the drag does.
-                    Box(handle.size(48.dp).testTag(DRAG_HANDLE), contentAlignment = Alignment.Center) {
-                        Icon(AppIcons.DragHandle, contentDescription = null)
-                    }
+                    DragHandleBox(handle, DRAG_HANDLE)
                 }
             }
         },
@@ -265,11 +265,3 @@ private data class DragOrder(
     val from: List<ServerEntry>,
     val order: List<ServerEntry>,
 )
-
-private fun accessibilityAction(
-    label: String,
-    run: () -> Unit,
-) = CustomAccessibilityAction(label) {
-    run()
-    true
-}

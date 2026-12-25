@@ -14,6 +14,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
@@ -29,6 +30,7 @@ import coil3.network.ktor3.KtorNetworkFetcherFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -64,6 +66,8 @@ import to.pubky.maps.map.MapRoute
 import to.pubky.maps.map.MapTrackConfig
 import to.pubky.maps.map.MapUpdateConfig
 import to.pubky.maps.map.MapWriteConfig
+import to.pubky.maps.map.RouteEndChoice
+import to.pubky.maps.map.RouteEndChoiceSaver
 import to.pubky.maps.map.StartView
 import to.pubky.maps.map.StreetMinimap
 import to.pubky.maps.offline.OfflineMaps
@@ -87,6 +91,7 @@ import to.pubky.maps.place.StreetViewRoute
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.start
 import to.pubky.maps.search.SearchServices
+import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pinakesServerNotes
 import to.pubky.maps.search.searchHttpClient
@@ -160,7 +165,9 @@ private data class RegionPageDestination(
 private data object AccountDestination
 
 @Serializable
-private data object SavedDestination
+private data class SavedDestination(
+    val pickForRoute: Boolean = false,
+)
 
 @Serializable
 private data object NotesWaitingDestination
@@ -464,6 +471,10 @@ private fun AppNavigation(
     // A place of the user's own (a Bookmarks or Account page row) opens on the map. A point saved from
     // its own page stays on the phone; an Overture place resolves from the phone's region files; any
     // other place is read as its link is.
+    var pendingRouteBookmarkChoice by rememberSaveable(stateSaver = RouteEndChoiceSaver) {
+        mutableStateOf<RouteEndChoice?>(null)
+    }
+    var pickedRouteBookmark by remember { mutableStateOf<Pair<RouteEndChoice, PlaceRef>?>(null) }
     val ownOpener =
         remember(appScope, links, places) {
             OwnPlaceOpener(appScope, links?.linkedPlaces, links?.mapLinks, places?.findOverturePlace)
@@ -605,7 +616,7 @@ private fun AppNavigation(
                             navController.open(SettingsDestination)
                             navController.open(ExperimentalDestination)
                         },
-                        onOpenSaved = writes?.let { { navController.open(SavedDestination) } },
+                        onOpenSaved = writes?.let { { navController.open(SavedDestination()) } },
                         typedPosts = settings.typedPosts,
                         typedPostsGrant = grant,
                     )
@@ -686,6 +697,15 @@ private fun AppNavigation(
                 zoomButtons = settings.zoomButtons,
                 regions = mapRegions,
                 followLocalRules = settings.followLocalRules,
+                onPickRouteBookmark =
+                    writes?.let {
+                        { choice ->
+                            pendingRouteBookmarkChoice = choice
+                            navController.open(SavedDestination(pickForRoute = true))
+                        }
+                    },
+                pickedRouteBookmark = pickedRouteBookmark,
+                onConsumeRouteBookmark = { pickedRouteBookmark = null },
             )
         }
         composable<SettingsDestination> {
@@ -925,16 +945,88 @@ private fun AppNavigation(
                     WriteIntent.Save, WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo, null -> {}
                 }
             }
-            composable<SavedDestination> {
+            composable<SavedDestination> { entry ->
+                val pickForRoute = entry.toRoute<SavedDestination>().pickForRoute
                 val signedIn = accountState as? AccountState.SignedIn
+                val savedMessages = remember { MutableSharedFlow<String>(extraBufferCapacity = 1) }
+                val savedScope = rememberCoroutineScope()
+                var resolvingRouteBookmark by remember { mutableStateOf(false) }
                 SavedRoute(
                     writes = writes.controller,
                     signedIn = signedIn != null && !signedIn.signingOut,
                     refreshing = signedIn?.refreshing == true,
                     onRefresh = { account?.controller?.refresh() },
-                    onOpen = openOwnPlace,
+                    onOpen = { place, point ->
+                        if (!pickForRoute) {
+                            openOwnPlace(place, point)
+                            return@SavedRoute
+                        }
+                        if (resolvingRouteBookmark) return@SavedRoute
+                        val own = writes.controller.own.value
+                        val choice = pendingRouteBookmarkChoice ?: RouteEndChoice.AddStop
+                        val directPoint = point?.point ?: own.points[place] ?: links?.mapLinks?.read(place)?.point
+                        if (directPoint != null) {
+                            val resolved =
+                                point ?: PlaceRef(
+                                    uri = place,
+                                    name = own.names[place],
+                                    point = directPoint,
+                                    osm = osmIdFromUrl(place),
+                                    source = PlaceSource.Pinakes,
+                                )
+                            pickedRouteBookmark = choice to resolved
+                            pendingRouteBookmarkChoice = null
+                            back()
+                            return@SavedRoute
+                        }
+                        resolvingRouteBookmark = true
+                        savedScope.launch {
+                            try {
+                                val overture =
+                                    if (osmIdFromUrl(place) == null) places?.findOverturePlace?.invoke(place) else null
+                                val card =
+                                    if (overture != null) {
+                                        null
+                                    } else {
+                                        when (val ans = places?.data?.card(listOf(place))) {
+                                            is SourceAnswer.Answered -> {
+                                                ans.value ?: if (osmIdFromUrl(place) != null) {
+                                                    (places.data.resolve(place) as? SourceAnswer.Answered)?.value
+                                                } else {
+                                                    null
+                                                }
+                                            }
+
+                                            else -> {
+                                                null
+                                            }
+                                        }
+                                    }
+                                val resolved =
+                                    overture ?: card?.point?.let { pt ->
+                                        PlaceRef(
+                                            uri = place,
+                                            name = card.name ?: own.names[place],
+                                            point = pt,
+                                            osm = osmIdFromUrl(place),
+                                            source = PlaceSource.Pinakes,
+                                        )
+                                    }
+                                if (resolved != null) {
+                                    pickedRouteBookmark = choice to resolved
+                                    pendingRouteBookmarkChoice = null
+                                    back()
+                                } else {
+                                    savedMessages.tryEmit("This place has no location.")
+                                }
+                            } finally {
+                                resolvingRouteBookmark = false
+                            }
+                        }
+                    },
                     onBack = back,
                     onShareFile = links?.shareFile,
+                    messages = savedMessages,
                 )
             }
         }

@@ -112,7 +112,7 @@ internal fun trackStartDirections(
     val point = place.point ?: return null
     return {
         open(place)
-        start(place.uri, point, place.osm, false)
+        start(place.uri, point, place.osm, false, emptyList())
     }
 }
 

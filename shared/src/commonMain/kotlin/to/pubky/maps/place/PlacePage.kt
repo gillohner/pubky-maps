@@ -157,6 +157,8 @@ data class PlacePageActions(
     val writes: PlaceWriteActions? = null,
     /** Opens directions to the place; null where routing is not available or the place has no point. */
     val onDirections: (() -> Unit)? = null,
+    /** Adds this place as a stop on an already open route; null when no route is open or stops are full. */
+    val onAddStop: (() -> Unit)? = null,
     /** The directions open to the place, which take the page's place in its sheet or panel; null when none are open. */
     val directions: DirectionsUi? = null,
     /** Opens a note to OpenStreetMap about a problem with the map at the place; null where notes are not available or the place has no point. */

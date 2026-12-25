@@ -37,10 +37,12 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.Route
+import to.pubky.maps.routing.RouteLeg
 import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
+import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
 import to.pubky.maps.search.SearchActions
@@ -94,18 +96,52 @@ internal object RouteFixtures {
     /** The start chosen on another page: Hotel Adler, by the lake. */
     val hotel = RouteStart("osm:node/9", GeoPoint(47.3667, 8.5450), "Hotel Adler")
 
+    /** Two intermediate stops and a two-leg route for multi-stop UI and screenshot tests. */
+    val stop1 = RouteStop("osm:node/21", GeoPoint(47.3748, 8.5435), "Central")
+    val stop2 = RouteStop("osm:node/22", GeoPoint(47.3722, 8.5446), "Conditorei Schober")
+
+    val multiStopSteps =
+        listOf(
+            RouteStep("Drive south onto Bahnhofquai.", Turn.Depart, 240.0, hb, 0),
+            RouteStep("Turn left onto Central.", Turn.Left, 180.0, stop1.point, 0),
+            RouteStep("Arrive at Central.", Turn.Arrive, 0.0, stop1.point, 0),
+            RouteStep("Head east onto Münstergasse.", Turn.Depart, 310.0, stop1.point, 0),
+            RouteStep("Turn right onto Napfgasse.", Turn.Right, 95.0, stop2.point, 0),
+            RouteStep("Arrive at Conditorei Schober.", Turn.Arrive, 0.0, stop2.point, 0),
+            RouteStep("Continue onto Heimplatz.", Turn.Straight, 420.0, stop2.point, 1),
+            RouteStep("Your destination is on the right.", Turn.Arrive, 0.0, kunsthaus, 1),
+        )
+
+    val multiStopRoute =
+        Route(
+            points = listOf(hb, stop1.point, stop2.point, kunsthaus),
+            seconds = 540.0,
+            meters = 2_450.0,
+            steps = multiStopSteps,
+            legs =
+                listOf(
+                    RouteLeg(seconds = 180.0, meters = 820.0, stepRange = 0 until 3),
+                    RouteLeg(seconds = 210.0, meters = 950.0, stepRange = 3 until 6),
+                    RouteLeg(seconds = 150.0, meters = 680.0, stepRange = 6 until 8),
+                ),
+        )
+
+    val multiStopFound = RouteStatus.Found(multiStopRoute, "https://valhalla1.openstreetmap.de")
+
     fun directions(
         status: RouteStatus = found,
         mode: TravelMode = TravelMode.Car,
         reversed: Boolean = false,
         from: RouteStart? = null,
+        stops: List<RouteStop> = emptyList(),
         shownStep: Int? = null,
-    ) = Directions(place.uri, kunsthaus, mode, hb, status, reversed = reversed, from = from, shownStep = shownStep)
+    ) = Directions(place.uri, kunsthaus, mode, hb, status, reversed = reversed, from = from, stops = stops, shownStep = shownStep)
 
     /** Route planning with every action there is; [tapped] hears each by its name. */
     fun ui(
         directions: Directions = directions(),
         arrival: String? = "12:05",
+        legArrivals: List<String> = emptyList(),
         offlineMode: Boolean = false,
         tapped: MutableList<String> = mutableListOf(),
         onStep: (Int) -> Unit = { tapped += "step $it" },
@@ -113,6 +149,7 @@ internal object RouteFixtures {
         canOpenSettings: Boolean = true,
         canTurnOnLocation: Boolean = true,
         canSearch: Boolean = true,
+        onAddStop: (() -> Unit)? = if (canSearch && directions.canAddStop) ({ tapped += "add stop" }) else null,
     ) = DirectionsUi(
         directions = directions,
         onMode = { tapped += "mode $it" },
@@ -131,19 +168,27 @@ internal object RouteFixtures {
         onTurnOffOfflineMode = { tapped += "turn off offline mode" },
         onOpenMapData = { tapped += "map data" },
         onReportMapError = { tapped += "report" },
+        onAddStop = onAddStop,
+        onReplaceStop = if (canSearch) ({ index -> tapped += "replace stop $index" }) else null,
+        onRemoveStop = { index -> tapped += "remove stop $index" },
+        onMoveStop = { from, to -> tapped += "move stop $from->$to" },
+        legArrivals = legArrivals,
     )
 
-    fun placeActions(route: DirectionsUi?) =
-        PlacePageActions(
-            onClose = {},
-            onShare = {},
-            openIn = emptyList(),
-            onOpenIn = {},
-            onOpenLink = {},
-            onLoadMorePosts = {},
-            onDirections = {},
-            directions = route,
-        )
+    fun placeActions(
+        route: DirectionsUi?,
+        onAddStop: (() -> Unit)? = null,
+    ) = PlacePageActions(
+        onClose = {},
+        onShare = {},
+        openIn = emptyList(),
+        onOpenIn = {},
+        onOpenLink = {},
+        onLoadMorePosts = {},
+        onDirections = {},
+        onAddStop = onAddStop,
+        directions = route,
+    )
 }
 
 /**
@@ -162,9 +207,10 @@ internal fun RouteScreen(
     page: PlacePageState = RouteFixtures.page,
     guidance: GuidanceUi? = null,
     onUncoveredMap: (DpRect?) -> Unit = {},
+    onAddStopToRoute: (() -> Unit)? = null,
 ) {
     val dark = isSystemInDarkTheme()
-    val actions = RouteFixtures.placeActions(route)
+    val actions = RouteFixtures.placeActions(route, onAddStop = onAddStopToRoute)
     val credits =
         ServerDefaults.lists
             .mapStyles(darkTheme = dark)

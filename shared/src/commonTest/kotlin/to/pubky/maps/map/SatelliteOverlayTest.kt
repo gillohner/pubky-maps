@@ -82,6 +82,7 @@ class SatelliteOverlayTest {
                 StyleLayerRef(null, null, ROUTE_LAYER_ID, "line"),
                 StyleLayerRef(null, null, ROUTE_STEP_LAYER_ID, "circle"),
                 StyleLayerRef(null, null, ROUTE_START_LAYER_ID, "circle"),
+                StyleLayerRef(null, null, "${ROUTE_STOP_LAYER_PREFIX}1", "symbol"),
                 StyleLayerRef("p", "grid", "${STREET_PHOTOS_LAYER_PREFIX}grid", "circle"),
                 StyleLayerRef("p", "sequences", "${STREET_PHOTOS_LAYER_PREFIX}sequences", "line"),
                 StyleLayerRef("p", "pictures", "${STREET_PHOTOS_LAYER_PREFIX}panoramas", "circle"),

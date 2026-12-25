@@ -3,6 +3,7 @@ package to.pubky.maps.routing
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -34,11 +38,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,17 +58,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
@@ -71,20 +81,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.DragHandleBox
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.NoteWithAction
+import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.reorderAccessibilityActions
 
 /** Route planning: the directions between a place and the user (or a chosen start), and what the user can do with them. */
 data class DirectionsUi(
@@ -122,13 +138,29 @@ data class DirectionsUi(
     val onOpenMapData: (() -> Unit)? = null,
     /** Opens OpenStreetMap's page for reporting a wrong road; null: More has no Report a map error. */
     val onReportMapError: (() -> Unit)? = null,
+    /** Opens the search to add an intermediate stop; null: Add stop is not offered. */
+    val onAddStop: (() -> Unit)? = null,
+    /** Opens the search to replace the intermediate stop at this index; null: stop rows are not editable. */
+    val onReplaceStop: ((Int) -> Unit)? = null,
+    /** Removes the intermediate stop at this index. */
+    val onRemoveStop: ((Int) -> Unit)? = null,
+    /** Moves an intermediate stop from one index to another. */
+    val onMoveStop: ((from: Int, to: Int) -> Unit)? = null,
+    /** Clock arrival time for each leg in order (intermediate stops then final destination). */
+    val legArrivals: List<String> = emptyList(),
 )
+
+/** Test tag of a stop row's drag handle in the multi-stop route panel. */
+const val STOP_DRAG_HANDLE = "stop-drag-handle"
+
+private val WAYPOINTS_LIST_MAX_HEIGHT = 200.dp
+private val STOP_BADGE_SIZE = 24.dp
 
 /**
  * The route panel, in the search bar's place while directions are open: Back, the route's two ends on
- * one line ("Your location → Kunsthaus"; a tap on an end opens the search for that end), the button
- * that swaps them, and the tabs Car, Bike and Walk. The ends go on two lines when their names do not
- * fit on one (a long name, a large font).
+ * one line ("Your location → Kunsthaus"; a tap on an end opens the search for that end), or a short
+ * reorderable list when intermediate stops are added, the button that swaps them, and the tabs Car,
+ * Bike and Walk. The ends go on two lines when their names do not fit on one (a long name, a large font).
  */
 @Composable
 fun RoutePanel(
@@ -146,27 +178,299 @@ fun RoutePanel(
         shadowElevation = Elevation.raised,
     ) {
         Column {
-            // Back and the swap at the panel's edges, as the search bar's own buttons are.
-            Row(Modifier.heightIn(min = SearchBarHeight), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
-                RouteEndsLine(Modifier.weight(1f)) {
-                    RouteEnd(
+            if (directions.stops.isEmpty()) {
+                // Back at the start and Swap / Add stop at the end, as the search bar's own buttons are.
+                Row(Modifier.heightIn(min = SearchBarHeight), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
+                    RouteEndsLine(Modifier.weight(1f)) {
+                        RouteEnd(
+                            name = ends.from,
+                            spoken = "Start: ${ends.from}",
+                            tapLabel = chooseEndText(start = true),
+                            onClick = if (ends.placeIsTo) ui.onChooseOther else ui.onChoosePlace,
+                        )
+                        LabelIcon(AppIcons.ArrowForward, Modifier.padding(horizontal = Space.xs))
+                        RouteEnd(
+                            name = ends.to,
+                            spoken = "Destination: ${ends.to}",
+                            tapLabel = chooseEndText(start = false),
+                            onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
+                        )
+                    }
+                    IconButton(onClick = ui.onSwap) { Icon(AppIcons.SwapHoriz, contentDescription = "Swap start and destination") }
+                    ui.onAddStop?.let { addStop ->
+                        IconButton(onClick = addStop) { Icon(AppIcons.Add, contentDescription = "Add stop") }
+                    }
+                }
+            } else {
+                StopsRoutePanelContent(directions, ends, ui)
+            }
+            ModeTabs(directions.mode, ui.onMode)
+        }
+    }
+}
+
+private data class IndexedStop(
+    val key: String,
+    val stop: RouteStop,
+)
+
+private data class DragStopOrder(
+    val from: List<IndexedStop>,
+    val order: List<IndexedStop>,
+)
+
+@Composable
+private fun StopsRoutePanelContent(
+    directions: Directions,
+    ends: RouteEnds,
+    ui: DirectionsUi,
+) {
+    val items =
+        remember(directions.stops) {
+            val counts = HashMap<String, Int>()
+            directions.stops.map { stop ->
+                val seen = counts[stop.placeUri] ?: 0
+                counts[stop.placeUri] = seen + 1
+                IndexedStop("stop:${stop.placeUri}:$seen", stop)
+            }
+        }
+    val stored by rememberUpdatedState(items)
+    val moveStop by rememberUpdatedState(ui.onMoveStop)
+    var dragged by remember { mutableStateOf<DragStopOrder?>(null) }
+    val shown = dragged?.takeIf { it.from == items }?.order ?: items
+    LaunchedEffect(items) { if (dragged?.from != items) dragged = null }
+    val haptics = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
+    val reorder =
+        rememberReorderableLazyListState(listState) { from, to ->
+            val order = dragged?.takeIf { it.from == stored }?.order ?: stored
+            val fromIndex = order.indexOfFirst { it.key == from.key }
+            val toIndex = order.indexOfFirst { it.key == to.key }
+            if (fromIndex >= 0 && toIndex >= 0) {
+                dragged = DragStopOrder(stored, order.toMutableList().apply { add(toIndex, removeAt(fromIndex)) })
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+            }
+        }
+    val canDrag = shown.size > 1 && ui.onMoveStop != null
+    Row(Modifier.fillMaxWidth().padding(top = Space.xs), verticalAlignment = Alignment.Top) {
+        IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
+        Column(Modifier.weight(1f)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxWidth().heightIn(max = WAYPOINTS_LIST_MAX_HEIGHT),
+            ) {
+                item(key = "waypoint-start") {
+                    WaypointEndRow(
                         name = ends.from,
                         spoken = "Start: ${ends.from}",
                         tapLabel = chooseEndText(start = true),
                         onClick = if (ends.placeIsTo) ui.onChooseOther else ui.onChoosePlace,
+                        leading = { WaypointStartIcon(directions.from == null && !directions.reversed) },
                     )
-                    LabelIcon(AppIcons.ArrowForward, Modifier.padding(horizontal = Space.xs))
-                    RouteEnd(
+                }
+                shown.forEachIndexed { index, indexed ->
+                    item(key = indexed.key) {
+                        ReorderableItem(reorder, key = indexed.key, enabled = canDrag) { dragging ->
+                            val itemKey = indexed.key
+                            val drop: () -> Unit = {
+                                val order = dragged?.takeIf { it.from == stored }?.order
+                                val fromIdx = stored.indexOfFirst { it.key == itemKey }
+                                val toIdx = order?.indexOfFirst { it.key == itemKey } ?: -1
+                                if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                    moveStop?.invoke(fromIdx, toIdx)
+                                } else {
+                                    dragged = null
+                                }
+                            }
+                            val lift = { _: Offset -> haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
+                            StopWaypointRow(
+                                position = index + 1,
+                                stop = indexed.stop,
+                                dragging = dragging,
+                                canMoveUp = index > 0 && ui.onMoveStop != null,
+                                canMoveDown = index < shown.lastIndex && ui.onMoveStop != null,
+                                onMoveUp = { ui.onMoveStop?.invoke(index, index - 1) ?: Unit },
+                                onMoveDown = { ui.onMoveStop?.invoke(index, index + 1) ?: Unit },
+                                onClick = ui.onReplaceStop?.let { replace -> { replace(index) } },
+                                onRemove = ui.onRemoveStop?.let { remove -> { remove(index) } },
+                                rowDrag = Modifier.longPressDraggableHandle(canDrag, onDragStarted = lift, onDragStopped = drop),
+                                handle =
+                                    if (canDrag) {
+                                        Modifier.draggableHandle(onDragStarted = lift, onDragStopped = drop)
+                                    } else {
+                                        null
+                                    },
+                            )
+                        }
+                    }
+                }
+                item(key = "waypoint-end") {
+                    WaypointEndRow(
                         name = ends.to,
                         spoken = "Destination: ${ends.to}",
                         tapLabel = chooseEndText(start = false),
                         onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
+                        leading = { WaypointEndIcon(directions.from == null && directions.reversed) },
                     )
                 }
-                IconButton(onClick = ui.onSwap) { Icon(AppIcons.SwapHoriz, contentDescription = "Swap start and destination") }
             }
-            ModeTabs(directions.mode, ui.onMode)
+            val addStop = ui.onAddStop
+            if (directions.canAddStop && addStop != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = TouchTarget)
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button, onClick = addStop)
+                        .padding(horizontal = Space.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(STOP_BADGE_SIZE), contentAlignment = Alignment.Center) {
+                        Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.width(Space.sm))
+                    Text("Add stop", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        IconButton(onClick = ui.onSwap) {
+            Icon(
+                AppIcons.SwapHoriz,
+                contentDescription = "Swap start and destination",
+                modifier = Modifier.graphicsLayer { rotationZ = 90f },
+            )
+        }
+    }
+}
+
+@Composable
+private fun WaypointStartIcon(isUserLocation: Boolean) {
+    Icon(
+        if (isUserLocation) AppIcons.MyLocation else AppIcons.TripOrigin,
+        contentDescription = null,
+        tint = if (isUserLocation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+    )
+}
+
+@Composable
+private fun WaypointEndIcon(isUserLocation: Boolean) {
+    Icon(
+        if (isUserLocation) AppIcons.MyLocation else AppIcons.Place,
+        contentDescription = null,
+        tint = if (isUserLocation) MaterialTheme.colorScheme.primary else MapColors.Pin,
+        modifier = Modifier.size(20.dp),
+    )
+}
+
+@Composable
+private fun StopNumberBadge(number: Int) {
+    val badgeSize = maxOf(STOP_BADGE_SIZE, STOP_BADGE_SIZE * (LocalDensity.current.fontScale.coerceIn(1f, 1.5f)))
+    Box(
+        Modifier.size(badgeSize).clip(CircleShape).background(MapColors.Route),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "$number",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+        )
+    }
+}
+
+@Composable
+private fun WaypointEndRow(
+    name: String,
+    spoken: String,
+    tapLabel: String,
+    onClick: (() -> Unit)?,
+    leading: @Composable () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = TouchTarget)
+            .clip(MaterialTheme.shapes.small)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = tapLabel, onClick = onClick).semantics {
+                        contentDescription = spoken
+                    }
+                } else {
+                    Modifier.clearAndSetSemantics { contentDescription = spoken }
+                },
+            ).padding(horizontal = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(STOP_BADGE_SIZE), contentAlignment = Alignment.Center) { leading() }
+        Spacer(Modifier.width(Space.sm))
+        Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun StopWaypointRow(
+    position: Int,
+    stop: RouteStop,
+    dragging: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onClick: (() -> Unit)?,
+    onRemove: (() -> Unit)?,
+    rowDrag: Modifier,
+    handle: Modifier?,
+) {
+    val lift by animateDpAsState(if (dragging) Elevation.dragged else Elevation.none, Motion.effects())
+    val actions =
+        reorderAccessibilityActions(
+            canMoveUp = canMoveUp,
+            canMoveDown = canMoveDown,
+            onMoveUp = onMoveUp,
+            onMoveDown = onMoveDown,
+            onRemove = onRemove,
+        )
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+        shadowElevation = lift,
+        modifier =
+            rowDrag
+                .fillMaxWidth()
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(role = Role.Button, onClickLabel = "Choose stop", onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                ).semantics(mergeDescendants = true) {
+                    contentDescription = "Stop $position: ${stop.name}"
+                    customActions = actions
+                },
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = TouchTarget).padding(start = Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StopNumberBadge(position)
+            Spacer(Modifier.width(Space.sm))
+            Text(
+                stop.name,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (onRemove != null) {
+                IconButton(onClick = onRemove) {
+                    Icon(AppIcons.Close, contentDescription = "Remove ${stop.name}")
+                }
+            }
+            if (handle != null) {
+                DragHandleBox(handle, STOP_DRAG_HANDLE)
+            }
         }
     }
 }
@@ -635,45 +939,106 @@ private const val LARGE_FONT_SCALE = 1.3f
 
 /**
  * The steps of the [directions]' route: each with its icon ([Directions.stepIcon]), its sentence and
- * how far the route then goes. A tap on a step shows it on the map ([onStep]), as in Google Maps'
- * steps; the tapped one ([Directions.shownStep]) is highlighted while the map marks it.
+ * how far the route then goes. When the route has intermediate stops ([Directions.stops]) and
+ * multiple legs, shows each stop's arrival and leg summary above the steps grouped by leg. A tap
+ * on a step shows it on the map ([onStep]), as in Google Maps' steps; the tapped one
+ * ([Directions.shownStep]) is highlighted while the map marks it.
  */
 @Composable
 fun RouteStepList(
     directions: Directions,
     onStep: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    legArrivals: List<String> = emptyList(),
+    placeName: String = "",
 ) {
+    val route = (directions.status as? RouteStatus.Found)?.route
+    val legs = route?.legs.orEmpty()
+    val shown = directions.shownStep
     Column(modifier) {
-        val shown = directions.shownStep
-        directions.steps.forEachIndexed { i, step ->
-            val tapped = i == shown
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(if (tapped) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                    .clickable(onClickLabel = "Show on map") { onStep(i) }
-                    .semantics(mergeDescendants = true) { selected = tapped }
-                    .padding(horizontal = Space.lg, vertical = Space.md),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Icon(
-                    directions.stepIcon(step.turn),
-                    contentDescription = null,
-                    tint = if (tapped) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(Space.lg))
-                Column(Modifier.weight(1f)) {
-                    Text(step.instruction, style = MaterialTheme.typography.bodyLarge)
-                    // Below 5 m the distance would read "0 m".
-                    if (step.meters >= 5) {
+        if (directions.stops.isNotEmpty() && legs.size > 1) {
+            val ends = routeEnds(directions, placeName)
+            SectionHeader("Stops", padding = PaddingValues(horizontal = Space.lg, vertical = Space.sm))
+            legs.forEachIndexed { legIndex, leg ->
+                val isIntermediate = legIndex < directions.stops.size
+                val targetName = if (isIntermediate) directions.stops[legIndex].name else ends.to
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Space.lg, vertical = Space.sm)
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(STEP_ICON_SIZE), contentAlignment = Alignment.Center) {
+                        if (isIntermediate) {
+                            StopNumberBadge(legIndex + 1)
+                        } else {
+                            WaypointEndIcon(directions.from == null && directions.reversed)
+                        }
+                    }
+                    Spacer(Modifier.width(Space.lg))
+                    Column(Modifier.weight(1f)) {
+                        Text(targetName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            formatDistance(step.meters),
+                            stopArrivalAndLegText(leg, legArrivals.getOrNull(legIndex)),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
+            }
+            legs.forEachIndexed { legIndex, leg ->
+                val isIntermediate = legIndex < directions.stops.size
+                val targetName = if (isIntermediate) directions.stops[legIndex].name else ends.to
+                SectionHeader(
+                    "To $targetName · ${legSummaryText(leg)}",
+                    padding = PaddingValues(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.xs),
+                )
+                for (i in leg.stepRange) {
+                    val step = directions.steps.getOrNull(i) ?: continue
+                    RouteStepRow(directions, step, i, tapped = i == shown, onStep = onStep)
+                }
+            }
+        } else {
+            directions.steps.forEachIndexed { i, step ->
+                RouteStepRow(directions, step, i, tapped = i == shown, onStep = onStep)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteStepRow(
+    directions: Directions,
+    step: RouteStep,
+    index: Int,
+    tapped: Boolean,
+    onStep: (Int) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(if (tapped) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .clickable(onClickLabel = "Show on map") { onStep(index) }
+            .semantics(mergeDescendants = true) { selected = tapped }
+            .padding(horizontal = Space.lg, vertical = Space.md),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(
+            directions.stepIcon(step.turn),
+            contentDescription = null,
+            tint = if (tapped) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(Space.lg))
+        Column(Modifier.weight(1f)) {
+            Text(step.instruction, style = MaterialTheme.typography.bodyLarge)
+            // Below 5 m the distance would read "0 m".
+            if (step.meters >= 5) {
+                Text(
+                    formatDistance(step.meters),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

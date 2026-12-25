@@ -63,11 +63,23 @@ fun routeTitle(
     placeName: String,
 ): String = if (directions.reversed) "Directions from $placeName" else "Directions to $placeName"
 
-/** "Choose start" or "Choose destination": what the search for the route's start or end says in its empty bar. */
+/** "Choose start", "Choose destination", "Add stop", or "Choose stop": what the search bar says. */
 fun chooseEndText(start: Boolean): String = if (start) "Choose start" else "Choose destination"
 
-/** "5 min · 1.4 km": a found route's time and length. */
+/** "5 min · 1.4 km": a found route's or leg's time and length. */
 fun routeSummaryText(route: Route): String = "${durationText(route.seconds)} · ${formatDistance(route.meters)}"
+
+/** "5 min · 1.4 km": a leg's time and length. */
+fun legSummaryText(leg: RouteLeg): String = "${durationText(leg.seconds)} · ${formatDistance(leg.meters)}"
+
+/** "Arrive at 14:15 · 5 min · 1.4 km": a stop's arrival and leg summary. */
+fun stopArrivalAndLegText(
+    leg: RouteLeg,
+    arrival: String?,
+): String {
+    val summary = legSummaryText(leg)
+    return if (arrival != null) "${arrivalLine(arrival)} · $summary" else summary
+}
 
 /** "Arrive at 14:32": when a route gets there, by the clock time [arrival]. */
 fun arrivalLine(arrival: String): String = "Arrive at $arrival"

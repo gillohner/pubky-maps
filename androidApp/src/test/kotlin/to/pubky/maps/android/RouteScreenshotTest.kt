@@ -241,10 +241,11 @@ class RouteScreenshotTest {
                         RecentSearch("cafe schober", null),
                     ),
                 userLocation = null,
-                actions = SearchActions(),
+                actions = SearchActions(onOpenSaved = {}),
             ),
             hint = "Choose start",
             onYourLocation = {},
+            onChooseOnMap = {},
         )
 
     @Test
@@ -266,4 +267,55 @@ class RouteScreenshotTest {
     @Test
     fun startSearchLargeFontPhoneLight() =
         capture("route-start-search", Device.Phone, dark = false, largeFont = true) { RouteScreen(fromStart, startSearch = startSearch) }
+
+    private val withStops =
+        RouteFixtures.ui(
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2),
+            ),
+            arrival = "12:09",
+            legArrivals = listOf("12:03", "12:07", "12:09"),
+        )
+
+    @Test
+    fun withStopsPhoneLight() = capture("route-plan-stops", Device.Phone, dark = false) { RouteScreen(withStops) }
+
+    @Test
+    fun withStopsPhoneDark() = capture("route-plan-stops", Device.Phone, dark = true) { RouteScreen(withStops) }
+
+    @Test
+    fun withStopsTabletLight() = capture("route-plan-stops", Device.Tablet, dark = false) { RouteScreen(withStops) }
+
+    @Test
+    fun withStopsTabletDark() = capture("route-plan-stops", Device.Tablet, dark = true) { RouteScreen(withStops) }
+
+    @Test
+    fun withStopsStepsPhoneLight() =
+        capture("route-plan-stops-steps", Device.Phone, dark = false) { RouteScreen(withStops, SheetStop.Half) }
+
+    @Test
+    fun withStopsLargeFontPhoneLight() =
+        capture("route-plan-stops", Device.Phone, dark = false, largeFont = true) { RouteScreen(withStops) }
+
+    @Test
+    fun placeAddStopPhoneLight() =
+        capture("place-add-stop", Device.Phone, dark = false) { RouteScreen(route = null, onAddStopToRoute = {}) }
+
+    @Test
+    fun placeAddStopPhoneDark() = capture("place-add-stop", Device.Phone, dark = true) { RouteScreen(route = null, onAddStopToRoute = {}) }
+
+    @Test
+    fun placeAddStopTabletLight() =
+        capture("place-add-stop", Device.Tablet, dark = false) { RouteScreen(route = null, onAddStopToRoute = {}) }
+
+    @Test
+    fun placeAddStopTabletDark() =
+        capture("place-add-stop", Device.Tablet, dark = true) { RouteScreen(route = null, onAddStopToRoute = {}) }
+
+    @Test
+    fun placeAddStopLargeFontPhoneLight() =
+        capture("place-add-stop", Device.Phone, dark = false, largeFont = true) {
+            RouteScreen(route = null, onAddStopToRoute = {})
+        }
 }
