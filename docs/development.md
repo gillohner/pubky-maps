@@ -494,7 +494,6 @@ times on the API 35 emulator, with animations on:
 | --- | --- |
 | `mapPan` | 6 swipes over the idle map, then four pinches out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar |
 | `satellitePanLucerne` | The same swipes and pinches with Satellite on over Lucerne using the default Satellite server list (`swisstopo SWISSIMAGE` + `Sentinel-2`, 2 raster layers) backed by fixture tiles |
-| `satellitePanKansas` | The same swipes and pinches with Satellite on over Kansas using the default Satellite server list (`USGS The National Map` + `Sentinel-2`, 2 raster layers) backed by fixture tiles |
 | `placeSheet` | Opens a place from its link, drags its sheet to each stop, closes it |
 | `searchOpen` | Opens search (the bar grows into the page, its tiles come in), types "kunsthaus", shows the results on the map, drags their sheet, picks a result (its row grows into the place's sheet), goes back to the results and to the map |
 | `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
@@ -515,9 +514,9 @@ times on the API 35 emulator, with animations on:
   it. For `notices`, the
   Pinakes list points at that port too. The
   runner moves the emulator's GPS along the fixture route the whole time
-  (`scripts/ci/frame_timing_gps.py`). For `satellitePanLucerne` and `satellitePanKansas`, the
+  (`scripts/ci/frame_timing_gps.py`). For `satellitePanLucerne`, the
   settings keep the default `Satellite` server list (so `satelliteSpecOf` and the view-box filter
-  see all 7 built-in entries and 70 regional coverage boxes) while `benchmarkRelease` rewrites
+  see all 14 built-in entries and 92 regional coverage boxes) while `benchmarkRelease` rewrites
   built-in Satellite tile requests (`rewriteBuiltInSatelliteUrl`) to `offline_fixture_server.py`'s
   `/sat/` endpoint, making zero requests to real servers.
 - **The settings.** `run-as` cannot write into a build that is not debuggable. Before each start the
@@ -592,17 +591,19 @@ artifact `frame-timing-api35`.
   same emulator. MapLibre draws the map on its own thread, so the time to draw a camera move, a
   route line or the pins is not in `frameDurationCpuMs` (the emulator tests' screenshots cover those,
   and the `MapEvent.FrameRendered` table reports MapLibre's own render/encode times and draw calls).
-- **Satellite view-box filter measurement (API 35 emulator, 4 measured iterations).** Measured with
-  the default 7-entry Satellite list backed by fixture tiles over Lucerne and Kansas, comparing all
-  71 layers declared (`satelliteLayersToDraw(..., viewBoxes = null)`) against the view-box filter (2
-  layers each: `swisstopo` + `Sentinel-2` in Lucerne, `USGS` + `Sentinel-2` in Kansas):
+- **Satellite view-box filter measurement (API 35 emulator, 4 measured iterations).** Measured once
+  in [run 51792502547](https://github.com/gillohner/pubky-maps/actions/runs/51792502547) (head
+  `1a75b6d6`) with the default 7-entry Satellite list backed by fixture tiles over Lucerne and
+  Kansas, comparing all 71 layers declared (`satelliteLayersToDraw(..., viewBoxes = null)`) against
+  the view-box filter (2 layers each: `swisstopo` + `Sentinel-2` in Lucerne, `USGS` + `Sentinel-2`
+  in Kansas); only `satellitePanLucerne` remains in `FrameTimingBenchmark`:
 
   | Area | Mode (raster layers) | `frameDurationCpuMs` P50 / P90 / P99 (ms) | MapLibre frames | Render P50 / P90 / P99 (ms) | Encode P50 / P90 / P99 (ms) | Draw calls P50 / Max |
   | --- | --- | --- | ---: | --- | --- | --- |
   | Lucerne | All 71 layers (`71`) | 77.2 / 158.4 / 211.4 | 584 | 57.8 / 99.7 / 138.8 | 48.0 / 177.0 / 539.5 | 37.0 / 51.0 |
   | Lucerne | View-box filter (`2`) | 79.6 / 161.1 / 223.7 | 610 | 59.6 / 107.7 / 159.2 | 46.2 / 184.3 / 480.8 | 37.0 / 51.0 |
-  | Kansas | All 71 layers (`71`) | 85.9 / 180.0 / 251.3 | 671 | 66.2 / 112.3 / 153.9 | 38.0 / 112.6 / 300.1 | 18.0 / 24.0 |
-  | Kansas | View-box filter (`2`) | 86.5 / 184.3 / 265.9 | 699 | 67.1 / 109.7 / 148.3 | 37.5 / 106.5 / 291.2 | 18.0 / 24.0 |
+  | Kansas (measured once) | All 71 layers (`71`) | 85.9 / 180.0 / 251.3 | 671 | 66.2 / 112.3 / 153.9 | 38.0 / 112.6 / 300.1 | 18.0 / 24.0 |
+  | Kansas (measured once) | View-box filter (`2`) | 86.5 / 184.3 / 265.9 | 699 | 67.1 / 109.7 / 148.3 | 37.5 / 106.5 / 291.2 | 18.0 / 24.0 |
 
   No per-frame pan/zoom speedup is measurable on the emulator from the view-box filter: draw calls are
   identical (`37 / 51` in Lucerne, `18 / 24` in Kansas) because MapLibre already culls sources whose

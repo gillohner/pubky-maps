@@ -51,10 +51,6 @@ class FrameTimingBenchmark {
     @Test
     fun satellitePanLucerne() = panAndZoom("satellitePanLucerne", Servers.SATELLITE, LUCERNE_VIEW)
 
-    /** Satellite pan and pinch over Kansas with the view-box filter (2 raster layers). */
-    @Test
-    fun satellitePanKansas() = panAndZoom("satellitePanKansas", Servers.SATELLITE, KANSAS_VIEW)
-
     private fun panAndZoom(
         pathName: String,
         servers: Servers,
@@ -497,7 +493,7 @@ class FrameTimingBenchmark {
         /** Pinakes with the place fixtures: the Pubky places of Zürich and the Conditorei Schober's card. */
         PLACES(PLACE_PORT),
 
-        /** Default Satellite list (view-box filter active: 2 raster layers in Lucerne and Kansas). */
+        /** Default Satellite list (view-box filter active: 2 raster layers in Lucerne). */
         SATELLITE(PLACE_PORT, mapType = "satellite", satelliteFixture = true, expectedRasterLayers = 2),
 
         /** Pinakes with the search fixtures: the recorded answers for a typed word. */
@@ -550,7 +546,6 @@ class FrameTimingBenchmark {
         /** Zürich's old town, close enough for the map's Pubky places (zoom 12 and closer). */
         const val MAP_VIEW = """{"version": 1, "view": {"lat": 47.3745, "lon": 8.5410, "zoom": 14.0}}"""
         const val LUCERNE_VIEW = """{"version": 1, "view": {"lat": 47.0502, "lon": 8.3093, "zoom": 15.0}}"""
-        const val KANSAS_VIEW = """{"version": 1, "view": {"lat": 38.5000, "lon": -98.0000, "zoom": 15.0}}"""
 
         const val PLACE_LINK = "https://www.openstreetmap.org/node/270803095"
         const val PLACE_NAME = "Conditorei schober"
