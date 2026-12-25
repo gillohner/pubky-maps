@@ -55,7 +55,6 @@ import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
-import to.pubky.maps.write.BOOKMARKED_PLACES
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
 import to.pubky.maps.write.KeptLine
@@ -80,6 +79,10 @@ const val SIGN_IN_ADDS_LINE =
 /** Plain rule shown under Posts on You so users know non-place Pubky posts stay out. */
 const val PLACE_POSTS_ONLY_LINE =
     "Only things about places show here; other Pubky posts are not shown."
+
+/** Shown under Posts on You while earlier posts are not yet listed from the homeserver. */
+const val EARLIER_POSTS_ON_PLACES_LINE =
+    "Posts and photos sent earlier are on their places' pages."
 
 private val ACCOUNT_AVATAR_SIZE = 48.dp
 private val PENDING_ICON_SIZE = 16.sp
@@ -113,13 +116,12 @@ data class YouTagItem(
     val pending: Boolean = false,
 )
 
-/** Everything shown on the You page: Profile, Bookmarks, Collections, Posts, Routes and Tags. */
+/** Everything shown on the You page: Profile, Bookmarks, Collections, Posts and Tags. */
 data class YouUiState(
     val account: AccountState = AccountState.SignedOut(),
     val bookmarks: List<YouBookmarkItem> = emptyList(),
     val collections: List<OwnList> = emptyList(),
     val posts: List<YouPostItem> = emptyList(),
-    val routesCount: Int = 0,
     val tags: List<YouTagItem> = emptyList(),
     val pendingWrites: Int = 0,
     val refreshing: Boolean = false,
@@ -230,7 +232,6 @@ fun youUiState(
         bookmarks = bookmarks,
         collections = collections,
         posts = posts,
-        routesCount = 0,
         tags = tags,
         pendingWrites = if (signedOutOrEnding) 0 else own.pending,
         refreshing = refreshing,
@@ -241,7 +242,7 @@ private fun collectionRecencyKey(uri: String): String = uri.substringAfterLast('
 
 /**
  * The "You" page: everything that belongs to the user on this phone and on their homeserver in one
- * place — Profile, Bookmarks, Collections, Posts, Routes and Tags — drawn from local data first
+ * place — Profile, Bookmarks, Collections, Posts and Tags — drawn from local data first
  * and usable offline or signed out, with Settings on the top bar's gear.
  */
 @Composable
@@ -332,7 +333,7 @@ fun YouScreen(
                                     if (state.bookmarks.size > YOU_PREVIEW_ITEMS) {
                                         "See all ${state.bookmarks.size} bookmarks"
                                     } else {
-                                        BOOKMARKED_PLACES
+                                        "All bookmarks"
                                     },
                                 summary = null,
                                 end = RowEnd.Page,
@@ -372,12 +373,12 @@ fun YouScreen(
                     }
                 }
 
-                item(key = "posts-header") { SectionHeader("Posts (${state.posts.size})") }
+                item(key = "posts-header") { SectionHeader("Posts") }
                 if (state.posts.isEmpty()) {
                     item(key = "posts-empty") {
                         PageIntro(
                             if (isSignedInActive) {
-                                "Posts and photos you share about places show here. $PLACE_POSTS_ONLY_LINE"
+                                "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
                             } else {
                                 "Sign in to write posts and share photos about places. $PLACE_POSTS_ONLY_LINE"
                             },
@@ -397,15 +398,12 @@ fun YouScreen(
                                 onClick = { showAllPosts = !showAllPosts },
                                 modifier = Modifier.padding(horizontal = Space.lg),
                             ) {
-                                Text(if (showAllPosts) "Show fewer" else "Show all ${state.posts.size} posts")
+                                Text(if (showAllPosts) "Show fewer" else "Show all")
                             }
                         }
                     }
-                    item(key = "posts-note") { PageIntro(PLACE_POSTS_ONLY_LINE) }
+                    item(key = "posts-note") { PageIntro("$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE") }
                 }
-
-                item(key = "routes-header") { SectionHeader("Routes (${state.routesCount})") }
-                item(key = "routes-empty") { PageIntro("No routes kept yet.") }
 
                 item(key = "tags-header") { SectionHeader("Tags (${state.tags.size})") }
                 if (state.tags.isEmpty()) {

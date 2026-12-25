@@ -10,10 +10,10 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedBookmark
@@ -121,16 +121,12 @@ internal class AccountLoader(
             val obj = parseObject(bytes)
             val name =
                 obj
-                    ?.get("name")
-                    ?.jsonPrimitive
-                    ?.contentOrNull
+                    ?.stringOrNull("name")
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
             val image =
                 obj
-                    ?.get("image")
-                    ?.jsonPrimitive
-                    ?.contentOrNull
+                    ?.stringOrNull("image")
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
             return ProfileMeta(name = name, image = image)
@@ -187,14 +183,25 @@ internal class AccountLoader(
             val imageBytes =
                 if (first.firstNonSpace() == '{'.code.toByte()) {
                     val fileObj = parseObject(first) ?: return AvatarFetch.InvalidOrMissing
-                    val declaredSize = fileObj["size"]?.jsonPrimitive?.longOrNull
+                    val rawSize = fileObj["size"]
+                    val declaredSize =
+                        if (rawSize != null && rawSize !is JsonNull) {
+                            fileObj.longOrNull("size") ?: return AvatarFetch.InvalidOrMissing
+                        } else {
+                            null
+                        }
                     if (declaredSize != null && declaredSize !in 1L..MAX_AVATAR_BYTES.toLong()) return AvatarFetch.InvalidOrMissing
-                    val contentType = fileObj["content_type"]?.jsonPrimitive?.contentOrNull?.lowercase()
+                    val rawType = fileObj["content_type"]
+                    val contentType =
+                        if (rawType != null && rawType !is JsonNull) {
+                            fileObj.stringOrNull("content_type")?.lowercase() ?: return AvatarFetch.InvalidOrMissing
+                        } else {
+                            null
+                        }
                     if (contentType != null && contentType !in ALLOWED_AVATAR_TYPES) return AvatarFetch.InvalidOrMissing
                     val src =
-                        fileObj["src"]
-                            ?.jsonPrimitive
-                            ?.contentOrNull
+                        fileObj
+                            .stringOrNull("src")
                             ?.trim()
                             ?.takeIf { it.startsWith("pubky://", ignoreCase = true) }
                             ?: return AvatarFetch.InvalidOrMissing
@@ -323,12 +330,16 @@ internal fun parseTag(
     bytes: ByteArray,
 ): CachedTag? {
     val obj = parseObject(bytes) ?: return null
-    val place = obj["uri"]?.jsonPrimitive?.contentOrNull ?: return null
-    val label = obj["label"]?.jsonPrimitive?.contentOrNull ?: return null
+    val place = obj.stringOrNull("uri") ?: return null
+    val label = obj.stringOrNull("label") ?: return null
     // created_at is in microseconds (specs Timestamp).
-    val createdAt = obj["created_at"]?.jsonPrimitive?.longOrNull ?: 0L
+    val createdAt = obj.longOrNull("created_at") ?: 0L
     return CachedTag(path = path, place = place, label = label, createdAt = createdAt)
 }
+
+private fun JsonObject.stringOrNull(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+private fun JsonObject.longOrNull(key: String): Long? = (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
 
 private fun ByteArray.firstNonSpace(): Byte? =
     firstOrNull {

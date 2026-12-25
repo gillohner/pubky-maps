@@ -18,7 +18,8 @@ boot), then:
 - the session cannot be restored, so the map's notice chip names the missing part ("Can't reach
   your homeserver", or "Some services can't be reached" when Pubky places are missing too) while the
   map stays usable; a tap on it lists each missing part, and the homeserver is among them;
-- Settings and the Account page show the cached name, tags and saved place;
+- You shows the cached name, tags and bookmarked place, and Settings and the Account page
+  show the cached name and unreachable copy;
 - (`synonym` case) a place saved in airplane mode waits in the outbox, which keeps a JobScheduler
   job; with the app closed (off screen, its process killed) and the network back, Android starts the
   app's process for that job (OutboxJobService). The homeserver stays unreachable, so no run can
@@ -289,7 +290,7 @@ def main():
     if "OpenStreetMap way 48210334" not in shown:
         dev.fail("the cached bookmark is not on the You page")
     dev.screenshot("you")
-    # Tags sits at the bottom of You under Bookmarks, Collections, Posts and Routes; scroll down if off-screen.
+    # Tags sits at the bottom of You under Bookmarks, Collections and Posts; scroll down if off-screen.
     for _ in range(3):
         if all(label in shown for _, label in TAGS):
             break

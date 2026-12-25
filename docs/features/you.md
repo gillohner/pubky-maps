@@ -31,17 +31,16 @@ Sections appear in this order:
 2. **Bookmarks (`N`):** newest preview items (up to 3), each opening its place on the map. Two
    places with the same name show their summary or coordinates so you can tell them apart. When
    signed in, items kept only on this phone carry the **On this phone** badge, and unsent writes
-   show **Not sent yet**. When there is at least one bookmark, **Bookmarked places** (or
+   show **Not sent yet**. When there is at least one bookmark, **All bookmarks** (or
    **See all `N` bookmarks** past 3) opens the full list directly (Back returns to **You**).
 3. **Collections (`N`):** newest collections (up to 3) with their badge (`On this phone`,
    `Private`, `Public`) and place count; tapping opens that collection's page directly (Back returns
    to **You**). Past 3 collections, **See all `N` collections** opens the collections overview.
-4. **Posts (`N`):** posts, photos and typed posts about places written on this phone (including
-   unsent items waiting in the outbox), newest first. Past 3 posts, **Show all `N` posts** expands
-   inline. A plain line notes that only things about places show here and other Pubky posts are left
-   out.
-5. **Routes (`0`):** shows `No routes kept yet.`.
-6. **Tags (`N`):** Tags you placed on map places, newest first, showing each place's name (or its
+4. **Posts:** posts, photos and typed posts about places written in this session or waiting in the
+   outbox, newest first. Past 3 posts, **Show all** expands inline. Notes state that posts and
+   photos sent earlier are on their places' pages, and that only things about places show here
+   (other Pubky posts are left out).
+5. **Tags (`N`):** Tags you placed on map places, newest first, showing each place's name (or its
    link in words) and Tag label; tapping opens the place on the map. Past 3 tags, **Show all `N`
    tags** expands inline. While signing out, place rows are disabled.
 

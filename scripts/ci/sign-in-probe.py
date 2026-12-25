@@ -5,7 +5,7 @@ Pubky Ring cannot run in CI, so the test plays both other sides: a fixture sign-
 runner (fixture_relay.py, reached as the phone's 127.0.0.1 through adb reverse, set as the app's
 sign-in relay in its settings file) and Ring's return links (opened with `am start`). It checks:
 
-- Settings > Account opens the sign-in page; "Sign in with Pubky Ring" starts a sign-in and, with
+- You > Settings > Sign in with Pubky Ring opens the sign-in page; "Sign in with Pubky Ring" starts a sign-in and, with
   no Ring on the phone, shows a QR code. The QR code holds a pubkyauth:// link on the fixture relay
   whose return links are pubkymaps://auth/...?nonce=<n>, and the app listens on that relay.
 - Ring's success link brings the app back and shows "Finishing the sign-in".

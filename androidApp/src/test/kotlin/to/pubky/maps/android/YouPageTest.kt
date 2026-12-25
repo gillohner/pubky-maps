@@ -64,6 +64,7 @@ import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
 import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
 import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
 import to.pubky.maps.you.SIGN_IN_ADDS_LINE
 import to.pubky.maps.you.YouScreen
@@ -169,8 +170,9 @@ class YouPageTest {
         compose.onAllNodesWithText("Homeserver list").assertCountEquals(0)
 
         scrollTo("Tags (0)")
-        compose.onNodeWithText("Posts (0)").assertExists()
-        compose.onNodeWithText("Routes (0)").assertExists()
+        compose.onNodeWithText("Posts").assertExists()
+        compose.onAllNodesWithText("Posts (", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Routes", substring = true).assertCountEquals(0)
         compose.onNodeWithText("Tags (0)").assertExists()
         compose.onNodeWithText("Sign in to tag places on Pubky.").assertExists()
     }
@@ -196,24 +198,28 @@ class YouPageTest {
         compose.onNodeWithText("Bookmarks (1)").assertIsDisplayed()
         compose.onNodeWithText("OpenStreetMap relation 1682248").assertIsDisplayed()
         compose.onNodeWithText("Not sent yet").assertIsDisplayed()
+        compose.onNodeWithText("All bookmarks").assertExists()
+        compose.onAllNodesWithText("Bookmarked places").assertCountEquals(0)
         scrollTo("Tags (1)")
         compose.onNodeWithText("47.37689, 8.54169").assertIsDisplayed()
         compose.onNodeWithText("bench with a view").assertIsDisplayed()
     }
 
     @Test
-    fun emptySignedInShowsZeroCountsAndNoDeadButtons() {
+    fun emptySignedInShowsNoFalsePostCountOrRoutesAndExplainsEarlierPosts() {
         val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
         show(account = AccountState.SignedIn(user, cached, Connection.Online), own = OwnData(viewer = pk, known = true))
 
         compose.onNodeWithText("Bookmarks (0)").assertIsDisplayed()
         compose.onNodeWithText("Collections (0)").assertIsDisplayed()
         scrollTo("Tags (0)")
-        compose.onNodeWithText("Posts (0)").assertExists()
-        compose.onNodeWithText("Routes (0)").assertExists()
-        compose.onNodeWithText("No routes kept yet.").assertExists()
+        compose.onNodeWithText("Posts").assertExists()
+        compose.onAllNodesWithText("Posts (", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Routes", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("No routes kept yet.").assertDoesNotExist()
         compose.onNodeWithText("Tags (0)").assertExists()
         compose.onNodeWithText("See all", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(EARLIER_POSTS_ON_PLACES_LINE, substring = true).assertExists()
         compose.onNodeWithText(PLACE_POSTS_ONLY_LINE, substring = true).assertExists()
     }
 
@@ -289,11 +295,12 @@ class YouPageTest {
         val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
         show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own, dark = true)
 
-        scrollTo("Show all 5 posts")
-        compose.onNodeWithText("Posts (5)").assertIsDisplayed()
+        scrollTo("Show all")
+        compose.onNodeWithText("Posts").assertIsDisplayed()
+        compose.onAllNodesWithText("Posts (", substring = true).assertCountEquals(0)
         compose.onNodeWithText("Note 5").assertIsDisplayed()
         compose.onNodeWithText("Note 2").assertDoesNotExist()
-        compose.onNodeWithText("Show all 5 posts").performClick()
+        compose.onNodeWithText("Show all").performClick()
         scrollTo("Note 1")
         compose.onNodeWithText("Note 1").assertIsDisplayed()
         scrollTo("Show fewer")

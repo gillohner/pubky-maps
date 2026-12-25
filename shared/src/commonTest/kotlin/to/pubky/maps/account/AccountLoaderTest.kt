@@ -295,6 +295,57 @@ class AccountLoaderTest {
             assertNull(oversized.avatarUrl)
             assertNull(store.stored[USER])
         }
+
+    @Test
+    fun nonPrimitiveFieldsInProfileDoNotBreakTagsAndBookmarksRefresh() =
+        runTest {
+            val store = MemoryAvatarStore()
+            tag("a", "https://www.openstreetmap.org/node/1", "coffee", 30)
+            core.tagPaths = listOf(path("a"))
+            core.bookmarks = listOf(SavedPlace("geo:1,2", "/priv/social/v1/bookmarks/a.json"))
+            core.files["pubky://$USER/pub/social/v1/profile.json"] =
+                """{"name":{"first":"Ada"},"image":["https://example.invalid/a.png"]}""".encodeToByteArray()
+
+            val loaded = AccountLoader(core, store, now = { 0 }).loadProfiled(USER)
+
+            assertNull(loaded.account.name)
+            assertNull(loaded.avatarUrl)
+            assertEquals(listOf("coffee"), loaded.account.tags.map { it.label })
+            assertEquals(listOf("geo:1,2"), loaded.account.bookmarks.map { it.place })
+        }
+
+    @Test
+    fun wrongTypedFieldsInAvatarFileMetadataAreInvalidOrMissing() =
+        runTest {
+            val store = MemoryAvatarStore()
+            val fileUri = "pubky://$USER/pub/pubky.app/files/avatar1"
+            val blobUri = "pubky://$USER/pub/pubky.app/blobs/blob1"
+            val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3)
+            tag("a", "https://www.openstreetmap.org/node/1", "coffee", 30)
+            core.tagPaths = listOf(path("a"))
+            core.files["pubky://$USER/pub/social/v1/profile.json"] =
+                """{"name":"Ada","image":"$fileUri"}""".encodeToByteArray()
+            core.files[blobUri] = png
+
+            val badFiles =
+                listOf(
+                    """{"src":"$blobUri","content_type":"image/png","size":{"bytes":11}}""",
+                    """{"src":"$blobUri","content_type":"image/png","size":"11"}""",
+                    """{"src":"$blobUri","content_type":["image/png"],"size":11}""",
+                    """{"src":{"uri":"$blobUri"},"content_type":"image/png","size":11}""",
+                    """{"src":"$blobUri","content_type":123,"size":11}""",
+                    """{"src":["$blobUri"],"content_type":"image/png","size":[11]}""",
+                )
+            for (badFile in badFiles) {
+                store.write(USER, png)
+                core.files[fileUri] = badFile.encodeToByteArray()
+                val loaded = AccountLoader(core, store, now = { 0 }).loadProfiled(USER)
+                assertEquals("Ada", loaded.account.name)
+                assertNull(loaded.avatarUrl, "expected invalid avatar for $badFile")
+                assertNull(store.stored[USER], "expected stored avatar cleared for $badFile")
+                assertEquals(listOf("coffee"), loaded.account.tags.map { it.label })
+            }
+        }
 }
 
 private class MemoryAvatarStore : AvatarStore {

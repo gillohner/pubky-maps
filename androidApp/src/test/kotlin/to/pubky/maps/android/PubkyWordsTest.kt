@@ -213,6 +213,7 @@ class PubkyWordsTest {
             }
         }
         compose.onNodeWithText("Bookmarks (1)").assertExists()
+        compose.onNodeWithText("All bookmarks").assertExists()
         compose.onNodeWithText("Showing this phone's copy", substring = true).assertExists()
         assertNoOldWords()
     }
