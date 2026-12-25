@@ -57,13 +57,14 @@ internal fun mapCreditsOf(
     (style + layers + listOfNotNull(ServerDefaults.openStreetMap.takeIf { wheelchair || openStreetMap })).distinctBy { it.url }
 
 /**
- * The words on the map's credits chip: the copyright credits of the map style ("© OpenMapTiles
- * © OpenStreetMap" on the default style, "contributors" left for the Map data panel), or every
- * credit when none is a copyright line (a style the user added with a plain credit).
+ * The words on the map's credits chip: the copyright credits and named chip credits of what is drawn
+ * ("© OpenMapTiles © OpenStreetMap" on the default style, with "contributors" left for Map data, plus
+ * Satellite imagery credits such as "© swisstopo", "USGS" and "Sentinel-2 by EOX"), or every credit
+ * when none matches (a style the user added with a plain credit).
  */
 internal fun creditsChipText(map: List<AttributionLink>): String {
-    val copyrights = map.filter { it.label.startsWith("©") }.ifEmpty { map }
-    return copyrights.joinToString(" ") { it.lineLabel.removeSuffix(" contributors") }
+    val shown = map.filter { it.label.startsWith("©") || it.chipLabel != null }.ifEmpty { map }
+    return shown.joinToString(" ") { it.chipText }
 }
 
 /**

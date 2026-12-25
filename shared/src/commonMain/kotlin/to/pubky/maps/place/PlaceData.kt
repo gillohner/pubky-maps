@@ -126,6 +126,35 @@ data class GeoBox(
     }
 }
 
+/** Wraps a longitude in degrees onto `[-180.0, 180.0)`. */
+fun wrapLongitude(lon: Double): Double = ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+
+/**
+ * Splits a map view (`west`, `south`, `east`, `north`) into one or two [GeoBox]es in `[-180, 180]`
+ * by `[-90, 90]`: a view `360°` or wider becomes the whole width, otherwise both longitudes wrap
+ * onto `[-180, 180]` and an antimeridian crossing (`west > east`) splits into two boxes.
+ */
+fun splitViewBoxes(
+    west: Double,
+    south: Double,
+    east: Double,
+    north: Double,
+): List<GeoBox> {
+    val clampedSouth = south.coerceIn(-90.0, 90.0)
+    val clampedNorth = north.coerceIn(clampedSouth, 90.0)
+    if (east - west >= 360.0) return listOf(GeoBox(-180.0, clampedSouth, 180.0, clampedNorth))
+    val w = wrapLongitude(west)
+    val e = wrapLongitude(east).let { if (it == -180.0 && east > west) 180.0 else it }
+    return if (w <= e) {
+        listOf(GeoBox(w, clampedSouth, e, clampedNorth))
+    } else {
+        listOf(
+            GeoBox(w, clampedSouth, 180.0, clampedNorth),
+            GeoBox(-180.0, clampedSouth, e, clampedNorth),
+        )
+    }
+}
+
 /**
  * [PlaceData] over HTTP: Pinakes and Nexus through their server lists (read at every request, so a
  * settings change applies to the next one), the next server when one fails (see [ServerFallback]).

@@ -12,15 +12,17 @@ private const val PNOA_VOID_G = 0x1a
 private const val PNOA_VOID_B = 0x26
 private const val VOID_TOLERANCE = 6
 private const val MIN_CLEARED_BORDER_PIXELS = 16
+private const val BORDER_DILATE_PX = 2
 
 /**
  * Strips solid opaque edge-connected border pixels ([AerialBorderColor.White] for
  * IGN/swisstopo/basemap.at/PDOK/USGS z12, [AerialBorderColor.PnoaVoid] `#201A26` for PNOA Spain)
- * to transparent alpha in a PNG so layers underneath (swisstopo or Sentinel-2) show through without
- * holes, while leaving interior white snow or roofs and already-transparent PNGs (such as USGS
- * z13+ alpha tiles) untouched. Whole-tile blanks return [AerialTileFilter.Empty]; normal photo
- * tiles and PNGs with alpha borders return [AerialTileFilter.Keep] after a quick edge-only check
- * without re-encoding.
+ * to transparent alpha in a PNG—plus a 2 px 8-connected fringe around that cleared border to
+ * remove JPEG ringing dots—so layers underneath (swisstopo or Sentinel-2) show through without
+ * holes or white fringes, while leaving interior white snow or roofs and already-transparent PNGs
+ * (such as USGS z13+ alpha tiles) untouched. Whole-tile blanks return [AerialTileFilter.Empty];
+ * normal photo tiles and PNGs with alpha borders return [AerialTileFilter.Keep] after a quick
+ * edge-only check without re-encoding.
  */
 actual fun filterAerialTileBorder(
     bytes: ByteArray,
@@ -78,6 +80,36 @@ actual fun filterAerialTileBorder(
 
     if (tail == total) return AerialTileFilter.Empty
     if (tail < MIN_CLEARED_BORDER_PIXELS) return AerialTileFilter.Keep
+
+    // Clear 2 px more (8-connected) around the already-cleared border to remove JPEG ringing
+    // fringe without touching tiles that had no edge-connected border cleared.
+    var ringStart = 0
+    var ringEnd = tail
+    repeat(BORDER_DILATE_PX) {
+        for (i in ringStart until ringEnd) {
+            val idx = queue[i]
+            val x = idx % w
+            val y = idx / w
+            for (dy in -1..1) {
+                val ny = y + dy
+                if (ny !in 0 until h) continue
+                for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = x + dx
+                    if (nx !in 0 until w) continue
+                    val nIdx = ny * w + nx
+                    if (!visited[nIdx]) {
+                        visited[nIdx] = true
+                        pixels[nIdx] = 0
+                        queue[tail++] = nIdx
+                    }
+                }
+            }
+        }
+        ringStart = ringEnd
+        ringEnd = tail
+    }
+    if (tail == total) return AerialTileFilter.Empty
 
     val transparent = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     val out = ByteArrayOutputStream(bytes.size.coerceAtLeast(4096))

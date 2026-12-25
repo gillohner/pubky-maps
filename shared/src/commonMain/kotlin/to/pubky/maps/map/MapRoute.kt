@@ -62,8 +62,10 @@ import org.maplibre.compose.camera.CameraFit
 import org.maplibre.compose.camera.CameraMoveReason
 import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.compose.camera.CameraUpdate
+import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.interaction.MapInteractions
+import org.maplibre.compose.layers.LocationIndicatorDefaults
 import org.maplibre.compose.layers.LocationIndicatorLayer
 import org.maplibre.compose.location.LocationMeasurement
 import org.maplibre.compose.location.LocationPermission
@@ -88,10 +90,15 @@ import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.NO_SHARPER_IMAGERY_TEXT
+import to.pubky.maps.config.SATELLITE_REGIONAL_DECLARE_MIN_ZOOM
+import to.pubky.maps.config.SatelliteLayerWindow
+import to.pubky.maps.config.SatelliteViewBounds
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.fallbackSatelliteViewBox
+import to.pubky.maps.config.nextSatelliteLayerWindow
 import to.pubky.maps.config.satelliteCreditsOf
 import to.pubky.maps.config.showNoSharperImageryNote
 import to.pubky.maps.links.GeoPoint
@@ -187,6 +194,7 @@ import to.pubky.maps.typed.TypedServices
 import to.pubky.maps.typed.mergeTypedPosts
 import to.pubky.maps.typed.sentViews
 import to.pubky.maps.typed.typedPlaceUi
+import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.SidePanelMinWidth
@@ -505,6 +513,20 @@ fun MapRoute(
                 .toDp()
         } >= SidePanelMinWidth
     val pinsUnderPage by rememberUpdatedState(searchState?.mode == SearchMode.Editing && !wideScreen)
+    val satelliteWindow =
+        remember {
+            val initialCam = startView?.toCameraPosition() ?: WorldCamera
+            mutableStateOf<SatelliteLayerWindow?>(
+                if (detailLayers.satelliteActive) {
+                    SatelliteLayerWindow(
+                        boxes = listOf(fallbackSatelliteViewBox(initialCam.center.latitude, initialCam.center.longitude)),
+                        includeRegional = initialCam.zoom >= SATELLITE_REGIONAL_DECLARE_MIN_ZOOM,
+                    )
+                } else {
+                    null
+                },
+            )
+        }
     val mapState =
         rememberMapState(
             baseStyle = styleRetry.current?.let { BaseStyle.Uri(it.url) } ?: BaseStyle.Empty,
@@ -513,12 +535,15 @@ fun MapRoute(
         ) {
             // The map type over the base map's roads and areas, the overlays over it, all under its labels.
             detailLayers.typeTiles.value?.let { (type, server) ->
+                val window = satelliteWindow.value
                 MapTypeTiles(
                     type,
                     server,
                     labels = poiTiles.base?.labels,
                     satelliteAnchor = poiTiles.base?.satelliteAnchor,
                     satelliteServers = servers[Service.Satellite],
+                    satelliteViewBoxes = window?.boxes,
+                    satelliteIncludeRegional = window?.includeRegional ?: false,
                     reducedMotion = noMotion,
                 )
             }
@@ -537,7 +562,7 @@ fun MapRoute(
                 RouteLine(points, drawn = routeLineDrawn(drawnRoute, routeKey), onDrawn = { drawnRoute = routeKey })
             }
             routeStart?.let { RouteStartMark(it) }
-            LocationIndicatorLayer(id = USER_LOCATION_LAYER_ID, locationState = locationState)
+            UserLocationIndicator(locationState)
             // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.
             val pubkyPois = remember(pubkyPlaces, poiTiles.base, poiTiles.found) { poiTiles.split(pubkyPlaces) }
             val poiBase = poiTiles.base
@@ -1124,7 +1149,7 @@ fun MapRoute(
             moves = moves,
         )
 
-    val satellite = rememberSatelliteImageryState(mapState, servers, detailLayers.typeTiles.value)
+    val satellite = rememberSatelliteImageryState(mapState, servers, detailLayers.typeTiles.value, satelliteWindow)
     val mapCredits =
         mapCreditsOf(
             style = (fallback.current ?: sources.first()).attribution,
@@ -2508,13 +2533,50 @@ private class SatelliteImageryState(
 )
 
 @Composable
+private fun UserLocationIndicator(locationState: LocationState) {
+    LocationIndicatorLayer(
+        id = USER_LOCATION_LAYER_ID,
+        locationState = locationState,
+        bearingAccuracyColor = const(MapColors.LocationBearingAccuracy),
+        accuracyRadiusColor = MapColors.LocationAccuracyFill,
+        accuracyRadiusBorderColor = MapColors.LocationAccuracyBorder,
+        topImage = LocationIndicatorDefaults.topImage(color = MapColors.LocationDot),
+        bearingImage = LocationIndicatorDefaults.bearingImage(color = MapColors.LocationDot),
+    )
+}
+
+@Composable
 private fun rememberSatelliteImageryState(
     mapState: MapState,
     servers: ServerLists,
     typeTiles: Pair<MapType, ServerEntry>?,
+    windowState: MutableState<SatelliteLayerWindow?>,
 ): SatelliteImageryState {
     val satelliteServers = servers[Service.Satellite]
     val satelliteWinner = typeTiles?.takeIf { it.first == MapType.Satellite }?.second
+    LaunchedEffect(mapState, satelliteServers, satelliteWinner) {
+        if (satelliteWinner == null) {
+            windowState.value = null
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            Triple(mapState.isCameraMoving, mapState.viewport, mapState.cameraPosition)
+        }.collect { (moving, viewport, cam) ->
+            val bounds =
+                viewport?.visibleBounds?.let { b ->
+                    SatelliteViewBounds(b.west, b.south, b.east, b.north)
+                }
+            val updated =
+                nextSatelliteLayerWindow(
+                    current = windowState.value,
+                    moving = moving,
+                    zoom = cam.zoom,
+                    bounds = bounds,
+                    center = mapPoint(cam.center.latitude, cam.center.longitude),
+                )
+            if (updated != windowState.value) windowState.value = updated
+        }
+    }
     val credits by remember(satelliteServers, satelliteWinner) {
         derivedStateOf {
             if (satelliteWinner == null) return@derivedStateOf emptyList()
@@ -2522,7 +2584,7 @@ private fun rememberSatelliteImageryState(
             satelliteCreditsOf(
                 servers = satelliteServers,
                 winner = satelliteWinner,
-                center = GeoPoint(cam.center.latitude, cam.center.longitude),
+                center = mapPoint(cam.center.latitude, cam.center.longitude),
                 zoom = cam.zoom,
             )
         }
@@ -2535,7 +2597,7 @@ private fun rememberSatelliteImageryState(
                 satelliteActive = true,
                 servers = satelliteServers,
                 winner = satelliteWinner,
-                center = GeoPoint(cam.center.latitude, cam.center.longitude),
+                center = mapPoint(cam.center.latitude, cam.center.longitude),
                 zoom = cam.zoom,
             )
         }

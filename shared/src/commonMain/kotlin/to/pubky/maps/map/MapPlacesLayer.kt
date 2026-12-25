@@ -22,6 +22,7 @@ import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.areaPlaces
+import to.pubky.maps.place.splitViewBoxes
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.TAG_LABELS_BY_VALUE
 import to.pubky.maps.search.categoryOf
@@ -266,15 +267,7 @@ fun viewBox(
     south: Double,
     east: Double,
     north: Double,
-): GeoBox? {
-    val lat = { v: Double -> v.coerceIn(-90.0, 90.0) }
-    if (east - west >= 360.0) return GeoBox(-180.0, lat(south), 180.0, lat(north))
-    val wrap = { v: Double -> ((v + 180.0) % 360.0 + 360.0) % 360.0 - 180.0 }
-    val w = wrap(west)
-    val e = wrap(east).let { if (it == -180.0 && east > west) 180.0 else it }
-    if (w > e) return null
-    return GeoBox(w, lat(south), e, lat(north))
-}
+): GeoBox? = splitViewBoxes(west, south, east, north).singleOrNull()
 
 /**
  * Whether the layer may ask for the area in view. Not while a [PlaceSource.Coordinates] page is open

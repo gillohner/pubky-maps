@@ -496,10 +496,14 @@ dump=$(dump_ui sat-lucerne) || exit 1
 if grep -q "No sharper imagery here" "$dump"; then
     fail "Lucerne (covered by swisstopo) showed 'No sharper imagery here'"
 fi
+grep -q "swisstopo" "$dump" || fail "Lucerne credits chip did not show swisstopo"
+grep -q "Sentinel-2 by EOX" "$dump" || fail "Lucerne credits chip did not show Sentinel-2 by EOX"
 
 # Berlin at zoom 15 has only Sentinel-2: verify the note shows without covering the map.
 open_satellite satellite-berlin-z15 52.5200 13.4050 15.0
 wait_for "No sharper imagery here" 10 > /dev/null || fail "Sentinel-2-only Berlin z15 did not show 'No sharper imagery here'"
+dump=$(dump_ui sat-berlin) || exit 1
+grep -q "Sentinel-2 by EOX" "$dump" || fail "Berlin credits chip did not show Sentinel-2 by EOX"
 check_no_refused_edits satellite-berlin-z15
 
 # Border cities use a slightly softer label-pixel bar (0.003) in case water/forest fills much of
@@ -518,12 +522,38 @@ expect_satellite_border() {
         fail "Satellite near-white labels missing on Light theme ($1; near-white label share: $nw_label)"
 }
 
+# On Basel z16, the Rhine open-water band just below the search bar (x 0.185..0.611, y 0.1075..0.129)
+# has 0 % bright (>= 200) pixels once IGN's 2 px JPEG border fringe is stripped (vs 2.5 % unfixed).
+expect_basel_no_white_fringe() {
+    local fringe
+    fringe=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+width, height, bpp, rows = png_stats.read_png(sys.argv[2])
+bright = total = 0
+for y in range(int(0.1075 * height), int(0.129 * height)):
+    row = rows[y]
+    for x in range(int(0.185 * width), int(0.611 * width)):
+        r, g, b = row[x * bpp : x * bpp + 3]
+        total += 1
+        bright += min(r, g, b) >= 200
+print(f"{bright / total:.4f}")
+' "$here" "$out/$1.png") || fail "png_stats could not read $1.png"
+    echo "$1: Basel Rhine white-fringe share $fringe"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 0.002 else 1)" "$fringe" ||
+        fail "White JPEG fringe remains on Basel border ($1; bright share over Rhine: $fringe)"
+}
+
 # Border cities at z16: Mulhouse (IGN France above swisstopo), Bregenz (basemap.at above swisstopo),
 # and Basel (IGN blank/partial border tiles transparent so swisstopo draws underneath without white holes).
 for border in "satellite-mulhouse-z16 47.7508 7.3359" "satellite-bregenz-z16 47.5031 9.7471" "satellite-basel-z16 47.5596 7.5886"; do
     read -r bname blat blon <<< "$border"
     open_satellite "$bname" "$blat" "$blon" 16.0
     again "$bname" expect_satellite_border "$bname"
+    if [ "$bname" = "satellite-basel-z16" ]; then
+        again "$bname" expect_basel_no_white_fringe "$bname"
+    fi
     check_no_refused_edits "$bname"
     dump=$(dump_ui "$bname") || exit 1
     if grep -q "No sharper imagery here" "$dump"; then

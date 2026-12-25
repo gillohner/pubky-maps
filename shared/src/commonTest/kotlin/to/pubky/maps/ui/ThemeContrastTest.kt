@@ -144,6 +144,14 @@ class ThemeContrastTest {
     }
 
     @Test
+    fun locationAccuracyCircleIsLighterWithoutAHardBorder() {
+        assertEquals(MapColors.Route, MapColors.LocationDot)
+        assertTrue(MapColors.LocationAccuracyFill.alpha <= 0.10f)
+        assertTrue(MapColors.LocationAccuracyBorder.alpha <= 0.30f)
+        assertTrue(MapColors.LocationBearingAccuracy.alpha <= 0.30f)
+    }
+
+    @Test
     fun theContainersOverTheMapFollowTheElevationTable() {
         val light = mapSurfaceStyle(LightColors, dark = false)
         assertEquals(LightColors.surfaceContainerLowest, light.control)

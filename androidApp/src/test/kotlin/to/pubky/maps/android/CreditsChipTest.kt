@@ -279,4 +279,25 @@ class CreditsChipTest {
         showMap(attribution = manyCredits, fontScale = 2f, guidance = sampleGuidance())
         assertChipHugsLongestLine(expectedLines = 2)
     }
+
+    private val satelliteSwisstopoCredits =
+        defaultCredits +
+            AttributionLink("© swisstopo", "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices") +
+            AttributionLink(
+                "Sentinel-2 cloudless 2016 by EOX (modified Copernicus Sentinel data 2016 & 2017)",
+                "https://s2maps.eu",
+                chipLabel = "Sentinel-2 by EOX",
+            )
+
+    @Test
+    fun satelliteCreditsWithSentinel2AndSwisstopoHugAtNormalFont() {
+        showMap(attribution = satelliteSwisstopoCredits, fontScale = 1f)
+        assertChipHugsLongestLine(expectedLines = 2)
+    }
+
+    @Test
+    fun satelliteCreditsWithSentinel2AndSwisstopoHugAtLargestFont() {
+        showMap(attribution = satelliteSwisstopoCredits, fontScale = 2f)
+        assertChipHugsLongestLine(expectedLines = 4)
+    }
 }

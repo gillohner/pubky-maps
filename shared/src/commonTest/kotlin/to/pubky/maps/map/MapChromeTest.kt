@@ -71,6 +71,31 @@ class MapChromeTest {
         val own = listOf(AttributionLink("My tiles", "https://tiles.example.org"))
         assertEquals("My tiles", creditsChipText(own), "a style without a © line shows its credits as they are")
 
+        val swisstopo =
+            ServerDefaults.lists[to.pubky.maps.config.Service.Satellite]
+                .first { it.url == ServerDefaults.SWISSTOPO_URL }
+                .attribution
+        val usgs =
+            ServerDefaults.lists[to.pubky.maps.config.Service.Satellite]
+                .first { it.url == ServerDefaults.USGS_URL }
+                .attribution
+        val sentinel2 =
+            ServerDefaults.lists[to.pubky.maps.config.Service.Satellite]
+                .last()
+                .attribution
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap ©\u00A0swisstopo Sentinel-2 by EOX",
+            creditsChipText((openFreeMap + swisstopo + sentinel2).distinctBy { it.url }),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap Sentinel-2 by EOX",
+            creditsChipText((openFreeMap + sentinel2).distinctBy { it.url }),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap USGS Sentinel-2 by EOX",
+            creditsChipText((openFreeMap + usgs + sentinel2).distinctBy { it.url }),
+        )
+
         val data =
             MapDataUi(
                 map = openFreeMap,

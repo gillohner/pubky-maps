@@ -29,6 +29,12 @@ object MapColors {
     val Route = Color(0xFF1A73E8)
     val RouteCasing = Color(0xFF0B4FB3)
 
+    /** The user's location dot, heading arrow, and soft accuracy circle. */
+    val LocationDot = Route
+    val LocationAccuracyFill = Route.copy(alpha = 0.08f)
+    val LocationAccuracyBorder = Route.copy(alpha = 0.22f)
+    val LocationBearingAccuracy = Route.copy(alpha = 0.22f)
+
     /** The ring of the route's start. */
     val RouteStartRing = Color(0xFF3C4043)
 
