@@ -136,6 +136,7 @@ class PubkyMapsApplication : Application() {
             areaWheelchair = offlineDetails,
             areaBitcoin = offlineDetails,
             areaVegan = offlineDetails,
+            areaMotorhome = offlineDetails,
             overture = androidRegionOverture(regions.downloads, scope, log = BuildConfig.DEBUG),
             hiddenOverture = { if (::writes.isInitialized) writes.hiddenOverture.value else emptySet() },
         )
@@ -202,6 +203,7 @@ class PubkyMapsApplication : Application() {
             wheelchairOffline = offlineSources,
             bitcoinOffline = offlineSources,
             veganOffline = offlineSources,
+            motorhomeOffline = offlineSources,
             core = core::get,
             findOverturePlace = offlineSources::overturePlace,
             tileUrlRewrite = benchmarkSatelliteRewrite(this),

@@ -214,8 +214,17 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
 - If an EV plug is saved in **Settings → My vehicle**, charging station searches pre-select its
   **Plug** chip (clearing the chip keeps all plugs until you clear or change the query); if a fuel
   type is saved there, fuel station searches rank matching stations higher without hiding others.
+- Motorhome searches (`tourism=caravan_site`, `tourism=camp_site`, `amenity=sanitary_dump_station`,
+  `amenity=water_point`) match common European terms (`Stellplatz`, `Wohnmobilstellplatz`, `aire`,
+  `area sosta`, `area autocaravanas`, `camping`, `campsite`, `dump station`, `water point`,
+  `campervan`, `motorhome`) and carry motorhome access, power supply, fresh/drinking water, dump
+  station, max length, season and fee into search result rows and opened place pages. Searching for
+  `LPG` (`autogas`, `GPL`, `GLP`) narrows `amenity=fuel` queries in Overpass and offline regions/areas
+  by `fuel:lpg=yes|only`, skips asking Pinakes for all petrol stations by category, and hides
+  base-map tile fuel badges that lack LPG tags.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
-  `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `shelter`,
+  `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
+  `sanitary_dump_station`, `water_point`, `shelter`,
   `picnic_site`, `information`, `viewpoint`) include unnamed nodes, ways and relations, naming them
   from their `brand`, `operator`, or category label.
 - The marks are smaller red badges with the kind's icon. They need no request, so they also show

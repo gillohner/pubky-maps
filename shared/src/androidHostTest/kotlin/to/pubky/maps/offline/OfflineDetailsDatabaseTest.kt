@@ -9,6 +9,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
+import to.pubky.maps.place.MotorhomeKind
 import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.Wheelchair
 import java.io.File
@@ -382,5 +383,35 @@ class OfflineDetailsDatabaseTest {
         assertEquals(KeptDetails(mapOf("opening_hours" to "24/7"), 100, askedPlugs = false), store.detailsOf(node(55)))
         store.replace("new", 200, listOf(ElementDetails(node(56), mapOf("amenity" to "charging_station"))))
         assertEquals(KeptDetails(mapOf("amenity" to "charging_station"), 200, askedPlugs = true), store.detailsOf(node(56)))
+    }
+
+    @Test
+    fun readsMotorhomeCampDumpAndWaterSitesFromAreasWithAndWithoutOptionalDetails() {
+        val driver = driver("motorhome-area.db")
+        OfflinePlacesDatabase.Schema.create(driver)
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        index.replace(
+            "ulm",
+            100,
+            sequenceOf(
+                OfflinePlace("Stellplatz", node(10), "tourism", "caravan_site", "Caravan site", GeoPoint(48.401, 9.987)),
+                OfflinePlace("Dump", node(11), "amenity", "sanitary_dump_station", "Dump station", GeoPoint(48.402, 9.988)),
+                OfflinePlace("Café", node(12), "amenity", "cafe", "Café", GeoPoint(48.403, 9.989)),
+            ),
+        )
+        val details = SqlOfflineDetails(driver)
+        details.replace(
+            "ulm",
+            200,
+            listOf(ElementDetails(node(10), mapOf("power_supply" to "cee_blue", "fee" to "yes"))),
+        )
+        val found = details.timedMotorhomeIn(GeoBox(9.90, 48.35, 10.10, 48.45)).associateBy { it.osm }
+        assertEquals(setOf(node(10), node(11)), found.keys)
+        assertEquals(MotorhomeKind.CaravanSite, found[node(10)]?.place?.kind)
+        assertEquals(200L, found[node(10)]?.fetchedAt)
+        assertEquals("cee_blue", found[node(10)]?.place?.facts?.get("power_supply"))
+        assertEquals(MotorhomeKind.DumpStation, found[node(11)]?.place?.kind)
+        assertEquals(0L, found[node(11)]?.fetchedAt, "unsynced or unnamed element must keep fetchedAt=0 so region packs win")
+        assertNull(found[node(12)])
     }
 }

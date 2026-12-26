@@ -140,6 +140,8 @@ import to.pubky.maps.place.ForagingForestLayerState
 import to.pubky.maps.place.ForagingLayerState
 import to.pubky.maps.place.ForestSummary
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.MotorhomeLayerState
+import to.pubky.maps.place.MotorhomePlace
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageActions
@@ -3172,6 +3174,7 @@ internal class MapDetailLayers(
     val bitcoinOsmPlaces: State<List<BitcoinPlace>?>,
     val wheelchairPlaces: State<List<WheelchairPlace>?>,
     val veganPlaces: State<List<VeganPlace>?>,
+    val motorhomePlaces: State<List<MotorhomePlace>?>,
     val trailWays: State<List<TrailWay>?>,
     val overpassServers: List<String>,
     val btcMapAttribution: List<AttributionLink>,
@@ -3182,11 +3185,17 @@ internal class MapDetailLayers(
     val bitcoinState: State<BitcoinLayerState?>,
     val wheelchairState: State<WheelchairLayerState?>,
     val veganState: State<VeganLayerState?>,
+    val motorhomesState: State<MotorhomeLayerState?>,
     val trailConditionsState: State<TrailConditionsLayerState?>,
     val onRetryDetail: (MapDetail) -> Unit,
 ) {
     val satelliteActive: Boolean get() = typeTiles.value?.first == MapType.Satellite
-    val creditOsm: Boolean get() = bitcoinOsmPlaces.value != null || veganPlaces.value != null || trailWays.value != null
+    val creditOsm: Boolean
+        get() =
+            bitcoinOsmPlaces.value != null ||
+                veganPlaces.value != null ||
+                motorhomePlaces.value != null ||
+                trailWays.value != null
 
     fun creditLayers(satelliteCredits: List<AttributionLink>): List<AttributionLink> =
         (
@@ -3281,6 +3290,19 @@ private fun rememberMapDetailLayers(
             veganState?.takeIf { veganOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
         )
 
+    val motorhomesLayer = places?.motorhomes
+    val motorhomesState =
+        motorhomesLayer
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val motorhomesOn = MapDetail.Motorhomes in shownDetails
+    LaunchedEffect(motorhomesLayer, motorhomesOn) { if (!motorhomesOn) motorhomesLayer?.hide() }
+    val motorhomePlaces =
+        rememberUpdatedState(
+            motorhomesState?.takeIf { motorhomesOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
+        )
+
     val trailConditionsLayer = places?.trailConditions
     val trailConditionsState =
         trailConditionsLayer
@@ -3329,6 +3351,7 @@ private fun rememberMapDetailLayers(
                         bitcoinDrawn = bitcoinDrawn,
                         wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                         veganUnreachable = veganOn && veganState?.unreachable == true,
+                        motorhomesUnreachable = motorhomesOn && motorhomesState?.unreachable == true,
                         hikingTrailsDrawn = trailWays.value != null,
                         foragingUnreachable =
                             foraging.on && foraging.cellsState.value == null && foraging.unreachable,
@@ -3343,6 +3366,7 @@ private fun rememberMapDetailLayers(
                         bitcoinUnreachable = bitcoinUnreachable,
                         wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                         veganUnreachable = veganOn && veganState?.unreachable == true,
+                        motorhomesUnreachable = motorhomesOn && motorhomesState?.unreachable == true,
                         trailConditionsUnreachable = hikingOn && trailConditionsState?.unreachable == true,
                         foragingUnreachable = foraging.on && foraging.anyLayerUnreachable,
                     ),
@@ -3354,6 +3378,7 @@ private fun rememberMapDetailLayers(
                     if (bitcoinUnreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
                     wheelchairLayer?.tryAgain()
                     veganLayer?.tryAgain()
+                    motorhomesLayer?.tryAgain()
                     trailConditionsLayer?.tryAgain()
                     foraging.retryAll()
                     for (service in tileServices) tileLayers.retry(service, servers[service])
@@ -3371,6 +3396,7 @@ private fun rememberMapDetailLayers(
     val bitcoinStateHolder = rememberUpdatedState(bitcoinState)
     val wheelchairStateHolder = rememberUpdatedState(wheelchairState)
     val veganStateHolder = rememberUpdatedState(veganState)
+    val motorhomesStateHolder = rememberUpdatedState(motorhomesState)
     val trailConditionsStateHolder = rememberUpdatedState(trailConditionsState)
     return MapDetailLayers(
         typeTiles = typeTiles,
@@ -3380,6 +3406,7 @@ private fun rememberMapDetailLayers(
         bitcoinOsmPlaces = bitcoinOsmPlaces,
         wheelchairPlaces = wheelchairPlaces,
         veganPlaces = veganPlaces,
+        motorhomePlaces = motorhomePlaces,
         trailWays = trailWays,
         overpassServers = overpassServers,
         btcMapAttribution = btcMapAttribution,
@@ -3390,6 +3417,7 @@ private fun rememberMapDetailLayers(
         bitcoinState = bitcoinStateHolder,
         wheelchairState = wheelchairStateHolder,
         veganState = veganStateHolder,
+        motorhomesState = motorhomesStateHolder,
         trailConditionsState = trailConditionsStateHolder,
         onRetryDetail = { detail ->
             when (detail) {
@@ -3420,6 +3448,10 @@ private fun rememberMapDetailLayers(
 
                 MapDetail.Vegan -> {
                     veganLayer?.tryAgain()
+                }
+
+                MapDetail.Motorhomes -> {
+                    motorhomesLayer?.tryAgain()
                 }
 
                 MapDetail.Foraging -> {
@@ -3465,6 +3497,10 @@ private fun DetailLayersIdleEffects(
     val veganLayer = places?.vegan
     if (veganLayer != null && MapDetail.Vegan in shownDetails) {
         OverpassLayerIdle(mapState, overpassServers, online, layerHeld, veganLayer, veganLayer::onCameraIdle)
+    }
+    val motorhomesLayer = places?.motorhomes
+    if (motorhomesLayer != null && MapDetail.Motorhomes in shownDetails) {
+        OverpassLayerIdle(mapState, overpassServers, online, layerHeld, motorhomesLayer, motorhomesLayer::onCameraIdle)
     }
     val trailConditionsLayer = places?.trailConditions
     if (trailConditionsLayer != null && MapDetail.Hiking in shownDetails) {

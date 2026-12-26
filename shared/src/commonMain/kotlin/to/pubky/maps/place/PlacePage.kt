@@ -1387,6 +1387,12 @@ private fun OsmDetailRows(
         if (osm.fuels.isNotEmpty()) {
             DetailRow(PlaceKind.Fuel.icon, osm.fuels.joinToString(", "))
         }
+        osm.motorhome?.let { DetailRow(AppIcons.RvHookup, it) }
+        osm.powerSupply?.let { DetailRow(AppIcons.Bolt, it) }
+        osm.waterPoint?.let { DetailRow(AppIcons.WaterDrop, it) }
+        osm.dumpStation?.let { DetailRow(AppIcons.Info, it) }
+        osm.maxLength?.let { DetailRow(AppIcons.Straighten, it) }
+        osm.season?.let { DetailRow(AppIcons.Event, it) }
         osm.phone?.let { phone ->
             val tel = OsmDetails.telUri(phone)
             DetailRow(AppIcons.Phone, phone, if (tel != null) "Call" else null, onClick = tel?.let { { actions.onOpenLink(it) } })

@@ -447,6 +447,7 @@ internal val MapDetail.look: DetailLook
             MapDetail.Outdoor -> DetailLook(AppIcons.WaterDrop, MapColors.OutdoorLayer)
             MapDetail.Wheelchair -> DetailLook(AppIcons.Accessible, MapColors.WheelchairLayer)
             MapDetail.Vegan -> DetailLook(AppIcons.Eco, MapColors.VeganLayer)
+            MapDetail.Motorhomes -> DetailLook(AppIcons.RvHookup, MapColors.MotorhomesLayer)
             MapDetail.Foraging -> DetailLook(AppIcons.Forest, MapColors.ForagingLayer)
         }
 

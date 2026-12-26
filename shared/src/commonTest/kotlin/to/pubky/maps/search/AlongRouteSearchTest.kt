@@ -515,6 +515,7 @@ class AlongRouteSearchTest {
                     override suspend fun searchCategory(
                         tags: List<OsmTag>,
                         area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
                     ) = listOf(
                         OfflinePlace(
                             name = "Autohof Fuel",

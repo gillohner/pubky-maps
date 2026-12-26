@@ -184,4 +184,10 @@ class ThemeContrastTest {
             }
         }
     }
+    @Test
+    fun motorhomesLayerAndBadgesMeetAaWithWhiteGlyphs() {
+        for (color in listOf(MapColors.MotorhomesLayer, MapColors.MotorhomeSite, MapColors.MotorhomeCamp, MapColors.MotorhomeService)) {
+            assertTrue(contrast(Color.White, color) >= 4.5, "$color contrast ${contrast(Color.White, color)} < 4.5")
+        }
+    }
 }

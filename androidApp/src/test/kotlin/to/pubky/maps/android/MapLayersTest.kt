@@ -247,6 +247,7 @@ class MapLayersTest {
                 "Vegan",
                 "Wheelchair access",
                 "Outdoor essentials",
+                "Motorhomes",
             )
         for (name in off) {
             detail(name).assertIsOff()
@@ -326,6 +327,7 @@ class MapLayersTest {
         detail("Vegan").assertIsEnabled().assertIsOff()
         detail("Wheelchair access").assertIsEnabled().assertIsOff()
         detail("Outdoor essentials").assertIsEnabled().assertIsOff()
+        detail("Motorhomes").assertIsEnabled().assertIsOff()
         captureScreenRoboImage("screenshots/map-layers-offline-greyed-phone-light.png")
         detail("Hiking").performClick()
         assertEquals(emptyList<String>(), changes)

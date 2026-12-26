@@ -98,10 +98,19 @@ class MapLayerKindsTest {
         val offline = all.copy(usable = false)
         assertEquals(MapType.Default, offline.shownType)
         assertEquals(
-            listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks, MapDetail.Bitcoin, MapDetail.Vegan, MapDetail.Wheelchair, MapDetail.Outdoor),
+            listOf(
+                MapDetail.PubkyPlaces,
+                MapDetail.Bookmarks,
+                MapDetail.Bitcoin,
+                MapDetail.Vegan,
+                MapDetail.Wheelchair,
+                MapDetail.Outdoor,
+                MapDetail.Motorhomes,
+            ),
             offline.shownDetails,
         )
         assertTrue(offline.available(MapDetail.Vegan))
+        assertTrue(offline.available(MapDetail.Motorhomes))
         assertFalse(offline.available(MapDetail.Hiking))
         assertFalse(offline.available(MapDetail.Foraging))
         assertTrue(offline.available(MapType.Default))
@@ -161,7 +170,7 @@ class MapLayerKindsTest {
         assertEquals(41, satelliteUrls.size)
         // Each layer that needs a server names its list; Bitcoin and Wheelchair access name theirs but draw from the phone too.
         for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
-        for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan) {
+        for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan - MapDetail.Motorhomes) {
             assertEquals(detail.needsConnection, detail.service != null, "$detail")
         }
         assertEquals(Service.BtcMap, MapDetail.Bitcoin.service)
@@ -171,6 +180,8 @@ class MapLayerKindsTest {
         assertFalse(MapDetail.Wheelchair.needsConnection)
         assertEquals(Service.Overpass, MapDetail.Vegan.service)
         assertFalse(MapDetail.Vegan.needsConnection)
+        assertEquals(Service.Overpass, MapDetail.Motorhomes.service)
+        assertFalse(MapDetail.Motorhomes.needsConnection)
         assertEquals(Service.Hiking, MapDetail.Hiking.service)
         assertTrue(MapDetail.Hiking.needsConnection)
         assertEquals(Service.OpenMeteo, MapDetail.Foraging.service)
@@ -188,7 +199,14 @@ class MapLayerKindsTest {
             MapDetail.entries.filter { it.section == MapDetailSection.OnTheMap },
         )
         assertEquals(
-            listOf(MapDetail.Bitcoin, MapDetail.Vegan, MapDetail.Wheelchair, MapDetail.Outdoor, MapDetail.Foraging),
+            listOf(
+                MapDetail.Bitcoin,
+                MapDetail.Vegan,
+                MapDetail.Wheelchair,
+                MapDetail.Outdoor,
+                MapDetail.Motorhomes,
+                MapDetail.Foraging,
+            ),
             MapDetail.entries.filter { it.section == MapDetailSection.HighlightPlaces },
         )
     }

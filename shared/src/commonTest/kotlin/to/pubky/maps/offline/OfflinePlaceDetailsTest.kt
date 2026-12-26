@@ -146,6 +146,7 @@ class OverpassDetailsTest {
                 "facebook" to "cafe.example",
                 "contact:tripadvisor" to "https://www.tripadvisor.com/123",
                 "tripadvisor" to "https://www.tripadvisor.com/123",
+                "maxlength" to "8.5",
             )
         for (key in OsmDetails.KEYS) {
             assertNotNull(OsmDetails.from(mapOf(key to (values[key] ?: "yes"))), key)
@@ -167,7 +168,7 @@ class OverpassDetailsTest {
     @Test
     fun anElementWithOnlyWikiTagsIsParsedWithoutEmptyOsmDetails() {
         val prefix = "node\t99" + "\t".repeat(OsmDetails.KEYS.size)
-        val trailing = "\t".repeat(TRANSIT_MODE_KEYS.size + OsmDetails.CHARGER_OUTPUT_KEYS.size)
+        val trailing = "\t".repeat(TRANSIT_MODE_KEYS.size + OsmDetails.CHARGER_OUTPUT_KEYS.size + OsmDetails.MOTORHOME_EXTRA_KEYS.size)
         val suffix = "\t".repeat(OVERPASS_DETAIL_KEYS.size)
         val text = "$prefix\tde:Frauenkirche\tQ123\tde:Dresden$trailing\nend\t1$suffix\n"
         val parsed = assertNotNull(parseOverpassDetails(text))
@@ -186,7 +187,7 @@ class OverpassDetailsTest {
     @Test
     fun transitVehicleTagsAreParsedWithoutEmptyOsmDetails() {
         val prefix = "node\t9140785825" + "\t".repeat(OsmDetails.KEYS.size + WIKI_DETAIL_KEYS.size)
-        val trailing = "\t".repeat(OsmDetails.CHARGER_OUTPUT_KEYS.size)
+        val trailing = "\t".repeat(OsmDetails.CHARGER_OUTPUT_KEYS.size + OsmDetails.MOTORHOME_EXTRA_KEYS.size)
         val suffix = "\t".repeat(OVERPASS_DETAIL_KEYS.size)
         val text = "$prefix\tyes\tyes\t\t\t\t$trailing\nend\t1$suffix\n"
         val parsed = assertNotNull(parseOverpassDetails(text))

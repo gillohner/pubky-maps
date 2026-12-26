@@ -179,13 +179,14 @@ class HttpPlaceSearch(
         CategoryPresets.ensureLoaded(io)
         CountryLanguages.ensureLoaded(io)
         val category = text?.let { searchCategoryOf(it, languagesFor(area)) }
+        val pinakesCategory = category?.takeIf { it.requiredFacts.isEmpty() }
         val hasTags = allTags.isNotEmpty()
         val type = if (filters.type == SearchTypeFilter.Places || !hasTags) "Place" else "Place,Event"
         val limit = if (hasTags) TAG_SEARCH_PER_ASK else RESULTS_PER_SOURCE
         return pinakesFallback.first(pinakesServers()) { server ->
             val now = clock.now()
             val decoded =
-                if (category == null) {
+                if (pinakesCategory == null) {
                     val json =
                         getText(
                             pinakesSearchUrl(
@@ -202,7 +203,7 @@ class HttpPlaceSearch(
                         )
                     withContext(Dispatchers.Default) { parsePinakesAnswer(json) }
                 } else {
-                    pinakesCategory(server, category, area, viewer, within, allTags, type, limit)
+                    pinakesCategory(server, pinakesCategory, area, viewer, within, allTags, type, limit)
                 }
             if (hasTags && filters.type != SearchTypeFilter.Places) {
                 decoded.copy(items = decoded.items.filter { it.event == null || it.event.upcomingAt(now) })

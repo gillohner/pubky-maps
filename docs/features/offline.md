@@ -28,8 +28,8 @@ places, the OpenStreetMap details of those places, and the Pubky places in it wi
 - Use the map, search and [place pages](places.md) of downloaded custom areas without a connection.
 - See drinking water, toilets, shelters and picnic sites of your regions and areas without a
   connection ([Outdoor essentials](map.md#outdoor-essentials)), and see wheelchair access,
-  vegan options and bitcoin acceptance for their named places ([Wheelchair access](map.md#wheelchair-access),
-  [Vegan](map.md#vegan), [Bitcoin](map.md#bitcoin)).
+  vegan options, motorhome details and bitcoin acceptance for their named places ([Wheelchair access](map.md#wheelchair-access),
+  [Vegan](map.md#vegan), [Motorhomes](map.md#motorhomes), [Bitcoin](map.md#bitcoin)).
 
 ## Offline mode
 
@@ -387,7 +387,9 @@ named places are indexed on the phone. See
 
 A place page shows the OpenStreetMap details of its place without a connection: opening hours,
 phone, website, email, wheelchair access, cuisine, vegan options, operator, floor, fee/payment tags,
-EV charging socket counts and power outputs, fuel types (including LPG and AdBlue), and bitcoin
+EV charging socket counts and power outputs, fuel types (including LPG and AdBlue), motorhome and
+camping tags (`motorhome`, `caravan`, `power_supply`, `water_point`, `drinking_water`,
+`sanitary_dump_station*`, `maxlength`, `seasonal`), and bitcoin
 payments (the tags a place page shows).
 
 ### Of a region
@@ -433,8 +435,9 @@ How the details are kept:
 - A card with OSM details shows only its own.
 
 Search results use the kept opening hours too (see [Search](search.md#results)), the
-[Wheelchair access](map.md#wheelchair-access) and [Vegan](map.md#vegan) layers draw the kept
-`wheelchair` and `diet:vegan` tags of your regions and areas when offline or while Overpass cannot
+[Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) and
+[Motorhomes](map.md#motorhomes) layers draw the kept
+places and tags of your regions and areas when offline or while Overpass cannot
 be reached, and the [Bitcoin layer](map.md#bitcoin) draws their kept `currency:XBT`, `payment:lightning`,
 `payment:lightning_contactless` and `payment:onchain` places that BTC Map lacks.
 

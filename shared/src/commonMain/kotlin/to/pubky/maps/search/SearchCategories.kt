@@ -15,6 +15,7 @@ data class SearchCategory(
     val tags: List<OsmTag>,
     val kind: PlaceKind,
     val allowsUnnamed: Boolean = false,
+    val requiredFacts: Map<String, Set<String>> = emptyMap(),
 )
 
 /** One tile of the search page's grid: the word it shows, which is also the text its tap searches. */
@@ -49,6 +50,7 @@ fun searchCategoryOf(
     if (norm.length < 2) return null
     for (lang in languages) {
         val base = lang.substringBefore('-').lowercase()
+        LANGUAGE_EXTRA_CATEGORIES[base]?.get(norm)?.let { return it }
         if (base == "en") {
             CATEGORIES_BY_WORDS[norm]?.let { return it }
         }
@@ -133,6 +135,7 @@ internal val CATEGORY_TAGS: List<OsmTag> =
         "tourism" to "guest_house",
         "tourism" to "museum",
         "tourism" to "gallery",
+        "tourism" to "caravan_site",
         "tourism" to "camp_site",
         "leisure" to "fitness_centre",
         "leisure" to "swimming_pool",
@@ -147,6 +150,8 @@ internal val EXTRA_CATEGORY_TAGS: List<OsmTag> =
         "amenity" to "parking",
         "amenity" to "drinking_water",
         "amenity" to "charging_station",
+        "amenity" to "sanitary_dump_station",
+        "amenity" to "water_point",
         "amenity" to "bicycle_parking",
         "amenity" to "shelter",
         "amenity" to "bench",
@@ -157,13 +162,27 @@ internal val EXTRA_CATEGORY_TAGS: List<OsmTag> =
         "tourism" to "viewpoint",
     ).map { (key, value) -> OsmTag(key, value) }
 
-private val UNNAMED_TOLERANT_TAGS: Set<OsmTag> = EXTRA_CATEGORY_TAGS.toSet()
+private val UNNAMED_TOLERANT_TAGS: Set<OsmTag> =
+    (EXTRA_CATEGORY_TAGS + OsmTag("tourism", "caravan_site")).toSet()
 
 internal fun searchCategoryForTags(tags: List<OsmTag>): SearchCategory =
     SearchCategory(
         tags = tags,
         kind = placeKindOf(tags.first().key, tags.first().value, photonType = null),
         allowsUnnamed = tags.any { it in UNNAMED_TOLERANT_TAGS },
+    )
+
+private val CARAVAN_SITE_TAG = OsmTag("tourism", "caravan_site")
+private val CAMP_SITE_TAG = OsmTag("tourism", "camp_site")
+private val DUMP_STATION_TAG = OsmTag("amenity", "sanitary_dump_station")
+private val WATER_POINT_TAG = OsmTag("amenity", "water_point")
+
+private val LPG_CATEGORY =
+    SearchCategory(
+        tags = listOf(OsmTag("amenity", "fuel")),
+        kind = PlaceKind.Fuel,
+        allowsUnnamed = true,
+        requiredFacts = mapOf("fuel:lpg" to setOf("yes", "only")),
     )
 
 /** Other words people type for a category, with the tags they mean. */
@@ -178,7 +197,51 @@ private val OTHER_WORDS: Map<String, List<OsmTag>> =
         "groceries" to listOf(OsmTag("shop", "supermarket"), OsmTag("shop", "convenience")),
         "church" to listOf(OsmTag("amenity", "place_of_worship")),
         "takeaway" to listOf(OsmTag("amenity", "fast_food")),
-        "campsite" to listOf(OsmTag("tourism", "camp_site")),
+        "campsite" to listOf(CAMP_SITE_TAG),
+        "camping" to listOf(CAMP_SITE_TAG),
+        "camp ground" to listOf(CAMP_SITE_TAG),
+        "campground" to listOf(CAMP_SITE_TAG),
+        "camping ground" to listOf(CAMP_SITE_TAG),
+        "motorhome" to listOf(CARAVAN_SITE_TAG),
+        "motorhome site" to listOf(CARAVAN_SITE_TAG),
+        "camper" to listOf(CARAVAN_SITE_TAG),
+        "campervan" to listOf(CARAVAN_SITE_TAG),
+        "camper stop" to listOf(CARAVAN_SITE_TAG),
+        "camperstop" to listOf(CARAVAN_SITE_TAG),
+        "caravan" to listOf(CARAVAN_SITE_TAG),
+        "rv" to listOf(CARAVAN_SITE_TAG),
+        "rv park" to listOf(CARAVAN_SITE_TAG),
+        "rv site" to listOf(CARAVAN_SITE_TAG),
+        "stellplatz" to listOf(CARAVAN_SITE_TAG),
+        "stellplatze" to listOf(CARAVAN_SITE_TAG),
+        "wohnmobil" to listOf(CARAVAN_SITE_TAG),
+        "wohnmobile" to listOf(CARAVAN_SITE_TAG),
+        "wohnmobilstellplatz" to listOf(CARAVAN_SITE_TAG),
+        "aire" to listOf(CARAVAN_SITE_TAG),
+        "aire de camping car" to listOf(CARAVAN_SITE_TAG),
+        "aire camping car" to listOf(CARAVAN_SITE_TAG),
+        "camping car" to listOf(CARAVAN_SITE_TAG),
+        "area sosta" to listOf(CARAVAN_SITE_TAG),
+        "area di sosta" to listOf(CARAVAN_SITE_TAG),
+        "area autocaravanas" to listOf(CARAVAN_SITE_TAG),
+        "autocaravana" to listOf(CARAVAN_SITE_TAG),
+        "motorhome dump" to listOf(DUMP_STATION_TAG),
+        "camper dump" to listOf(DUMP_STATION_TAG),
+        "chemical toilet" to listOf(DUMP_STATION_TAG),
+        "waste disposal" to listOf(DUMP_STATION_TAG),
+        "grey water" to listOf(DUMP_STATION_TAG),
+        "black water" to listOf(DUMP_STATION_TAG),
+        "camper service" to listOf(DUMP_STATION_TAG),
+        "vidange" to listOf(DUMP_STATION_TAG),
+        "entsorgung" to listOf(DUMP_STATION_TAG),
+        "scarico" to listOf(DUMP_STATION_TAG),
+        "motorhome water" to listOf(WATER_POINT_TAG),
+        "camper water" to listOf(WATER_POINT_TAG),
+        "fresh water" to listOf(WATER_POINT_TAG),
+        "water fill" to listOf(WATER_POINT_TAG),
+        "point d eau" to listOf(WATER_POINT_TAG),
+        "wasserstelle" to listOf(WATER_POINT_TAG),
+        "frischwasser" to listOf(WATER_POINT_TAG),
         "bike shop" to listOf(OsmTag("shop", "bicycle")),
         // A chemist sells medicine in British English, toiletries elsewhere (shop=chemist, "Drugstore").
         "chemist" to listOf(OsmTag("amenity", "pharmacy"), OsmTag("shop", "chemist")),
@@ -191,6 +254,46 @@ private val OTHER_WORDS: Map<String, List<OsmTag>> =
         "charging" to listOf(OsmTag("amenity", "charging_station")),
         "charging station" to listOf(OsmTag("amenity", "charging_station")),
         "ev charging" to listOf(OsmTag("amenity", "charging_station")),
+    )
+
+private val LPG_WORDS: List<String> =
+    listOf("lpg", "autogas", "auto gas", "gpl", "glp", "liquefied petroleum gas")
+
+private val LANGUAGE_EXTRA_CATEGORIES: Map<String, Map<String, SearchCategory>> =
+    mapOf(
+        "de" to
+            mapOf(
+                "stellplatz" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "stellplatze" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "wohnmobilstellplatz" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "autogas" to LPG_CATEGORY,
+                "lpg" to LPG_CATEGORY,
+            ),
+        "fr" to
+            mapOf(
+                "aire" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "aires" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "aire de camping car" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "gpl" to LPG_CATEGORY,
+                "lpg" to LPG_CATEGORY,
+            ),
+        "it" to
+            mapOf(
+                "area sosta" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "area di sosta" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "gpl" to LPG_CATEGORY,
+                "lpg" to LPG_CATEGORY,
+            ),
+        "es" to
+            mapOf(
+                "area autocaravanas" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "autocaravana" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "autocaravanas" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "glp" to LPG_CATEGORY,
+                "lpg" to LPG_CATEGORY,
+            ),
+        "nl" to mapOf("lpg" to LPG_CATEGORY, "autogas" to LPG_CATEGORY),
+        "pt" to mapOf("gpl" to LPG_CATEGORY, "glp" to LPG_CATEGORY, "lpg" to LPG_CATEGORY),
     )
 
 /**
@@ -219,17 +322,20 @@ internal fun withSingularAndPlural(words: String): Set<String> {
 
 private val CATEGORIES_BY_WORDS: Map<String, SearchCategory> =
     buildMap {
+        val tagged = LinkedHashMap<String, List<OsmTag>>()
         for (tag in CATEGORY_TAGS + EXTRA_CATEGORY_TAGS) {
             val label = categoryOf(tag.key, tag.value, photonType = null) ?: continue
             val words = withPlural(normalizeForMatch(label)) + withPlural(normalizeForMatch(tag.value))
             for (word in words) {
                 // A word two tags give keeps the first: the list is in order of interest.
-                if (word !in this) put(word, listOf(tag))
+                if (word !in tagged) tagged[word] = listOf(tag)
             }
         }
         // The other words name their tags whatever the labels say ("bar" also finds pubs).
-        for ((words, tags) in OTHER_WORDS) withPlural(normalizeForMatch(words)).forEach { put(it, tags) }
-    }.mapValues { (_, tags) -> searchCategoryForTags(tags) }
+        for ((words, tags) in OTHER_WORDS) withPlural(normalizeForMatch(words)).forEach { tagged[it] = tags }
+        tagged.forEach { (word, tags) -> put(word, searchCategoryForTags(tags)) }
+        for (word in LPG_WORDS) put(normalizeForMatch(word), LPG_CATEGORY)
+    }
 
 /**
  * The category a search resolved for the current results, even when active charger filters suppress
@@ -260,7 +366,12 @@ internal fun SearchState.resolvedCategory(): SearchCategory? {
  * ("Kiosk") or typed coordinates are no search for a kind.
  */
 val SearchState.categoryOnMap: SearchCategory?
-    get() = if (filters.hasChargerFilter) null else resolvedCategory()
+    get() =
+        if (filters.hasChargerFilter) {
+            null
+        } else {
+            resolvedCategory()?.takeIf { it.requiredFacts.isEmpty() }
+        }
 
 /** One selectable OpenStreetMap place kind for adding a missing place. */
 data class OsmPlaceCategory(

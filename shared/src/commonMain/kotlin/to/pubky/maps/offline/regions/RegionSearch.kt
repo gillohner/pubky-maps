@@ -24,6 +24,8 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.TimedBitcoin
 import to.pubky.maps.place.TimedBitcoinPlaces
+import to.pubky.maps.place.TimedMotorhome
+import to.pubky.maps.place.TimedMotorhomePlaces
 import to.pubky.maps.place.TimedVegan
 import to.pubky.maps.place.TimedVeganPlaces
 import to.pubky.maps.place.TimedWheelchair
@@ -72,7 +74,8 @@ class RegionSearch(
     OfflineLocality,
     TimedWheelchairPlaces,
     TimedBitcoinPlaces,
-    TimedVeganPlaces {
+    TimedVeganPlaces,
+    TimedMotorhomePlaces {
     /** A region's search file as opened: [file] is null when it is in a format this app does not read. */
     private class Opened(
         val pack: RegionPack,
@@ -186,6 +189,7 @@ class RegionSearch(
     override suspend fun searchCategory(
         tags: List<OsmTag>,
         area: SearchArea,
+        requiredFacts: Map<String, Set<String>>,
     ): List<OfflinePlace>? =
         withContext(io) {
             val files = files()
@@ -198,7 +202,7 @@ class RegionSearch(
                             async {
                                 val file = open.file ?: return@async emptyList()
                                 try {
-                                    file.placesByTags(tags, area)
+                                    file.placesByTags(tags, area, requiredFacts)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
@@ -249,6 +253,8 @@ class RegionSearch(
      * data time (`place = null` when `diet:vegan` is absent).
      */
     override fun timedVeganIn(box: GeoBox): List<TimedVegan> = timedFromRegions { file, at -> file.timedVeganIn(box, at) }
+
+    override fun timedMotorhomeIn(box: GeoBox): List<TimedMotorhome> = timedFromRegions { file, at -> file.timedMotorhomeIn(box, at) }
 
     /** The district and town of [point] by the labels of the first region that has places around it; null when none has. */
     override fun localityOf(
@@ -322,6 +328,10 @@ class OfflineSources(
         object : TimedVeganPlaces {
             override fun timedVeganIn(box: GeoBox): List<TimedVegan> = emptyList()
         },
+    private val areaMotorhome: TimedMotorhomePlaces =
+        object : TimedMotorhomePlaces {
+            override fun timedMotorhomeIn(box: GeoBox): List<TimedMotorhome> = emptyList()
+        },
     private val overture: RegionOverture? = null,
     private val hiddenOverture: () -> Set<String> = { emptySet() },
 ) : OfflinePlaceSearch,
@@ -329,7 +339,8 @@ class OfflineSources(
     OfflineLocality,
     TimedWheelchairPlaces,
     TimedBitcoinPlaces,
-    TimedVeganPlaces {
+    TimedVeganPlaces,
+    TimedMotorhomePlaces {
     override suspend fun search(
         query: String,
         area: SearchArea,
@@ -370,11 +381,12 @@ class OfflineSources(
     override suspend fun searchCategory(
         tags: List<OsmTag>,
         area: SearchArea,
+        requiredFacts: Map<String, Set<String>>,
     ): List<OfflinePlace>? {
-        val fromRegions = regions.searchCategory(tags, area)
+        val fromRegions = regions.searchCategory(tags, area, requiredFacts)
         val fromAreas =
             try {
-                areas.searchCategory(tags, area)
+                areas.searchCategory(tags, area, requiredFacts)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -420,6 +432,12 @@ class OfflineSources(
     override fun timedBitcoinIn(box: GeoBox): List<TimedBitcoin> = regions.timedBitcoinIn(box) + areaBitcoin.timedBitcoinIn(box)
 
     override fun timedVeganIn(box: GeoBox): List<TimedVegan> = regions.timedVeganIn(box) + areaVegan.timedVeganIn(box)
+
+    override fun timedMotorhomeIn(box: GeoBox): List<TimedMotorhome> =
+        (regions.timedMotorhomeIn(box) + areaMotorhome.timedMotorhomeIn(box))
+            .groupBy { it.osm }
+            .values
+            .map { candidates -> candidates.maxBy { it.fetchedAt } }
 
     override fun localityOf(
         osm: OsmId?,

@@ -166,7 +166,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    DKV, UTA, Bitcoin/Lightning), EV charging sockets with plug counts and output power in kW
    (showing **"Plug not known"** on a charging station when socket tags are missing and the active
    source queried plug tags), fuel types
-   (diesel, petrol grades, LPG, CNG, AdBlue, E85), and trail difficulty (`sac_scale`), trail visibility and surface when the
+   (diesel, petrol grades, LPG, CNG, AdBlue, E85), motorhome facts (motorhome/caravan access,
+   power hookup, fresh or drinking water on motorhome/camping/service sites, dump station and grey
+   water / chemical toilet support, max length and seasonal opening), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
    `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
    reads it on demand (`GET /v1/resources/by-uri`, else `POST /v1/resolve` on servers listing
@@ -178,8 +180,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    card brings none, from those a downloaded region or a custom area
    [keeps on the phone](offline.md#place-details-without-a-connection), merged per tag with
    search-carried tags (`PlaceRef.facts` winning per tag), together with any missing
-   wheelchair access, vegan options or trail conditions that a newer answer of the
-   [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) or
+   wheelchair access, vegan options, motorhome details or trail conditions that a newer answer of the
+   [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan),
+   [Motorhomes](map.md#motorhomes) or
    [Hiking](map.md#hiking) layer got for the place. When a public transport
    stop's card carries partial OpenStreetMap details without vehicle tags (`tram`, `bus`,
    `trolleybus`, `subway`, `train`, `ferry`), kept offline and search-carried vehicle tags are still

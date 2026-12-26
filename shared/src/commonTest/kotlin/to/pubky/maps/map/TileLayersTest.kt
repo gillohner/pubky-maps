@@ -368,6 +368,26 @@ class TileLayersTest {
     }
 
     @Test
+    fun motorhomesIsAskedForTheViewNotAsTilesAndStaysDrawnOffline() {
+        val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Motorhomes), usable = true)
+        assertEquals(listOf(MapDetail.Motorhomes), online.shownDetails)
+        assertEquals(emptySet(), online.tileServices())
+        val offline = online.copy(usable = false)
+        assertEquals(listOf(MapDetail.Motorhomes), offline.shownDetails)
+        assertEquals("Motorhomes on", offline.changedFromDefault)
+        assertEquals(emptySet(), offline.withNotDrawn(emptyMap(), streetPhotosDrawn = false).notDrawnDetails)
+        val failed = online.withNotDrawn(emptyMap(), streetPhotosDrawn = false, motorhomesUnreachable = true)
+        assertEquals(setOf(MapDetail.Motorhomes), failed.notDrawnDetails)
+        assertEquals(null, failed.changedFromDefault)
+        assertEquals(
+            "Can't reach the motorhomes layer",
+            cantReachLine(
+                unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap(), motorhomesUnreachable = true),
+            ),
+        )
+    }
+
+    @Test
     fun foragingIsAskedOnlineOnlyAndNamedWhenUnreachable() {
         assertEquals(false, Service.OpenMeteo in TILE_LAYER_SERVICES)
         val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Foraging), usable = true)

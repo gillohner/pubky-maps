@@ -671,6 +671,9 @@ object AppIcons {
         )
     }
 
+    /** The Layers panel's Motorhomes, and motorhome detail rows (Material Icons "rv_hookup"). */
+    val RvHookup: ImageVector by lazy { icon("RvHookup", RV_HOOKUP_GLYPH) }
+
     val Bike: ImageVector by lazy {
         icon(
             "Bike",
@@ -732,13 +735,7 @@ object AppIcons {
 
     /** The Layers panel's Outdoor essentials (Material Symbols "water_drop"). */
     val WaterDrop: ImageVector by lazy {
-        icon(
-            "WaterDrop",
-            "M480-80q-137 0-228.5-94T160-408q0-62 28-124t70-119q42-57 91-107t91-87q8-8 18.5-11.5T480-860q11 0 21.5 3.5" +
-                "T520-845q42 37 91 87t91 107q42 57 70 119t28 124q0 140-91.5 234T480-80Zm0-80q104 0 172-70.5T720-408" +
-                "q0-73-60.5-165T480-774Q361-665 300.5-573T240-408q0 107 68 177.5T480-160Zm0-320Zm11 280q12-1 20.5-9.5T520-230" +
-                "q0-14-9-22.5t-23-7.5q-41 3-87-22.5T343-375q-2-11-10.5-18t-19.5-7q-14 0-23 10.5t-6 24.5q17 91 80 130t127 35Z",
-        )
+        icon("WaterDrop", WATER_DROP_GLYPH)
     }
 
     /** The Layers panel's Transit (Material Symbols "train"). */
@@ -1314,3 +1311,16 @@ internal const val BITCOIN_SIGN =
         "T600-800v45q52 14 86 56.5t34 98.5q0 29-10 55.5T682-497q35 21 56.5 57t21.5 80q0 66-47 113t-113 47v40q0 17-11.5 28.5" +
         "T560-120q-17 0-28.5-11.5T520-160v-40h-80v40q0 17-11.5 28.5T400-120q-17 0-28.5-11.5T360-160Zm40-360h160q33 0 56.5-23.5" +
         "T640-600q0-33-23.5-56.5T560-680H400v160Zm0 240h200q33 0 56.5-23.5T680-360q0-33-23.5-56.5T600-440H400v160Z"
+
+/** Material Symbols Rounded "water_drop" (filled, weight 400; Apache-2.0), used by Outdoor and Motorhome water points. */
+internal const val WATER_DROP_GLYPH =
+    "M480-80q-137 0-228.5-94T160-408q0-62 28-124t70-119q42-57 91-107t91-87q8-8 18.5-11.5T480-860q11 0 21.5 3.5" +
+        "T520-845q42 37 91 87t91 107q42 57 70 119t28 124q0 140-91.5 234T480-80Zm0-80q104 0 172-70.5T720-408" +
+        "q0-73-60.5-165T480-774Q361-665 300.5-573T240-408q0 107 68 177.5T480-160Zm0-320Zm11 280q12-1 20.5-9.5T520-230" +
+        "q0-14-9-22.5t-23-7.5q-41 3-87-22.5T343-375q-2-11-10.5-18t-19.5-7q-14 0-23 10.5t-6 24.5q17 91 80 130t127 35Z"
+
+/** Material Icons "rv_hookup" (filled, Apache-2.0) scaled to the 960 grid, also the motorhomes layer's badge. */
+internal const val RV_HOOKUP_GLYPH =
+    "M800-280v-240c0-44-36-80-80-80H280v-80l-120 120 120 120v-80h160v120H160v120c0 44 36 80 80 80h80" +
+        "c0 66.4 53.6 120 120 120s120-53.6 120-120h320v-80H800ZM440-160c-22 0-40-18-40-40s18-40 40-40 40 18 40 40-18 40-40 40Z" +
+        "M720-400H560v-120h160v120ZM680-880v80H360v80h320v80l120-120-120-120Z"

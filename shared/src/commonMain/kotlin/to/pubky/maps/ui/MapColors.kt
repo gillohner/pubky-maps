@@ -174,6 +174,16 @@ object MapColors {
     val TrailAlpineCasing = Color(0xFF0D47A1)
 
     /**
+     * Motorhome sites, camp sites and service points (dump stations, water points): deep cyan-slate
+     * for caravan/motorhome sites (7.7:1 with white glyph), pine green for camp sites (6.4:1 with
+     * white glyph) and warm brown for dump/water service points (9.2:1 with white glyph).
+     */
+    val MotorhomeSite = Color(0xFF0E5A6A)
+    val MotorhomeCamp = Color(0xFF2E6B3E)
+    val MotorhomeService = Color(0xFF5D4037)
+    val MotorhomesLayer = MotorhomeSite
+
+    /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for
      * Satellite. One set for both themes, as a map's thumbnail is a picture.

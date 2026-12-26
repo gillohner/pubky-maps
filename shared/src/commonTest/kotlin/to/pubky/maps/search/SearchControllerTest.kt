@@ -161,6 +161,7 @@ class SearchControllerTest {
             override suspend fun searchCategory(
                 tags: List<OsmTag>,
                 area: SearchArea,
+                requiredFacts: Map<String, Set<String>>,
             ): List<OfflinePlace>? {
                 offlineCategoryQueries += tags
                 return offlineCategoryPlaces

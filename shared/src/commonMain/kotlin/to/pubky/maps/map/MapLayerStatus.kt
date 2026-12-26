@@ -16,6 +16,8 @@ import to.pubky.maps.place.ForagingLayer
 import to.pubky.maps.place.ForagingLayerState
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.MapPlace
+import to.pubky.maps.place.MotorhomeLayer
+import to.pubky.maps.place.MotorhomeLayerState
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.TrailConditionsLayer
 import to.pubky.maps.place.TrailConditionsLayerState
@@ -95,6 +97,7 @@ data class MapDetailStatusSignals(
     val outdoorDrawn: Boolean? = null,
     val wheelchair: WheelchairLayerState? = null,
     val vegan: VeganLayerState? = null,
+    val motorhomes: MotorhomeLayerState? = null,
     val trailConditions: TrailConditionsLayerState? = null,
     val foraging: ForagingLayerState? = null,
     val foragingForests: ForagingForestLayerState? = null,
@@ -172,6 +175,17 @@ fun detailStatus(
                 minZoom = VeganLayer.MIN_ZOOM,
                 usable = signals.choice.usable,
                 state = signals.vegan,
+                held = signals.isHeld(detail),
+            ) { GeoPoint(it.lat, it.lon) }
+        }
+
+        MapDetail.Motorhomes -> {
+            cellLayerStatus(
+                zoom = zoom,
+                view = view,
+                minZoom = MotorhomeLayer.MIN_ZOOM,
+                usable = signals.choice.usable,
+                state = signals.motorhomes,
                 held = signals.isHeld(detail),
             ) { GeoPoint(it.lat, it.lon) }
         }
@@ -439,6 +453,7 @@ internal fun MapDetail.nearestTargetZoom(currentZoom: Double): Double =
         MapDetail.Bookmarks, MapDetail.Bitcoin -> max(currentZoom, BitcoinLayer.MIN_OSM_ZOOM + 1.0)
         MapDetail.Wheelchair -> max(currentZoom, WheelchairLayer.MIN_ZOOM + 0.1)
         MapDetail.Vegan -> max(currentZoom, VeganLayer.MIN_ZOOM + 0.1)
+        MapDetail.Motorhomes -> max(currentZoom, MotorhomeLayer.MIN_ZOOM + 0.1)
         MapDetail.Outdoor -> max(currentZoom, OUTDOOR_MIN_ZOOM + 0.1)
         MapDetail.Foraging -> max(currentZoom, ForagingLayer.MIN_ZOOM + 0.1)
         MapDetail.StreetPhotos -> max(currentZoom, STREET_PHOTO_LINES_ZOOM.toDouble())
@@ -457,6 +472,7 @@ internal val MapDetail.servicePart: ServicePart?
             MapDetail.Outdoor -> null
             MapDetail.Wheelchair -> ServicePart.Wheelchair
             MapDetail.Vegan -> ServicePart.Vegan
+            MapDetail.Motorhomes -> ServicePart.Motorhomes
             MapDetail.Foraging -> ServicePart.Foraging
         }
 
@@ -478,5 +494,6 @@ private fun MapDetail.phrase(): String =
         MapDetail.Outdoor -> "outdoor essentials"
         MapDetail.Wheelchair -> "wheelchair access"
         MapDetail.Vegan -> "vegan places"
+        MapDetail.Motorhomes -> "motorhome places"
         MapDetail.Foraging -> "foraging forecast"
     }

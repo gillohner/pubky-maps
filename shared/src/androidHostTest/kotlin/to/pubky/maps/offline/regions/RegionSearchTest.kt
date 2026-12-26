@@ -13,9 +13,13 @@ import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
+import to.pubky.maps.place.MotorhomeKind
+import to.pubky.maps.place.MotorhomePlace
 import to.pubky.maps.place.OfflineLocality
 import to.pubky.maps.place.TimedBitcoin
 import to.pubky.maps.place.TimedBitcoinPlaces
+import to.pubky.maps.place.TimedMotorhome
+import to.pubky.maps.place.TimedMotorhomePlaces
 import to.pubky.maps.place.TimedVegan
 import to.pubky.maps.place.TimedVeganPlaces
 import to.pubky.maps.place.TimedWheelchair
@@ -367,6 +371,7 @@ class RegionSearchTest {
     private var areaWheelchair: List<TimedWheelchair> = emptyList()
     private var areaBitcoin: List<TimedBitcoin> = emptyList()
     private var areaVegan: List<TimedVegan> = emptyList()
+    private var areaMotorhome: List<TimedMotorhome> = emptyList()
     private var areaLocality: String? = "From the area's labels"
     private val sources =
         OfflineSources(
@@ -381,6 +386,7 @@ class RegionSearchTest {
                     override suspend fun searchCategory(
                         tags: List<OsmTag>,
                         area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
                     ) = areaPlaces?.filter { p -> tags.any { it.key == p.key && it.value == p.value } }
                 },
             areaDetails = KeptPlaceDetails { areaDetails },
@@ -396,6 +402,10 @@ class RegionSearchTest {
             areaVegan =
                 object : TimedVeganPlaces {
                     override fun timedVeganIn(box: GeoBox) = areaVegan
+                },
+            areaMotorhome =
+                object : TimedMotorhomePlaces {
+                    override fun timedMotorhomeIn(box: GeoBox) = areaMotorhome
                 },
         )
 
@@ -637,5 +647,30 @@ class RegionSearchTest {
             "Bahnhofstrasse 12, 8999 Seldwyla",
             found.first { it.osm == node(10) }.address,
         )
+    }
+
+    @Test
+    fun motorhomePlacesInViewMergeAreasByNewestFetch() {
+        val box = seldwyla.view!!
+        val oldSite = MotorhomePlace(node(998), 47.001, 8.001, "Old Aire", MotorhomeKind.CaravanSite)
+        val newSite =
+            MotorhomePlace(
+                node(998),
+                47.001,
+                8.001,
+                "Updated Aire",
+                MotorhomeKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site", "fee" to "no"),
+            )
+        areaMotorhome =
+            listOf(
+                TimedMotorhome(node(998), oldSite, 1_000L),
+                TimedMotorhome(node(998), newSite, 2_000L),
+                TimedMotorhome(node(997), MotorhomePlace(node(997), 47.002, 8.002, null, MotorhomeKind.WaterPoint), 2_000L),
+            )
+        val merged = sources.motorhomeIn(box).associateBy { it.osm }
+        assertEquals("Updated Aire", merged[node(998)]?.name)
+        assertEquals("no", merged[node(998)]?.facts?.get("fee"))
+        assertEquals(MotorhomeKind.WaterPoint, merged[node(997)]?.kind)
     }
 }

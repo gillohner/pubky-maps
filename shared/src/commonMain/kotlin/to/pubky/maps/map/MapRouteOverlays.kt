@@ -370,6 +370,9 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     detailLayers.veganPlaces.value?.let { shown ->
         VeganPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
     }
+    detailLayers.motorhomePlaces.value?.let { shown ->
+        MotorhomePins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+    }
     val foraging = input.foraging
     foraging.cellsState.value?.let { shown ->
         ForagingPins(shown, under = poiBase?.streetNames, onSelect = foraging.openCell)
@@ -1461,6 +1464,7 @@ private fun rememberLayerStatusPresentation(
                 outdoorDrawn = ui.outdoorDrawnState.value,
                 wheelchair = currentMap.detailLayers.wheelchairState.value,
                 vegan = currentMap.detailLayers.veganState.value,
+                motorhomes = currentMap.detailLayers.motorhomesState.value,
                 trailConditions = currentMap.detailLayers.trailConditionsState.value,
                 foraging = currentMap.foraging.layerState,
                 foragingForests = currentMap.foraging.forestLayerState,

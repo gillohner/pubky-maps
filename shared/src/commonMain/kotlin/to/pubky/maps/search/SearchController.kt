@@ -1443,7 +1443,7 @@ class SearchController(
             val offlineCategoryJob =
                 if (category != null && offline != null) {
                     launch {
-                        val places = searchOfflineCategory(category.tags, area)
+                        val places = searchOfflineCategory(category.tags, area, category.requiredFacts)
                         if (!places.isNullOrEmpty()) {
                             val kept = keptDetails(places.map { it.osm })
                             publish(
@@ -1572,9 +1572,10 @@ class SearchController(
     private suspend fun searchOfflineCategory(
         tags: List<OsmTag>,
         area: SearchArea,
+        requiredFacts: Map<String, Set<String>> = emptyMap(),
     ): List<OfflinePlace>? =
         try {
-            offline?.searchCategory(tags, area)
+            offline?.searchCategory(tags, area, requiredFacts)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -137,6 +137,28 @@ internal class SqlOverpassCellStore(
             },
         )
 
+    fun motorhomes(): OverpassCellCache<MotorhomePlace> =
+        forLayer(
+            layer = "motorhomes",
+            serializer = ListSerializer(CachedMotorhomeDto.serializer()),
+            toDto = { place ->
+                CachedMotorhomeDto(
+                    type = place.osm.type.name,
+                    id = place.osm.id,
+                    lat = place.lat,
+                    lon = place.lon,
+                    name = place.name,
+                    kind = place.kind.name,
+                    facts = place.facts,
+                )
+            },
+            fromDto = { dto ->
+                val type = OsmType.entries.firstOrNull { it.name == dto.type } ?: return@forLayer null
+                val kind = MotorhomeKind.entries.firstOrNull { it.name == dto.kind } ?: return@forLayer null
+                MotorhomePlace(OsmId(type, dto.id), dto.lat, dto.lon, dto.name, kind, dto.facts)
+            },
+        )
+
     private fun <P, D> forLayer(
         layer: String,
         serializer: kotlinx.serialization.KSerializer<List<D>>,
@@ -219,4 +241,15 @@ private data class CachedForestDto(
     val lon: Double,
     val name: String? = null,
     val leafType: String,
+)
+
+@Serializable
+private data class CachedMotorhomeDto(
+    val type: String,
+    val id: Long,
+    val lat: Double,
+    val lon: Double,
+    val name: String? = null,
+    val kind: String,
+    val facts: Map<String, String> = emptyMap(),
 )

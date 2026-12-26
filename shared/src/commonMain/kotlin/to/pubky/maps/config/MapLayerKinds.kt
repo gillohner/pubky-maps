@@ -165,6 +165,19 @@ enum class MapDetail(
     ),
 
     /**
+     * Motorhome and caravan sites, camp sites, dump stations and water points from OpenStreetMap, or
+     * from downloaded regions and custom offline areas.
+     */
+    Motorhomes(
+        "motorhomes",
+        "Motorhomes",
+        onByDefault = false,
+        service = Service.Overpass,
+        needsConnection = false,
+        section = MapDetailSection.HighlightPlaces,
+    ),
+
+    /**
      * Mushroom and foraging fruiting forecast from the last 14 days of rain and temperature
      * (Open-Meteo, per 0.1° grid cell) and species season. Shown in the panel only in season until
      * the Nature theme exists.

@@ -206,6 +206,22 @@ WHERE p.osm_id IS NOT NULL
 AND p.lat >= :south AND p.lat < :north AND p.lon >= :west AND p.lon < :east
 ORDER BY a.fetched_at DESC;
 
+-- Motorhome sites, campsites, dump stations and water points in a box (with their newest details
+-- when kept), to draw the Motorhomes layer offline. Elements without a kept details row keep
+-- fetched_at = 0 so they never overwrite a region pack's motorhome tags.
+motorhomePlacesInBox:
+SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.tag_key, p.tag_value, d.facts, COALESCE(a.fetched_at, 0) AS fetched_at
+FROM place p
+LEFT JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type
+LEFT JOIN details_area a ON a.id = d.area
+WHERE p.osm_id IS NOT NULL
+AND p.lat >= :south AND p.lat < :north AND p.lon >= :west AND p.lon < :east
+AND (
+    (p.tag_key = 'tourism' AND p.tag_value IN ('caravan_site', 'camp_site'))
+    OR (p.tag_key = 'amenity' AND p.tag_value IN ('sanitary_dump_station', 'water_point'))
+)
+ORDER BY COALESCE(a.fetched_at, 0) DESC;
+
 placesByTag:
 SELECT * FROM place
 WHERE tag_key = :key AND tag_value = :value
@@ -217,4 +233,23 @@ SELECT * FROM place
 WHERE tag_key = :key AND tag_value = :value
 AND lat BETWEEN :south AND :north AND lon BETWEEN :west AND :east
 ORDER BY (lat - :lat) * (lat - :lat) + (lon - :lon) * (lon - :lon)
+LIMIT :limit;
+
+placesByTagWithDetails:
+SELECT place.*, d.facts FROM place
+JOIN details d ON d.osm_id = place.osm_id AND d.osm_type = place.osm_type
+WHERE place.tag_key = :key AND place.tag_value = :value
+AND d.facts LIKE :factPattern
+AND d.facts NOT LIKE :excludedPattern
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+LIMIT :limit;
+
+placesByTagInWithDetails:
+SELECT place.*, d.facts FROM place
+JOIN details d ON d.osm_id = place.osm_id AND d.osm_type = place.osm_type
+WHERE place.tag_key = :key AND place.tag_value = :value
+AND place.lat >= :south AND place.lat <= :north AND place.lon >= :west AND place.lon <= :east
+AND d.facts LIKE :factPattern
+AND d.facts NOT LIKE :excludedPattern
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
 LIMIT :limit;

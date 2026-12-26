@@ -5,6 +5,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -13,7 +16,9 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OfflineLocality
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.matchesRequiredFacts
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -38,6 +43,7 @@ fun interface OfflinePlaceSearch {
     suspend fun searchCategory(
         tags: List<OsmTag>,
         area: SearchArea,
+        requiredFacts: Map<String, Set<String>> = emptyMap(),
     ): List<OfflinePlace>? = null
 }
 
@@ -153,33 +159,104 @@ class SqlOfflinePlaceIndex internal constructor(
     override suspend fun searchCategory(
         tags: List<OsmTag>,
         area: SearchArea,
+        requiredFacts: Map<String, Set<String>>,
     ): List<OfflinePlace>? =
         withContext(io) {
             if (queries.areas().executeAsList().isEmpty()) return@withContext null
             if (tags.isEmpty()) return@withContext emptyList()
-            val limit = WordSearch.RESULTS.toLong()
             val view = area.viewToAsk
-            val found = ArrayList<OfflinePlace>()
-            for (tag in tags) {
-                if (view != null) {
-                    found +=
-                        queries
-                            .placesByTagIn(
-                                tag.key,
-                                tag.value,
-                                view.south,
-                                view.north,
-                                view.west,
-                                view.east,
-                                area.centre.lat,
-                                area.centre.lon,
-                                limit,
-                                placeOfRow,
-                            ).executeAsList()
+            val unique =
+                if (requiredFacts.isEmpty()) {
+                    val limit = WordSearch.RESULTS.toLong()
+                    val found = ArrayList<OfflinePlace>()
+                    for (tag in tags) {
+                        if (view != null) {
+                            found +=
+                                queries
+                                    .placesByTagIn(
+                                        tag.key,
+                                        tag.value,
+                                        view.south,
+                                        view.north,
+                                        view.west,
+                                        view.east,
+                                        area.centre.lat,
+                                        area.centre.lon,
+                                        limit,
+                                        placeOfRow,
+                                    ).executeAsList()
+                        }
+                        found +=
+                            queries.placesByTag(tag.key, tag.value, area.centre.lat, area.centre.lon, limit, placeOfRow).executeAsList()
+                    }
+                    found.distinctBy { it.osm ?: it }.sortedBy { distanceMeters(it.point, area.centre) }
+                } else {
+                    val firstReq = requiredFacts.entries.first()
+                    val factPattern = "%\"${firstReq.key}\"%"
+                    val excludedPattern = if ("no" !in firstReq.value) "%\"${firstReq.key}\":\"no\"%" else "__none__"
+                    val candidates = ArrayList<OfflinePlace>()
+                    val mapper = {
+                        id: Long,
+                        areaId: String,
+                        name: String,
+                        osmType: String?,
+                        osmId: Long?,
+                        key: String,
+                        value: String,
+                        category: String?,
+                        lat: Double,
+                        lon: Double,
+                        locality: String?,
+                        factsText: String,
+                        ->
+                        val base = placeOfRow(id, areaId, name, osmType, osmId, key, value, category, lat, lon, locality)
+                        val facts =
+                            try {
+                                SearchJson.decodeFromString(factsSerializer, factsText)
+                            } catch (_: SerializationException) {
+                                emptyMap()
+                            } catch (_: IllegalArgumentException) {
+                                emptyMap()
+                            }
+                        if (facts.matchesRequiredFacts(requiredFacts)) base.copy(facts = facts) else base.copy(facts = emptyMap())
+                    }
+                    for (tag in tags) {
+                        if (view != null) {
+                            candidates +=
+                                queries
+                                    .placesByTagInWithDetails(
+                                        tag.key,
+                                        tag.value,
+                                        view.south,
+                                        view.north,
+                                        view.west,
+                                        view.east,
+                                        factPattern,
+                                        excludedPattern,
+                                        area.centre.lat,
+                                        area.centre.lon,
+                                        REQUIRED_FACT_FETCH_LIMIT,
+                                        mapper,
+                                    ).executeAsList()
+                        }
+                        candidates +=
+                            queries
+                                .placesByTagWithDetails(
+                                    tag.key,
+                                    tag.value,
+                                    factPattern,
+                                    excludedPattern,
+                                    area.centre.lat,
+                                    area.centre.lon,
+                                    REQUIRED_FACT_FETCH_LIMIT,
+                                    mapper,
+                                ).executeAsList()
+                    }
+                    candidates
+                        .filter { it.facts.matchesRequiredFacts(requiredFacts) }
+                        .distinctBy { it.osm ?: it }
+                        .sortedBy { distanceMeters(it.point, area.centre) }
                 }
-                found += queries.placesByTag(tag.key, tag.value, area.centre.lat, area.centre.lon, limit, placeOfRow).executeAsList()
-            }
-            val unique = found.distinctBy { it.osm ?: it }.sortedBy { distanceMeters(it.point, area.centre) }
             if (view == null) return@withContext unique.take(WordSearch.RESULTS)
             val (inside, outside) = unique.partition { view.contains(it.point) }
             inside.take(WordSearch.RESULTS) + outside.take(WordSearch.RESULTS)
@@ -369,6 +446,9 @@ private fun osmOf(
 
 /** Pieces of one street (or other place without an OSM element) closer than this are one result. */
 private const val SAME_PIECE_METERS = 1_500.0
+
+private const val REQUIRED_FACT_FETCH_LIMIT = 500L
+private val factsSerializer = MapSerializer(String.serializer(), String.serializer())
 
 /**
  * Keeps the first of the places without an OSM element that share a name and a category within

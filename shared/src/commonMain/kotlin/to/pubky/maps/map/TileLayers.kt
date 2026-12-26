@@ -294,6 +294,7 @@ fun MapLayerChoice.withNotDrawn(
     bitcoinDrawn: Boolean = false,
     wheelchairUnreachable: Boolean = false,
     veganUnreachable: Boolean = false,
+    motorhomesUnreachable: Boolean = false,
     hikingTrailsDrawn: Boolean = false,
     foragingUnreachable: Boolean = false,
 ): MapLayerChoice {
@@ -309,6 +310,7 @@ fun MapLayerChoice.withNotDrawn(
                     MapDetail.Bitcoin -> !bitcoinDrawn
                     MapDetail.Wheelchair -> wheelchairUnreachable
                     MapDetail.Vegan -> veganUnreachable
+                    MapDetail.Motorhomes -> motorhomesUnreachable
                     MapDetail.Hiking -> tileStates[Service.Hiking] !is TileLayerState.Shown && !hikingTrailsDrawn
                     MapDetail.Foraging -> foragingUnreachable
                     else -> detail.service in TILE_LAYER_SERVICES && tileStates[detail.service] !is TileLayerState.Shown
@@ -328,6 +330,8 @@ fun unreachableLayers(
     wheelchairUnreachable: Boolean = false,
     /** Vegan is on and no Overpass server answered for a part of the view. */
     veganUnreachable: Boolean = false,
+    /** Motorhomes is on and no Overpass server answered for a part of the view. */
+    motorhomesUnreachable: Boolean = false,
     /** Hiking is on and no Overpass server answered for its `sac_scale` trails in view. */
     trailConditionsUnreachable: Boolean = false,
     /** Foraging is on and no Open-Meteo server answered for a part of the view. */
@@ -352,6 +356,10 @@ fun unreachableLayers(
 
                 MapDetail.Vegan -> {
                     if (veganUnreachable) listOf(detail.reachName) else emptyList()
+                }
+
+                MapDetail.Motorhomes -> {
+                    if (motorhomesUnreachable) listOf(detail.reachName) else emptyList()
                 }
 
                 MapDetail.Hiking -> {
