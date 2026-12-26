@@ -1,94 +1,246 @@
 package to.pubky.maps.place
 
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import to.pubky.maps.config.readBundledAssetText
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.search.registerTestSearchAssets
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
-/** A place's opening hours are judged at the place's own time, not the phone's. */
+/** A place's opening hours are judged at the place's own time worldwide, not the phone's. */
 class PlaceClockTest {
-    private val newYork = TimeZone.of("America/New_York")
     private val zurich = TimeZone.of("Europe/Zurich")
+    private val newYork = TimeZone.of("America/New_York")
+
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
 
     @Test
-    fun centralEuropeanPlacesAreOnZurichTime() {
-        val places =
-            mapOf(
-                "Zürich" to GeoPoint(47.3769, 8.5417),
-                "Berlin" to GeoPoint(52.5200, 13.4050),
-                "Vienna" to GeoPoint(48.2082, 16.3738),
-                "Rome" to GeoPoint(41.9028, 12.4964),
-                "Palermo" to GeoPoint(38.1157, 13.3615),
-                "Warsaw" to GeoPoint(52.2297, 21.0122),
-                "Kraków" to GeoPoint(50.0647, 19.9450),
-                "Budapest" to GeoPoint(47.4979, 19.0402),
-                "Novi Sad" to GeoPoint(45.2671, 19.8335),
-                "Paris" to GeoPoint(48.8566, 2.3522),
-                "Marseille" to GeoPoint(43.2965, 5.3698),
-                "Barcelona" to GeoPoint(41.3874, 2.1686),
-                "Palma" to GeoPoint(39.5696, 2.6502),
-                "Madrid" to GeoPoint(40.4168, -3.7038),
-                "Seville" to GeoPoint(37.3891, -5.9845),
-                "Málaga" to GeoPoint(36.7213, -4.4214),
-                "Cádiz" to GeoPoint(36.5271, -6.2886),
-                "Nantes" to GeoPoint(47.2184, -1.5536),
-                "Brest" to GeoPoint(48.3904, -4.4861),
-                "Calais" to GeoPoint(50.9513, 1.8587),
-                "Brussels" to GeoPoint(50.8503, 4.3517),
-                "Amsterdam" to GeoPoint(52.3676, 4.9041),
-                "Hamburg" to GeoPoint(53.5511, 9.9937),
+    fun citySetAndWorldwidePlacesResolveToRealTimeZones() =
+        runTest {
+            PlaceTimeZones.ensureLoaded()
+            val expected =
+                mapOf(
+                    "Lucerne" to "Europe/Zurich",
+                    "Berlin" to "Europe/Berlin",
+                    "London" to "Europe/London",
+                    "New York" to "America/New_York",
+                    "São Paulo" to "America/Sao_Paulo",
+                    "Nairobi" to "Africa/Nairobi",
+                    "Dubai" to "Asia/Dubai",
+                    "Bangkok" to "Asia/Bangkok",
+                    "Tokyo" to "Asia/Tokyo",
+                    "Sydney" to "Australia/Sydney",
+                    // European places outside the old Central Europe boxes:
+                    "Copenhagen" to "Europe/Copenhagen",
+                    "Stockholm" to "Europe/Stockholm",
+                    "A Coruña" to "Europe/Madrid",
+                    "Belgrade" to "Europe/Belgrade",
+                    "Lisbon" to "Europe/Lisbon",
+                    "Vila Real de Santo António" to "Europe/Lisbon",
+                    "Ayamonte" to "Europe/Madrid",
+                    "Las Palmas (Canaries)" to "Atlantic/Canary",
+                    "Ponta Delgada (Azores)" to "Atlantic/Azores",
+                    "Kaliningrad" to "Europe/Kaliningrad",
+                    "Helsinki" to "Europe/Helsinki",
+                    "Dublin" to "Europe/Dublin",
+                    // Enclaves, microstates, split zones and islands:
+                    "Vatican" to "Europe/Vatican",
+                    "Monaco-Ville" to "Europe/Monaco",
+                    "Monte Carlo" to "Europe/Monaco",
+                    "San Marino" to "Europe/San_Marino",
+                    "Campione d'Italia" to "Europe/Rome",
+                    "Baarle-Hertog" to "Europe/Brussels",
+                    "Büsingen" to "Europe/Busingen",
+                    "Vaduz" to "Europe/Vaduz",
+                    "Gibraltar" to "Europe/Gibraltar",
+                    "Phoenix (no DST)" to "America/Phoenix",
+                    "Window Rock (Navajo DST)" to "America/Denver",
+                    "Tijuana" to "America/Tijuana",
+                    "San Diego" to "America/Los_Angeles",
+                    "El Paso" to "America/Denver",
+                    "Singapore" to "Asia/Singapore",
+                    "Hong Kong" to "Asia/Hong_Kong",
+                    "Macau" to "Asia/Macau",
+                    "Western Macau" to "Asia/Macau",
+                    "Kathmandu" to "Asia/Kathmandu",
+                    "Kolkata" to "Asia/Kolkata",
+                    "Chatham Islands" to "Pacific/Chatham",
+                    "Lord Howe Island" to "Australia/Lord_Howe",
+                    // Coastal points slightly over water:
+                    "Sydney Opera House" to "Australia/Sydney",
+                    "Liberty Island" to "America/New_York",
+                )
+            val points =
+                mapOf(
+                    "Lucerne" to GeoPoint(47.0502, 8.3093),
+                    "Berlin" to GeoPoint(52.5200, 13.4050),
+                    "London" to GeoPoint(51.5072, -0.1276),
+                    "New York" to GeoPoint(40.7128, -74.0060),
+                    "São Paulo" to GeoPoint(-23.5505, -46.6333),
+                    "Nairobi" to GeoPoint(-1.2921, 36.8219),
+                    "Dubai" to GeoPoint(25.2048, 55.2708),
+                    "Bangkok" to GeoPoint(13.7563, 100.5018),
+                    "Tokyo" to GeoPoint(35.6762, 139.6503),
+                    "Sydney" to GeoPoint(-33.8688, 151.2093),
+                    "Copenhagen" to GeoPoint(55.6761, 12.5683),
+                    "Stockholm" to GeoPoint(59.3293, 18.0686),
+                    "A Coruña" to GeoPoint(43.3623, -8.4115),
+                    "Belgrade" to GeoPoint(44.7866, 20.4489),
+                    "Lisbon" to GeoPoint(38.7223, -9.1393),
+                    "Vila Real de Santo António" to GeoPoint(37.1950, -7.4170),
+                    "Ayamonte" to GeoPoint(37.2130, -7.4050),
+                    "Las Palmas (Canaries)" to GeoPoint(28.1235, -15.4363),
+                    "Ponta Delgada (Azores)" to GeoPoint(37.7412, -25.6756),
+                    "Kaliningrad" to GeoPoint(54.7104, 20.4522),
+                    "Helsinki" to GeoPoint(60.1699, 24.9384),
+                    "Dublin" to GeoPoint(53.3498, -6.2603),
+                    "Vatican" to GeoPoint(41.9029, 12.4534),
+                    "Monaco-Ville" to GeoPoint(43.7311, 7.4239),
+                    "Monte Carlo" to GeoPoint(43.7401, 7.4272),
+                    "San Marino" to GeoPoint(43.9424, 12.4578),
+                    "Campione d'Italia" to GeoPoint(45.9675, 8.9708),
+                    "Baarle-Hertog" to GeoPoint(51.4383, 4.9317),
+                    "Büsingen" to GeoPoint(47.6969, 8.6908),
+                    "Vaduz" to GeoPoint(47.1410, 9.5209),
+                    "Gibraltar" to GeoPoint(36.1408, -5.3536),
+                    "Phoenix (no DST)" to GeoPoint(33.4484, -112.0740),
+                    "Window Rock (Navajo DST)" to GeoPoint(35.6806, -109.0512),
+                    "Tijuana" to GeoPoint(32.5149, -117.0382),
+                    "San Diego" to GeoPoint(32.7157, -117.1611),
+                    "El Paso" to GeoPoint(31.7619, -106.4850),
+                    "Singapore" to GeoPoint(1.3521, 103.8198),
+                    "Hong Kong" to GeoPoint(22.3193, 114.1694),
+                    "Macau" to GeoPoint(22.1987, 113.5439),
+                    "Western Macau" to GeoPoint(22.198, 113.535),
+                    "Kathmandu" to GeoPoint(27.7172, 85.3240),
+                    "Kolkata" to GeoPoint(22.5726, 88.3639),
+                    "Chatham Islands" to GeoPoint(-43.95, -176.55),
+                    "Lord Howe Island" to GeoPoint(-31.5553, 159.0821),
+                    "Sydney Opera House" to GeoPoint(-33.8568, 151.2153),
+                    "Liberty Island" to GeoPoint(40.6892, -74.0445),
+                )
+            for ((name, point) in points) {
+                val want = expected.getValue(name)
+                assertEquals(TimeZone.of(want), placeTimeZone(point), name)
+            }
+        }
+
+    @Test
+    fun openOceanFallsBackToNull() =
+        runTest {
+            PlaceTimeZones.ensureLoaded()
+            assertNull(placeTimeZone(GeoPoint(30.0, -40.0)), "Mid-Atlantic Ocean")
+            assertNull(placeTimeZone(GeoPoint(0.0, -150.0)), "Central Pacific Ocean")
+            assertTrue(PlaceTimeZones.version.value >= 1)
+        }
+
+    @Test
+    fun everyBundledZoneIdResolvesToAValidTimeZone() {
+        val tsv = requireNotNull(readBundledAssetText("place/timezones.tsv.gz"))
+        val zoneIds =
+            tsv
+                .lineSequence()
+                .filter { it.startsWith("Z\t") }
+                .map { it.substring(2).trim() }
+                .toList()
+        assertEquals(419, zoneIds.size)
+        for (id in zoneIds) {
+            assertNotNull(PlaceTimeZones.resolveTimeZone(id), "Unresolved zone: $id")
+        }
+    }
+
+    @Test
+    fun aPolygonOfAnUnknownZoneDoesNotPassToTheNextZone() {
+        val zones =
+            PlaceTimeZones.parse(
+                "Z\tNowhere/Unknown\nP\t0,0,1,1\t0,0;1,0;1,1;0,1\n" +
+                    "Z\tEurope/Zurich\nP\t8,47,9,48\t8,47;9,47;9,48;8,48\n",
             )
-        for ((name, point) in places) assertEquals(zurich, placeTimeZone(point), name)
+        assertEquals(listOf(zurich), zones.map { it.zone })
+        assertEquals(
+            8f,
+            zones
+                .single()
+                .polygons
+                .single()
+                .west,
+        )
     }
 
     @Test
-    fun placesOnAnotherClockAreNotTakenForCentralEurope() {
-        val places =
-            mapOf(
-                "London" to GeoPoint(51.5072, -0.1276),
-                "Ramsgate" to GeoPoint(51.3358, 1.4160),
-                "Lowestoft" to GeoPoint(52.4811, 1.7500),
-                "Isle of Wight" to GeoPoint(50.5800, -1.2900),
-                "Jersey" to GeoPoint(49.1858, -2.1100),
-                "Dublin" to GeoPoint(53.3498, -6.2603),
-                "Lisbon" to GeoPoint(38.7223, -9.1393),
-                "Faro" to GeoPoint(37.0194, -7.9304),
-                "Vila Real de Santo António" to GeoPoint(37.1950, -7.4170),
-                "Tangier" to GeoPoint(35.7595, -5.8340),
-                "Miranda do Douro" to GeoPoint(41.4956, -6.2738),
-                "Algiers" to GeoPoint(36.7538, 3.0588),
-                "Annaba" to GeoPoint(36.9000, 7.7667),
-                "Bizerte" to GeoPoint(37.2744, 9.8739),
-                "Kaliningrad" to GeoPoint(54.7104, 20.4522),
-                "Corfu" to GeoPoint(39.6243, 19.9217),
-                "Timișoara" to GeoPoint(45.7489, 21.2087),
-                "Uzhhorod" to GeoPoint(48.6208, 22.2879),
-                "Lviv" to GeoPoint(49.8397, 24.0297),
-                "Grodno" to GeoPoint(53.6694, 23.8131),
-                "Vilnius" to GeoPoint(54.6872, 25.2797),
-                "Helsinki" to GeoPoint(60.1699, 24.9384),
-                "New York" to GeoPoint(40.7128, -74.0060),
-            )
-        for ((name, point) in places) assertNull(placeTimeZone(point), name)
+    fun placesInXinjiangKeepBeijingTime() =
+        runTest {
+            PlaceTimeZones.ensureLoaded()
+            val beijing = TimeZone.of("Asia/Shanghai")
+            assertEquals(beijing, placeTimeZone(GeoPoint(39.4677, 75.9938)), "Kashgar")
+            assertEquals(beijing, placeTimeZone(GeoPoint(43.8256, 87.6168)), "Urumqi")
+        }
+
+    @Test
+    fun newYorkTokyoAndSydneyPlacesUseLocalTimeOnAPhoneSetToZurich() =
+        runTest {
+            PlaceTimeZones.ensureLoaded()
+            // 15:00 in Zürich on a Wednesday in November (winter):
+            // New York is 09:00 (-6 h), Tokyo is 23:00 (+8 h), Sydney is 01:00 next day (+10 h AEDT).
+            val winterInstant = LocalDateTime(2026, 11, 25, 15, 0).toInstant(zurich)
+            val winterClock = PlaceClock(winterInstant, zurich)
+            val nyPoint = GeoPoint(40.7128, -74.0060)
+            val tokyoPoint = GeoPoint(35.6762, 139.6503)
+            val sydneyPoint = GeoPoint(-33.8688, 151.2093)
+            assertEquals(LocalDateTime(2026, 11, 25, 9, 0), winterClock.at(nyPoint))
+            assertEquals(LocalDateTime(2026, 11, 25, 23, 0), winterClock.at(tokyoPoint))
+            assertEquals(LocalDateTime(2026, 11, 26, 1, 0), winterClock.at(sydneyPoint))
+
+            // 15:00 in Zürich in July (northern summer, southern winter):
+            // New York is 09:00 (both DST), Tokyo is 22:00 (+7 h, no DST), Sydney is 23:00 (+8 h AEST).
+            val summerInstant = LocalDateTime(2026, 7, 1, 15, 0).toInstant(zurich)
+            val summerClock = PlaceClock(summerInstant, zurich)
+            assertEquals(LocalDateTime(2026, 7, 1, 9, 0), summerClock.at(nyPoint))
+            assertEquals(LocalDateTime(2026, 7, 1, 22, 0), summerClock.at(tokyoPoint))
+            assertEquals(LocalDateTime(2026, 7, 1, 23, 0), summerClock.at(sydneyPoint))
+
+            // Phoenix does not observe DST while Navajo Nation (Window Rock) does:
+            val phoenix = GeoPoint(33.4484, -112.0740)
+            val windowRock = GeoPoint(35.6806, -109.0512)
+            assertEquals(LocalDateTime(2026, 7, 1, 6, 0), summerClock.at(phoenix))
+            assertEquals(LocalDateTime(2026, 7, 1, 7, 0), summerClock.at(windowRock))
+        }
+
+    @Test
+    fun aZurichPlaceIsToldZurichTimeOnAPhoneSetToNewYork() =
+        runTest {
+            PlaceTimeZones.ensureLoaded()
+            // 06:00 in New York is 12:00 in Zürich.
+            val clock = PlaceClock(LocalDateTime(2026, 11, 25, 6, 0).toInstant(newYork), newYork)
+            assertEquals(LocalDateTime(2026, 11, 25, 12, 0), clock.at(GeoPoint(47.3769, 8.5417)))
+            val summer = PlaceClock(LocalDateTime(2026, 7, 1, 6, 0).toInstant(newYork), newYork)
+            assertEquals(LocalDateTime(2026, 7, 1, 12, 0), summer.at(GeoPoint(47.3769, 8.5417)))
+        }
+
+    @Test
+    fun preLoadFallbackCoversCentralEuropeAndLeavesOtherRegionsNull() {
+        assertEquals(zurich, fallbackCentralEuropeTimeZone(GeoPoint(47.3769, 8.5417)))
+        assertEquals(zurich, fallbackCentralEuropeTimeZone(GeoPoint(52.5200, 13.4050)))
+        assertNull(fallbackCentralEuropeTimeZone(GeoPoint(51.5072, -0.1276)))
+        assertNull(fallbackCentralEuropeTimeZone(GeoPoint(40.7128, -74.0060)))
     }
 
     @Test
-    fun aZurichPlaceIsToldZurichTimeOnAPhoneSetToNewYork() {
-        // 06:00 in New York is 12:00 in Zürich.
-        val clock = PlaceClock(LocalDateTime(2026, 11, 25, 6, 0).toInstant(newYork), newYork)
-        assertEquals(LocalDateTime(2026, 11, 25, 12, 0), clock.at(GeoPoint(47.3769, 8.5417)))
-        // In summer too: both keep summer time, and Zürich stays six hours ahead.
-        val summer = PlaceClock(LocalDateTime(2026, 7, 1, 6, 0).toInstant(newYork), newYork)
-        assertEquals(LocalDateTime(2026, 7, 1, 12, 0), summer.at(GeoPoint(47.3769, 8.5417)))
-    }
-
-    @Test
-    fun aPlaceOfUnknownZoneOrWithoutAPointIsToldThePhonesTime() {
-        val clock = PlaceClock(LocalDateTime(2026, 11, 25, 6, 0).toInstant(newYork), newYork)
-        assertEquals(LocalDateTime(2026, 11, 25, 6, 0), clock.at(GeoPoint(51.5072, -0.1276)))
-        assertEquals(LocalDateTime(2026, 11, 25, 6, 0), clock.at(null))
-    }
+    fun openOceanOrWithoutAPointFallsBackToThePhonesTime() =
+        runTest {
+            PlaceTimeZones.ensureLoaded()
+            val clock = PlaceClock(LocalDateTime(2026, 11, 25, 6, 0).toInstant(newYork), newYork)
+            assertEquals(LocalDateTime(2026, 11, 25, 6, 0), clock.at(GeoPoint(30.0, -40.0)))
+            assertEquals(LocalDateTime(2026, 11, 25, 6, 0), clock.at(null))
+        }
 }

@@ -5,6 +5,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.BoundaryPolygon
+import to.pubky.maps.place.BoundaryRing
+import to.pubky.maps.place.findContainingOrNearest
+import to.pubky.maps.place.parseBoundaryBounds
+import to.pubky.maps.place.parseBoundaryRing
 import kotlin.concurrent.Volatile
 
 /**
@@ -14,92 +19,10 @@ import kotlin.concurrent.Volatile
 internal object CountryLanguages {
     private const val ASSET_NAME = "countries.tsv.gz"
 
-    /** Coastal fallback radius (~33 km) when simplified 50m shorelines place a coastal city slightly offshore. */
-    private const val COASTAL_TOLERANCE_DEG_SQ = 0.3 * 0.3
-
-    private class Ring(
-        val coords: FloatArray,
-    ) {
-        val count: Int get() = coords.size / 2
-
-        fun contains(
-            lon: Double,
-            lat: Double,
-        ): Boolean {
-            var inside = false
-            val n = count
-            var j = n - 1
-            for (i in 0 until n) {
-                val xi = coords[2 * i].toDouble()
-                val yi = coords[2 * i + 1].toDouble()
-                val xj = coords[2 * j].toDouble()
-                val yj = coords[2 * j + 1].toDouble()
-                if ((yi > lat) != (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) {
-                    inside = !inside
-                }
-                j = i
-            }
-            return inside
-        }
-
-        fun distanceSqTo(
-            lon: Double,
-            lat: Double,
-        ): Double {
-            var best = Double.POSITIVE_INFINITY
-            val n = count
-            for (i in 0 until n) {
-                val next = if (i + 1 < n) i + 1 else 0
-                val ax = coords[2 * i].toDouble()
-                val ay = coords[2 * i + 1].toDouble()
-                val bx = coords[2 * next].toDouble()
-                val by = coords[2 * next + 1].toDouble()
-                val dx = bx - ax
-                val dy = by - ay
-                val len2 = dx * dx + dy * dy
-                val d =
-                    if (len2 == 0.0) {
-                        (lon - ax) * (lon - ax) + (lat - ay) * (lat - ay)
-                    } else {
-                        val t = (((lon - ax) * dx + (lat - ay) * dy) / len2).coerceIn(0.0, 1.0)
-                        val cx = ax + t * dx
-                        val cy = ay + t * dy
-                        (lon - cx) * (lon - cx) + (lat - cy) * (lat - cy)
-                    }
-                if (d < best) best = d
-            }
-            return best
-        }
-    }
-
-    private class Polygon(
-        val west: Float,
-        val south: Float,
-        val east: Float,
-        val north: Float,
-        val outer: Ring,
-        val holes: List<Ring>,
-    ) {
-        fun mayContain(
-            lon: Double,
-            lat: Double,
-            pad: Double = 0.0,
-        ): Boolean = lon in (west - pad)..(east + pad) && lat in (south - pad)..(north + pad)
-
-        fun contains(
-            lon: Double,
-            lat: Double,
-        ): Boolean {
-            if (!mayContain(lon, lat)) return false
-            if (!outer.contains(lon, lat)) return false
-            return holes.none { it.contains(lon, lat) }
-        }
-    }
-
     private class Country(
         val code: String,
         val languages: List<String>,
-        val polygons: List<Polygon>,
+        val polygons: List<BoundaryPolygon>,
     )
 
     @Volatile
@@ -146,23 +69,7 @@ internal object CountryLanguages {
     private fun findCountry(point: GeoPoint): Country? {
         val all = countries()
         if (all.isEmpty()) return null
-        val lon = point.lon
-        val lat = point.lat
-        all.firstOrNull { country -> country.polygons.any { it.contains(lon, lat) } }?.let { return it }
-        // Coastal fallback when simplified 50m coastline puts a harbour/island slightly offshore.
-        var best: Country? = null
-        var bestDist = COASTAL_TOLERANCE_DEG_SQ
-        for (country in all) {
-            for (poly in country.polygons) {
-                if (!poly.mayContain(lon, lat, pad = 0.35)) continue
-                val d = poly.outer.distanceSqTo(lon, lat)
-                if (d < bestDist) {
-                    bestDist = d
-                    best = country
-                }
-            }
-        }
-        return best
+        return findContainingOrNearest(all, point.lon, point.lat) { it.polygons }
     }
 
     private fun addLanguageVariants(
@@ -186,15 +93,15 @@ internal object CountryLanguages {
         val result = ArrayList<Country>(250)
         var code: String? = null
         var langs: List<String> = emptyList()
-        var polygons = ArrayList<Polygon>()
-        var curOuter: Ring? = null
+        var polygons = ArrayList<BoundaryPolygon>()
+        var curOuter: BoundaryRing? = null
         var curBounds: FloatArray? = null
-        var curHoles = ArrayList<Ring>()
+        var curHoles = ArrayList<BoundaryRing>()
 
         fun flushPolygon() {
             val outer = curOuter ?: return
             val b = curBounds ?: return
-            polygons += Polygon(b[0], b[1], b[2], b[3], outer, curHoles)
+            polygons += BoundaryPolygon(b[0], b[1], b[2], b[3], outer, curHoles)
             curOuter = null
             curBounds = null
             curHoles = ArrayList()
@@ -226,44 +133,21 @@ internal object CountryLanguages {
                     flushPolygon()
                     val secondTab = line.indexOf('\t', 2)
                     if (secondTab > 2) {
-                        val bParts = line.substring(2, secondTab).split(',')
-                        if (bParts.size == 4) {
-                            val ring = parseRing(line.substring(secondTab + 1))
-                            if (ring != null) {
-                                curBounds =
-                                    floatArrayOf(
-                                        bParts[0].toFloat(),
-                                        bParts[1].toFloat(),
-                                        bParts[2].toFloat(),
-                                        bParts[3].toFloat(),
-                                    )
-                                curOuter = ring
-                            }
+                        val b = parseBoundaryBounds(line.substring(2, secondTab))
+                        val ring = parseBoundaryRing(line.substring(secondTab + 1))
+                        if (b != null && ring != null) {
+                            curBounds = b
+                            curOuter = ring
                         }
                     }
                 }
 
                 line.startsWith("H\t") -> {
-                    parseRing(line.substring(2))?.let { curHoles += it }
+                    parseBoundaryRing(line.substring(2))?.let { curHoles += it }
                 }
             }
         }
         flushCountry()
         return result
-    }
-
-    private fun parseRing(encoded: String): Ring? {
-        if (encoded.isEmpty()) return null
-        val pairs = encoded.split(';')
-        if (pairs.size < 3) return null
-        val coords = FloatArray(pairs.size * 2)
-        var i = 0
-        for (pair in pairs) {
-            val comma = pair.indexOf(',')
-            if (comma <= 0) return null
-            coords[i++] = pair.substring(0, comma).toFloat()
-            coords[i++] = pair.substring(comma + 1).toFloat()
-        }
-        return Ring(coords)
     }
 }

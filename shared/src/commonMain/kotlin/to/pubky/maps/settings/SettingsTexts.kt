@@ -21,6 +21,7 @@ internal val Service.title: String
             Service.Nexus -> "Tags and posts"
             Service.Overpass -> "Place details and map layers"
             Service.Valhalla -> "Routes"
+            Service.PublicTransport -> "Transit routes"
             Service.OsmApi -> "Map notes"
             Service.Panoramax -> "Street-level photos"
             Service.Departures -> "Departures"
@@ -89,6 +90,10 @@ internal val Service.description: String
 
             Service.Valhalla -> {
                 "Valhalla servers: routes by car, bike and on foot. They learn where each route starts and ends."
+            }
+
+            Service.PublicTransport -> {
+                "Transitous (MOTIS) servers: public transport routes worldwide. They learn where and when each trip starts and ends."
             }
 
             Service.OsmApi -> {

@@ -1,12 +1,12 @@
 # Directions and guidance
 
-A place page routes you to the place by car, bike or on foot, lists the turns, and guides you along
-the route with a voice.
+A place page routes you to the place by car, bike, on foot or by public transport, lists the turns
+(or transit trips), and guides you along road routes with a voice.
 
 ## What you can do
 
 - Tap **Directions** on a place page to plan the route from your position.
-- Switch between Car, Bike and Walk, or swap the route to go back.
+- Switch between Car, Bike, Walk and [Transit](transit.md), or swap the route to go back.
 - Raise the route sheet to see each turn; tap a step to see it on the map.
 - Tap an end of the route in the route panel to search for another start or another destination.
 - Add up to 8 intermediate stops with **Add stop** in the route panel (or beside **Directions** on
@@ -41,17 +41,18 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | --- | --- |
 | **Back** | Leaves route planning for the place's page |
 | The start and the destination ("Your location → Kunsthaus") | A tap on an end opens the search for that end ([Another start or destination](#another-start-or-destination)) |
-| **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops) |
+| **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops; not offered in **Transit**) |
 | Swap | Routes the other way, reversing start, destination, and all stops ([Swap](#swap)) |
-| **Car**, **Bike**, **Walk** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked |
+| **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (at large font sizes, icons stack above labels so all four fit) |
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
   large font), the start is on a first line and the arrow and the destination on a second; a name is
   cut with an ellipsis only where it does not fit a line of its own.
 - Once one or more stops are added, the panel expands into a bounded vertical list (up to 200 dp
-  tall) of the start, numbered stops (`1`–`8`) and destination, with a pinned **Add stop** row
-  under it (while under 8 stops) and the swap button beside the list. Each stop on the map is
-  marked with its numbered pin (`1`–`8`).
+  tall at normal font, up to 260 dp at large fonts, shrinking down to 88 dp on short landscape screens) of the start, numbered stops (`1`–`8`)
+  and destination, with a pinned **Add stop** row under it (while under 8 stops) and the swap button
+  beside the list. Stop rows wrap up to two lines so names stay readable at large fonts, and all
+  leading icons share the scaled badge width. Each stop on the map is marked with its numbered pin (`1`–`8`).
 - Each stop row has a drag handle to reorder (with **Move up** and **Move down** TalkBack actions),
   taps to replace that stop via search, and has a remove button that drops the stop with an **Undo**
   snackbar.
@@ -87,7 +88,8 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   **More** at the top, the steps under them.
 - When the route has intermediate stops, the raised sheet (and side panel) adds a **Stops** section
   listing each stop and the destination with its arrival time and leg summary (`<duration> · <distance>`),
-  and groups the turn steps under each leg ("To <stop or destination> · <leg summary>").
+  and groups the turn steps under each leg ("To <stop or destination> · <leg summary>"). Tapping a
+  stop in **Stops** jumps to and marks its arrival on the map.
 
 ### Steps
 

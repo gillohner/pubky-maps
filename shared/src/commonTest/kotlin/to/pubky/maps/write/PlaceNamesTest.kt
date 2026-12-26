@@ -706,6 +706,12 @@ class PlaceNamesTest {
             signedIn(bookmarks = listOf(ZURICH), refreshedAt = 600)
             runCurrent()
             assertEquals(listOf(ZURICH), asked, "the collections were read and the account refreshed while the round ran")
+            assertEquals(
+                listOf(SCHOBER),
+                controller.own.value.lists
+                    .flatMap { it.items },
+                "the collections were read while the round ran",
+            )
 
             holding = false
             holds.single().complete(Unit)

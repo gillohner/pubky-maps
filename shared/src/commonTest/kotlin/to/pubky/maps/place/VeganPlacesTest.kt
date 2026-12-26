@@ -72,10 +72,18 @@ class VeganPlacesTest {
         val mixed =
             "node\t1\t47.36\t8.535\tLimited Spot\tlimited\n" +
                 "way\t2\t47.365\t8.54\tVegan Way\tonly\n" +
-                "relation\t3\t47.365\t8.54\tVegan Rel\tyes\n" +
+                "relation\t3\t47.359375\t8.53125\tSouth West Edge\tyes\n" +
                 "node\t4\t47.365\t8.54\tNon Vegan\tno\n" +
                 "node\t5\t47.3750\t8.54\tNorth Edge\tyes\n" +
                 "node\t6\t47.365\t8.546875\tEast Edge\tyes\n" +
+                "node\t11\t47.359\t8.54\tSouth Out\tyes\n" +
+                "node\t12\t47.365\t8.531\tWest Out\tyes\n" +
+                "node\t7\tNaN\t8.54\tNaN Lat\tyes\n" +
+                "node\t8\t47.365\tNaN\tNaN Lon\tyes\n" +
+                "node\t9\tInfinity\t8.54\tInf Lat\tyes\n" +
+                "node\t10\t47.365\t-Infinity\tNegInf Lon\tyes\n" +
+                "node\t13\t-Infinity\t8.54\tNegInf Lat\tyes\n" +
+                "node\t14\t47.365\tInfinity\tInf Lon\tyes\n" +
                 "probe\t1\t\t\t42\t\n" +
                 "end\t2\t\t\t\t\n"
         val custom = assertNotNull(parseOverpassVegan(mixed, cell.box))
@@ -83,6 +91,19 @@ class VeganPlacesTest {
         assertEquals(Vegan.Limited, custom.places[0].vegan)
         assertEquals(OsmId(OsmType.Way, 2), custom.places[1].osm)
         assertEquals(OsmId(OsmType.Relation, 3), custom.places[2].osm)
+        val earthBounds =
+            "node\t15\t-90.0\t-180.0\tSouth Pole West\tyes\n" +
+                "node\t16\t90.0\t180.0\tNorth Pole East\tyes\n" +
+                "node\t17\t-91.0\t8.54\tToo South\tyes\n" +
+                "node\t18\t91.0\t8.54\tToo North\tyes\n" +
+                "node\t19\t47.365\t-181.0\tToo West\tyes\n" +
+                "node\t20\t47.365\t181.0\tToo East\tyes\n" +
+                "probe\t1\t\t\t1\t\n" +
+                "end\t2\t\t\t\t\n"
+        assertEquals(
+            listOf(15L, 16L),
+            assertNotNull(parseOverpassVegan(earthBounds, GeoBox(-200.0, -100.0, 200.0, 100.0))).places.map { it.osm.id },
+        )
 
         assertNull(parseOverpassVegan(answer.substringBefore("probe"), cell.box))
         assertNull(parseOverpassVegan(answer.substringBefore("end"), cell.box))

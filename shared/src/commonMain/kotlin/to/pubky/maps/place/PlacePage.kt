@@ -231,6 +231,8 @@ data class PlacePageContext(
     val distance: String?,
     /** The app whose link opened the place, null when it was not a link. */
     val provider: LinkProvider? = null,
+    /** Increments once bundled time zone boundaries finish loading so event lines re-evaluate. */
+    val zonesVersion: Int = 0,
 )
 
 /**
@@ -567,8 +569,8 @@ private fun RemoteImage(
 
 /**
  * The page under the header: inline Pubky Tags, where the place is (its address, its district and
- * town, where a link came from) and the offline note, a stop's departures, the photo strip (card
- * photo and Pubky photos), description (About and Travel guide, else the text of the file the place
+ * town, where a link came from) and the offline note, a stop's departures, quick-action links
+ * (Book/Reserve, Menu, Call, Website, Instagram, Facebook), the photo strip (card photo and Pubky photos), description (About and Travel guide, else the text of the file the place
  * came from), OSM details, one Posts list (with a Share your experience prompt and each post card's
  * author, date, text and photos), "Also on", street-level photos, Report a map problem, and the data
  * credits. A part that still loads shows grey bars of its shape, which cross-fade to it. Waiting
@@ -638,6 +640,7 @@ fun PlaceSections(
         val card = page.card
         // What a stop's page is opened for, as Google Maps has it first.
         actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
+        PlaceQuickLinksRow(page.osm, actions.onOpenLink)
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
         PhotoStrip(
             cardImage = card?.image,
@@ -666,7 +669,7 @@ fun PlaceSections(
                 // stay, so its coordinates show at once: waiting for the fresh card would push every section
                 // under Details down by a row when it comes.
                 val coordinates = page.coordinatesText
-                if (osm != null || organizer != null || coordinates != null || websiteUrl != null) {
+                if (osm?.hasDetailRows == true || organizer != null || coordinates != null || websiteUrl != null) {
                     DetailsSection(
                         placeUri = page.place.uri,
                         osm = osm,
@@ -1265,7 +1268,8 @@ private fun OsmDetailRows(
     Column {
         osm.openingHours?.let { HoursRow(it, context) }
         osm.phone?.let { phone ->
-            DetailRow(AppIcons.Phone, phone, "Call") { actions.onOpenLink("tel:" + phone.filter { it.isDigit() || it == '+' }) }
+            val tel = OsmDetails.telUri(phone)
+            DetailRow(AppIcons.Phone, phone, if (tel != null) "Call" else null, onClick = tel?.let { { actions.onOpenLink(it) } })
         }
         val shownWebsite = osm.website ?: websitePreviewTarget
         shownWebsite?.let { site ->

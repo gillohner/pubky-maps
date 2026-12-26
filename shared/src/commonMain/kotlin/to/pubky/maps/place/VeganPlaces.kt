@@ -93,9 +93,9 @@ internal fun parseOverpassVegan(
         val id = cells[1].toLongOrNull()?.takeIf { it > 0 } ?: continue
         val lat = cells[2].toDoubleOrNull() ?: continue
         val lon = cells[3].toDoubleOrNull() ?: continue
-        if (lat < box.south || lat >= box.north || lon < box.west || lon >= box.east) continue
+        val point = overpassPointInBox(lat, lon, box) ?: continue
         val vegan = OsmDetails.veganOf(cells[5]) ?: continue
-        places += VeganPlace(OsmId(type, id), lat, lon, cells[4].trim().ifEmpty { null }, vegan)
+        places += VeganPlace(OsmId(type, id), point.lat, point.lon, cells[4].trim().ifEmpty { null }, vegan)
     }
     val probed = roads ?: return null
     return OverpassCellAnswer(places, mapped = probed > 0).takeIf { complete }

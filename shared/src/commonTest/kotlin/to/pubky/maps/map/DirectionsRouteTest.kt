@@ -27,6 +27,17 @@ import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.Routing
+import to.pubky.maps.routing.TransitItinerary
+import to.pubky.maps.routing.TransitLeg
+import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.TransitPlan
+import to.pubky.maps.routing.TransitPlanAnswer
+import to.pubky.maps.routing.TransitRouting
+import to.pubky.maps.routing.TransitRunState
+import to.pubky.maps.routing.TransitStopPoint
+import to.pubky.maps.routing.TransitTimeChoice
+import to.pubky.maps.routing.TransitTripRun
+import to.pubky.maps.routing.TransitTripRunAnswer
 import to.pubky.maps.routing.TravelMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,6 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DirectionsRouteTest {
@@ -52,7 +64,135 @@ class DirectionsRouteTest {
         assertFalse(
             asksAgainAfterOfflineMode(wasOn = true, on = false, status = RouteStatus.NoLocation(NoLocationReason.LocationOff)),
         )
+        val p = GeoPoint(47.05, 8.31)
+        val leg =
+            TransitLeg(
+                mode = TransitLegMode.Rail,
+                routeShortName = "IR70",
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Luzern", p),
+                to = TransitStopPoint("Zürich HB", p),
+                durationSeconds = 600,
+                distanceMeters = null,
+                points = listOf(p, p),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+                tripId = "trip-1",
+            )
+        val plan =
+            TransitPlan(
+                listOf(
+                    TransitItinerary(
+                        id = "it-1",
+                        startTime = Instant.fromEpochSeconds(1000),
+                        endTime = Instant.fromEpochSeconds(1600),
+                        durationSeconds = 600,
+                        transfers = 0,
+                        legs = listOf(leg),
+                    ),
+                ),
+                server = "https://api.transitous.org",
+            )
+        assertTrue(
+            asksAgainAfterOfflineMode(
+                wasOn = true,
+                on = false,
+                status =
+                    RouteStatus.TransitFound(
+                        plan,
+                        tripPageOpen = true,
+                        tripRun = TransitRunState.Failed(leg, "trip-1", notFound = false),
+                    ),
+            ),
+        )
+        assertFalse(
+            asksAgainAfterOfflineMode(
+                wasOn = true,
+                on = false,
+                status =
+                    RouteStatus.TransitFound(
+                        plan,
+                        tripPageOpen = true,
+                        tripRun = TransitRunState.Failed(leg, "trip-1", notFound = true),
+                    ),
+            ),
+        )
     }
+
+    @Test
+    fun retryingAfterOfflineModeReloadsFailedFullTransitRun() =
+        runTest {
+            val p = GeoPoint(47.05, 8.31)
+            val leg =
+                TransitLeg(
+                    mode = TransitLegMode.Rail,
+                    routeShortName = "IR70",
+                    routeLongName = null,
+                    routeColorHex = null,
+                    routeTextColorHex = null,
+                    headsign = null,
+                    agencyName = null,
+                    from = TransitStopPoint("Luzern", p),
+                    to = TransitStopPoint("Zürich HB", p),
+                    durationSeconds = 600,
+                    distanceMeters = null,
+                    points = listOf(p, p),
+                    intermediateStops = emptyList(),
+                    realTime = false,
+                    cancelled = false,
+                    tripId = "trip-1",
+                )
+            val itinerary =
+                TransitItinerary(
+                    id = "it-1",
+                    startTime = Instant.fromEpochSeconds(1000),
+                    endTime = Instant.fromEpochSeconds(1600),
+                    durationSeconds = 600,
+                    transfers = 0,
+                    legs = listOf(leg),
+                )
+            val plan = TransitPlan(listOf(itinerary), server = "https://api.transitous.org")
+            var offline = true
+            val transit =
+                object : TransitRouting {
+                    override suspend fun plan(
+                        from: GeoPoint,
+                        to: GeoPoint,
+                        time: TransitTimeChoice,
+                        pageCursor: String?,
+                    ): TransitPlanAnswer = TransitPlanAnswer.Found(plan)
+
+                    override suspend fun trip(
+                        tripId: String,
+                        preferredServer: String?,
+                    ): TransitTripRunAnswer =
+                        if (offline) {
+                            TransitTripRunAnswer.Unreachable
+                        } else {
+                            TransitTripRunAnswer.Found(TransitTripRun(tripId, itinerary, "https://api.transitous.org"))
+                        }
+                }
+            val controller = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope, transit = transit)
+            controller.start("osm:node/1", p, p)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+            controller.openTransitTrip(0)
+            controller.openTransitLegRun(leg)
+            runCurrent()
+            val failedStatus = controller.directions.value?.status as RouteStatus.TransitFound
+            assertTrue(failedStatus.tripRun is TransitRunState.Failed && !failedStatus.tripRun.notFound)
+
+            offline = false
+            retryAfterOfflineMode(controller, controller.directions.value?.status)
+            runCurrent()
+            val recovered = controller.directions.value?.status as RouteStatus.TransitFound
+            assertTrue(recovered.tripRun is TransitRunState.Found)
+        }
 
     @Test
     fun aPlacePickedForThePlacesOwnEndGetsDirectionsTheSameWayRound() {

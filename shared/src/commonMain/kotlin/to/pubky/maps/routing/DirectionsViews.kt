@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
@@ -63,6 +65,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -75,6 +78,7 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +105,8 @@ import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.reorderAccessibilityActions
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** Route planning: the directions between a place and the user (or a chosen start), and what the user can do with them. */
 data class DirectionsUi(
@@ -148,12 +154,38 @@ data class DirectionsUi(
     val onMoveStop: ((from: Int, to: Int) -> Unit)? = null,
     /** Clock arrival time for each leg in order (intermediate stops then final destination). */
     val legArrivals: List<String> = emptyList(),
+    /** Selects a public transport trip from the list or preview pager. */
+    val onSelectTransitTrip: (Int) -> Unit = {},
+    /** Opens the detailed trip page for the trip at this index. */
+    val onOpenTransitTrip: (Int) -> Unit = {},
+    /** Closes the detailed trip page back to the trip list. */
+    val onCloseTransitTrip: () -> Unit = {},
+    /** Opens the full vehicle run view for [leg]. */
+    val onOpenTransitLegRun: (TransitLeg) -> Unit = {},
+    /** Closes the full vehicle run view back to the trip page. */
+    val onCloseTransitRun: () -> Unit = {},
+    /** Moves the map to [stop] from the trip page or full run view. */
+    val onFocusTransitStop: (TransitStopPoint) -> Unit = {},
+    /** Fits the map to [leg] from the trip page. */
+    val onFocusTransitLeg: (TransitLeg) -> Unit = {},
+    /** Opens the place page for [stop] (in [mode]). */
+    val onOpenTransitStopPlace: (TransitStopPoint, TransitLegMode?) -> Unit = { _, _ -> },
+    /** Updates the Depart at / Arrive by choice for Transit. */
+    val onTransitTime: (TransitTimeChoice) -> Unit = {},
+    /** Loads earlier public transport connections. */
+    val onEarlierTransit: () -> Unit = {},
+    /** Loads later public transport connections. */
+    val onLaterTransit: () -> Unit = {},
+    /** Clock time used to format relative Transit dates; defaults to `Clock.System.now()`. */
+    val transitNow: Instant? = null,
 )
 
 /** Test tag of a stop row's drag handle in the multi-stop route panel. */
 const val STOP_DRAG_HANDLE = "stop-drag-handle"
 
 private val WAYPOINTS_LIST_MAX_HEIGHT = 200.dp
+private val WAYPOINTS_LIST_MIN_HEIGHT = 88.dp
+private val WAYPOINTS_CHROME_RESERVE = 264.dp
 private val STOP_BADGE_SIZE = 24.dp
 
 /**
@@ -178,7 +210,7 @@ fun RoutePanel(
         shadowElevation = Elevation.raised,
     ) {
         Column {
-            if (directions.stops.isEmpty()) {
+            if (directions.stops.isEmpty() || directions.mode == TravelMode.Transit) {
                 // Back at the start and Swap / Add stop at the end, as the search bar's own buttons are.
                 Row(Modifier.heightIn(min = SearchBarHeight), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
@@ -253,12 +285,26 @@ private fun StopsRoutePanelContent(
             }
         }
     val canDrag = shown.size > 1 && ui.onMoveStop != null
+    val density = LocalDensity.current
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height
+    // Short/landscape screens (e.g. 360 dp tall) shrink the scrollable waypoints list so the route
+    // summary and Start stay visible in the side panel below instead of collapsing to a strip.
+    val maxListHeight = WAYPOINTS_LIST_MAX_HEIGHT * density.fontScale.coerceIn(1f, 1.3f)
+    val waypointsMaxHeight =
+        if (windowHeightPx > 0) {
+            val safeVerticalPx = WindowInsets.safeDrawing.getTop(density) + WindowInsets.safeDrawing.getBottom(density)
+            val usableHeightDp = with(density) { (windowHeightPx - safeVerticalPx).coerceAtLeast(0).toDp() }
+            (usableHeightDp - WAYPOINTS_CHROME_RESERVE).coerceIn(WAYPOINTS_LIST_MIN_HEIGHT, maxListHeight)
+        } else {
+            maxListHeight
+        }
+    val leadingSize = stopBadgeSize()
     Row(Modifier.fillMaxWidth().padding(top = Space.xs), verticalAlignment = Alignment.Top) {
         IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
         Column(Modifier.weight(1f)) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxWidth().heightIn(max = WAYPOINTS_LIST_MAX_HEIGHT),
+                modifier = Modifier.fillMaxWidth().heightIn(max = waypointsMaxHeight),
             ) {
                 item(key = "waypoint-start") {
                     WaypointEndRow(
@@ -266,6 +312,7 @@ private fun StopsRoutePanelContent(
                         spoken = "Start: ${ends.from}",
                         tapLabel = chooseEndText(start = true),
                         onClick = if (ends.placeIsTo) ui.onChooseOther else ui.onChoosePlace,
+                        leadingSize = leadingSize,
                         leading = { WaypointStartIcon(directions.from == null && !directions.reversed) },
                     )
                 }
@@ -311,6 +358,7 @@ private fun StopsRoutePanelContent(
                         spoken = "Destination: ${ends.to}",
                         tapLabel = chooseEndText(start = false),
                         onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
+                        leadingSize = leadingSize,
                         leading = { WaypointEndIcon(directions.from == null && directions.reversed) },
                     )
                 }
@@ -326,7 +374,7 @@ private fun StopsRoutePanelContent(
                         .padding(horizontal = Space.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(STOP_BADGE_SIZE), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) {
                         Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
                     Spacer(Modifier.width(Space.sm))
@@ -365,8 +413,13 @@ private fun WaypointEndIcon(isUserLocation: Boolean) {
 }
 
 @Composable
-private fun StopNumberBadge(number: Int) {
-    val badgeSize = maxOf(STOP_BADGE_SIZE, STOP_BADGE_SIZE * (LocalDensity.current.fontScale.coerceIn(1f, 1.5f)))
+private fun stopBadgeSize(): Dp = maxOf(STOP_BADGE_SIZE, STOP_BADGE_SIZE * (LocalDensity.current.fontScale.coerceIn(1f, 1.5f)))
+
+@Composable
+private fun StopNumberBadge(
+    number: Int,
+    badgeSize: Dp = stopBadgeSize(),
+) {
     Box(
         Modifier.size(badgeSize).clip(CircleShape).background(MapColors.Route),
         contentAlignment = Alignment.Center,
@@ -385,6 +438,7 @@ private fun WaypointEndRow(
     spoken: String,
     tapLabel: String,
     onClick: (() -> Unit)?,
+    leadingSize: Dp = stopBadgeSize(),
     leading: @Composable () -> Unit,
 ) {
     Row(
@@ -403,7 +457,7 @@ private fun WaypointEndRow(
             ).padding(horizontal = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(STOP_BADGE_SIZE), contentAlignment = Alignment.Center) { leading() }
+        Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
         Spacer(Modifier.width(Space.sm))
         Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -459,9 +513,9 @@ private fun StopWaypointRow(
             Text(
                 stop.name,
                 style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(vertical = Space.xs),
             )
             if (onRemove != null) {
                 IconButton(onClick = onRemove) {
@@ -630,6 +684,7 @@ private fun ModeTab(
             Motion.effects(),
             label = "tab",
         )
+    val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
     Row(
         modifier
             .heightIn(min = TouchTarget)
@@ -641,11 +696,22 @@ private fun ModeTab(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // The icon and the word as one, so the line under the tab can take their width.
-        Row(Modifier.onSizeChanged { onContentWidth(it.width) }, verticalAlignment = Alignment.CenterVertically) {
-            LabelIcon(mode.icon)
-            Spacer(Modifier.width(Space.sm))
-            Text(mode.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        // The icon and the word as one, so the line under the tab can take their width. At large font
+        // sizes, stack icon above label so all 4 tabs stay legible without clipping.
+        if (largeFont) {
+            Column(
+                Modifier.onSizeChanged { onContentWidth(it.width) }.padding(vertical = Space.xs),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                LabelIcon(mode.icon)
+                Text(mode.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Row(Modifier.onSizeChanged { onContentWidth(it.width) }, verticalAlignment = Alignment.CenterVertically) {
+                LabelIcon(mode.icon)
+                Spacer(Modifier.width(Space.xs))
+                Text(mode.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -655,16 +721,16 @@ internal fun turnSlide(): ContentTransform =
     (slideInVertically(Motion.spatial()) { it / 2 } + fadeIn(Motion.effects())) togetherWith fadeOut(Motion.effectsFast())
 
 /** What the route sheet's header shows. */
-private enum class HeaderPart { Step, Summary, Loading, Notice }
+private enum class HeaderPart { Step, Summary, TransitRun, TransitDetail, TransitPager, TransitHeader, Loading, Notice }
 
 /**
  * The top of the route sheet (a phone's lowest stop) and of the route's side panel: a found route's
  * time and length, when it gets there, **Start** (a route from the user's position to the place) and
- * **More** (Share as GPX file, Map data, Report a map error). While a route is asked for, grey bars
- * stand for its time; without one, one line says what is in the way, with the one action that helps
- * ([routeNotice]). With [stepShown] (the phone sheet at its lowest stop after a tap on a step) the
- * step the map marks takes the time's place, with the way to the previous and the next one. The
- * parts cross-fade; a new route's time is read out.
+ * **More** (Share as GPX file, Map data, Report a map error). For public transport, shows the full-run
+ * header when a vehicle run is open, the trip summary header when a trip page is open, the
+ * swipeable trip preview card at `Lowest` (`stepShown = true`), or the Depart at / Arrive by header
+ * above the trip list. While a route is asked for, grey bars stand for its time; without one, one
+ * line says what is in the way, with the one action that helps ([routeNotice]).
  */
 @Composable
 fun RouteHeader(
@@ -675,11 +741,16 @@ fun RouteHeader(
 ) {
     val directions = ui.directions
     val found = directions.status as? RouteStatus.Found
+    val transitFound = directions.status as? RouteStatus.TransitFound
     val marked = directions.shownStep?.takeIf { stepShown && directions.markedStep != null }
     val part =
         when {
             marked != null -> HeaderPart.Step
             found != null -> HeaderPart.Summary
+            transitFound != null && transitFound.tripRun != null -> HeaderPart.TransitRun
+            transitFound != null && transitFound.tripPageOpen -> HeaderPart.TransitDetail
+            transitFound != null && stepShown -> HeaderPart.TransitPager
+            transitFound != null -> HeaderPart.TransitHeader
             directions.status == RouteStatus.Finding -> HeaderPart.Loading
             else -> HeaderPart.Notice
         }
@@ -694,29 +765,83 @@ fun RouteHeader(
         label = "route header",
     ) { (shown, shownUi) ->
         val shownDirections = shownUi.directions
-        Box(Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, bottom = Space.md)) {
-            when (shown) {
-                HeaderPart.Step -> {
-                    val step = shownDirections.markedStep
-                    val index = shownDirections.shownStep
-                    if (step != null && index != null) {
-                        val route = (shownDirections.status as? RouteStatus.Found)?.route
-                        val stopName = route?.let { intermediateStopForStep(shownDirections, it, index) }?.name
-                        val shownStep = stopName?.let { step.copy(instruction = "Arrive at $it.") } ?: step
-                        StepPreview(shownStep, shownDirections.stepIcon(step.turn), index, shownDirections.steps.size, shownUi.onStep)
+        val now = shownUi.transitNow ?: Clock.System.now()
+        when (shown) {
+            HeaderPart.TransitRun -> {
+                (shownDirections.status as? RouteStatus.TransitFound)?.tripRun?.let { run ->
+                    TransitRunHeader(run, shownUi, Modifier.padding(bottom = Space.xs))
+                }
+            }
+
+            HeaderPart.TransitDetail -> {
+                (shownDirections.status as? RouteStatus.TransitFound)?.let {
+                    TransitTripPageHeader(it, shownUi, now, Modifier.padding(bottom = Space.xs))
+                }
+            }
+
+            HeaderPart.TransitPager -> {
+                (shownDirections.status as? RouteStatus.TransitFound)?.let {
+                    TransitPreviewPager(it, shownUi, now, Modifier.padding(bottom = Space.sm))
+                }
+            }
+
+            HeaderPart.TransitHeader -> {
+                (shownDirections.status as? RouteStatus.TransitFound)?.let {
+                    TransitTimeHeader(it, shownUi, now, Modifier.padding(bottom = Space.xs))
+                }
+            }
+
+            else -> {
+                Box(Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, bottom = Space.md)) {
+                    when (shown) {
+                        HeaderPart.Step -> {
+                            val step = shownDirections.markedStep
+                            val index = shownDirections.shownStep
+                            if (step != null && index != null) {
+                                val route = (shownDirections.status as? RouteStatus.Found)?.route
+                                val stopName = route?.let { intermediateStopForStep(shownDirections, it, index) }?.name
+                                val shownStep = stopName?.let { step.copy(instruction = "Arrive at $it.") } ?: step
+                                StepPreview(
+                                    shownStep,
+                                    shownDirections.stepIcon(step.turn),
+                                    index,
+                                    shownDirections.steps.size,
+                                    shownUi.onStep,
+                                )
+                            }
+                        }
+
+                        HeaderPart.Summary -> {
+                            (shownDirections.status as? RouteStatus.Found)?.let { RouteSummary(shownUi, it.route, placeName) }
+                        }
+
+                        HeaderPart.Loading -> {
+                            RouteLoading()
+                        }
+
+                        HeaderPart.Notice -> {
+                            val showTransitTime =
+                                shownDirections.mode == TravelMode.Transit &&
+                                    (
+                                        shownDirections.status == RouteStatus.NoRoute(NoRouteReason.NoTransitTrips) ||
+                                            shownDirections.status == RouteStatus.Unreachable
+                                    )
+                            if (showTransitTime) {
+                                Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                                    TransitNoticeTimeHeader(shownUi, now)
+                                    RouteNoticeLine(shownUi)
+                                }
+                            } else {
+                                RouteNoticeLine(shownUi)
+                            }
+                        }
+
+                        HeaderPart.TransitRun,
+                        HeaderPart.TransitDetail,
+                        HeaderPart.TransitPager,
+                        HeaderPart.TransitHeader,
+                        -> {}
                     }
-                }
-
-                HeaderPart.Summary -> {
-                    (shownDirections.status as? RouteStatus.Found)?.let { RouteSummary(shownUi, it.route, placeName) }
-                }
-
-                HeaderPart.Loading -> {
-                    RouteLoading()
-                }
-
-                HeaderPart.Notice -> {
-                    RouteNoticeLine(shownUi)
                 }
             }
         }
@@ -961,20 +1086,32 @@ fun RouteStepList(
     Column(modifier) {
         if (directions.stops.isNotEmpty() && legs.size > 1) {
             val ends = routeEnds(directions, placeName)
+            val stopIconSlot = maxOf(STEP_ICON_SIZE, stopBadgeSize())
             SectionHeader("Stops", padding = PaddingValues(horizontal = Space.lg, vertical = Space.sm))
             legs.forEachIndexed { legIndex, leg ->
                 val isIntermediate = legIndex < directions.stops.size
                 val targetName = if (isIntermediate) directions.stops[legIndex].name else ends.to
+                val arriveIndex = if (!leg.stepRange.isEmpty()) leg.stepRange.last else null
+                val tapped = arriveIndex != null && arriveIndex == shown
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = Space.lg, vertical = Space.sm)
-                        .semantics(mergeDescendants = true) {},
+                        .heightIn(min = TouchTarget)
+                        .background(if (tapped) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .then(
+                            if (arriveIndex != null) {
+                                Modifier.clickable(onClickLabel = "Show on map") { onStep(arriveIndex) }
+                            } else {
+                                Modifier
+                            },
+                        ).semantics(mergeDescendants = true) {
+                            if (arriveIndex != null) selected = tapped
+                        }.padding(horizontal = Space.lg, vertical = Space.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(STEP_ICON_SIZE), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(stopIconSlot), contentAlignment = Alignment.Center) {
                         if (isIntermediate) {
-                            StopNumberBadge(legIndex + 1)
+                            StopNumberBadge(legIndex + 1, badgeSize = stopIconSlot)
                         } else {
                             WaypointEndIcon(directions.from == null && directions.reversed)
                         }

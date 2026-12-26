@@ -79,6 +79,7 @@ Every service has an ordered list of servers:
 - Nexus
 - Place details and map layers (Overpass)
 - Valhalla
+- Transit routes (Transitous / MOTIS)
 - OpenStreetMap API
 - Panoramax
 - Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)
@@ -157,7 +158,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Search for a kind of place | Place details and map layers (Overpass) | The same way for the kind of place and the part of the map around it (preferring global servers outside Europe, cached 5 min) |
 | The Layers panel's [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) and [Trail conditions](map.md#trail-conditions) | Place details and map layers (Overpass) | Online, the same way for each cell in view (Trail conditions from zoom 14, serialized across layers); a server with no map of the cell hands over too; none answering is said in the panel with Try again, and Wheelchair access and Vegan fall back to kept regions and areas offline without asking |
 | Offline regions | Offline regions | Every server is asked; the newest signed list wins. A region's files are asked for beside each address first (a mirror), then where the list names them |
-| Directions | Valhalla | The same way |
+| Directions | Routes (Valhalla), [Transit routes](transit.md), [Departures](departures.md) | Valhalla routes by car, bike and on foot in order; Transit routes plans public transport trips (with Departures enriching Swiss trips with occupancy and fallback platforms/delays) and caches answers for two minutes |
 | Map notes | OpenStreetMap API | The same way |
 | A place page's street-level photos | Panoramax | The same way |
 | A stop's [departures](departures.md) | Departures | Each server is marked as Transport API (Switzerland; skipped outside the Swiss box) or Transitous / MOTIS (worldwide); when Transport API fails or has no stop in its border box, later MOTIS servers are asked; adding a Departures server picks its server type |
@@ -170,7 +171,7 @@ The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they 
 build and not part of your settings (see [Updates](updates.md)).
 
 The Experimental Nexus list (for [typed posts](typed-posts.md#servers)) is on Settings →
-Experimental, not under Server lists, and not counted in Server lists' "5 of 24 lists use Synonym
+Experimental, not under Server lists, and not counted in Server lists' "5 of 25 lists use Synonym
 servers". It is asked only while typed posts are on.
 
 The defaults live in `shared/src/commonMain/kotlin/to/pubky/maps/config/ServerDefaults.kt`. The

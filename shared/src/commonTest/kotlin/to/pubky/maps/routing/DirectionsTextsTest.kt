@@ -172,8 +172,16 @@ class DirectionsTextsTest {
     }
 
     @Test
-    fun theTabsAreCarBikeAndWalk() {
-        assertEquals(listOf("Car", "Bike", "Walk"), TravelMode.entries.map { it.label })
+    fun theTabsAreCarBikeWalkAndTransit() {
+        assertEquals(listOf("Car", "Bike", "Walk", "Transit"), TravelMode.entries.map { it.label })
+        assertEquals(
+            RouteNotice("No transit trips found"),
+            routeNotice(directions(RouteStatus.NoRoute(NoRouteReason.NoTransitTrips), TravelMode.Transit)),
+        )
+        assertEquals(
+            RouteNotice("Transit needs a connection", RouteAction.TurnOffOfflineMode),
+            routeNotice(directions(RouteStatus.Unreachable, TravelMode.Transit), offlineMode = true),
+        )
     }
 
     @Test

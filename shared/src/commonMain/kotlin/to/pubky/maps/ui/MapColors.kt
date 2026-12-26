@@ -38,6 +38,19 @@ object MapColors {
     /** The ring of the route's start. */
     val RouteStartRing = Color(0xFF3C4043)
 
+    /** Public transport routes: walk legs, fallback line colours per mode, and casings. */
+    val TransitWalk = Color(0xFF5F6368)
+    val TransitRail = Color(0xFF1565C0)
+    val TransitSubway = Color(0xFF00796B)
+    val TransitTram = Color(0xFFC62828)
+    val TransitBus = Color(0xFF6A1B9A)
+    val TransitFerry = Color(0xFF0277BD)
+    val TransitBadgeDarkText = Color(0xFF191C1B)
+    val TransitBadgeLightText = Color(0xFFFFFFFF)
+    val TransitCasingLight = Color(0xFFFFFFFF)
+    val TransitCasingDark = Color(0xFF263238)
+    val TransitStopStroke = Color(0xFF202124)
+
     /** A track from a GPX file, its line's edge and its waypoints. */
     val Track = Color(0xFF8E24AA)
     val TrackCasing = Color(0xFF4A148C)

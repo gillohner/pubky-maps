@@ -88,15 +88,28 @@ class ForagingForestsTest {
                 "relation\t20\t48.3981548\t2.6551917\tFontainebleau\tneedleleaved\n" +
                 "node\t30\t47.351\t8.552\tTree\tbroadleaved\n" +
                 "way\t40\t47.351\t8.552\tWinter\tleafless\n" +
+                "way\t50\tNaN\t8.552\tNaN Lat\tbroadleaved\n" +
+                "way\t51\t47.351\tNaN\tNaN Lon\tbroadleaved\n" +
+                "way\t52\tInfinity\t8.552\tInf Lat\tbroadleaved\n" +
+                "way\t53\t47.351\t-Infinity\tNegInf Lon\tbroadleaved\n" +
+                "way\t54\t-Infinity\t8.552\tNegInf Lat\tbroadleaved\n" +
+                "way\t55\t47.351\tInfinity\tInf Lon\tbroadleaved\n" +
+                "way\t56\t-90.5\t8.552\tPast South\tbroadleaved\n" +
+                "way\t57\t90.5\t8.552\tPast North\tbroadleaved\n" +
+                "way\t58\t47.351\t-180.5\tPast West\tbroadleaved\n" +
+                "way\t59\t47.351\t180.5\tPast East\tbroadleaved\n" +
+                "way\t60\t-90.0\t-180.0\tSouth Pole West\tbroadleaved\n" +
+                "way\t61\t90.0\t180.0\tNorth Pole East\tmixed\n" +
                 "probe\t1\t\t\t99\t\n" +
                 "end\t2\t\t\t\t\n"
         val custom = assertNotNull(parseOverpassForests(customText))
-        assertEquals(2, custom.places.size)
+        assertEquals(4, custom.places.size)
         assertEquals("Sihlwald", custom.places[0].name)
         assertEquals(ForestType.Broadleaved, custom.places[0].leafType)
         assertEquals(OsmId(OsmType.Relation, 20), custom.places[1].osm)
         assertEquals("Fontainebleau", custom.places[1].name)
         assertEquals(ForestType.Needleleaved, custom.places[1].leafType)
+        assertEquals(listOf(10L, 20L, 60L, 61L), custom.places.map { it.osm.id })
 
         assertNull(parseOverpassForests(answer.substringBefore("probe")))
         assertNull(parseOverpassForests(answer.substringBefore("end")))

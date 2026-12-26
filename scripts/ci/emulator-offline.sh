@@ -371,11 +371,21 @@ screenshot offline-search
 check_alive "search in the offline maps"
 # Its page has no Pinakes card without a connection: the details kept for the area stand in.
 xy=$(wait_for "Fixture Bakery" 5) || fail "no offline result to open"
-# The phone number first: the row it was opened from also says "Open 24 hours". The list leaves the
+# The Call button first: the row it was opened from also says "Open 24 hours". The list leaves the
 # screen once a result is picked (MapScreen shows it only while typing or with the results), so the
 # hours below are the page's.
-tap_to "$xy" "Fixture Bakery" "+41 44 000 00 00" 20 > /dev/null ||
-    fail "the offline place page does not show the phone number kept for the area"
+tap_to "$xy" "Fixture Bakery" "Call" 20 > /dev/null ||
+    fail "the offline place page has no Call button for the phone number kept for the area"
+# The number itself is a row under Details, below the half-open sheet's edge: its handle raises it.
+number=""
+for _ in 1 2 3; do
+    dump=$(dump_ui "offline-place-phone") || exit 1
+    if centre_of "$dump" "+41 44 000 00 00" > /dev/null; then number=1; break; fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the offline place's sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
+done
+[ -n "$number" ] || fail "the offline place page does not show the phone number kept for the area (offline-place-phone.xml)"
 # The page says them on its one line under the name, after what the place is ("Bakery · Open 24 hours").
 hours=""
 for _ in 1 2 3; do

@@ -28,8 +28,8 @@ app updates itself from it: see [Updates](docs/features/updates.md).
   with Settings on its top bar. [You](docs/features/you.md)
 - **Pubky social:** sign in with Pubky Ring; Bookmark, Tag, Post, add photos and keep Collections;
   writes wait offline. [Pubky social](docs/features/pubky-social.md)
-- **Directions and guidance:** car, bike and on foot, with turn-by-turn voice.
-  [Directions](docs/features/directions.md)
+- **Directions and guidance:** car, bike, on foot and public transport, with turn-by-turn voice.
+  [Directions](docs/features/directions.md), [Public transport](docs/features/transit.md)
 - **Departures:** the next trams, buses and trains at a stop in and around Switzerland.
   [Departures](docs/features/departures.md)
 - **Street-level photos:** Panoramax photos of a place and a coverage layer.
@@ -77,7 +77,7 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
 - Features: [Map](docs/features/map.md), [Search](docs/features/search.md),
   [Offline maps](docs/features/offline.md), [Place pages](docs/features/places.md),
   [Pubky social](docs/features/pubky-social.md), [You](docs/features/you.md), [Directions](docs/features/directions.md),
-  [Departures](docs/features/departures.md),
+  [Public transport](docs/features/transit.md), [Departures](docs/features/departures.md),
   [Street-level photos](docs/features/street-level-photos.md),
   [Map notes](docs/features/map-notes.md), [Map links](docs/features/map-links.md),
   [Tracks](docs/features/tracks.md),

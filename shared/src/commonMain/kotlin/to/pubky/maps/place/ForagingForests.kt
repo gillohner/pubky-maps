@@ -14,6 +14,7 @@ import to.pubky.maps.offline.degrees
 import to.pubky.maps.offline.overpassRecords
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.time.Clock
@@ -152,10 +153,11 @@ internal fun parseOverpassForests(text: String): OverpassCellAnswer<ForagingFore
         val id = cells[1].toLongOrNull()?.takeIf { it > 0 } ?: continue
         val lat = cells[2].toDoubleOrNull() ?: continue
         val lon = cells[3].toDoubleOrNull() ?: continue
+        val point = geoPointOrNull(lat, lon) ?: continue
         val leafType = ForestType.fromOsm(cells[5]) ?: continue
         val osm = OsmId(type, id)
         if (seen.add(osm)) {
-            forests += ForagingForest(osm, lat, lon, cells[4].trim().ifEmpty { null }, leafType)
+            forests += ForagingForest(osm, point.lat, point.lon, cells[4].trim().ifEmpty { null }, leafType)
         }
     }
     val probed = roads ?: return null

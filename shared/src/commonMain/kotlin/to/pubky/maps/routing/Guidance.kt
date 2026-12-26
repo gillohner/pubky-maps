@@ -121,6 +121,34 @@ internal fun cumulativeMeters(points: List<GeoPoint>): DoubleArray {
     return along
 }
 
+/** Projection of a point onto a polyline: [alongMeters] from line start, [offMeters] perpendicular distance, and [totalMeters] line length. */
+internal data class LineProjection(
+    val alongMeters: Double,
+    val offMeters: Double,
+    val totalMeters: Double,
+)
+
+/** Projects [point] onto the closest segment of [points] (which must have at least 2 points). */
+internal fun projectOnLine(
+    points: List<GeoPoint>,
+    point: GeoPoint,
+): LineProjection {
+    val along = cumulativeMeters(points)
+    var bestIdx = 0
+    var bestDist = Double.MAX_VALUE
+    var bestT = 0.0
+    for (i in 0 until points.size - 1) {
+        val (dist, t) = offSegment(point, points[i], points[i + 1])
+        if (dist < bestDist) {
+            bestDist = dist
+            bestIdx = i
+            bestT = t
+        }
+    }
+    val alongMeters = along[bestIdx] + bestT * (along[bestIdx + 1] - along[bestIdx])
+    return LineProjection(alongMeters = alongMeters, offMeters = bestDist, totalMeters = along.last())
+}
+
 /** The distance between [a] and [b] on a plane around them: exact enough within a city block. */
 internal fun metersBetween(
     a: GeoPoint,

@@ -18,9 +18,15 @@ The app uses only public sources that need no key. Each one is credited where it
   (Apache-2.0; Copyright 2024 Foursquare Labs, Inc.) and [AllThePlaces](https://alltheplaces.xyz/)
   (CC0-1.0), kept in a separate file per region and credited in Settings → Map data, on Overture
   place pages and in Map data while Overture results are shown.
-- Place details of offline areas: Overpass (OpenStreetMap data).
+- Place details of offline areas: Overpass (OpenStreetMap data). Offline place time zones:
+  [timezone-boundary-builder](https://github.com/evansiroky/timezone-boundary-builder) (ODbL,
+  OpenStreetMap-derived).
 - Routes: [Valhalla](https://github.com/valhalla/valhalla) on [FOSSGIS](https://www.fossgis.de)' public
   server (OpenStreetMap data), credited under each route.
+- Public transport routes: [Transitous](https://transitous.org) (MOTIS 2, worldwide), credited under
+  each trip list (`https://transitous.org/sources/`) and in Map data, with Swiss 1st/2nd class
+  occupancy and platform enrichment from [opentransportdata.swiss](https://opentransportdata.swiss)
+  via Opendata.ch's [Transport API](https://transport.opendata.ch).
 - Departures: Opendata.ch's [Transport API](https://transport.opendata.ch) from the Swiss national
   timetable on [opentransportdata.swiss](https://opentransportdata.swiss) inside the Swiss box,
   and [Transitous](https://transitous.org) ([sources](https://transitous.org/sources/)) via its

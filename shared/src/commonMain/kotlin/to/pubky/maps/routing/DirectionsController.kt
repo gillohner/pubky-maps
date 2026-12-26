@@ -2,11 +2,15 @@ package to.pubky.maps.routing
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.status.ServiceHealth
@@ -18,6 +22,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+
+private const val MAX_LIVE_TRIP_LEGS = 4
+private val TRANSIT_STALE_FIX_AGE = 45.seconds
 
 /**
  * How many positions in a row off the route ask for a new route: one fix that jumped (a reflection
@@ -68,6 +75,19 @@ sealed interface RouteStatus {
         val server: String,
     ) : RouteStatus
 
+    /** Public transport planner found [plan]; [selectedIndex] is drawn on the map. */
+    data class TransitFound(
+        val plan: TransitPlan,
+        val selectedIndex: Int = 0,
+        val loadingEarlier: Boolean = false,
+        val loadingLater: Boolean = false,
+        val pagingError: Boolean = false,
+        val tripPageOpen: Boolean = false,
+        val tripRun: TransitRunState? = null,
+    ) : RouteStatus {
+        val selectedTrip: TransitItinerary? get() = plan.itineraries.getOrNull(selectedIndex)
+    }
+
     data class NoRoute(
         val reason: NoRouteReason,
     ) : RouteStatus
@@ -96,6 +116,46 @@ internal fun sameRoutePlace(
 
 /** About 5 m of latitude, less of longitude: two points of one place. */
 private const val SAME_ROUTE_POINT = 0.00005
+
+/** State of loading or showing the full vehicle run for one transit leg. */
+sealed interface TransitRunState {
+    val leg: TransitLeg
+    val tripId: String
+
+    data class Loading(
+        override val leg: TransitLeg,
+        override val tripId: String,
+    ) : TransitRunState
+
+    data class Found(
+        override val leg: TransitLeg,
+        override val tripId: String,
+        val run: TransitTripRun,
+    ) : TransitRunState
+
+    data class Failed(
+        override val leg: TransitLeg,
+        override val tripId: String,
+        val notFound: Boolean = false,
+    ) : TransitRunState
+}
+
+/** Target on the map requested by tapping a stop or leg inside a transit trip page or full run. */
+sealed interface TransitMapFocus {
+    val tapCount: Int
+
+    data class Stop(
+        val point: GeoPoint,
+        val name: String,
+        override val tapCount: Int,
+    ) : TransitMapFocus
+
+    data class Leg(
+        val bounds: BoundingBox,
+        val fallbackPoint: GeoPoint?,
+        override val tapCount: Int,
+    ) : TransitMapFocus
+}
 
 /**
  * A place the user chose to start directions from ("Start here" on its page, as CoMaps' "Route from"
@@ -175,6 +235,10 @@ data class Directions(
     val guiding: Boolean = false,
     /** Where the user is on the route while it guides them, from their last position; null before one is known on this route. */
     val progress: RouteProgress? = null,
+    /** Where the user is along a followed public transport trip ([TravelMode.Transit]); null outside transit guidance. */
+    val transitProgress: TransitProgress? = null,
+    /** Destination of the followed transit trip (fixed at guidance start so reversed routes keep their target). */
+    val transitDestination: GeoPoint? = null,
     /**
      * When this guidance first found the user at the route's end ([RouteProgress.arrived]); kept until
      * it ends, also through a new route and positions past the end again. Null before.
@@ -197,6 +261,14 @@ data class Directions(
      * for each Try again, mode, swap or position that asks, even one answered within the same tap.
      */
     val request: Int = 0,
+    /** Depart at / Arrive by choice for [TravelMode.Transit]. */
+    val transitTime: TransitTimeChoice = TransitTimeChoice(),
+    /** [TransitItinerary.id] most recently fitted into the map view. */
+    val fittedTransitId: String? = null,
+    /** Stop or leg tapped in the transit trip page or full run for the map to show. */
+    val transitFocus: TransitMapFocus? = null,
+    /** [TransitMapFocus.tapCount] that the map has already moved for. */
+    val transitFocusMovedForTap: Int = 0,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -204,11 +276,14 @@ data class Directions(
      */
     val canGuide: Boolean get() = status is RouteStatus.Found && from == null && !reversed && position != null
 
+    /** Whether a found public transport trip can be followed live ([DirectionsController.startGuidance]). */
+    val canFollowTransit: Boolean get() = (status as? RouteStatus.TransitFound)?.selectedTrip != null
+
     /** The route's other end than the place: [from], else the user's position once known. */
     val origin: GeoPoint? get() = from?.point ?: position
 
-    /** Whether another intermediate stop can still be added (up to [MAX_ROUTE_STOPS]). */
-    val canAddStop: Boolean get() = stops.size < MAX_ROUTE_STOPS
+    /** Whether another intermediate stop can still be added (up to [MAX_ROUTE_STOPS], not in [TravelMode.Transit]). */
+    val canAddStop: Boolean get() = mode != TravelMode.Transit && stops.size < MAX_ROUTE_STOPS
 
     /** The stops still ahead during guidance, or all planned stops while not guiding. */
     val stopsAhead: List<RouteStop> get() = if (guiding) stops.drop(reachedStops) else stops
@@ -222,6 +297,33 @@ data class Directions(
 
     /** The found route the map still has to fit, once per route. */
     val routeToFit: RouteStatus.Found? get() = (status as? RouteStatus.Found)?.takeIf { !routeFitted }
+
+    /** Currently active public transport itinerary drawn on the map (full vehicle run when open, else selected trip). */
+    val shownTransitLine: TransitItinerary?
+        get() =
+            (status as? RouteStatus.TransitFound)?.let { found ->
+                (found.tripRun as? TransitRunState.Found)?.run?.itinerary ?: found.selectedTrip
+            }
+
+    /** The active transit itinerary when the map still has to fit it into view. */
+    val transitTripToFit: TransitItinerary?
+        get() = shownTransitLine?.takeIf { !guiding && (!routeFitted || fittedTransitId != it.id) }
+
+    /** Currently selected public transport itinerary, if any. */
+    val selectedTransit: TransitItinerary? get() = (status as? RouteStatus.TransitFound)?.selectedTrip
+
+    /** Pending map focus from tapping a transit stop or leg, once per tap. */
+    val transitFocusToMoveTo: TransitMapFocus?
+        get() = transitFocus?.takeIf { it.tapCount != transitFocusMovedForTap }
+
+    /** Highlighted stop point when following a transit trip or when the user tapped a stop in the trip page or full run. */
+    val focusedTransitStop: GeoPoint?
+        get() =
+            if (guiding && mode == TravelMode.Transit) {
+                transitProgress?.nextStop?.point
+            } else {
+                (transitFocus as? TransitMapFocus.Stop)?.point
+            }
 
     /**
      * The start ([origin]) and the place of a route that did not come (none found, no server
@@ -238,7 +340,12 @@ data class Directions(
     val pointsToFit: List<GeoPoint>?
         get() {
             val failed = status is RouteStatus.NoRoute || status == RouteStatus.Unreachable
-            return routePoints()?.takeIf { failed && !routeFitted }
+            if (!failed || routeFitted) return null
+            return if (mode == TravelMode.Transit) {
+                origin?.let { other -> if (reversed) listOf(place, other) else listOf(other, place) }
+            } else {
+                routePoints()
+            }
         }
 
     /** The steps the route sheet lists: the found route's. */
@@ -276,6 +383,7 @@ class DirectionsController(
     private val locatingTimeout: Duration = 30.seconds,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val clock: Clock = Clock.System,
+    private val transit: TransitRouting? = null,
 ) {
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
@@ -291,9 +399,21 @@ class DirectionsController(
     /** The mode of the next directions: the one the user picked last, by car at first. */
     private var lastMode = TravelMode.Car
     private var request: Job? = null
+    private var pagingRequest: Job? = null
+    private var tripRunRequest: Job? = null
+    private var transitReplanJob: Job? = null
+    private var transitLiveRunning = false
+    private var transitAutoReplannedFor: String? = null
+    private var lastTransitFixAt: Instant? = null
+    private var transitPlanStart: GeoPoint? = null
+    private var lastTransitAnswerMark: TimeMark? = null
+
+    /** Elapsed milliseconds since the last transit plan or live update answered, or null if none yet. */
+    internal fun transitAnswerAgeMs(): Long? = lastTransitAnswerMark?.elapsedNow()?.inWholeMilliseconds
 
     /** Every tap on a step so far, for [Directions.stepTaps]; never goes back, so a tap is never taken for one before it. */
     private var stepTaps = 0
+    private var transitFocusTaps = 0
 
     /** The accuracy of the last position the guidance had, for the progress on a new route from there. */
     private var accuracy: Double? = null
@@ -472,14 +592,14 @@ class DirectionsController(
         stop: RouteStop,
     ) {
         val current = state.value ?: return
-        if (current.guiding || index !in current.stops.indices) return
+        if (current.guiding || current.mode == TravelMode.Transit || index !in current.stops.indices) return
         updateStops(current, current.stops.toMutableList().apply { set(index, stop) }, minOf(current.reachedStops, index))
     }
 
     /** Removes the stop at [index] and asks again if an origin is known. */
     fun removeStop(index: Int) {
         val current = state.value ?: return
-        if (current.guiding || index !in current.stops.indices) return
+        if (current.guiding || current.mode == TravelMode.Transit || index !in current.stops.indices) return
         val nextReached = if (index < current.reachedStops) (current.reachedStops - 1).coerceAtLeast(0) else current.reachedStops
         updateStops(current, current.stops.toMutableList().apply { removeAt(index) }, nextReached)
     }
@@ -501,7 +621,12 @@ class DirectionsController(
         toIndex: Int,
     ) {
         val current = state.value ?: return
-        if (current.guiding || fromIndex !in current.stops.indices || toIndex !in current.stops.indices || fromIndex == toIndex) return
+        if (current.guiding || current.mode == TravelMode.Transit || fromIndex !in current.stops.indices ||
+            toIndex !in current.stops.indices ||
+            fromIndex == toIndex
+        ) {
+            return
+        }
         val reordered = current.stops.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
         val nextReached = minOf(current.reachedStops, fromIndex, toIndex)
         updateStops(current, reordered, nextReached)
@@ -534,9 +659,10 @@ class DirectionsController(
     }
 
     /**
-     * The route guides the user from here on: where they are on it ([Directions.progress]) from their
-     * [position] now and each one [guide] gets, as Google Maps' Start. Only a route that [Directions.canGuide];
-     * the tapped step's mark goes, the map follows the user instead.
+     * The route guides the user from here on: where they are on it ([Directions.progress] or
+     * [Directions.transitProgress]) from their [position] now and each one [guide] gets, as Google
+     * Maps' Start. Supports found road routes ([Directions.canGuide]) and selected public transport
+     * trips ([Directions.canFollowTransit]).
      */
     fun startGuidance(
         position: GeoPoint?,
@@ -544,11 +670,69 @@ class DirectionsController(
         measuredAt: Instant? = null,
     ) {
         val current = state.value ?: return
-        if (!current.canGuide || current.guiding) return
+        if (current.guiding) return
+        if (current.canFollowTransit) {
+            val found = current.status as? RouteStatus.TransitFound ?: return
+            val trip = found.selectedTrip ?: return
+            offFixes = 0
+            rerouted = null
+            measured = null
+            val now = clock.now()
+            val pos = position ?: current.position
+            lastTransitFixAt =
+                when {
+                    position != null -> measuredAt ?: now
+                    current.position != null -> now
+                    else -> null
+                }
+            val fixedOrigin =
+                current.origin ?: trip.legs
+                    .firstOrNull()
+                    ?.from
+                    ?.point
+            val dest =
+                if (current.reversed) {
+                    current.from?.point ?: fixedOrigin ?: trip.legs
+                        .lastOrNull()
+                        ?.to
+                        ?.point ?: current.place
+                } else {
+                    current.place
+                }
+            transitPlanStart = if (current.reversed) current.place else fixedOrigin
+            val evalPos = activeTransitPosition(pos, now)
+            val tProg = computeTransitProgress(trip, dest, evalPos, now)
+            // If the user explicitly starts an already-disrupted trip, show Re-plan without replacing it unasked.
+            transitAutoReplannedFor = if (tProg.missedOrCancelled) "${trip.id}:${tProg.legIndex}" else null
+            state.value =
+                current.copy(
+                    guiding = true,
+                    position = pos,
+                    shownStep = null,
+                    routeFitted = true,
+                    progress = null,
+                    transitProgress = tProg,
+                    transitDestination = dest,
+                    arrivedAt = now.takeIf { tProg.kind == TransitStepKind.Arrived },
+                    rerouting = false,
+                    noNewRoute = null,
+                )
+            return
+        }
+        if (!current.canGuide) return
         offFixes = 0
         rerouted = null
         measured = null
-        val started = current.copy(guiding = true, shownStep = null, routeFitted = true, progress = null, arrivedAt = null)
+        transitAutoReplannedFor = null
+        val started =
+            current.copy(
+                guiding = true,
+                shownStep = null,
+                routeFitted = true,
+                progress = null,
+                transitProgress = null,
+                arrivedAt = null,
+            )
         state.value = started
         if (position != null) guide(position, accuracyMeters, measuredAt)
     }
@@ -556,10 +740,8 @@ class DirectionsController(
     /**
      * The user's [position] while the route guides them (within [accuracyMeters], when known; measured
      * at [measuredAt], when known: the fix Start began with, sent again by the map, is one position): where
-     * they are on it now, looked for from where they were ([routeProgress]). Off the route on
-     * [REROUTE_AFTER_FIXES] positions in a row, a new route from there is asked for by itself
-     * ([mayRerouteFrom]), as Google Maps and OsmAnd reroute; back on the route before it comes, it is
-     * no longer asked for.
+     * they are on it now, looked for from where they were ([routeProgress] for road routes,
+     * [computeTransitProgress] for public transport).
      */
     fun guide(
         position: GeoPoint,
@@ -567,8 +749,22 @@ class DirectionsController(
         measuredAt: Instant? = null,
     ) {
         val current = state.value ?: return
-        val route = (current.status as? RouteStatus.Found)?.route ?: return
         if (!current.guiding) return
+        val transitTrip = (current.status as? RouteStatus.TransitFound)?.selectedTrip
+        if (transitTrip != null && current.mode == TravelMode.Transit) {
+            val now = clock.now()
+            lastTransitFixAt = measuredAt ?: now
+            val prevLeg = current.transitProgress?.legIndex ?: 0
+            val dest = current.transitDestination ?: current.place
+            val evalPos = activeTransitPosition(position, now)
+            val tProg = computeTransitProgress(transitTrip, dest, evalPos, now, prevLeg)
+            val arrived = current.arrivedAt ?: now.takeIf { tProg.kind == TransitStepKind.Arrived }
+            val updated = current.copy(position = position, transitProgress = tProg, arrivedAt = arrived)
+            state.value = updated
+            maybeAutoReplanTransit(updated, transitTrip, tProg)
+            return
+        }
+        val route = (current.status as? RouteStatus.Found)?.route ?: return
         accuracy = accuracyMeters
         val progress = routeProgress(route, position, current.progress?.onRouteAlong ?: 0.0, accuracyMeters)
         val reachedStops = reachedStopCount(route, current.stops, position, progress, current.reachedStops)
@@ -596,6 +792,272 @@ class DirectionsController(
         val now = current.copy(progress = progress, position = position, reachedStops = reachedStops)
         state.value = now
         if (!now.rerouting && offFixes >= REROUTE_AFTER_FIXES && mayRerouteFrom(position)) reroute(now)
+    }
+
+    /** Updates live transit progress on wall-clock ticks and auto-replans if a departure or connection was missed. */
+    fun tickTransit(now: Instant = clock.now()) {
+        val current = state.value ?: return
+        if (!current.guiding || current.mode != TravelMode.Transit) return
+        val trip = (current.status as? RouteStatus.TransitFound)?.selectedTrip ?: return
+        val prevLeg = current.transitProgress?.legIndex ?: 0
+        val dest = current.transitDestination ?: current.place
+        val evalPos = activeTransitPosition(current.position, now)
+        val tProg = computeTransitProgress(trip, dest, evalPos, now, prevLeg)
+        val arrived = current.arrivedAt ?: now.takeIf { tProg.kind == TransitStepKind.Arrived }
+        val updated = current.copy(transitProgress = tProg, arrivedAt = arrived)
+        state.value = updated
+        maybeAutoReplanTransit(updated, trip, tProg)
+    }
+
+    private fun activeTransitPosition(
+        position: GeoPoint?,
+        now: Instant,
+    ): GeoPoint? =
+        position?.takeIf {
+            val fixAt = lastTransitFixAt ?: return@takeIf false
+            now - fixAt <= TRANSIT_STALE_FIX_AGE
+        }
+
+    /**
+     * Fetches live delays, platforms and cancellations for the open or followed transit trip
+     * (via `/api/v5/trip` per active leg when `tripId`s are present, else `/api/v5/plan`).
+     * Automatically triggers [replanTransit] when live updates introduce a missed connection or cancellation while guiding.
+     */
+    suspend fun refreshTransitLive() {
+        val transitClient = transit ?: return
+        if (transitLiveRunning) return
+        val current = state.value ?: return
+        if (current.mode != TravelMode.Transit || current.rerouting) return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        if (!current.guiding && !found.tripPageOpen) return
+        val trip = found.selectedTrip ?: return
+        if (current.guiding && current.transitProgress?.kind == TransitStepKind.Arrived) return
+        if (trip.transitLegs.isEmpty()) return
+
+        val expectedOpening = current.opening
+        val expectedRequest = current.request
+        val wasDisrupted = trip.isDisrupted
+        val startLeg =
+            if (current.guiding) {
+                (current.transitProgress?.legIndex ?: 0).coerceIn(0, trip.legs.lastIndex)
+            } else {
+                0
+            }
+        val remainingTransit = trip.legs.drop(startLeg).filter { it.isTransit }
+        if (remainingTransit.isEmpty()) return
+        val tripIds =
+            remainingTransit
+                .mapNotNull { it.tripId?.trim()?.takeIf { id -> id.isNotEmpty() } }
+                .distinct()
+                .take(MAX_LIVE_TRIP_LEGS)
+
+        transitLiveRunning = true
+        try {
+            var runs: Map<String, TransitTripRun> = emptyMap()
+            val refreshedTrip =
+                if (tripIds.isNotEmpty()) {
+                    coroutineScope {
+                        runs =
+                            tripIds
+                                .map { id -> async { id to transitClient.trip(id, found.plan.server, bypassCache = true) } }
+                                .awaitAll()
+                                .mapNotNull { (id, ans) -> (ans as? TransitTripRunAnswer.Found)?.let { id to it.run } }
+                                .toMap()
+                        mergeLiveTripRunIntoItinerary(trip, runs)
+                    }
+                } else {
+                    val boardingLeg = remainingTransit.first()
+                    val startFrom =
+                        boardingLeg.from.point
+                            ?: if (current.guiding) {
+                                transitPlanStart ?: if (current.reversed) current.place else (current.origin ?: return)
+                            } else {
+                                val origin = current.origin ?: return
+                                if (current.reversed) current.place else origin
+                            }
+                    val destTo =
+                        if (current.guiding) {
+                            current.transitDestination ?: current.place
+                        } else {
+                            val origin = current.origin ?: return
+                            if (current.reversed) origin else current.place
+                        }
+                    val fallbackTime =
+                        TransitTimeChoice(
+                            TransitTimeMode.DepartAt,
+                            boardingLeg.from.scheduledTime ?: boardingLeg.from.time ?: trip.startTime,
+                        )
+                    when (val ans = transitClient.plan(startFrom, destTo, fallbackTime, null, bypassCache = true)) {
+                        is TransitPlanAnswer.Found -> mergeLivePlanIntoItinerary(trip, ans.plan, startLeg)
+                        else -> trip
+                    }
+                }
+            lastTransitAnswerMark = timeSource.markNow()
+
+            val nowState = state.value ?: return
+            if (nowState.opening != expectedOpening || nowState.request != expectedRequest) return
+            val nowFound = nowState.status as? RouteStatus.TransitFound ?: return
+            if (nowFound.selectedTrip?.id != trip.id) return
+
+            val updatedItineraries =
+                nowFound.plan.itineraries.mapIndexed { idx, it ->
+                    if (idx == nowFound.selectedIndex) refreshedTrip else it
+                }
+            val updatedRunState =
+                when (val curRun = nowFound.tripRun) {
+                    is TransitRunState.Found -> {
+                        runs[curRun.tripId]?.let { freshRun ->
+                            curRun.copy(run = freshRun.copy(itinerary = freshRun.itinerary.copy(id = curRun.run.itinerary.id)))
+                        } ?: curRun
+                    }
+
+                    else -> {
+                        curRun
+                    }
+                }
+            val updatedFound =
+                nowFound.copy(
+                    plan = nowFound.plan.copy(itineraries = updatedItineraries),
+                    tripRun = updatedRunState,
+                )
+            val nowTime = clock.now()
+            val updatedProgress =
+                if (nowState.guiding) {
+                    val dest = nowState.transitDestination ?: nowState.place
+                    computeTransitProgress(
+                        refreshedTrip,
+                        dest,
+                        activeTransitPosition(nowState.position, nowTime),
+                        nowTime,
+                        nowState.transitProgress?.legIndex ?: 0,
+                    )
+                } else {
+                    nowState.transitProgress
+                }
+            val nextState =
+                nowState.copy(
+                    status = updatedFound,
+                    transitProgress = updatedProgress,
+                    arrivedAt = nowState.arrivedAt ?: nowTime.takeIf { updatedProgress?.kind == TransitStepKind.Arrived },
+                )
+            state.value = nextState
+
+            if (nextState.guiding && !wasDisrupted && refreshedTrip.isDisrupted && updatedProgress != null) {
+                maybeAutoReplanTransit(nextState, refreshedTrip, updatedProgress)
+            }
+        } finally {
+            transitLiveRunning = false
+        }
+    }
+
+    /** Asks for a fresh public transport plan from the user's current position (or origin) starting now. */
+    fun replanTransit() {
+        val transitClient = transit ?: return
+        val current = state.value ?: return
+        if (!current.guiding || current.mode != TravelMode.Transit) return
+        val startPoint =
+            current.position
+                ?: transitPlanStart
+                ?: if (current.reversed) current.place else (current.origin ?: return)
+        val destPoint =
+            current.transitDestination
+                ?: if (current.reversed) (current.origin ?: return) else current.place
+        val nowTime = clock.now()
+        val choice = TransitTimeChoice(TransitTimeMode.DepartAt, nowTime)
+        val expectedOpening = current.opening
+        val expectedRequest = current.request
+
+        transitReplanJob?.cancel()
+        state.value = current.copy(rerouting = true, noNewRoute = null)
+        transitReplanJob =
+            scope.launch {
+                val answer = transitClient.plan(startPoint, destPoint, choice, null, bypassCache = true)
+                val nowState = state.value ?: return@launch
+                if (nowState.opening != expectedOpening || nowState.request != expectedRequest) return@launch
+                when (answer) {
+                    is TransitPlanAnswer.Found -> {
+                        lastTransitAnswerMark = timeSource.markNow()
+                        health?.recovered(ServicePart.Routing)
+                        val viableIdx =
+                            answer.plan.itineraries
+                                .indexOfFirst { !it.isDisrupted && it.startTime >= nowTime - 60.seconds }
+                                .takeIf { it >= 0 }
+                        if (!nowState.guiding) {
+                            if (viableIdx != null) {
+                                state.value =
+                                    nowState.copy(
+                                        status = RouteStatus.TransitFound(answer.plan, selectedIndex = viableIdx, tripPageOpen = true),
+                                        transitTime = choice,
+                                        rerouting = false,
+                                        noNewRoute = null,
+                                        routeFitted = false,
+                                        fittedTransitId = null,
+                                    )
+                            } else {
+                                state.value = nowState.copy(rerouting = false)
+                            }
+                            return@launch
+                        }
+                        if (viableIdx != null) {
+                            val newTrip = answer.plan.itineraries[viableIdx]
+                            val evalTime = clock.now()
+                            val dest = nowState.transitDestination ?: destPoint
+                            val evalPos = activeTransitPosition(nowState.position, evalTime)
+                            val tProg = computeTransitProgress(newTrip, dest, evalPos, evalTime)
+                            transitAutoReplannedFor = if (tProg.missedOrCancelled) "${newTrip.id}:${tProg.legIndex}" else null
+                            transitPlanStart = startPoint
+                            state.value =
+                                nowState.copy(
+                                    status = RouteStatus.TransitFound(answer.plan, selectedIndex = viableIdx, tripPageOpen = true),
+                                    transitTime = choice,
+                                    transitProgress = tProg,
+                                    transitDestination = dest,
+                                    arrivedAt = nowState.arrivedAt ?: evalTime.takeIf { tProg.kind == TransitStepKind.Arrived },
+                                    rerouting = false,
+                                    noNewRoute = null,
+                                    routeFitted = false,
+                                    fittedTransitId = null,
+                                )
+                        } else {
+                            state.value =
+                                nowState.copy(
+                                    rerouting = false,
+                                    noNewRoute = RouteStatus.NoRoute(NoRouteReason.NoTransitTrips),
+                                )
+                        }
+                    }
+
+                    TransitPlanAnswer.NoTrips -> {
+                        health?.recovered(ServicePart.Routing)
+                        state.value =
+                            nowState.copy(
+                                rerouting = false,
+                                noNewRoute = if (nowState.guiding) RouteStatus.NoRoute(NoRouteReason.NoTransitTrips) else null,
+                            )
+                    }
+
+                    TransitPlanAnswer.Unreachable -> {
+                        health?.failed(ServicePart.Routing)
+                        state.value =
+                            nowState.copy(
+                                rerouting = false,
+                                noNewRoute = if (nowState.guiding) RouteStatus.Unreachable else null,
+                            )
+                    }
+                }
+            }
+    }
+
+    private fun maybeAutoReplanTransit(
+        current: Directions,
+        trip: TransitItinerary,
+        progress: TransitProgress,
+    ) {
+        if (!current.guiding || current.rerouting || current.noNewRoute != null || !progress.missedOrCancelled) return
+        val key = "${trip.id}:${progress.legIndex}"
+        if (transitAutoReplannedFor == key) return
+        transitAutoReplannedFor = key
+        replanTransit()
     }
 
     /** [Directions.arrivedAt] with the user at [progress]: the first time they are at the route's end, now. */
@@ -631,11 +1093,31 @@ class DirectionsController(
     fun endGuidance() {
         val current = state.value ?: return
         if (!current.guiding) return
+        transitReplanJob?.cancel()
+        transitReplanJob = null
+        transitAutoReplannedFor = null
+        lastTransitFixAt = null
+        transitPlanStart = null
+        if (current.mode == TravelMode.Transit) {
+            state.value =
+                current.copy(
+                    guiding = false,
+                    progress = null,
+                    transitProgress = null,
+                    transitDestination = null,
+                    arrivedAt = null,
+                    rerouting = false,
+                    noNewRoute = null,
+                )
+            return
+        }
         // A new route still asked for comes as any other route: the card waits for it.
         state.value =
             current.copy(
                 guiding = false,
                 progress = null,
+                transitProgress = null,
+                transitDestination = null,
                 arrivedAt = null,
                 status = if (current.rerouting) RouteStatus.Finding else current.status,
                 routeFitted = current.routeFitted && !current.rerouting,
@@ -668,10 +1150,279 @@ class DirectionsController(
         if (current.endsToFit != null) state.value = current.copy(routeFitted = true)
     }
 
+    /**
+     * The map has fitted [itinerary] (or started to), so rotating or returning from Settings does not
+     * jump back over the user's pan; selecting another trip still fits that one.
+     */
+    fun transitTripFitted(itinerary: TransitItinerary) {
+        val current = state.value ?: return
+        if (current.shownTransitLine?.id == itinerary.id) {
+            state.value = current.copy(routeFitted = true, fittedTransitId = itinerary.id)
+        }
+    }
+
+    /** Selects the public transport trip at [index] and marks it to be fitted on the map. */
+    fun selectTransitTrip(index: Int) {
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        if (index !in found.plan.itineraries.indices || index == found.selectedIndex) return
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        transitAutoReplannedFor = null
+        val trip = found.plan.itineraries[index]
+        val alreadyFitted = current.fittedTransitId == trip.id
+        state.value =
+            current.copy(
+                status = found.copy(selectedIndex = index, tripRun = null),
+                routeFitted = alreadyFitted,
+                transitFocus = null,
+            )
+    }
+
+    /** Selects the public transport trip at [index] and opens its detailed trip page. */
+    fun openTransitTrip(index: Int) {
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        if (index !in found.plan.itineraries.indices) return
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        val trip = found.plan.itineraries[index]
+        val alreadyFitted = current.fittedTransitId == trip.id
+        state.value =
+            current.copy(
+                status = found.copy(selectedIndex = index, tripPageOpen = true, tripRun = null),
+                routeFitted = alreadyFitted,
+                transitFocus = null,
+            )
+    }
+
+    /** Closes the detailed trip page back to the trip list, keeping the selected trip. */
+    fun closeTransitTrip() {
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        val selected = found.selectedTrip
+        state.value =
+            current.copy(
+                status = found.copy(tripPageOpen = false, tripRun = null),
+                routeFitted = selected != null && current.fittedTransitId == selected.id,
+                transitFocus = null,
+            )
+    }
+
+    /** Opens and loads the full run of [leg]'s train or line via `/api/v5/trip`. */
+    fun openTransitLegRun(leg: TransitLeg) {
+        val transitClient = transit ?: return
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        val tripId = leg.tripId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        tripRunRequest?.cancel()
+        val expectedOpening = current.opening
+        val expectedRequest = current.request
+        state.value =
+            current.copy(
+                status = found.copy(tripPageOpen = true, tripRun = TransitRunState.Loading(leg, tripId)),
+                transitFocus = null,
+            )
+        tripRunRequest =
+            scope.launch {
+                val answer = transitClient.trip(tripId, found.plan.server)
+                val now = state.value ?: return@launch
+                if (now.opening != expectedOpening || now.request != expectedRequest) return@launch
+                val nowFound = now.status as? RouteStatus.TransitFound ?: return@launch
+                val currentRun = nowFound.tripRun
+                if (currentRun?.tripId != tripId) return@launch
+                when (answer) {
+                    is TransitTripRunAnswer.Found -> {
+                        lastTransitAnswerMark = timeSource.markNow()
+                        health?.recovered(ServicePart.Routing)
+                        state.value =
+                            now.copy(
+                                status = nowFound.copy(tripRun = TransitRunState.Found(leg, tripId, answer.run)),
+                                routeFitted = now.fittedTransitId == answer.run.itinerary.id,
+                            )
+                    }
+
+                    TransitTripRunAnswer.NotFound -> {
+                        health?.recovered(ServicePart.Routing)
+                        state.value =
+                            now.copy(
+                                status = nowFound.copy(tripRun = TransitRunState.Failed(leg, tripId, notFound = true)),
+                            )
+                    }
+
+                    TransitTripRunAnswer.Unreachable -> {
+                        health?.failed(ServicePart.Routing)
+                        state.value =
+                            now.copy(
+                                status = nowFound.copy(tripRun = TransitRunState.Failed(leg, tripId, notFound = false)),
+                            )
+                    }
+                }
+            }
+    }
+
+    /** Closes the full vehicle run view back to the trip page. */
+    fun closeTransitRun() {
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        if (found.tripRun == null) return
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        val selected = found.selectedTrip
+        state.value =
+            current.copy(
+                status = found.copy(tripRun = null),
+                routeFitted = selected != null && current.fittedTransitId == selected.id,
+                transitFocus = null,
+            )
+    }
+
+    /** Moves the map to [stop] from the transit trip page or full run view. */
+    fun focusTransitStop(stop: TransitStopPoint) {
+        val point = stop.point ?: return
+        val current = state.value ?: return
+        if (current.status !is RouteStatus.TransitFound) return
+        transitFocusTaps += 1
+        state.value = current.copy(transitFocus = TransitMapFocus.Stop(point, stop.name, transitFocusTaps))
+    }
+
+    /** Fits the map to [leg] from the transit trip page. */
+    fun focusTransitLeg(leg: TransitLeg) {
+        val bounds = leg.boundingBox() ?: return
+        val current = state.value ?: return
+        if (current.status !is RouteStatus.TransitFound) return
+        transitFocusTaps += 1
+        val fallback = leg.from.point ?: leg.points.firstOrNull()
+        state.value = current.copy(transitFocus = TransitMapFocus.Leg(bounds, fallback, transitFocusTaps))
+    }
+
+    /** Records that the map handled the focus move for [tapCount]. */
+    fun mapMovedToTransitFocus(tapCount: Int) {
+        val current = state.value ?: return
+        if (current.transitFocus?.tapCount == tapCount) {
+            state.value = current.copy(transitFocusMovedForTap = tapCount)
+        }
+    }
+
+    /** Updates Depart at / Arrive by time for Transit and re-plans if Transit is open. */
+    fun setTransitTime(choice: TransitTimeChoice) {
+        val current = state.value ?: return
+        if (current.transitTime == choice &&
+            (current.mode != TravelMode.Transit || current.status is RouteStatus.TransitFound || current.status == RouteStatus.Finding)
+        ) {
+            return
+        }
+        val updated = current.copy(transitTime = choice)
+        if (updated.mode == TravelMode.Transit && updated.origin != null) {
+            ask(updated)
+        } else {
+            state.value = updated
+        }
+    }
+
+    /** Loads earlier public transport connections via [TransitPlan.previousCursor]. */
+    fun loadEarlierTransit() = pageTransit(earlier = true)
+
+    /** Loads later public transport connections via [TransitPlan.nextCursor]. */
+    fun loadLaterTransit() = pageTransit(earlier = false)
+
+    private fun pageTransit(earlier: Boolean) {
+        val transitClient = transit ?: return
+        val current = state.value ?: return
+        val origin = current.origin ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        if (current.mode != TravelMode.Transit) return
+        if ((earlier && found.loadingEarlier) || (!earlier && found.loadingLater)) return
+        val cursor = if (earlier) found.plan.previousCursor else found.plan.nextCursor
+        if (cursor == null) return
+        val selectedId = found.selectedTrip?.id
+        val (from, to) = if (current.reversed) current.place to origin else origin to current.place
+        pagingRequest?.cancel()
+        state.value =
+            current.copy(
+                status =
+                    found.copy(
+                        loadingEarlier = earlier,
+                        loadingLater = !earlier,
+                        pagingError = false,
+                    ),
+            )
+        val expectedOpening = current.opening
+        val expectedRequest = current.request
+        pagingRequest =
+            scope.launch {
+                val answer = transitClient.plan(from, to, current.transitTime, cursor)
+                val now = state.value ?: return@launch
+                if (now.opening != expectedOpening || now.request != expectedRequest) return@launch
+                val nowFound = now.status as? RouteStatus.TransitFound ?: return@launch
+                when (answer) {
+                    is TransitPlanAnswer.Found -> {
+                        lastTransitAnswerMark = timeSource.markNow()
+                        val merged = mergeTransitPlans(nowFound.plan, answer.plan, earlier = earlier)
+                        val keptIndex =
+                            selectedId?.let { id -> merged.itineraries.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+                                ?: nowFound.selectedIndex.coerceIn(0, (merged.itineraries.size - 1).coerceAtLeast(0))
+                        state.value =
+                            now.copy(
+                                status =
+                                    nowFound.copy(
+                                        plan = merged,
+                                        selectedIndex = keptIndex,
+                                        loadingEarlier = false,
+                                        loadingLater = false,
+                                        pagingError = false,
+                                    ),
+                            )
+                    }
+
+                    TransitPlanAnswer.NoTrips -> {
+                        state.value =
+                            now.copy(
+                                status =
+                                    nowFound.copy(
+                                        plan =
+                                            if (earlier) {
+                                                nowFound.plan.copy(previousCursor = null)
+                                            } else {
+                                                nowFound.plan.copy(nextCursor = null)
+                                            },
+                                        loadingEarlier = false,
+                                        loadingLater = false,
+                                    ),
+                            )
+                    }
+
+                    TransitPlanAnswer.Unreachable -> {
+                        state.value =
+                            now.copy(
+                                status =
+                                    nowFound.copy(
+                                        loadingEarlier = false,
+                                        loadingLater = false,
+                                        pagingError = true,
+                                    ),
+                            )
+                    }
+                }
+            }
+    }
+
     /** Closes the directions (the place closed, or the user closed them). */
     fun close() {
         request?.cancel()
         request = null
+        pagingRequest?.cancel()
+        pagingRequest = null
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        transitReplanJob?.cancel()
+        transitReplanJob = null
+        transitAutoReplannedFor = null
+        lastTransitFixAt = null
+        transitPlanStart = null
+        lastTransitAnswerMark = null
         asking = null
         locating?.cancel()
         locating = null
@@ -681,6 +1432,16 @@ class DirectionsController(
     private fun set(directions: Directions) {
         request?.cancel()
         request = null
+        pagingRequest?.cancel()
+        pagingRequest = null
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        transitReplanJob?.cancel()
+        transitReplanJob = null
+        transitAutoReplannedFor = null
+        lastTransitFixAt = null
+        transitPlanStart = null
+        lastTransitAnswerMark = null
         asking = null
         state.value = directions
     }
@@ -689,16 +1450,45 @@ class DirectionsController(
         val remainingStops = directions.stops.drop(directions.reachedStops)
         val points = directions.copy(stops = remainingStops).routePoints() ?: return
         request?.cancel()
+        pagingRequest?.cancel()
+        pagingRequest = null
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        transitReplanJob?.cancel()
+        transitReplanJob = null
+        transitAutoReplannedFor = null
+        lastTransitFixAt = null
+        transitPlanStart = null
+        lastTransitAnswerMark = null
         locating?.cancel()
         locating = null
         // A step tapped on the route before is not one of the next route's.
-        val asked = directions.copy(status = RouteStatus.Finding, routeFitted = false, shownStep = null, request = ++requests)
+        val asked =
+            directions.copy(
+                status = RouteStatus.Finding,
+                routeFitted = false,
+                fittedTransitId = null,
+                shownStep = null,
+                transitFocus = null,
+                request = ++requests,
+            )
         state.value = asked
         asking = asked
         request =
             scope.launch {
-                val answer = routing.route(points, asked.mode)
-                val status = statusOf(answer)
+                val origin = asked.origin ?: return@launch
+                val status =
+                    if (asked.mode == TravelMode.Transit) {
+                        val (from, to) = if (asked.reversed) asked.place to origin else origin to asked.place
+                        val transitClient = transit
+                        if (transitClient == null) {
+                            RouteStatus.NoRoute(NoRouteReason.NoTransitTrips)
+                        } else {
+                            transitStatusOf(transitClient.plan(from, to, asked.transitTime, null))
+                        }
+                    } else {
+                        statusOf(routing.route(points, asked.mode))
+                    }
                 // A newer request or a close replaced this one meanwhile (a cancel that came too late);
                 // the steps opened or closed while it ran are kept.
                 val now = state.value
@@ -771,6 +1561,26 @@ class DirectionsController(
                 is RouteAnswer.Found -> RouteStatus.Found(answer.route, answer.server)
                 is RouteAnswer.NoRoute -> RouteStatus.NoRoute(answer.reason)
                 RouteAnswer.Unreachable -> RouteStatus.Unreachable
+            }
+        if (status == RouteStatus.Unreachable) health?.failed(ServicePart.Routing) else health?.recovered(ServicePart.Routing)
+        return status
+    }
+
+    private fun transitStatusOf(answer: TransitPlanAnswer): RouteStatus {
+        val status =
+            when (answer) {
+                is TransitPlanAnswer.Found -> {
+                    lastTransitAnswerMark = timeSource.markNow()
+                    RouteStatus.TransitFound(answer.plan)
+                }
+
+                TransitPlanAnswer.NoTrips -> {
+                    RouteStatus.NoRoute(NoRouteReason.NoTransitTrips)
+                }
+
+                TransitPlanAnswer.Unreachable -> {
+                    RouteStatus.Unreachable
+                }
             }
         if (status == RouteStatus.Unreachable) health?.failed(ServicePart.Routing) else health?.recovered(ServicePart.Routing)
         return status

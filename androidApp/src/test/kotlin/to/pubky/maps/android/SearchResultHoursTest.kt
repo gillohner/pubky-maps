@@ -3,6 +3,8 @@ package to.pubky.maps.android
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
@@ -18,6 +20,8 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.place.placeTimeZone
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
@@ -37,14 +41,16 @@ class SearchResultHoursTest {
         name: String,
         id: Long,
         hours: String?,
+        point: GeoPoint = GeoPoint(47.3702, 8.5479),
+        category: String = "Museum",
     ) = SearchResult(
         PlaceRef(
             uri = "https://www.openstreetmap.org/node/$id",
             name = name,
-            point = GeoPoint(47.3702, 8.5479),
+            point = point,
             osm = OsmId(OsmType.Node, id),
             source = PlaceSource.Photon,
-            category = "Museum",
+            category = category,
             address = "Heimplatz 1, 8001 Zürich",
         ),
         photonRank = 0,
@@ -94,6 +100,41 @@ class SearchResultHoursTest {
         show(now = PlaceClock(LocalDateTime(2026, 11, 25, 6, 0).toInstant(newYork), newYork))
         compose.onNodeWithText("Museum · Open · Closes 18:00").assertExists()
         compose.onNodeWithText("Museum · Closed · Opens 17:00").assertExists()
+    }
+
+    @Test
+    fun worldwidePlacesAreJudgedAtTheirOwnZoneFromAZurichPhone() {
+        runBlocking { PlaceTimeZones.ensureLoaded(Dispatchers.Unconfined) }
+        assertEquals(TimeZone.of("Asia/Tokyo"), placeTimeZone(GeoPoint(35.6762, 139.6503)))
+        // 15:00 in Zürich on Wednesday 2026-11-25 is 09:00 in New York and 23:00 in Tokyo.
+        val zurich = TimeZone.of("Europe/Zurich")
+        val worldwide =
+            listOf(
+                result("NY Café", 10, "Mo-Fr 08:30-17:00", point = GeoPoint(40.7128, -74.0060), category = "Café"),
+                result("Tokyo Bakery", 11, "Mo-Fr 08:00-20:00", point = GeoPoint(35.6762, 139.6503), category = "Bakery"),
+            )
+        val state =
+            SearchState(
+                mode = SearchMode.Editing,
+                query = "shop",
+                resultsQuery = "shop",
+                results = worldwide,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                SearchList(
+                    state,
+                    recents = emptyList(),
+                    userLocation = null,
+                    actions = SearchActions(),
+                    now = PlaceClock(LocalDateTime(2026, 11, 25, 15, 0).toInstant(zurich), zurich),
+                )
+            }
+        }
+        compose.onNodeWithText("Café · Open · Closes 17:00").assertExists()
+        compose.onNodeWithText("Bakery · Closed · Opens Thu 08:00").assertExists()
     }
 
     @Test

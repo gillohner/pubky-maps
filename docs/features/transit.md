@@ -1,0 +1,103 @@
+# Public transport directions
+
+The **Transit** tab in the route panel plans public transport trips worldwide from your position or
+a chosen start to any place.
+
+## What you can do
+
+- Tap **Transit** in the route panel to see upcoming trains, subways, trams, buses and ferries.
+- Choose **Depart at** or **Arrive by** with a day and time, or reset to **Now**.
+- Tap **Earlier** or **Later** to load earlier or later connections.
+- Tap any trip in the list—or tap the preview card when the sheet is pulled down—to open its
+  detailed trip page; drag the sheet down and swipe left or right between cards to preview routes
+  on the map.
+- On the trip page, fold open intermediate stops on any leg, tap a leg or stop to move the map
+  there, open any stop's place page (with its departures), tap a line or train name to see the
+  whole run of that train, or tap **Start** to follow the trip live.
+
+## Trip list and map preview
+
+- On a phone, the sheet opens halfway up when trips arrive so you can read the trip list and see the
+  selected trip on the map together. Dragging the sheet down shows one swipeable trip card over the
+  bottom edge so most of the map stays in view.
+- Each trip card shows planned door-to-door start and arrival times in the stop's local time zone
+  (including initial and trailing walks so the times match the duration and **Arrive by** shows
+  when you reach the destination, with the short weekday on another day), real-time delay in red,
+  duration and number of changes, coloured line badges, walking time to the stop, boarding
+  platform and 1st/2nd class occupancy where known. Fields that a feed does not provide (such as
+  platforms outside Switzerland/Germany or occupancy outside Switzerland) are left out.
+- The selected trip is drawn on the map with dashed walking legs, transit legs in each line's own
+  colour over a light or dark casing, small circles for intermediate stops and larger rings for
+  boarding, alighting and transfer stops.
+- In Offline mode, the sheet says `"Transit needs a connection"` with **Turn off Offline mode**. When
+  the timetable has no service between the ends, it says `"No transit trips found"`. The **Depart
+  at / Arrive by** time control stays visible in both states so you can choose another time or
+  switch back to **Now**.
+
+## Trip page and full vehicle run
+
+- Each leg lists its boarding and alighting times (with real-time delays in red), direction
+  (`→ headsign`), line badge and train/line name, and boarding/alighting platform (highlighting
+  changed platforms in red).
+- Transfers between transit legs show the change wait time and any transfer walk distance and time.
+- Cancelled transit legs and missed connections (arriving after the next leg departs or without
+  enough time for the transfer walk) are flagged in red on the trip card, on the affected leg or
+  transfer, and in a banner at the top of the trip page with a one-tap **Next option** button (or
+  **Load later trips** when no later viable option is loaded yet).
+- Legs with intermediate stops show a foldable `<N> stops` toggle (collapsed by default) listing
+  every intermediate stop with arrival/departure times and platforms.
+- Tapping a leg's ride duration or a walk leg fits that leg on the map; tapping a stop moves the
+  map to that stop and highlights it on the line; tapping the arrow beside any stop opens that
+  stop's place page.
+- Tapping a transit leg's line and train name loads the whole run of that train or line from
+  `/api/v5/trip` (cached in memory for two minutes), draws its full route on the map, and marks
+  **Board** and **Get off** around the segment you ride.
+
+## Following a trip
+
+- Tap **Start** in the trip page header to follow the selected trip live on the map.
+- The top banner shows the next step (walking distance to a stop, boarding time and platform,
+  next stop along the ride, or transfer), highlights the next stop on the map, and shows a
+  **"Get off at the next stop"** notice when approaching your alighting stop (after the last
+  intermediate stop, or within 1 km / 3 min on a non-stop leg).
+- Progress tracks your GPS position along each leg and falls back to the trip's live timetable
+  when no fix is available (such as underground). With voice guidance on, key milestones
+  (boarding, **"Get off at the next stop"**, transfers, disruptions, and arrival) are spoken once
+  per leg.
+- While the trip page or live trip following is open on screen (and not in Offline mode), remaining
+  transit legs refresh every 60 seconds via `/api/v5/trip` (or `/api/v5/plan` when legs have no
+  trip ID) for live delays, platform changes, and cancellations. Live refreshes and clock ticks
+  pause when the app leaves the screen and resume immediately on return (refreshing at once if the
+  last answer is over 60 seconds old).
+- When a live delay causes a missed connection, a leg is cancelled, or a departure passes while
+  still at the boarding stop, the app automatically searches `/api/v5/plan` from your position for
+  the next viable trip, or shows a red banner with **Re-plan** to retry on demand.
+- **Back** or **End** stops following and returns to the trip page.
+
+## Servers and caching
+
+- Trips come from the **Transit routes** server list (Settings → Server lists → Directions), using
+  [Transitous](https://transitous.org) (`/api/v5/plan`) by default with a contact `User-Agent` and
+  a visible link to `https://transitous.org/sources/`.
+- When both ends lie in Switzerland (`45.81°..47.81° N`, `5.95°..10.50° E`), the app also asks the
+  **Departures** list's Transport API server (`/v1/connections`) in parallel for 1st/2nd class
+  occupancy and fallback platforms/delays.
+- The app asks once per search, never while typing or panning, and caches answers in memory for two
+  minutes so switching between mode tabs does not re-query the server.
+
+## Code
+
+- `shared/src/commonMain/kotlin/to/pubky/maps/routing/Transit.kt`: trip models, MOTIS 2 and
+  Opendata.ch parsers, transfer/missed-connection detection, full-run parsing and contrast-checked line badges.
+- `shared/src/commonMain/kotlin/to/pubky/maps/routing/TransitGuidance.kt`: `TransitProgress`,
+  GPS + clock step tracking (`"Get off at the next stop"`), and live `/api/v5/trip` / `/api/v5/plan` merging.
+- `shared/src/commonMain/kotlin/to/pubky/maps/routing/TransitClient.kt`: `HttpTransitRouting`
+  (`/api/v5/plan` and `/api/v5/trip`), 2-minute memory caches, contact User-Agent, `OfflineModeGate` and `ResponseSizeLimit`.
+- `shared/src/commonMain/kotlin/to/pubky/maps/routing/TransitViews.kt`: `TransitTripList`,
+  `TransitPreviewPager`, `TransitTimeHeader`, `TransitTimeDialog`, `TransitTripDetailView` and `TransitTripRunView`.
+- `shared/src/commonMain/kotlin/to/pubky/maps/map/TransitRouteLine.kt`: map layers for walk legs,
+  coloured transit lines, stops and focused stop highlights.
+
+## Decisions
+
+[Directions](../decisions/directions.md#public-transport)

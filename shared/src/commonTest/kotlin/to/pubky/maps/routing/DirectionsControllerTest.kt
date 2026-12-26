@@ -1246,4 +1246,33 @@ class DirectionsControllerTest {
             )
             assertEquals(0, c.directions.value?.reachedStops)
         }
+
+    @Test
+    fun transitModeHidesAndGuardsIntermediateStopsAndExcludesThemFromPointsToFit() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.375, 8.542), "Stop 1")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.376, 8.543), "Stop 2")
+            val routing = FakeRouting { RouteAnswer.Unreachable }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2))
+            advanceUntilIdle()
+            assertEquals(listOf(here, stop1.point, stop2.point, kunsthaus), c.directions.value?.pointsToFit)
+
+            c.selectMode(TravelMode.Transit)
+            advanceUntilIdle()
+            val d = c.directions.value!!
+            assertEquals(false, d.canAddStop)
+            assertEquals(listOf(here, kunsthaus), d.pointsToFit)
+
+            c.addStop(RouteStop("osm:node/12", GeoPoint(47.377, 8.544), "Stop 3"))
+            c.replaceStop(0, RouteStop("osm:node/13", GeoPoint(47.378, 8.545), "Stop 4"))
+            c.moveStop(0, 1)
+            c.removeStop(0)
+            advanceUntilIdle()
+            assertEquals(listOf(stop1, stop2), c.directions.value?.stops)
+
+            c.swap()
+            advanceUntilIdle()
+            assertEquals(listOf(kunsthaus, here), c.directions.value?.pointsToFit)
+        }
 }

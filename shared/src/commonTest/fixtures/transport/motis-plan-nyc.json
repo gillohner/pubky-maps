@@ -1,0 +1,1630 @@
+{
+  "previousPageCursor": "EARLIER|1798228140",
+  "nextPageCursor": "LATER|1798229340",
+  "itineraries": [
+    {
+      "duration": 1320,
+      "startTime": "2026-12-25T19:50:00Z",
+      "endTime": "2026-12-25T20:12:00Z",
+      "transfers": 1,
+      "id": "ClIhGy/dJAZhREApUI2XbhJ/UsAyGHVzLW55LU1UQS1OWUNTdWJ3YXlfOTAyUzkNN+Dzw2BEQEFiFW9kHn9SwEjokbvZBlDYk7vZBloEV0FMS2ABCr0BCgFTEkoyMDI2MTIyNV8xNDo1NF91cy1ueS1NVEEtTllDU3Vid2F5X0FGQTI2R0VOLUdTMDEzLVN1bmRheS0wMF8wODk0MDBfR1MuUzA0UhoYdXMtbnktTVRBLU5ZQ1N1YndheV85MDJTIQ034PPDYERAKWIVb2Qef1LAMhh1cy1ueS1NVEEtTllDU3Vid2F5XzkwMVM5ebRxxFpgREBBf6SIDKt+UsBI2JO72QZQlJS72QZaBlNVQldBWWABCnUaGHVzLW55LU1UQS1OWUNTdWJ3YXlfOTAxUyF5tHHEWmBEQCl/pIgMq35SwDIYdXMtbnktTVRBLU5ZQ1N1YndheV82MzFTORjt8UI6YERAQbYQ5KCEflLASJSUu9kGUMiVu9kGWgRXQUxLYAFxAAAAAAAAAMAKzgEKATUSSTIwMjYxMjI1XzE0OjE4X3VzLW55LU1UQS1OWUNTdWJ3YXlfQUZBMjZHRU4tNTA0OS1TdW5kYXktMDBfMDg1ODUwXzUuLlMwOFIaGHVzLW55LU1UQS1OWUNTdWJ3YXlfNjMxUyEY7fFCOmBEQCm2EOSghH5SwDIYdXMtbnktTVRBLU5ZQ1N1YndheV82NDBTOdzxJr9FW0RAQa67eapDgFLASMCWu9kGUNyau9kGWgZTVUJXQVlgAWkAAAAAAAAAwHEAAAAAAAAAwApbGhh1cy1ueS1NVEEtTllDU3Vid2F5XzY0MFMh3PEmv0VbREAprrt5qkOAUsA5XkvIBz1bREBBqvHSTWKAUsBI3Jq72QZQkJy72QZaBFdBTEtgAWkAAAAAAAAAwA==",
+      "legs": [
+        {
+          "mode": "WALK",
+          "from": {
+            "name": "START",
+            "lat": 40.758,
+            "lon": -73.9855,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T19:50:00Z",
+            "scheduledDeparture": "2026-12-25T19:50:00Z",
+            "vertexType": "NORMAL"
+          },
+          "to": {
+            "name": "Times Sq-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_902S",
+            "parentId": "us-ny-MTA-NYCSubway_902",
+            "importance": 0.06747817248106003,
+            "lat": 40.75598,
+            "lon": -73.98623,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T19:54:00Z",
+            "scheduledArrival": "2026-12-25T19:54:00Z",
+            "vertexType": "TRANSIT",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "duration": 240,
+          "startTime": "2026-12-25T19:50:00Z",
+          "endTime": "2026-12-25T19:54:00Z",
+          "scheduledStartTime": "2026-12-25T19:50:00Z",
+          "scheduledEndTime": "2026-12-25T19:54:00Z",
+          "realTime": false,
+          "scheduled": false,
+          "distance": 252.0,
+          "legGeometry": {
+            "points": "_ptvlAd{ublCz@eC??RJV?RGRU??zAb@??|Ab@??f@^??|EvCvNjIxHdE??`@R??vAt@??lAn@??r@^??j`@tO??x@N??hB\\??tAV??b@H??dBqF??h@LdBt@j@NbW|FXD",
+            "precision": 6,
+            "length": 43
+          },
+          "steps": [
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 6.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "toOsmNode": 10224032640,
+              "polyline": {
+                "points": "_ptvlAd{ublCz@eC",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117867057,
+              "fromOsmNode": 10224032640,
+              "toOsmNode": 6596799508,
+              "polyline": {
+                "points": "cntvlA~vublCRJV?RGRU",
+                "precision": 6,
+                "length": 5
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117867046,
+              "fromOsmNode": 6596799508,
+              "toOsmNode": 10224032638,
+              "polyline": {
+                "points": "oktvlAlvublCzAb@",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117867046,
+              "fromOsmNode": 10224032638,
+              "toOsmNode": 4707407260,
+              "polyline": {
+                "points": "shtvlApwublC|Ab@",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 3.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117867044,
+              "fromOsmNode": 4707407260,
+              "toOsmNode": 3974095830,
+              "polyline": {
+                "points": "uetvlAtxublCf@^",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 65.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 477374247,
+              "fromOsmNode": 3974095830,
+              "toOsmNode": 9004888713,
+              "polyline": {
+                "points": "mdtvlAtyublC|EvCvNjIxHdE",
+                "precision": 6,
+                "length": 4
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 2.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 9004888713,
+              "toOsmNode": 12055677930,
+              "polyline": {
+                "points": "}csvlA~nvblC`@R",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 12055677930,
+              "toOsmNode": 12055677931,
+              "polyline": {
+                "points": "{bsvlArovblCvAt@",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 12055677931,
+              "toOsmNode": 12055677932,
+              "polyline": {
+                "points": "c`svlAhqvblClAn@",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 3.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 12055677932,
+              "toOsmNode": 6597498396,
+              "polyline": {
+                "points": "u}rvlAxrvblCr@^",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 64.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 6597498396,
+              "toOsmNode": 6597498385,
+              "polyline": {
+                "points": "a|rvlAxsvblCj`@tO",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 3.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680758,
+              "fromOsmNode": 6597498385,
+              "toOsmNode": 12055677927,
+              "polyline": {
+                "points": "uzqvlAndwblCx@N",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 6.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680758,
+              "fromOsmNode": 12055677927,
+              "toOsmNode": 12055677929,
+              "polyline": {
+                "points": "{xqvlA~dwblChB\\",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680758,
+              "fromOsmNode": 12055677929,
+              "toOsmNode": 12055677928,
+              "polyline": {
+                "points": "quqvlA|ewblCtAV",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 2.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680758,
+              "fromOsmNode": 12055677928,
+              "toOsmNode": 6597498409,
+              "polyline": {
+                "points": "{rqvlAtfwblCb@H",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 12.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680759,
+              "fromOsmNode": 6597498409,
+              "toOsmNode": 10222417534,
+              "polyline": {
+                "points": "wqqvlA~fwblCdBqF",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 56.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "fromOsmNode": 10222417534,
+              "polyline": {
+                "points": "qnqvlAl_wblCh@LdBt@j@NbW|FXD",
+                "precision": 6,
+                "length": 6
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            }
+          ]
+        },
+        {
+          "mode": "SUBWAY",
+          "from": {
+            "name": "Times Sq-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_902S",
+            "parentId": "us-ny-MTA-NYCSubway_902",
+            "importance": 0.06747817248106003,
+            "lat": 40.75598,
+            "lon": -73.98623,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T19:54:00Z",
+            "scheduledDeparture": "2026-12-25T19:54:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "to": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_901S",
+            "parentId": "us-ny-MTA-NYCSubway_901",
+            "importance": 0.010384074412286282,
+            "lat": 40.752770000000005,
+            "lon": -73.97919,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T19:55:00Z",
+            "scheduledArrival": "2026-12-25T19:55:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "duration": 60,
+          "startTime": "2026-12-25T19:54:00Z",
+          "endTime": "2026-12-25T19:55:00Z",
+          "scheduledStartTime": "2026-12-25T19:54:00Z",
+          "scheduledEndTime": "2026-12-25T19:55:00Z",
+          "realTime": false,
+          "scheduled": true,
+          "interlineWithPreviousLeg": false,
+          "headsign": "Grand Central-42 St",
+          "tripFrom": {
+            "name": "Times Sq-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_902S",
+            "parentId": "us-ny-MTA-NYCSubway_902",
+            "importance": 0.06747817248106003,
+            "lat": 40.75598,
+            "lon": -73.98623,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T19:54:00Z",
+            "scheduledDeparture": "2026-12-25T19:54:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "tripTo": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_901S",
+            "parentId": "us-ny-MTA-NYCSubway_901",
+            "importance": 0.010384074412286282,
+            "lat": 40.752770000000005,
+            "lon": -73.97919,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T19:55:00Z",
+            "scheduledArrival": "2026-12-25T19:55:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "routeId": "us-ny-MTA-NYCSubway_GS",
+          "routeUrl": "https://www.mta.info/schedules/subway/42-st-shuttle",
+          "directionId": "1",
+          "routeColor": "7c858c",
+          "routeTextColor": "ffffff",
+          "routeType": 1,
+          "agencyName": "MTA New York City Transit",
+          "agencyUrl": "http://www.mta.info",
+          "agencyFareUrl": "",
+          "agencyId": "MTA NYCT",
+          "tripId": "20261225_14:54_us-ny-MTA-NYCSubway_AFA26GEN-GS013-Sunday-00_089400_GS.S04R",
+          "routeShortName": "S",
+          "routeLongName": "42 St Shuttle",
+          "tripShortName": "",
+          "displayName": "S",
+          "cancelled": false,
+          "source": "us-ny_MTA-NYCSubway.gtfs.zip/stop_times.txt:36221:36222",
+          "intermediateStops": [],
+          "legGeometry": {
+            "points": "wopvlAjjwblChAg@`Ag@nAg@bAq@bA{@~@}@`AcAz@{@|@eAr@eAt@oAt@oAr@yAl@yAl@mBbkDmwK",
+            "precision": 6,
+            "length": 17
+          },
+          "bikesAllowed": false,
+          "wheelchairAccessible": "NOT_ACCESSIBLE",
+          "reservation": "NONE",
+          "alternatives": []
+        },
+        {
+          "mode": "WALK",
+          "from": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_901S",
+            "parentId": "us-ny-MTA-NYCSubway_901",
+            "importance": 0.010384074412286282,
+            "lat": 40.752770000000005,
+            "lon": -73.97919,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T19:55:00Z",
+            "departure": "2026-12-25T19:55:00Z",
+            "scheduledArrival": "2026-12-25T19:55:00Z",
+            "scheduledDeparture": "2026-12-25T19:55:00Z",
+            "vertexType": "TRANSIT",
+            "cancelled": true,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "to": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_631S",
+            "parentId": "us-ny-MTA-NYCSubway_631",
+            "importance": 0.03718755394220352,
+            "lat": 40.751778,
+            "lon": -73.976845,
+            "level": -2.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T19:58:00Z",
+            "scheduledArrival": "2026-12-25T19:58:00Z",
+            "vertexType": "TRANSIT",
+            "cancelled": true,
+            "modes": [
+              "SUBWAY",
+              "BUS"
+            ]
+          },
+          "duration": 180,
+          "startTime": "2026-12-25T19:55:00Z",
+          "endTime": "2026-12-25T19:58:00Z",
+          "scheduledStartTime": "2026-12-25T19:55:00Z",
+          "scheduledEndTime": "2026-12-25T19:58:00Z",
+          "realTime": false,
+          "scheduled": false,
+          "cancelled": true,
+          "legGeometry": {
+            "points": "",
+            "precision": 6,
+            "length": 0
+          }
+        },
+        {
+          "mode": "SUBWAY",
+          "from": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_631S",
+            "parentId": "us-ny-MTA-NYCSubway_631",
+            "importance": 0.03718755394220352,
+            "lat": 40.751778,
+            "lon": -73.976845,
+            "level": -2.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T20:00:00Z",
+            "scheduledDeparture": "2026-12-25T20:00:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY",
+              "BUS"
+            ]
+          },
+          "to": {
+            "name": "Brooklyn Bridge-City Hall",
+            "stopId": "us-ny-MTA-NYCSubway_640S",
+            "parentId": "us-ny-MTA-NYCSubway_640",
+            "importance": 0.024212125688791275,
+            "lat": 40.713066,
+            "lon": -74.00413,
+            "level": -2.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:09:00Z",
+            "scheduledArrival": "2026-12-25T20:09:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "duration": 540,
+          "startTime": "2026-12-25T20:00:00Z",
+          "endTime": "2026-12-25T20:09:00Z",
+          "scheduledStartTime": "2026-12-25T20:00:00Z",
+          "scheduledEndTime": "2026-12-25T20:09:00Z",
+          "realTime": false,
+          "scheduled": true,
+          "interlineWithPreviousLeg": false,
+          "headsign": "Bowling Green",
+          "tripFrom": {
+            "name": "Eastchester-Dyre Av",
+            "stopId": "us-ny-MTA-NYCSubway_501S",
+            "parentId": "us-ny-MTA-NYCSubway_501",
+            "importance": 0.0062764668837189674,
+            "lat": 40.8883,
+            "lon": -73.83082999999999,
+            "level": 2.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T19:18:00Z",
+            "scheduledDeparture": "2026-12-25T19:18:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "tripTo": {
+            "name": "Bowling Green",
+            "stopId": "us-ny-MTA-NYCSubway_420S",
+            "parentId": "us-ny-MTA-NYCSubway_420",
+            "importance": 0.013242018409073353,
+            "lat": 40.70482,
+            "lon": -74.01407,
+            "level": -1.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:13:00Z",
+            "scheduledArrival": "2026-12-25T20:13:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "routeId": "us-ny-MTA-NYCSubway_5",
+          "routeUrl": "https://www.mta.info/schedules/subway/5-train",
+          "directionId": "1",
+          "routeColor": "009952",
+          "routeTextColor": "ffffff",
+          "routeType": 1,
+          "agencyName": "MTA New York City Transit",
+          "agencyUrl": "http://www.mta.info",
+          "agencyFareUrl": "",
+          "agencyId": "MTA NYCT",
+          "tripId": "20261225_14:18_us-ny-MTA-NYCSubway_AFA26GEN-5049-Sunday-00_085850_5..S08R",
+          "routeShortName": "5",
+          "routeLongName": "Lexington Avenue Express",
+          "tripShortName": "",
+          "displayName": "5",
+          "cancelled": false,
+          "source": "us-ny_MTA-NYCSubway.gtfs.zip/stop_times.txt:390841:390865",
+          "intermediateStops": [
+            {
+              "name": "14 St-Union Sq",
+              "stopId": "us-ny-MTA-NYCSubway_635S",
+              "parentId": "us-ny-MTA-NYCSubway_635",
+              "importance": 0.05743905529379845,
+              "lat": 40.734673,
+              "lon": -73.98995000000001,
+              "level": -2.0,
+              "tz": "America/New_York",
+              "arrival": "2026-12-25T20:04:00Z",
+              "departure": "2026-12-25T20:04:00Z",
+              "scheduledArrival": "2026-12-25T20:04:00Z",
+              "scheduledDeparture": "2026-12-25T20:04:00Z",
+              "vertexType": "TRANSIT",
+              "pickupType": "NORMAL",
+              "dropoffType": "NORMAL",
+              "cancelled": false,
+              "arrivalTimestampReason": "NO_RT_DATA",
+              "departureTimestampReason": "NO_RT_DATA",
+              "modes": [
+                "SUBWAY"
+              ]
+            }
+          ],
+          "legGeometry": {
+            "points": "cihvlAx_eblCtKpw@TbBTvAXfAZbB^nAf@bAb@|@d@dAl@nAj@z@v@z@r@z@r@z@|@z@|@z@~bIzkFf{DfgCjgEfqCjuGxiEtAp@|ARxAz@xARbBRzAZ`BJbBRbBR`B?jB?`B?hB?jBShBSxDg@rD_@rDo@jDSnDS~CSfD]~C?vCIvC?xC?pCHfC?hCHfCRfyCfd@fDZ~C^xCn@vCz@nCz@fCz@jCnAvBxAvBxAvBzAhBjBhBbB`B~BxAxB|A`C|@vBz@bBbAbBdAbBz@xAjAlBdAxAbAdAjAbBjAvAnAfAhAnAjAnArAnAjAz@`iCntB~uA~_AblC~qBl@f@t@f@l@f@l@f@l@f@t@Rj@f@l@f@p@Rp@Rp@f@n@Zr@Jv@f@j@H|n@lQ^?\\R\\RTH^H\\?\\RRR`@J\\F\\RXRZR^Rf@RZZT?\\^VRTHVHTRVR\\RTRVRTR^RTf@l`CrmBfmAffA|xDzeDv@n@z@r@r@Rt@p@z@\\|@\\z@\\|@^z@Z|@Rz@RbARz@?dARdA?vq@zEjB?jB?hBFhBJbBf@`BRbBf@xARzAp@zAp@zAf@rAz@nAz@nAz@nAz@~o@vj@",
+            "precision": 6,
+            "length": 165
+          },
+          "bikesAllowed": false,
+          "wheelchairAccessible": "NOT_ACCESSIBLE",
+          "reservation": "NONE",
+          "alternatives": []
+        },
+        {
+          "mode": "WALK",
+          "from": {
+            "name": "Brooklyn Bridge-City Hall",
+            "stopId": "us-ny-MTA-NYCSubway_640S",
+            "parentId": "us-ny-MTA-NYCSubway_640",
+            "importance": 0.024212125688791275,
+            "lat": 40.713066,
+            "lon": -74.00413,
+            "level": -2.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:09:00Z",
+            "departure": "2026-12-25T20:09:00Z",
+            "scheduledArrival": "2026-12-25T20:09:00Z",
+            "scheduledDeparture": "2026-12-25T20:09:00Z",
+            "vertexType": "TRANSIT",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "to": {
+            "name": "END",
+            "lat": 40.7128,
+            "lon": -74.006,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:12:00Z",
+            "scheduledArrival": "2026-12-25T20:12:00Z",
+            "vertexType": "NORMAL"
+          },
+          "duration": 180,
+          "startTime": "2026-12-25T20:09:00Z",
+          "endTime": "2026-12-25T20:12:00Z",
+          "scheduledStartTime": "2026-12-25T20:09:00Z",
+          "scheduledEndTime": "2026-12-25T20:12:00Z",
+          "realTime": false,
+          "scheduled": false,
+          "distance": 109.0,
+          "legGeometry": {
+            "points": "kv|slApjzclC~DrDdHtHdF~G|FpIlFlIxDhGq@v@????",
+            "precision": 6,
+            "length": 10
+          },
+          "steps": [
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 109.0,
+              "fromLevel": -2.0,
+              "toLevel": -2.0,
+              "toOsmNode": 8410411841,
+              "polyline": {
+                "points": "kv|slApjzclC~DrDdHtHdF~G|FpIlFlIxDhGq@v@",
+                "precision": 6,
+                "length": 8
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 0.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "fromOsmNode": 8410411841,
+              "polyline": {
+                "points": "kl{slA|a|clC??",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "duration": 1260,
+      "startTime": "2026-12-25T19:55:00Z",
+      "endTime": "2026-12-25T20:16:00Z",
+      "transfers": 1,
+      "id": "ClIhGy/dJAZhREApUI2XbhJ/UsAyGHVzLW55LU1UQS1OWUNTdWJ3YXlfOTAyUzkNN+Dzw2BEQEFiFW9kHn9SwEiUlLvZBlCElrvZBloEV0FMS2ABCr0BCgFTEkoyMDI2MTIyNV8xNDo1OV91cy1ueS1NVEEtTllDU3Vid2F5X0FGQTI2R0VOLUdTMDEzLVN1bmRheS0wMF8wODk5MDBfR1MuUzAxUhoYdXMtbnktTVRBLU5ZQ1N1YndheV85MDJTIQ034PPDYERAKWIVb2Qef1LAMhh1cy1ueS1NVEEtTllDU3Vid2F5XzkwMVM5ebRxxFpgREBBf6SIDKt+UsBIhJa72QZQwJa72QZaBlNVQldBWWABCnUaGHVzLW55LU1UQS1OWUNTdWJ3YXlfOTAxUyF5tHHEWmBEQCl/pIgMq35SwDIYdXMtbnktTVRBLU5ZQ1N1YndheV82MzFTORjt8UI6YERAQbYQ5KCEflLASMCWu9kGUPSXu9kGWgRXQUxLYAFxAAAAAAAAAMAKzgEKATQSSTIwMjYxMjI1XzE0OjI4X3VzLW55LU1UQS1OWUNTdWJ3YXlfQUZBMjZHRU4tNDA1MS1TdW5kYXktMDBfMDg2ODUwXzQuLlMwNlIaGHVzLW55LU1UQS1OWUNTdWJ3YXlfNjMxUyEY7fFCOmBEQCm2EOSghH5SwDIYdXMtbnktTVRBLU5ZQ1N1YndheV82NDBTOdzxJr9FW0RAQa67eapDgFLASLCYu9kGUMycu9kGWgZTVUJXQVlgAWkAAAAAAAAAwHEAAAAAAAAAwApbGhh1cy1ueS1NVEEtTllDU3Vid2F5XzY0MFMh3PEmv0VbREAprrt5qkOAUsA5XkvIBz1bREBBqvHSTWKAUsBIzJy72QZQgJ672QZaBFdBTEtgAWkAAAAAAAAAwA==",
+      "legs": [
+        {
+          "mode": "WALK",
+          "from": {
+            "name": "START",
+            "lat": 40.758,
+            "lon": -73.9855,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T19:55:00Z",
+            "scheduledDeparture": "2026-12-25T19:55:00Z",
+            "vertexType": "NORMAL"
+          },
+          "to": {
+            "name": "Times Sq-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_902S",
+            "parentId": "us-ny-MTA-NYCSubway_902",
+            "importance": 0.06747817248106003,
+            "lat": 40.75598,
+            "lon": -73.98623,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T19:59:00Z",
+            "scheduledArrival": "2026-12-25T19:59:00Z",
+            "vertexType": "TRANSIT",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "duration": 240,
+          "startTime": "2026-12-25T19:55:00Z",
+          "endTime": "2026-12-25T19:59:00Z",
+          "scheduledStartTime": "2026-12-25T19:55:00Z",
+          "scheduledEndTime": "2026-12-25T19:59:00Z",
+          "realTime": false,
+          "scheduled": false,
+          "distance": 252.0,
+          "legGeometry": {
+            "points": "_ptvlAd{ublCz@eC??RJV?RGRU??zAb@??|Ab@??f@^??|EvCvNjIxHdE??`@R??vAt@??lAn@??r@^??j`@tO??x@N??hB\\??tAV??b@H??dBqF??h@LdBt@j@NbW|FXD",
+            "precision": 6,
+            "length": 43
+          },
+          "steps": [
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 6.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "toOsmNode": 10224032640,
+              "polyline": {
+                "points": "_ptvlAd{ublCz@eC",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117867057,
+              "fromOsmNode": 10224032640,
+              "toOsmNode": 6596799508,
+              "polyline": {
+                "points": "cntvlA~vublCRJV?RGRU",
+                "precision": 6,
+                "length": 5
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117867046,
+              "fromOsmNode": 6596799508,
+              "toOsmNode": 10224032638,
+              "polyline": {
+                "points": "oktvlAlvublCzAb@",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117867046,
+              "fromOsmNode": 10224032638,
+              "toOsmNode": 4707407260,
+              "polyline": {
+                "points": "shtvlApwublC|Ab@",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 3.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117867044,
+              "fromOsmNode": 4707407260,
+              "toOsmNode": 3974095830,
+              "polyline": {
+                "points": "uetvlAtxublCf@^",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 65.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 477374247,
+              "fromOsmNode": 3974095830,
+              "toOsmNode": 9004888713,
+              "polyline": {
+                "points": "mdtvlAtyublC|EvCvNjIxHdE",
+                "precision": 6,
+                "length": 4
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 2.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 9004888713,
+              "toOsmNode": 12055677930,
+              "polyline": {
+                "points": "}csvlA~nvblC`@R",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 12055677930,
+              "toOsmNode": 12055677931,
+              "polyline": {
+                "points": "{bsvlArovblCvAt@",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 12055677931,
+              "toOsmNode": 12055677932,
+              "polyline": {
+                "points": "c`svlAhqvblClAn@",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 3.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 12055677932,
+              "toOsmNode": 6597498396,
+              "polyline": {
+                "points": "u}rvlAxrvblCr@^",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 64.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 997143658,
+              "fromOsmNode": 6597498396,
+              "toOsmNode": 6597498385,
+              "polyline": {
+                "points": "a|rvlAxsvblCj`@tO",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 3.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680758,
+              "fromOsmNode": 6597498385,
+              "toOsmNode": 12055677927,
+              "polyline": {
+                "points": "uzqvlAndwblCx@N",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 6.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680758,
+              "fromOsmNode": 12055677927,
+              "toOsmNode": 12055677929,
+              "polyline": {
+                "points": "{xqvlA~dwblChB\\",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 5.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680758,
+              "fromOsmNode": 12055677929,
+              "toOsmNode": 12055677928,
+              "polyline": {
+                "points": "quqvlA|ewblCtAV",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 2.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680758,
+              "fromOsmNode": 12055677928,
+              "toOsmNode": 6597498409,
+              "polyline": {
+                "points": "{rqvlAtfwblCb@H",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "Broadway",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 12.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "osmWay": 1117680759,
+              "fromOsmNode": 6597498409,
+              "toOsmNode": 10222417534,
+              "polyline": {
+                "points": "wqqvlA~fwblCdBqF",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 56.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "fromOsmNode": 10222417534,
+              "polyline": {
+                "points": "qnqvlAl_wblCh@LdBt@j@NbW|FXD",
+                "precision": 6,
+                "length": 6
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            }
+          ]
+        },
+        {
+          "mode": "SUBWAY",
+          "from": {
+            "name": "Times Sq-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_902S",
+            "parentId": "us-ny-MTA-NYCSubway_902",
+            "importance": 0.06747817248106003,
+            "lat": 40.75598,
+            "lon": -73.98623,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T19:59:00Z",
+            "scheduledDeparture": "2026-12-25T19:59:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "to": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_901S",
+            "parentId": "us-ny-MTA-NYCSubway_901",
+            "importance": 0.010384074412286282,
+            "lat": 40.752770000000005,
+            "lon": -73.97919,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:00:00Z",
+            "scheduledArrival": "2026-12-25T20:00:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "duration": 60,
+          "startTime": "2026-12-25T19:59:00Z",
+          "endTime": "2026-12-25T20:00:00Z",
+          "scheduledStartTime": "2026-12-25T19:59:00Z",
+          "scheduledEndTime": "2026-12-25T20:00:00Z",
+          "realTime": false,
+          "scheduled": true,
+          "interlineWithPreviousLeg": false,
+          "headsign": "Grand Central-42 St",
+          "tripFrom": {
+            "name": "Times Sq-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_902S",
+            "parentId": "us-ny-MTA-NYCSubway_902",
+            "importance": 0.06747817248106003,
+            "lat": 40.75598,
+            "lon": -73.98623,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T19:59:00Z",
+            "scheduledDeparture": "2026-12-25T19:59:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "tripTo": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_901S",
+            "parentId": "us-ny-MTA-NYCSubway_901",
+            "importance": 0.010384074412286282,
+            "lat": 40.752770000000005,
+            "lon": -73.97919,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:00:00Z",
+            "scheduledArrival": "2026-12-25T20:00:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "routeId": "us-ny-MTA-NYCSubway_GS",
+          "routeUrl": "https://www.mta.info/schedules/subway/42-st-shuttle",
+          "directionId": "1",
+          "routeColor": "7c858c",
+          "routeTextColor": "ffffff",
+          "routeType": 1,
+          "agencyName": "MTA New York City Transit",
+          "agencyUrl": "http://www.mta.info",
+          "agencyFareUrl": "",
+          "agencyId": "MTA NYCT",
+          "tripId": "20261225_14:59_us-ny-MTA-NYCSubway_AFA26GEN-GS013-Sunday-00_089900_GS.S01R",
+          "routeShortName": "S",
+          "routeLongName": "42 St Shuttle",
+          "tripShortName": "",
+          "displayName": "S",
+          "cancelled": false,
+          "source": "us-ny_MTA-NYCSubway.gtfs.zip/stop_times.txt:36223:36224",
+          "intermediateStops": [],
+          "legGeometry": {
+            "points": "wopvlAjjwblChAg@`Ag@nAg@bAq@bA{@~@}@`AcAz@{@|@eAr@eAt@oAt@oAr@yAl@yAl@mBbkDmwK",
+            "precision": 6,
+            "length": 17
+          },
+          "bikesAllowed": false,
+          "wheelchairAccessible": "NOT_ACCESSIBLE",
+          "reservation": "NONE",
+          "alternatives": []
+        },
+        {
+          "mode": "WALK",
+          "from": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_901S",
+            "parentId": "us-ny-MTA-NYCSubway_901",
+            "importance": 0.010384074412286282,
+            "lat": 40.752770000000005,
+            "lon": -73.97919,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:00:00Z",
+            "departure": "2026-12-25T20:00:00Z",
+            "scheduledArrival": "2026-12-25T20:00:00Z",
+            "scheduledDeparture": "2026-12-25T20:00:00Z",
+            "vertexType": "TRANSIT",
+            "cancelled": true,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "to": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_631S",
+            "parentId": "us-ny-MTA-NYCSubway_631",
+            "importance": 0.03718755394220352,
+            "lat": 40.751778,
+            "lon": -73.976845,
+            "level": -2.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:03:00Z",
+            "scheduledArrival": "2026-12-25T20:03:00Z",
+            "vertexType": "TRANSIT",
+            "cancelled": true,
+            "modes": [
+              "SUBWAY",
+              "BUS"
+            ]
+          },
+          "duration": 180,
+          "startTime": "2026-12-25T20:00:00Z",
+          "endTime": "2026-12-25T20:03:00Z",
+          "scheduledStartTime": "2026-12-25T20:00:00Z",
+          "scheduledEndTime": "2026-12-25T20:03:00Z",
+          "realTime": false,
+          "scheduled": false,
+          "cancelled": true,
+          "legGeometry": {
+            "points": "",
+            "precision": 6,
+            "length": 0
+          }
+        },
+        {
+          "mode": "SUBWAY",
+          "from": {
+            "name": "Grand Central-42 St",
+            "stopId": "us-ny-MTA-NYCSubway_631S",
+            "parentId": "us-ny-MTA-NYCSubway_631",
+            "importance": 0.03718755394220352,
+            "lat": 40.751778,
+            "lon": -73.976845,
+            "level": -2.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T20:04:00Z",
+            "scheduledDeparture": "2026-12-25T20:04:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY",
+              "BUS"
+            ]
+          },
+          "to": {
+            "name": "Brooklyn Bridge-City Hall",
+            "stopId": "us-ny-MTA-NYCSubway_640S",
+            "parentId": "us-ny-MTA-NYCSubway_640",
+            "importance": 0.024212125688791275,
+            "lat": 40.713066,
+            "lon": -74.00413,
+            "level": -2.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:13:00Z",
+            "scheduledArrival": "2026-12-25T20:13:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "duration": 540,
+          "startTime": "2026-12-25T20:04:00Z",
+          "endTime": "2026-12-25T20:13:00Z",
+          "scheduledStartTime": "2026-12-25T20:04:00Z",
+          "scheduledEndTime": "2026-12-25T20:13:00Z",
+          "realTime": false,
+          "scheduled": true,
+          "interlineWithPreviousLeg": false,
+          "headsign": "Crown Hts-Utica Av",
+          "tripFrom": {
+            "name": "Woodlawn",
+            "stopId": "us-ny-MTA-NYCSubway_401S",
+            "parentId": "us-ny-MTA-NYCSubway_401",
+            "importance": 0.0073109217919409275,
+            "lat": 40.886036,
+            "lon": -73.87874999999998,
+            "level": 2.0,
+            "tz": "America/New_York",
+            "departure": "2026-12-25T19:28:00Z",
+            "scheduledDeparture": "2026-12-25T19:28:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "tripTo": {
+            "name": "Crown Hts-Utica Av",
+            "stopId": "us-ny-MTA-NYCSubway_250S",
+            "parentId": "us-ny-MTA-NYCSubway_250",
+            "importance": 0.013548691757023335,
+            "lat": 40.668896000000004,
+            "lon": -73.932945,
+            "level": -2.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:33:00Z",
+            "scheduledArrival": "2026-12-25T20:33:00Z",
+            "vertexType": "TRANSIT",
+            "pickupType": "NORMAL",
+            "dropoffType": "NORMAL",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "routeId": "us-ny-MTA-NYCSubway_4",
+          "routeUrl": "https://www.mta.info/schedules/subway/4-train",
+          "directionId": "1",
+          "routeColor": "009952",
+          "routeTextColor": "ffffff",
+          "routeType": 1,
+          "agencyName": "MTA New York City Transit",
+          "agencyUrl": "http://www.mta.info",
+          "agencyFareUrl": "",
+          "agencyId": "MTA NYCT",
+          "tripId": "20261225_14:28_us-ny-MTA-NYCSubway_AFA26GEN-4051-Sunday-00_086850_4..S06R",
+          "routeShortName": "4",
+          "routeLongName": "Lexington Avenue Express",
+          "tripShortName": "",
+          "displayName": "4",
+          "cancelled": false,
+          "source": "us-ny_MTA-NYCSubway.gtfs.zip/stop_times.txt:396805:396832",
+          "intermediateStops": [
+            {
+              "name": "14 St-Union Sq",
+              "stopId": "us-ny-MTA-NYCSubway_635S",
+              "parentId": "us-ny-MTA-NYCSubway_635",
+              "importance": 0.05743905529379845,
+              "lat": 40.734673,
+              "lon": -73.98995000000001,
+              "level": -2.0,
+              "tz": "America/New_York",
+              "arrival": "2026-12-25T20:08:00Z",
+              "departure": "2026-12-25T20:08:00Z",
+              "scheduledArrival": "2026-12-25T20:08:00Z",
+              "scheduledDeparture": "2026-12-25T20:08:00Z",
+              "vertexType": "TRANSIT",
+              "pickupType": "NORMAL",
+              "dropoffType": "NORMAL",
+              "cancelled": false,
+              "arrivalTimestampReason": "NO_RT_DATA",
+              "departureTimestampReason": "NO_RT_DATA",
+              "modes": [
+                "SUBWAY"
+              ]
+            }
+          ],
+          "legGeometry": {
+            "points": "cihvlAx_eblCtKpw@TbBTvAXfAZbB^nAf@bAb@|@d@dAl@nAj@z@v@z@r@z@r@z@|@z@|@z@~bIzkFf{DfgCjgEfqCjuGxiEtAp@|ARxAz@xARbBRzAZ`BJbBRbBR`B?jB?`B?hB?jBShBSxDg@rD_@rDo@jDSnDS~CSfD]~C?vCIvC?xC?pCHfC?hCHfCRfyCfd@fDZ~C^xCn@vCz@nCz@fCz@jCnAvBxAvBxAvBzAhBjBhBbB`B~BxAxB|A`C|@vBz@bBbAbBdAbBz@xAjAlBdAxAbAdAjAbBjAvAnAfAhAnAjAnArAnAjAz@`iCntB~uA~_AblC~qBl@f@t@f@l@f@l@f@l@f@t@Rj@f@l@f@p@Rp@Rp@f@n@Zr@Jv@f@j@H|n@lQ^?\\R\\RTH^H\\?\\RRR`@J\\F\\RXRZR^Rf@RZZT?\\^VRTHVHTRVR\\RTRVRTR^RTf@l`CrmBfmAffA|xDzeDv@n@z@r@r@Rt@p@z@\\|@\\z@\\|@^z@Z|@Rz@RbARz@?dARdA?vq@zEjB?jB?hBFhBJbBf@`BRbBf@xARzAp@zAp@zAf@rAz@nAz@nAz@nAz@~o@vj@",
+            "precision": 6,
+            "length": 165
+          },
+          "bikesAllowed": false,
+          "wheelchairAccessible": "NOT_ACCESSIBLE",
+          "reservation": "NONE",
+          "alternatives": []
+        },
+        {
+          "mode": "WALK",
+          "from": {
+            "name": "Brooklyn Bridge-City Hall",
+            "stopId": "us-ny-MTA-NYCSubway_640S",
+            "parentId": "us-ny-MTA-NYCSubway_640",
+            "importance": 0.024212125688791275,
+            "lat": 40.713066,
+            "lon": -74.00413,
+            "level": -2.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:13:00Z",
+            "departure": "2026-12-25T20:13:00Z",
+            "scheduledArrival": "2026-12-25T20:13:00Z",
+            "scheduledDeparture": "2026-12-25T20:13:00Z",
+            "vertexType": "TRANSIT",
+            "cancelled": false,
+            "arrivalTimestampReason": "NO_RT_DATA",
+            "departureTimestampReason": "NO_RT_DATA",
+            "modes": [
+              "SUBWAY"
+            ]
+          },
+          "to": {
+            "name": "END",
+            "lat": 40.7128,
+            "lon": -74.006,
+            "level": 0.0,
+            "tz": "America/New_York",
+            "arrival": "2026-12-25T20:16:00Z",
+            "scheduledArrival": "2026-12-25T20:16:00Z",
+            "vertexType": "NORMAL"
+          },
+          "duration": 180,
+          "startTime": "2026-12-25T20:13:00Z",
+          "endTime": "2026-12-25T20:16:00Z",
+          "scheduledStartTime": "2026-12-25T20:13:00Z",
+          "scheduledEndTime": "2026-12-25T20:16:00Z",
+          "realTime": false,
+          "scheduled": false,
+          "distance": 109.0,
+          "legGeometry": {
+            "points": "kv|slApjzclC~DrDdHtHdF~G|FpIlFlIxDhGq@v@????",
+            "precision": 6,
+            "length": 10
+          },
+          "steps": [
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 109.0,
+              "fromLevel": -2.0,
+              "toLevel": -2.0,
+              "toOsmNode": 8410411841,
+              "polyline": {
+                "points": "kv|slApjzclC~DrDdHtHdF~G|FpIlFlIxDhGq@v@",
+                "precision": 6,
+                "length": 8
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            },
+            {
+              "relativeDirection": "CONTINUE",
+              "distance": 0.0,
+              "fromLevel": 0.0,
+              "toLevel": 0.0,
+              "fromOsmNode": 8410411841,
+              "polyline": {
+                "points": "kl{slA|a|clC??",
+                "precision": 6,
+                "length": 2
+              },
+              "streetName": "",
+              "exit": "",
+              "stayOn": false,
+              "area": false,
+              "toll": false,
+              "elevationUp": 0,
+              "elevationDown": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

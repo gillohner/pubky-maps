@@ -9,8 +9,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -30,7 +34,11 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.KeepScreenOn
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.TransitStepKind
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.rememberSpeaker
+import to.pubky.maps.routing.resolveTransitZone
 import to.pubky.maps.routing.speakGuidance
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SystemBack
@@ -41,8 +49,15 @@ import kotlin.time.Instant
 /** How often the arrival time is worked out again when no new position came. */
 private const val ARRIVAL_TICK_MS = 15_000L
 
+/** How often live transit delays and platform updates are fetched while a trip is open or followed. */
+private const val LIVE_TRANSIT_POLL_MS = 60_000L
+
 /** The zoom the map follows the user at while a route guides them: a few streets ahead, as Google Maps' navigation. */
 internal const val GUIDANCE_ZOOM = 17.0
+
+private const val TRANSIT_WALK_ZOOM = 16.0
+private const val TRANSIT_RIDE_ZOOM = 14.5
+private const val TRANSIT_FOLLOW_PADDING = 0.14f
 
 /**
  * Where the user is put on the map while it follows them, as a share of its height kept above them:
@@ -68,8 +83,12 @@ internal fun rememberGuidance(
     moves: CameraMoves,
     voice: Boolean = true,
     onVoiceChange: (Boolean) -> Unit = {},
+    offlineMode: Boolean = false,
 ): GuidanceUi? {
     val guiding = open?.guiding == true
+    val tripPageOpen = (open?.status as? RouteStatus.TransitFound)?.tripPageOpen == true
+    val pollLiveTransit = open?.mode == TravelMode.Transit && (guiding || tripPageOpen) && !offlineMode
+    rememberTransitLivePoll(directions, pollLiveTransit)
     // The speech engine only while guiding: it starts with Start and stops with End.
     val speaker = if (guiding) rememberSpeaker() else null
     val currentSpeaker by rememberUpdatedState(speaker)
@@ -111,46 +130,88 @@ internal fun rememberGuidance(
     LaunchedEffect(directions, guiding, following) {
         if (!guiding || !following) return@LaunchedEffect
         directions.directions
-            .map { d -> d?.position?.let { it to (d.progress?.ahead ?: mapState.cameraPosition.bearing) } }
-            .filterNotNull()
+            .map { d ->
+                d?.position?.let { pos ->
+                    val isTransit = d.mode == TravelMode.Transit
+                    val zoom =
+                        if (!isTransit) {
+                            GUIDANCE_ZOOM
+                        } else if (d.transitProgress?.kind == TransitStepKind.Walk) {
+                            TRANSIT_WALK_ZOOM
+                        } else {
+                            TRANSIT_RIDE_ZOOM
+                        }
+                    val bearing = if (isTransit) 0.0 else (d.progress?.ahead ?: mapState.cameraPosition.bearing)
+                    Triple(pos, zoom, bearing to isTransit)
+                }
+            }.filterNotNull()
             .distinctUntilChanged()
-            .collectLatest { (at, ahead) ->
+            .collectLatest { (at, zoom, bearingAndTransit) ->
+                val (bearing, isTransit) = bearingAndTransit
                 val height = mapState.viewport?.size?.height
+                val padding =
+                    if (isTransit) {
+                        height?.let { DpPadding(top = it * TRANSIT_FOLLOW_PADDING, bottom = it * TRANSIT_FOLLOW_PADDING) }
+                            ?: mapState.cameraPosition.padding
+                    } else {
+                        DpPadding(
+                            top = height?.times(GUIDANCE_ROOM_AHEAD) ?: mapState.cameraPosition.padding.calculateTopPadding(),
+                        )
+                    }
                 // Each fix eases the map along, as a move to a place in view.
                 mapState.animateCamera(
                     CameraUpdate(
                         center = Position(longitude = at.lon, latitude = at.lat),
-                        zoom = GUIDANCE_ZOOM,
-                        bearing = ahead,
-                        padding =
-                            DpPadding(
-                                top =
-                                    height?.times(GUIDANCE_ROOM_AHEAD) ?: mapState.cameraPosition.padding.calculateTopPadding(),
-                            ),
+                        zoom = zoom,
+                        bearing = bearing,
+                        padding = padding,
                     ),
                     Motion.cameraToPlace,
                 )
             }
     }
-    // Also while the user stands still (at a light): the arrival moves on with the clock.
-    val now by produceState(Clock.System.now(), guiding) {
-        while (guiding) {
-            delay(ARRIVAL_TICK_MS)
-            value = Clock.System.now()
-        }
-    }
+    // Also while the user stands still (at a light or on a train): the arrival and transit progress tick with the clock.
+    val now = rememberTransitArrivalNow(directions, guiding)
     if (open == null || !open.guiding) return null
-    val arrival = guidanceArrival(open, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
+    val transitFound = open.status as? RouteStatus.TransitFound
+    val arrival =
+        if (transitFound != null) {
+            val trip = transitFound.selectedTrip
+            val zone =
+                resolveTransitZone(
+                    trip
+                        ?.legs
+                        ?.lastOrNull()
+                        ?.to
+                        ?.timeZoneId ?: trip?.timeZoneId,
+                )
+            val at =
+                if (open.transitProgress?.kind == TransitStepKind.Arrived) {
+                    open.arrivedAt ?: open.transitProgress.expectedArrival
+                } else {
+                    open.transitProgress?.expectedArrival ?: trip?.endTime
+                }
+            at?.let { arrivalText(it, zone) }
+        } else {
+            guidanceArrival(open, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
+        }
     return GuidanceUi(
         directions = open,
         placeName = placeName,
         arrival = arrival,
         following = following,
         onRecenter = { following = true },
-        onRouteAgain = { locationState.lastLocation?.let { directions.routeAgainFrom(it.point) } },
+        onRouteAgain = {
+            if (open.mode == TravelMode.Transit) {
+                directions.replanTransit()
+            } else {
+                locationState.lastLocation?.let { directions.routeAgainFrom(it.point) }
+            }
+        },
         onEnd = directions::endGuidance,
         voice = voice.takeIf { speaker != null },
         onVoiceChange = onVoiceChange,
+        now = now,
     )
 }
 
@@ -179,3 +240,97 @@ internal fun arrivalText(
 private val LocationMeasurement.point: GeoPoint get() = GeoPoint(position.latitude, position.longitude)
 
 private val LocationMeasurement.accuracyMeters: Double? get() = horizontalAccuracy?.inMeters
+
+/**
+ * Polls live transit updates only while [active] and [started] (lifecycle at least `STARTED`),
+ * refreshing at once on return when the last answer is older than [intervalMs].
+ */
+@Composable
+fun rememberTransitLivePoll(
+    directions: DirectionsController,
+    active: Boolean,
+    intervalMs: Long = LIVE_TRANSIT_POLL_MS,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val activeNow by rememberUpdatedState(active)
+    LaunchedEffect(directions, lifecycle, intervalMs) {
+        pollLiveTransit(
+            active = snapshotFlow { activeNow },
+            started = lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) },
+            intervalMs = intervalMs,
+            lastAnswerAgeMs = directions::transitAnswerAgeMs,
+            refresh = directions::refreshTransitLive,
+        )
+    }
+}
+
+/**
+ * Ticks the clock and [DirectionsController.tickTransit] while [guiding] and the lifecycle is at
+ * least `STARTED`, ticking at once when returning from the background or another screen.
+ */
+@Composable
+fun rememberTransitArrivalNow(
+    directions: DirectionsController,
+    guiding: Boolean,
+    intervalMs: Long = ARRIVAL_TICK_MS,
+    clock: Clock = Clock.System,
+): Instant {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val now by produceState(clock.now(), directions, guiding, lifecycle, intervalMs, clock) {
+        value = clock.now()
+        if (!guiding) return@produceState
+        pollTransitTicks(
+            started = lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) },
+            intervalMs = intervalMs,
+            now = clock::now,
+            onTick = { tick ->
+                value = tick
+                directions.tickTransit(tick)
+            },
+        )
+    }
+    return now
+}
+
+internal suspend fun pollLiveTransit(
+    active: Flow<Boolean>,
+    started: Flow<Boolean>,
+    intervalMs: Long = LIVE_TRANSIT_POLL_MS,
+    lastAnswerAgeMs: () -> Long? = { null },
+    refresh: suspend () -> Unit,
+) {
+    combine(active, started, ::Pair)
+        .distinctUntilChanged()
+        .collectLatest { (isActive, onScreen) ->
+            if (!isActive || !onScreen) return@collectLatest
+            val remaining = lastAnswerAgeMs()?.let { (intervalMs - it).coerceAtLeast(0L) } ?: intervalMs
+            if (remaining > 0L) delay(remaining)
+            while (true) {
+                refresh()
+                delay(intervalMs)
+            }
+        }
+}
+
+internal suspend fun pollTransitTicks(
+    started: Flow<Boolean>,
+    intervalMs: Long = ARRIVAL_TICK_MS,
+    now: () -> Instant = { Clock.System.now() },
+    onTick: (Instant) -> Unit,
+) {
+    var wasStopped = false
+    started.distinctUntilChanged().collectLatest { onScreen ->
+        if (!onScreen) {
+            wasStopped = true
+            return@collectLatest
+        }
+        if (wasStopped) {
+            wasStopped = false
+            onTick(now())
+        }
+        while (true) {
+            delay(intervalMs)
+            onTick(now())
+        }
+    }
+}

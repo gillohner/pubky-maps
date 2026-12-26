@@ -152,6 +152,7 @@ import to.pubky.maps.place.PlaceRefSaver
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.StreetPhotoTiles
@@ -175,6 +176,8 @@ import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.TransitMapFocus
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchArea
@@ -488,7 +491,10 @@ fun MapRoute(
             ?.collectAsStateWithLifecycle()
             ?.value
     val foundRoute = directionsState?.status as? RouteStatus.Found
+    val foundTransit = directionsState?.status as? RouteStatus.TransitFound
     val routePoints by rememberUpdatedState(foundRoute?.route?.points)
+    val selectedTransit by rememberUpdatedState(directionsState?.shownTransitLine)
+    val focusedTransitStop by rememberUpdatedState(directionsState?.focusedTransitStop)
     // The route whose line has drawn in: kept while the map is away (another page, a turned phone), so
     // the line of a route still open stands whole when the map comes back.
     var drawnRoute by rememberSaveable { mutableStateOf<String?>(null) }
@@ -615,6 +621,9 @@ fun MapRoute(
             // Under the location dot and every pin.
             routePoints?.let { points ->
                 RouteLine(points, drawn = routeLineDrawn(drawnRoute, routeKey), onDrawn = { drawnRoute = routeKey })
+            }
+            selectedTransit?.let { itinerary ->
+                TransitRouteLine(itinerary, dark = dark, focusedStop = focusedTransitStop)
             }
             routeStart?.let { RouteStartMark(it) }
             RouteStopPins(visibleStops.first, firstNumber = visibleStops.second, onSelect = if (guiding) null else ::openTapped)
@@ -998,6 +1007,7 @@ fun MapRoute(
             directions = directions,
             directionsState = directionsState,
             foundRoute = foundRoute,
+            foundTransit = foundTransit,
             pageRoomsOf = ::pageRoomsOf,
             mapState = mapState,
             moves = moves,
@@ -1005,6 +1015,7 @@ fun MapRoute(
             startController = startController,
             onChooseEnd = { choosingEnd = it },
             onOpenMapData = { mapDataShown.value = true },
+            onOpenPlace = ::openTapped,
             onShareFile = links.onShareFile,
             offlineMode = regions.offlineMode,
             onTurnOffOfflineMode = { regions.onOfflineModeChange(false) },
@@ -1207,17 +1218,24 @@ fun MapRoute(
             ?.value
             ?.takeIf { it.place.uri == directionsState?.placeUri }
             ?.title
+    val guidancePlaceName =
+        if (directionsState?.reversed == true) {
+            directionsState.from?.name ?: "your location"
+        } else {
+            pageTitle ?: shown?.place?.title ?: "the place"
+        }
     val guidance =
         directions?.let {
             rememberGuidance(
                 it,
                 directionsState,
-                pageTitle ?: shown?.place?.title ?: "the place",
+                guidancePlaceName,
                 locationState,
                 mapState,
                 moves,
                 voice = voiceGuidance,
                 onVoiceChange = onVoiceGuidanceChange,
+                offlineMode = regions.offlineMode,
             )
         }
     // After the place page and the map's search: its Back (close the start search) is composed last.
@@ -1478,7 +1496,12 @@ fun MapRoute(
             MapDataUi(
                 map = mapCredits,
                 search = searchState?.takeIf { it.mode == SearchMode.Results }?.let { searchCredits(servers, it) }.orEmpty(),
-                routing = if (foundRoute != null) routeCredits(servers, foundRoute.server) else emptyList(),
+                routing =
+                    when {
+                        foundRoute != null -> routeCredits(servers, foundRoute.server)
+                        foundTransit != null -> transitCredits(servers, foundTransit.plan.server, foundTransit.plan.enrichedBySwiss)
+                        else -> emptyList()
+                    },
             ),
         controls = mapControlsUi(connected, snackbarHostState, scope, zoomButtons, moves, mapState),
         layers = detailLayers.layersUi,
@@ -1750,7 +1773,8 @@ private fun rememberMapSearch(
     val now =
         if (rowsTellTime(state.listed)) {
             val instant by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
-            PlaceClock(instant, TimeZone.currentSystemDefault())
+            val tzVersion by PlaceTimeZones.version.collectAsStateWithLifecycle()
+            PlaceClock(instant, TimeZone.currentSystemDefault(), tzVersion)
         } else {
             null
         }
@@ -1928,7 +1952,19 @@ private fun rememberPlacePage(
     // shows the route; the place's own stop is back when they close.
     val route = directions?.takeIf { it.directions.placeUri == shown?.place?.uri }
     var routeStop by rememberSaveable(shown?.place?.uri, route?.directions?.opening) { mutableStateOf(SheetStop.Lowest) }
+    var transitOpenedHalf by rememberSaveable(shown?.place?.uri, route?.directions?.opening) { mutableStateOf(false) }
+    val isTransitMode = route?.directions?.mode == TravelMode.Transit
+    val hasTransitResult = route?.directions?.status is RouteStatus.TransitFound
+    LaunchedEffect(isTransitMode, hasTransitResult) {
+        if (isTransitMode && hasTransitResult && !transitOpenedHalf) {
+            transitOpenedHalf = true
+            if (routeStop == SheetStop.Lowest) routeStop = SheetStop.Half
+        } else if (!isTransitMode) {
+            transitOpenedHalf = false
+        }
+    }
     val now by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
+    val tzVersion by PlaceTimeZones.version.collectAsStateWithLifecycle()
     // The phone's sheet is on the screen: Back slides it out first, and the place closes once it is off.
     var sheetShown by remember { mutableStateOf(false) }
     val pendingInlineTag = writes?.inlineTagRequested?.collectAsStateWithLifecycle()?.value
@@ -1968,11 +2004,12 @@ private fun rememberPlacePage(
         val zone = TimeZone.currentSystemDefault()
         val context =
             PlacePageContext(
-                now = PlaceClock(now, zone).at(null),
+                now = PlaceClock(now, zone, tzVersion).at(null),
                 nowMillis = now.toEpochMilliseconds(),
                 timeZone = zone,
                 language = Locale.current.language,
                 distance = null,
+                zonesVersion = tzVersion,
             )
         val actions =
             PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
@@ -1980,8 +2017,11 @@ private fun rememberPlacePage(
         }, onClosed = {}, onSheetShown = { sheetShown = it }, onDragStart = {})
     }
     SystemBack { if (sheetShown) stop = SheetStop.Hidden else shown.onClose() }
-    // Composed after the place's Back: Back leaves route planning for the place first.
+    // Composed after the place's Back: Back leaves route planning (trip run -> trip page -> trips -> place).
     if (route != null) SystemBack { route.onClose() }
+    val transitFound = route?.directions?.status as? RouteStatus.TransitFound
+    if (transitFound?.tripPageOpen == true) SystemBack { route.onCloseTransitTrip() }
+    if (transitFound?.tripRun != null) SystemBack { route.onCloseTransitRun() }
     val page = pageState?.takeIf { it.place.uri == shown.place.uri } ?: PlacePageState(shown.place)
     // A start chosen before the page's card came is named as the card names the place.
     // Only from a card: a page opened offline later, named by its link, does not undo the name.
@@ -1995,12 +2035,13 @@ private fun rememberPlacePage(
     val context =
         PlacePageContext(
             // Opening hours are the place's own times: judged at its local time, not the phone's.
-            now = PlaceClock(now, zone).at(shown.place.point ?: page.card?.point),
+            now = PlaceClock(now, zone, tzVersion).at(shown.place.point ?: page.card?.point),
             nowMillis = now.toEpochMilliseconds(),
             timeZone = zone,
             language = Locale.current.language,
             distance = distanceText(userLocation, shown.place.point ?: page.card?.point),
             provider = shown.provider,
+            zonesVersion = tzVersion,
         )
     val canWrite = shown.place.hasPubkyUri
     if (writes != null && own != null && canWrite) RememberOwnPlace(page, own, writes)
@@ -3425,6 +3466,7 @@ private fun rememberMapDirections(
     directions: DirectionsController?,
     directionsState: Directions?,
     foundRoute: RouteStatus.Found?,
+    foundTransit: RouteStatus.TransitFound?,
     pageRoomsOf: (String) -> Flow<PageRoom?>,
     mapState: MapState,
     moves: CameraMoves,
@@ -3432,6 +3474,7 @@ private fun rememberMapDirections(
     startController: SearchController?,
     onChooseEnd: (RouteEndChoice) -> Unit,
     onOpenMapData: () -> Unit,
+    onOpenPlace: (PlaceRef) -> Unit,
     onShareFile: ((SharedFile) -> Unit)?,
     offlineMode: Boolean,
     onTurnOffOfflineMode: () -> Unit,
@@ -3466,8 +3509,54 @@ private fun rememberMapDirections(
             CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)),
         )
     }
+    LaunchedEffect(directionsState?.shownTransitLine?.id, directionsState?.request) {
+        val dir = directions ?: return@LaunchedEffect
+        val open = directionsState ?: return@LaunchedEffect
+        val trip = open.transitTripToFit ?: return@LaunchedEffect
+        val bounds = trip.boundingBox() ?: return@LaunchedEffect
+        val room = routeRoom(pageRoomsOf(open.placeUri))
+        if (dir.directions.value
+                ?.transitTripToFit
+                ?.id != trip.id
+        ) {
+            return@LaunchedEffect
+        }
+        dir.transitTripFitted(trip)
+        moves.toFit(bounds, CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
+    }
+    LaunchedEffect(directionsState?.transitFocus?.tapCount) {
+        val dir = directions ?: return@LaunchedEffect
+        val open = directionsState ?: return@LaunchedEffect
+        val focus = open.transitFocusToMoveTo ?: return@LaunchedEffect
+        dir.mapMovedToTransitFocus(focus.tapCount)
+        when (focus) {
+            is TransitMapFocus.Stop -> {
+                mapState.moveToStep(moves, focus.point, pageRoomsOf(open.placeUri))
+            }
+
+            is TransitMapFocus.Leg -> {
+                val b = focus.bounds
+                val spanLat = b.north - b.south
+                val spanLon = b.east - b.west
+                if (spanLat < 0.0005 && spanLon < 0.0005 && focus.fallbackPoint != null) {
+                    mapState.moveToStep(moves, focus.fallbackPoint, pageRoomsOf(open.placeUri))
+                } else {
+                    val room = routeRoom(pageRoomsOf(open.placeUri))
+                    if (dir.directions.value
+                            ?.transitFocus
+                            ?.tapCount != focus.tapCount
+                    ) {
+                        return@LaunchedEffect
+                    }
+                    moves.toFit(b, CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
+                }
+            }
+        }
+    }
     // The start, any stops, and the place of a route that did not come (too far on foot, no server
     // reached) are brought into the same room once per request (Directions.pointsToFit).
+    // Keyed on the request and its answer, not on pointsToFit: marking the points
+    // fitted would cancel the move, and a retry failing within its tap leaves the same points.
     LaunchedEffect(directionsState?.request, directionsState?.status) {
         val dir = directions ?: return@LaunchedEffect
         val open = directionsState ?: return@LaunchedEffect
@@ -3505,9 +3594,11 @@ private fun rememberMapDirections(
     val openLink = rememberSafeLinkOpener()
     // When a found route gets there if the user leaves now: the clock ticks only while one is planned.
     val clockInstant =
-        foundRoute?.takeIf { directionsState != null && !directionsState.guiding }?.let {
+        if (directionsState != null && !directionsState.guiding && (foundRoute != null || foundTransit != null)) {
             val now by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
             now
+        } else {
+            null
         }
     val routeArrival =
         if (foundRoute != null && clockInstant != null) {
@@ -3535,7 +3626,8 @@ private fun rememberMapDirections(
         wasOfflineMode = offlineMode
         if (again) {
             OfflineMode.awaitOff()
-            directions?.retry()
+            val controller = directions ?: return@LaunchedEffect
+            retryAfterOfflineMode(controller, controller.directions.value?.status)
         }
     }
     val directionsUi =
@@ -3635,6 +3727,23 @@ private fun rememberMapDirections(
                 },
                 onMoveStop = directions::moveStop,
                 legArrivals = legArrivals,
+                onSelectTransitTrip = directions::selectTransitTrip,
+                onOpenTransitTrip = directions::openTransitTrip,
+                onCloseTransitTrip = directions::closeTransitTrip,
+                onOpenTransitLegRun = directions::openTransitLegRun,
+                onCloseTransitRun = directions::closeTransitRun,
+                onFocusTransitStop = directions::focusTransitStop,
+                onFocusTransitLeg = directions::focusTransitLeg,
+                onOpenTransitStopPlace = { stop, mode ->
+                    stop.toPlaceRef(mode)?.let { ref ->
+                        if (ref.uri == directions.directions.value?.placeUri) directions.close()
+                        onOpenPlace(ref)
+                    }
+                },
+                onTransitTime = directions::setTransitTime,
+                onEarlierTransit = directions::loadEarlierTransit,
+                onLaterTransit = directions::loadLaterTransit,
+                transitNow = clockInstant,
                 onStart = {
                     val fix = locationState.lastLocation
                     directions.startGuidance(

@@ -293,5 +293,6 @@ class GuidanceTest {
             GuidanceText("You have arrived", "Kunsthaus Zürich", GuidanceIcon.Arrived),
             guidanceText(base.copy(progress = pEnd), "Kunsthaus Zürich"),
         )
+        assertEquals(emptyList<RouteStop>() to 1, visibleRouteStops(base.copy(mode = TravelMode.Transit)))
     }
 }

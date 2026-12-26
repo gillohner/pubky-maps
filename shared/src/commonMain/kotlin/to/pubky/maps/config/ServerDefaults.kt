@@ -245,6 +245,11 @@ object ServerDefaults {
                 // start and end of every route the user asks for.
                 Service.Valhalla to
                     listOf(ServerEntry("Valhalla (FOSSGIS)", "https://valhalla1.openstreetmap.de", listOf(fossgisRouting, openStreetMap))),
+                // Public transport directions: Transitous (MOTIS 2, keyless, worldwide). Asked once
+                // per search (never while typing or panning), cached, with contact User-Agent and
+                // visible sources attribution per Transitous' API policy.
+                Service.PublicTransport to
+                    listOf(ServerEntry("Transitous (MOTIS)", "https://api.transitous.org", listOf(transitous, openStreetMap))),
                 // The OpenStreetMap API, for notes about map problems: it takes a note without an
                 // account (shown as anonymous), asks apps for a User-Agent of their own and modest use
                 // (operations.osmfoundation.org/policies/api). There is one OSM database, so no

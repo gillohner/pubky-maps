@@ -265,7 +265,8 @@ data class AppSettings(
         // A layer's tiles credit their host; the overlays draw OpenStreetMap data too.
         val attribution =
             when {
-                service.isMapStyle || service == Service.Photon || service == Service.Valhalla -> {
+                service.isMapStyle || service == Service.Photon || service == Service.Valhalla ||
+                    service == Service.PublicTransport -> {
                     listOf(AttributionLink(shownName, parsed.origin), ServerDefaults.openStreetMap)
                 }
 

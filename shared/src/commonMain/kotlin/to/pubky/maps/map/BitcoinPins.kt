@@ -6,6 +6,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -29,6 +30,7 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.place.BitcoinLayer
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.ui.BITCOIN_SIGN
 import to.pubky.maps.ui.MapColors
@@ -61,13 +63,14 @@ internal fun bitcoinPlaceOfPin(
 /**
  * The Bitcoin layer: an amber badge with the Bitcoin sign on each place that takes bitcoin, as BTC
  * Map draws them (clustered by MapLibre up to zoom 14 into amber dots where they crowd), together
- * with any OpenStreetMap bitcoin places in kept regions and areas ([osmPlaces]) that BTC Map lacks.
- * Like the bookmarks' badges they carry no text and never push the map's labels away. Tapping a
- * badge opens the place; tapping a cluster zooms in on it ([onCluster] gets its position).
+ * with any OpenStreetMap bitcoin places in kept regions and areas ([osmPlaces]) that BTC Map lacks,
+ * drawn from [BitcoinLayer.MIN_OSM_ZOOM]. Like the bookmarks' badges they carry no text and never
+ * push the map's labels away. Tapping a badge opens the place; tapping a cluster zooms in on it
+ * ([onCluster] gets its position).
  */
 internal const val BITCOIN_CLUSTERS_LAYER_ID = "bitcoin-place-clusters"
 internal const val BITCOIN_PLACES_LAYER_ID = "bitcoin-places"
-internal const val BITCOIN_OSM_LAYER_ID = "bitcoin-osm-places"
+const val BITCOIN_OSM_LAYER_ID = "bitcoin-osm-places"
 
 @Composable
 internal fun BitcoinPins(
@@ -76,7 +79,7 @@ internal fun BitcoinPins(
     onSelect: (BitcoinPlace) -> Unit,
     onCluster: (Position) -> Unit,
 ) {
-    val painter = rememberVectorPainter(remember { bitcoinPinIcon() })
+    val painter = rememberBitcoinPinPainter()
     if (places.isNotEmpty()) {
         // Some 30,000 points: made off the main thread, and the map draws nothing of the layer until then.
         val features by produceState<FeatureCollection<Point, JsonObject>?>(null, places) {
@@ -129,30 +132,48 @@ internal fun BitcoinPins(
         }
     }
     if (osmPlaces.isNotEmpty()) {
-        val features by produceState<FeatureCollection<Point, JsonObject>?>(null, osmPlaces) {
-            value = withContext(Dispatchers.Default) { bitcoinPinFeatures(osmPlaces) }
-        }
-        features?.let { shown ->
-            val source = rememberGeoJsonSource(GeoJsonData.Features(shown))
-            SymbolLayer(
-                id = BITCOIN_OSM_LAYER_ID,
-                source = source,
-                iconImage = image(painter, BitcoinPinSize),
-                iconAllowOverlap = const(true),
-                iconIgnorePlacement = const(true),
-                onClick = { clicked ->
-                    val place = bitcoinPlaceOfPin(clicked.map { it.properties }, osmPlaces)
-                    if (place != null) {
-                        onSelect(place)
-                        ClickResult.Consume
-                    } else {
-                        ClickResult.Pass
-                    }
-                },
-            )
-        }
+        BitcoinOsmPins(osmPlaces = osmPlaces, onSelect = onSelect, painter = painter)
     }
 }
+
+/**
+ * The unclustered OpenStreetMap bitcoin badges ([BITCOIN_OSM_LAYER_ID]) for places in kept regions
+ * and areas that BTC Map lacks, shown from [BitcoinLayer.MIN_OSM_ZOOM].
+ */
+@Composable
+fun BitcoinOsmPins(
+    osmPlaces: List<BitcoinPlace>,
+    onSelect: (BitcoinPlace) -> Unit,
+    painter: Painter = rememberBitcoinPinPainter(),
+) {
+    if (osmPlaces.isEmpty()) return
+    val features by produceState<FeatureCollection<Point, JsonObject>?>(null, osmPlaces) {
+        value = withContext(Dispatchers.Default) { bitcoinPinFeatures(osmPlaces) }
+    }
+    features?.let { shown ->
+        val source = rememberGeoJsonSource(GeoJsonData.Features(shown))
+        SymbolLayer(
+            id = BITCOIN_OSM_LAYER_ID,
+            source = source,
+            minZoom = BitcoinLayer.MIN_OSM_ZOOM.toFloat(),
+            iconImage = image(painter, BitcoinPinSize),
+            iconAllowOverlap = const(true),
+            iconIgnorePlacement = const(true),
+            onClick = { clicked ->
+                val place = bitcoinPlaceOfPin(clicked.map { it.properties }, osmPlaces)
+                if (place != null) {
+                    onSelect(place)
+                    ClickResult.Consume
+                } else {
+                    ClickResult.Pass
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun rememberBitcoinPinPainter(): Painter = rememberVectorPainter(remember { bitcoinPinIcon() })
 
 private fun bitcoinPinIcon(): ImageVector =
     ImageVector

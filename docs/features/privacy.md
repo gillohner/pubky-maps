@@ -42,6 +42,10 @@ Typed coordinates, dropped pins and a GPX file's waypoints open a page without a
 waypoint linked to an OpenStreetMap place opens as that place ([Tracks](tracks.md)). See
 [Place pages](places.md#dropped-pins).
 
+Quick-action link buttons on a place page (**Book**, **Reserve**, **Menu**, **Call**, **Website**,
+**Instagram**, **Facebook**) are built from tags already on the card or kept offline details and send
+nothing until you tap one to open it in another app.
+
 For every file, see [Architecture](../architecture.md#data-on-the-phone).
 
 ## What servers learn
@@ -58,6 +62,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | Overpass | Which areas you keep; the kind of place you search for and the part of the map around it; online with the Wheelchair access or Vegan layer on (from zoom 16), or Trail conditions or Foraging forest leaf types on (from zoom 14), the map's view (widened to a 1/64° grid) |
 | Offline regions (and the servers its list names) | That you opened Offline maps, at most once a day, and which regions you download and update |
 | Valhalla | The start and end of each route |
+| Transit routes (Transitous) and, in Switzerland, Departures (`/v1/connections`) | The start and end coordinates and the chosen departure or arrival time of each public transport search |
 | Departures | The point of each public transport stop opened (Opendata.ch only inside the Swiss box; Transitous / MOTIS worldwide), never your position; off in Offline mode |
 | OpenStreetMap API | The notes you send (public, anonymous) |
 | Panoramax | The point of each place opened; with the layer on, the tiles the map shows |

@@ -149,6 +149,16 @@ fn timed_out() -> CoreError {
     }
 }
 
+/// Connection, timeout, rate-limit and cancellation failures should stop a round before advancing
+/// its cursor so the next scan retries the same files; per-file server/validation/auth errors
+/// are skipped so one broken file does not stall the rest of a followed user's folder.
+fn is_retryable_read_error(err: &CoreError) -> bool {
+    matches!(
+        err,
+        CoreError::Network { .. } | CoreError::RateLimited { .. } | CoreError::Cancelled
+    )
+}
+
 fn deadline_reached(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|until| Instant::now() >= until)
 }
@@ -215,6 +225,7 @@ async fn read_profile_name<F: PublicSocialFolder>(
     folder: &F,
     deadline: Option<Instant>,
 ) -> ProfilePartial {
+    let mut fallback_err = None;
     for path in PROFILE_PATHS {
         if deadline_reached(deadline) {
             return ProfilePartial {
@@ -226,12 +237,16 @@ async fn read_profile_name<F: PublicSocialFolder>(
         let bytes = match with_deadline(deadline, folder.read(path, MAX_PROFILE_BYTES)).await {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
-            Err(err) => {
+            Err(err) if is_retryable_read_error(&err) => {
                 return ProfilePartial {
                     name: None,
                     any_success: false,
                     error: Some(err),
                 };
+            }
+            Err(err) => {
+                fallback_err.get_or_insert(err);
+                continue;
             }
         };
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
@@ -255,8 +270,8 @@ async fn read_profile_name<F: PublicSocialFolder>(
     }
     ProfilePartial {
         name: None,
-        any_success: true,
-        error: None,
+        any_success: fallback_err.is_none(),
+        error: fallback_err,
     }
 }
 
@@ -281,6 +296,7 @@ async fn read_public_tags<F: PublicSocialFolder>(
     let mut complete = false;
     let mut any_success = false;
     let mut error = None;
+    let mut file_err: Option<CoreError> = None;
     let mut options = ListOptions {
         cursor,
         limit: limit.min(100) as u16,
@@ -298,9 +314,9 @@ async fn read_public_tags<F: PublicSocialFolder>(
         let page = match with_deadline(deadline, folder.list(TAGS_DIR, &options)).await {
             Ok(page) => page,
             Err(CoreError::NotFound { .. }) => {
-                any_success = true;
+                any_success |= file_err.is_none();
                 next_cursor = None;
-                complete = true;
+                complete = file_err.is_none();
                 break;
             }
             Err(other) => {
@@ -309,9 +325,9 @@ async fn read_public_tags<F: PublicSocialFolder>(
             }
         };
         if page.entries.is_empty() {
-            any_success = true;
+            any_success |= file_err.is_none();
             next_cursor = None;
-            complete = true;
+            complete = file_err.is_none();
             break;
         }
         let entry_count = page.entries.len();
@@ -350,13 +366,13 @@ async fn read_public_tags<F: PublicSocialFolder>(
                 });
             }
             let mut done = Vec::new();
-            let mut chunk_err: Option<CoreError> = None;
+            let mut retryable_err: Option<CoreError> = None;
             loop {
                 let next_joined = match deadline {
                     Some(until) => match tokio::time::timeout_at(until, reads.join_next()).await {
                         Ok(opt) => opt,
                         Err(_) => {
-                            chunk_err = Some(timed_out());
+                            retryable_err = Some(timed_out());
                             break;
                         }
                     },
@@ -371,13 +387,17 @@ async fn read_public_tags<F: PublicSocialFolder>(
                         done.push((index, bytes));
                     }
                     Ok(Err(err)) => {
-                        if chunk_err.is_none() {
-                            chunk_err = Some(err);
+                        if is_retryable_read_error(&err) {
+                            if retryable_err.is_none() {
+                                retryable_err = Some(err);
+                            }
+                        } else if file_err.is_none() {
+                            file_err = Some(err);
                         }
                     }
                     Err(_) => {
-                        if chunk_err.is_none() {
-                            chunk_err = Some(CoreError::internal("a public tag read panicked"));
+                        if retryable_err.is_none() {
+                            retryable_err = Some(CoreError::internal("a public tag read panicked"));
                         }
                     }
                 }
@@ -390,7 +410,7 @@ async fn read_public_tags<F: PublicSocialFolder>(
                     tags.push(tag);
                 }
             }
-            if let Some(err) = chunk_err {
+            if let Some(err) = retryable_err {
                 error = Some(err);
                 break 'pages;
             }
@@ -399,10 +419,14 @@ async fn read_public_tags<F: PublicSocialFolder>(
 
         next_cursor = page_end_cursor.clone();
         if planned >= limit || page_end_cursor.is_none() {
-            complete = true;
+            complete = file_err.is_none();
             break;
         }
         options.cursor = page_end_cursor;
+    }
+
+    if error.is_none() {
+        error = file_err;
     }
 
     TagsPartial {
@@ -463,7 +487,7 @@ async fn read_public_posts<F: PublicSocialFolder>(
         let page = match with_deadline(deadline, folder.list(POSTS_DIR, &options)).await {
             Ok(page) => page,
             Err(CoreError::NotFound { .. }) => {
-                any_success = true;
+                any_success |= ids.is_empty();
                 list_ok = true;
                 folder_ended = true;
                 break;
@@ -474,7 +498,7 @@ async fn read_public_posts<F: PublicSocialFolder>(
             }
         };
         if page.entries.is_empty() {
-            any_success = true;
+            any_success |= ids.is_empty();
             list_ok = true;
             folder_ended = true;
             break;
@@ -517,6 +541,7 @@ async fn read_public_posts<F: PublicSocialFolder>(
     let mut posts = Vec::new();
     let mut oldest_ms: Option<i64> = None;
     let mut range_complete = true;
+    let mut file_err: Option<CoreError> = None;
     for chunk in ids.chunks(PARALLEL_READS) {
         if deadline_reached(deadline) {
             error = Some(timed_out());
@@ -538,13 +563,13 @@ async fn read_public_posts<F: PublicSocialFolder>(
             });
         }
         let mut done = Vec::new();
-        let mut chunk_err: Option<CoreError> = None;
+        let mut retryable_err: Option<CoreError> = None;
         loop {
             let next_joined = match deadline {
                 Some(until) => match tokio::time::timeout_at(until, reads.join_next()).await {
                     Ok(opt) => opt,
                     Err(_) => {
-                        chunk_err = Some(timed_out());
+                        retryable_err = Some(timed_out());
                         break;
                     }
                 },
@@ -562,13 +587,21 @@ async fn read_public_posts<F: PublicSocialFolder>(
                     done.push((index, post));
                 }
                 Ok(Err(err)) => {
-                    if chunk_err.is_none() {
-                        chunk_err = Some(err);
+                    if is_retryable_read_error(&err) {
+                        if retryable_err.is_none() {
+                            retryable_err = Some(err);
+                        }
+                    } else {
+                        range_complete = false;
+                        folder_ended = false;
+                        if file_err.is_none() {
+                            file_err = Some(err);
+                        }
                     }
                 }
                 Err(_) => {
-                    if chunk_err.is_none() {
-                        chunk_err = Some(CoreError::internal("a public post read panicked"));
+                    if retryable_err.is_none() {
+                        retryable_err = Some(CoreError::internal("a public post read panicked"));
                     }
                 }
             }
@@ -579,12 +612,15 @@ async fn read_public_posts<F: PublicSocialFolder>(
                 posts.push(post);
             }
         }
-        if let Some(err) = chunk_err {
+        if let Some(err) = retryable_err {
             error = Some(err);
             range_complete = false;
             folder_ended = false;
             break;
         }
+    }
+    if error.is_none() {
+        error = file_err;
     }
     PostsPartial {
         posts,
@@ -711,12 +747,43 @@ mod tests {
 
     const AUTHOR: &str = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo";
 
+    #[derive(Clone)]
+    enum ReadFailure {
+        Network,
+        Server(u16),
+        Auth,
+        RateLimited,
+    }
+
+    impl ReadFailure {
+        fn to_error(&self, path: &str) -> CoreError {
+            match self {
+                Self::Network => CoreError::Network {
+                    reason: format!("read failed: {path}"),
+                },
+                Self::Server(status) => CoreError::Server {
+                    status: *status,
+                    reason: format!("server error {status}: {path}"),
+                },
+                Self::Auth => CoreError::Auth {
+                    reason: format!("auth error: {path}"),
+                },
+                Self::RateLimited => CoreError::RateLimited {
+                    reason: format!("rate limited: {path}"),
+                },
+            }
+        }
+    }
+
     #[derive(Clone, Default)]
     struct MemoryFolder {
         files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-        failing_reads: Arc<Mutex<std::collections::HashSet<String>>>,
+        failing_reads: Arc<Mutex<HashMap<String, ReadFailure>>>,
         delay: Duration,
         max_page: usize,
+        /// Mirrors `list_public_dir`'s `to_page`: emits `next_cursor = Some(last)` on every
+        /// non-empty listing page so the loop sees a trailing empty/NotFound page at the end.
+        trailing_empty_cursor: bool,
     }
 
     impl MemoryFolder {
@@ -728,7 +795,14 @@ mod tests {
         }
 
         fn fail_read(&self, path: &str) {
-            self.failing_reads.lock().unwrap().insert(path.to_string());
+            self.fail_read_with(path, ReadFailure::Network);
+        }
+
+        fn fail_read_with(&self, path: &str, failure: ReadFailure) {
+            self.failing_reads
+                .lock()
+                .unwrap()
+                .insert(path.to_string(), failure);
         }
     }
 
@@ -743,6 +817,7 @@ mod tests {
             let options = options.clone();
             let delay = self.delay;
             let page_cap = if self.max_page == 0 { 3 } else { self.max_page };
+            let trailing_empty_cursor = self.trailing_empty_cursor;
             async move {
                 if !delay.is_zero() {
                     tokio::time::sleep(delay).await;
@@ -785,7 +860,7 @@ mod tests {
                 let has_more = total_after_start > take_count;
                 let page: Vec<String> = entries.into_iter().skip(start).take(take_count).collect();
                 Ok(ListPage {
-                    next_cursor: if has_more {
+                    next_cursor: if has_more || trailing_empty_cursor {
                         page.last().map(|path| format!("pubky://{AUTHOR}{path}"))
                     } else {
                         None
@@ -807,17 +882,15 @@ mod tests {
             max_bytes: usize,
         ) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
             let path_owned = path.to_string();
-            let fail = self.failing_reads.lock().unwrap().contains(path);
+            let fail = self.failing_reads.lock().unwrap().get(path).cloned();
             let bytes = self.files.lock().unwrap().get(path).cloned();
             let delay = self.delay;
             async move {
                 if !delay.is_zero() {
                     tokio::time::sleep(delay).await;
                 }
-                if fail {
-                    return Err(CoreError::Network {
-                        reason: format!("read failed: {path_owned}"),
-                    });
+                if let Some(failure) = fail {
+                    return Err(failure.to_error(&path_owned));
                 }
                 let Some(bytes) = bytes else {
                     return Ok(None);
@@ -1152,5 +1225,225 @@ mod tests {
         assert!(full.posts_range_complete);
         assert!(full.posts_folder_ended);
         assert_eq!(full.posts.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn tag_server_error_advances_cursor_and_reads_later_tags() {
+        let folder = MemoryFolder {
+            max_page: 100,
+            ..Default::default()
+        };
+        let mut expected_labels = std::collections::HashSet::new();
+        for i in 0..20 {
+            let path = format!("/pub/social/v1/tags/{i:02}.json");
+            if i == 2 {
+                folder.put(&path, b"{}");
+                folder.fail_read_with(&path, ReadFailure::Server(500));
+            } else {
+                let label = format!("tag-{i:02}");
+                let tag =
+                    build_tag(AUTHOR.into(), "geo:47.375,8.542".into(), label.clone()).unwrap();
+                folder.put(&path, tag.json.as_bytes());
+                expected_labels.insert(label);
+            }
+        }
+
+        // First paged scan (max_tags = 10) hits 02.json's 500 in chunk 1 (00..07), reads chunk 2
+        // (08..09), and advances the cursor past 02.json to 09.json.
+        let first = scan_public_place_social_in(&folder, AUTHOR, 10, None, 0, None)
+            .await
+            .unwrap();
+        assert_eq!(first.tags.len(), 9);
+        assert!(!first.tags_complete);
+        assert_eq!(
+            first.tags_next_cursor.as_deref(),
+            Some(format!("pubky://{AUTHOR}/pub/social/v1/tags/09.json").as_str()),
+        );
+
+        let second =
+            scan_public_place_social_in(&folder, AUTHOR, 50, first.tags_next_cursor, 0, None)
+                .await
+                .unwrap();
+        assert_eq!(second.tags.len(), 10);
+        assert!(second.tags_complete);
+        assert_eq!(second.tags_next_cursor, None);
+
+        let combined: std::collections::HashSet<_> = first
+            .tags
+            .iter()
+            .chain(second.tags.iter())
+            .map(|t| t.label.clone())
+            .collect();
+        assert_eq!(combined, expected_labels);
+
+        // Full single-pass scan skips 02.json, returns all 19 readable tags, and reaches the end.
+        let full = scan_public_place_social_in(&folder, AUTHOR, 50, None, 0, None)
+            .await
+            .unwrap();
+        assert_eq!(full.tags.len(), 19);
+        assert!(!full.tags_complete);
+        assert_eq!(full.tags_next_cursor, None);
+        let full_labels: std::collections::HashSet<_> =
+            full.tags.iter().map(|t| t.label.clone()).collect();
+        assert_eq!(full_labels, expected_labels);
+
+        // If a later chunk hits a retryable network error after chunk 1 already skipped 02.json,
+        // the cursor still stays past chunk 1 (07.json) so the next scan does not stall at 02.json.
+        folder.fail_read_with("/pub/social/v1/tags/10.json", ReadFailure::Network);
+        let partial = scan_public_place_social_in(&folder, AUTHOR, 50, None, 0, None)
+            .await
+            .unwrap();
+        assert!(!partial.tags_complete);
+        assert_eq!(
+            partial.tags_next_cursor.as_deref(),
+            Some(format!("pubky://{AUTHOR}/pub/social/v1/tags/07.json").as_str()),
+        );
+        let partial_labels: std::collections::HashSet<_> =
+            partial.tags.iter().map(|t| t.label.as_str()).collect();
+        assert!(partial_labels.contains("tag-08"));
+        assert!(partial_labels.contains("tag-15"));
+        assert!(!partial_labels.contains("tag-16"));
+    }
+
+    #[tokio::test]
+    async fn tag_network_or_rate_limit_error_keeps_cursor_before_failed_chunk() {
+        for failure in [ReadFailure::Network, ReadFailure::RateLimited] {
+            let folder = MemoryFolder {
+                max_page: 100,
+                ..Default::default()
+            };
+            for i in 0..20 {
+                let path = format!("/pub/social/v1/tags/{i:02}.json");
+                if i == 10 {
+                    folder.put(&path, b"{}");
+                    folder.fail_read_with(&path, failure.clone());
+                } else {
+                    let tag = build_tag(
+                        AUTHOR.into(),
+                        "geo:47.375,8.542".into(),
+                        format!("t-{i:02}"),
+                    )
+                    .unwrap();
+                    folder.put(&path, tag.json.as_bytes());
+                }
+            }
+
+            let scan = scan_public_place_social_in(&folder, AUTHOR, 50, None, 0, None)
+                .await
+                .unwrap();
+            assert!(!scan.tags_complete);
+            assert_eq!(
+                scan.tags_next_cursor.as_deref(),
+                Some(format!("pubky://{AUTHOR}/pub/social/v1/tags/07.json").as_str()),
+            );
+            let labels: std::collections::HashSet<_> =
+                scan.tags.iter().map(|t| t.label.as_str()).collect();
+            assert_eq!(labels.len(), 15);
+            assert!(labels.contains("t-00"));
+            assert!(labels.contains("t-15"));
+            assert!(!labels.contains("t-16"));
+        }
+    }
+
+    #[tokio::test]
+    async fn all_reads_failing_with_server_error_returns_error() {
+        for trailing_empty_cursor in [false, true] {
+            let folder = MemoryFolder {
+                max_page: 100,
+                trailing_empty_cursor,
+                ..Default::default()
+            };
+            folder.put("/pub/social/v1/profile.json", b"{}");
+            folder.fail_read_with("/pub/social/v1/profile.json", ReadFailure::Server(500));
+            folder.put("/pub/social/v1/tags/00.json", b"{}");
+            folder.fail_read_with("/pub/social/v1/tags/00.json", ReadFailure::Server(500));
+            let post_id = "0034A00000010";
+            let post_path = format!("/pub/social/v1/posts/{post_id}/{post_id}.json");
+            folder.put(&post_path, b"{}");
+            folder.fail_read_with(&post_path, ReadFailure::Server(500));
+
+            let err = scan_public_place_social_in(&folder, AUTHOR, 50, None, 10, None)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, CoreError::Server { status: 500, .. }));
+        }
+    }
+
+    #[tokio::test]
+    async fn trailing_empty_page_after_tag_file_error_stays_incomplete() {
+        let folder = MemoryFolder {
+            max_page: 100,
+            trailing_empty_cursor: true,
+            ..Default::default()
+        };
+        let t0 = build_tag(AUTHOR.into(), "geo:47.375,8.542".into(), "kept-zero".into()).unwrap();
+        let t2 = build_tag(AUTHOR.into(), "geo:47.375,8.542".into(), "kept-two".into()).unwrap();
+        folder.put("/pub/social/v1/tags/00.json", t0.json.as_bytes());
+        folder.put("/pub/social/v1/tags/01.json", b"{}");
+        folder.fail_read_with("/pub/social/v1/tags/01.json", ReadFailure::Auth);
+        folder.put("/pub/social/v1/tags/02.json", t2.json.as_bytes());
+
+        let scan = scan_public_place_social_in(&folder, AUTHOR, 50, None, 0, None)
+            .await
+            .unwrap();
+        assert!(!scan.tags_complete);
+        assert_eq!(scan.tags_next_cursor, None);
+        let labels: std::collections::HashSet<_> =
+            scan.tags.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["kept-zero", "kept-two"].into_iter().collect());
+    }
+
+    #[tokio::test]
+    async fn post_server_error_keeps_older_posts_while_network_error_stops() {
+        let folder = MemoryFolder {
+            max_page: 100,
+            ..Default::default()
+        };
+        let mut post_paths = Vec::new();
+        for idx in 0..12u64 {
+            let id = format!("0034A00000{idx:02}0");
+            let post = PubkySocialPost::new(
+                format!("Place review {idx}"),
+                PubkySocialPostKind::Note,
+                Some("geo:47.375,8.542".into()),
+                None,
+                vec![],
+            );
+            let path = format!("/pub/social/v1/posts/{id}/{id}.json");
+            let _ = pubky_social_specs::validate_timestamp_id_format(&id).unwrap();
+            folder.put(&path, serde_json::to_string(&post).unwrap().as_bytes());
+            post_paths.push(path);
+        }
+        // Newest-first list puts post_paths[10] (second newest) in chunk 1.
+        let bad_post = &post_paths[10];
+        folder.fail_read_with(bad_post, ReadFailure::Server(500));
+
+        let scan = scan_public_place_social_in(&folder, AUTHOR, 0, None, 20, None)
+            .await
+            .unwrap();
+        assert!(!scan.posts_range_complete);
+        assert!(!scan.posts_folder_ended);
+        assert_eq!(scan.posts.len(), 11);
+
+        folder.fail_read_with(bad_post, ReadFailure::Network);
+        let net_scan = scan_public_place_social_in(&folder, AUTHOR, 0, None, 20, None)
+            .await
+            .unwrap();
+        assert!(!net_scan.posts_range_complete);
+        assert!(!net_scan.posts_folder_ended);
+        assert_eq!(net_scan.posts.len(), 7);
+    }
+
+    #[tokio::test]
+    async fn profile_server_error_tries_fallback_path() {
+        let folder = MemoryFolder::default();
+        folder.put("/pub/social/v1/profile.json", b"{}");
+        folder.fail_read_with("/pub/social/v1/profile.json", ReadFailure::Server(500));
+        folder.put("/pub/pubky.app/profile.json", br#"{"name":"Alice"}"#);
+
+        let scan = scan_public_place_social_in(&folder, AUTHOR, 0, None, 0, None)
+            .await
+            .unwrap();
+        assert_eq!(scan.name.as_deref(), Some("Alice"));
     }
 }

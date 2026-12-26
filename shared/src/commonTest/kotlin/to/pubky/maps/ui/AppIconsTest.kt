@@ -34,12 +34,16 @@ class AppIconsTest {
             AppIcons.Navigation,
             AppIcons.SwapHoriz,
             AppIcons.Schedule,
+            AppIcons.Event,
             AppIcons.Place,
             AppIcons.Search,
             AppIcons.Close,
             AppIcons.Share,
             AppIcons.Bookmark,
             AppIcons.Forest,
+            AppIcons.Bus,
+            AppIcons.Tram,
+            AppIcons.Subway,
         )
 
     @Test

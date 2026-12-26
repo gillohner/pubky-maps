@@ -154,6 +154,9 @@ enum class Service(
     Nexus("nexus"),
     Overpass("overpass"),
     Valhalla("valhalla"),
+
+    /** Public transport routing servers (MOTIS 2 / Transitous), worldwide. */
+    PublicTransport("public_transport"),
     OsmApi("osm_api"),
     Panoramax("panoramax"),
 

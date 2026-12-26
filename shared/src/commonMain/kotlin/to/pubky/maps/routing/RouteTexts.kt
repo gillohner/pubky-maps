@@ -18,22 +18,24 @@ fun durationText(seconds: Double): String {
     }
 }
 
-/** "by car", "by bike", "on foot". */
+/** "by car", "by bike", "on foot", "by transit". */
 val TravelMode.phrase: String
     get() =
         when (this) {
             TravelMode.Car -> "by car"
             TravelMode.Bike -> "by bike"
             TravelMode.Walk -> "on foot"
+            TravelMode.Transit -> "by transit"
         }
 
-/** "Car", "Bike", "Walk": the mode's tab in the route panel. */
+/** "Car", "Bike", "Walk", "Transit": the mode's tab in the route panel. */
 val TravelMode.label: String
     get() =
         when (this) {
             TravelMode.Car -> "Car"
             TravelMode.Bike -> "Bike"
             TravelMode.Walk -> "Walk"
+            TravelMode.Transit -> "Transit"
         }
 
 /**
@@ -168,17 +170,25 @@ fun routeNotice(
             null
         }
 
+        is RouteStatus.TransitFound -> {
+            null
+        }
+
         is RouteStatus.NoRoute -> {
             when (status.reason) {
                 NoRouteReason.TooFar -> RouteNotice("Too far for a route ${directions.mode.phrase}")
                 NoRouteReason.NoRoadNear -> RouteNotice("No road or path near one of the ends")
                 NoRouteReason.NotConnected -> RouteNotice("No route ${directions.mode.phrase} between these places")
+                NoRouteReason.NoTransitTrips -> RouteNotice("No transit trips found")
             }
         }
 
         RouteStatus.Unreachable -> {
             if (offlineMode) {
-                RouteNotice("Routes need a connection", RouteAction.TurnOffOfflineMode)
+                RouteNotice(
+                    if (directions.mode == TravelMode.Transit) "Transit needs a connection" else "Routes need a connection",
+                    RouteAction.TurnOffOfflineMode,
+                )
             } else {
                 RouteNotice("Can't reach routing", RouteAction.TryAgain)
             }
