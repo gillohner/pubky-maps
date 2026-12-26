@@ -431,7 +431,7 @@ class TransitScreenshotTest {
             mapUnavailable = false,
             onRetryMap = {},
             onMyLocation = {},
-            onOpenSettings = {},
+            onOpenYou = {},
             guidance = ui,
         ) {
             Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {

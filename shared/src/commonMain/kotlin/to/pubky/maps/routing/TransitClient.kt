@@ -3,9 +3,7 @@ package to.pubky.maps.routing
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
-import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
@@ -24,9 +22,14 @@ import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.net.OfflineModeGate
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.ResponseSizeLimit
+import to.pubky.maps.net.getLimited
+import to.pubky.maps.net.readLimitedText
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
+import to.pubky.maps.search.readSearchTextOrThrow
 import to.pubky.maps.search.searchHttpEngine
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
@@ -162,23 +165,18 @@ class HttpTransitRouting(
             when (
                 val fetched =
                     fallback.first(orderedServers) { server ->
-                        val response =
-                            client.get(motisTripUrl(server, cleanId)) {
-                                header(HttpHeaders.Accept, "application/json")
+                        client.getLimited(
+                            motisTripUrl(server, cleanId),
+                            ResponseLimits.ROUTE_BYTES,
+                            block = { header(HttpHeaders.Accept, "application/json") },
+                        ) { response ->
+                            if (response.status.value == 404) {
+                                null
+                            } else {
+                                val body = response.readSearchTextOrThrow(ResponseLimits.ROUTE_BYTES)
+                                withContext(Dispatchers.Default) { parseMotisTrip(body, cleanId, server) }
                             }
-                        if (response.status.value == 404) {
-                            return@first null
                         }
-                        if (!response.status.isSuccess()) {
-                            val retryAfter =
-                                response.headers[HttpHeaders.RetryAfter]
-                                    ?.trim()
-                                    ?.toLongOrNull()
-                                    ?.seconds
-                            throw SearchHttpException(response.status.value, retryAfter)
-                        }
-                        val body = response.bodyAsText()
-                        withContext(Dispatchers.Default) { parseMotisTrip(body, cleanId, server) }
                     }
             ) {
                 is SourceAnswer.Answered -> fetched.value?.let(TransitTripRunAnswer::Found) ?: TransitTripRunAnswer.NotFound
@@ -212,20 +210,7 @@ class HttpTransitRouting(
                 }
             val answer =
                 fallback.first(serverList) { server ->
-                    val url = motisPlanUrl(server, from, to, time, pageCursor)
-                    val response =
-                        client.get(url) {
-                            header(HttpHeaders.Accept, "application/json")
-                        }
-                    if (!response.status.isSuccess()) {
-                        val retryAfter =
-                            response.headers[HttpHeaders.RetryAfter]
-                                ?.trim()
-                                ?.toLongOrNull()
-                                ?.seconds
-                        throw SearchHttpException(response.status.value, retryAfter)
-                    }
-                    val body = response.bodyAsText()
+                    val body = client.getSearchText(motisPlanUrl(server, from, to, time, pageCursor), ResponseLimits.ROUTE_BYTES)
                     withContext(Dispatchers.Default) { parseMotisPlan(body, server) }
                 }
             val plan =
@@ -269,15 +254,17 @@ class HttpTransitRouting(
         for (server in candidates) {
             val parsed =
                 try {
-                    val response =
-                        client.get(swissConnectionsUrl(server, from, to, time)) {
-                            header(HttpHeaders.Accept, "application/json")
+                    client.getLimited(
+                        swissConnectionsUrl(server, from, to, time),
+                        ResponseLimits.SMALL_API_BYTES,
+                        block = { header(HttpHeaders.Accept, "application/json") },
+                    ) { response ->
+                        if (!response.status.isSuccess()) {
+                            null
+                        } else {
+                            val body = response.readLimitedText(ResponseLimits.SMALL_API_BYTES)
+                            withContext(Dispatchers.Default) { parseSwissConnections(body) }
                         }
-                    if (!response.status.isSuccess()) {
-                        null
-                    } else {
-                        val body = response.bodyAsText()
-                        withContext(Dispatchers.Default) { parseSwissConnections(body) }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -423,11 +410,12 @@ private const val DEFAULT_TRANSIT_ITINERARIES = 5
 private const val TRANSIT_CONNECT_TIMEOUT_MS = 5_000L
 private const val TRANSIT_REQUEST_TIMEOUT_MS = 15_000L
 
-/** HTTP client for public transport routing with contact User-Agent and OfflineModeGate. */
+/** HTTP client for public transport routing with contact User-Agent, OfflineModeGate, and response size cap. */
 fun transitHttpClient(appVersion: String): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
         install(OfflineModeGate)
+        install(ResponseSizeLimit) { maxBytes = ResponseLimits.ROUTE_BYTES }
         install(UserAgent) { agent = transitUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = TRANSIT_CONNECT_TIMEOUT_MS

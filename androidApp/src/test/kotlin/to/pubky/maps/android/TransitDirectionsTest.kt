@@ -981,7 +981,7 @@ class TransitDirectionsTest {
                         mapUnavailable = false,
                         onRetryMap = {},
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         mapData =
                             MapDataUi(
                                 credits,
@@ -1238,7 +1238,7 @@ class TransitDirectionsTest {
             }
         val controller =
             DirectionsController(
-                Routing { _, _, _ -> RouteAnswer.Unreachable },
+                Routing { _, _ -> RouteAnswer.Unreachable },
                 CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate),
                 timeSource = testTimeSource,
                 clock = testClock,

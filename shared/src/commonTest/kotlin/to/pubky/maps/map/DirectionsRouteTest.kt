@@ -177,7 +177,7 @@ class DirectionsRouteTest {
                             TransitTripRunAnswer.Found(TransitTripRun(tripId, itinerary, "https://api.transitous.org"))
                         }
                 }
-            val controller = DirectionsController(Routing { _, _, _ -> RouteAnswer.Unreachable }, backgroundScope, transit = transit)
+            val controller = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope, transit = transit)
             controller.start("osm:node/1", p, p)
             controller.selectMode(TravelMode.Transit)
             runCurrent()

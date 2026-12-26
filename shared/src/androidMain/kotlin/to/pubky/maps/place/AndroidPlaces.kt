@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DeparturesApi
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.map.HttpTileProbe
@@ -204,7 +205,12 @@ fun androidPlaceServices(
                     HttpTransitRouting(
                         transitHttpClient(appVersion),
                         servers = { servers(Service.PublicTransport) },
-                        swissServers = { servers(Service.Departures) },
+                        swissServers = {
+                            (settings.settings.value ?: AppSettings())
+                                .servers[Service.Departures]
+                                .filter { it.departuresApi == DeparturesApi.TransportApi }
+                                .map { it.url }
+                        },
                     ),
             ),
         notes =

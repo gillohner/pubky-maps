@@ -427,6 +427,7 @@ fun PlacePanel(
                             placeName = page.title,
                         )
                     }
+
                     else -> {
                         PlaceSections(page, context, actions, tagEditing = tagEditing, onTagEditingChange = { tagEditing = it })
                     }

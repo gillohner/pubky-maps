@@ -92,7 +92,7 @@ a chosen start to any place.
 - `shared/src/commonMain/kotlin/to/pubky/maps/routing/TransitGuidance.kt`: `TransitProgress`,
   GPS + clock step tracking (`"Get off at the next stop"`), and live `/api/v5/trip` / `/api/v5/plan` merging.
 - `shared/src/commonMain/kotlin/to/pubky/maps/routing/TransitClient.kt`: `HttpTransitRouting`
-  (`/api/v5/plan` and `/api/v5/trip`), 2-minute memory caches, contact User-Agent and `OfflineModeGate`.
+  (`/api/v5/plan` and `/api/v5/trip`), 2-minute memory caches, contact User-Agent, `OfflineModeGate` and `ResponseSizeLimit`.
 - `shared/src/commonMain/kotlin/to/pubky/maps/routing/TransitViews.kt`: `TransitTripList`,
   `TransitPreviewPager`, `TransitTimeHeader`, `TransitTimeDialog`, `TransitTripDetailView` and `TransitTripRunView`.
 - `shared/src/commonMain/kotlin/to/pubky/maps/map/TransitRouteLine.kt`: map layers for walk legs,

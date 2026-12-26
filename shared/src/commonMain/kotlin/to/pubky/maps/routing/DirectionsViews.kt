@@ -773,7 +773,13 @@ fun RouteHeader(
                                 val route = (shownDirections.status as? RouteStatus.Found)?.route
                                 val stopName = route?.let { intermediateStopForStep(shownDirections, it, index) }?.name
                                 val shownStep = stopName?.let { step.copy(instruction = "Arrive at $it.") } ?: step
-                                StepPreview(shownStep, shownDirections.stepIcon(step.turn), index, shownDirections.steps.size, shownUi.onStep)
+                                StepPreview(
+                                    shownStep,
+                                    shownDirections.stepIcon(step.turn),
+                                    index,
+                                    shownDirections.steps.size,
+                                    shownUi.onStep,
+                                )
                             }
                         }
 

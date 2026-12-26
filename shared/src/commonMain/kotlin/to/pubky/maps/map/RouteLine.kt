@@ -47,6 +47,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.Motion
 import kotlin.time.Duration.Companion.milliseconds
@@ -199,7 +200,7 @@ internal fun RouteStartMark(point: GeoPoint) {
  * stops from 1.
  */
 internal fun visibleRouteStops(directions: Directions?): Pair<List<RouteStop>, Int> {
-    if (directions == null) return emptyList<RouteStop>() to 1
+    if (directions == null || directions.mode == TravelMode.Transit) return emptyList<RouteStop>() to 1
     return if (directions.guiding) {
         directions.stopsAhead to (directions.reachedStops + 1)
     } else {

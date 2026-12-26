@@ -126,6 +126,7 @@ object ServerDefaults {
 
     /** Transitous source attribution required by Transitous' API policy. */
     val transitous = AttributionLink("Timetable: Transitous sources", "https://transitous.org/sources/")
+
     /** Where users report a wrong road or a missing path in OpenStreetMap. */
     val fixTheMap = AttributionLink("Report a map error", "https://www.openstreetmap.org/fixthemap")
 

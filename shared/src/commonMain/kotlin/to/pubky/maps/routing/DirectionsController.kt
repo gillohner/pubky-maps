@@ -340,7 +340,12 @@ data class Directions(
     val pointsToFit: List<GeoPoint>?
         get() {
             val failed = status is RouteStatus.NoRoute || status == RouteStatus.Unreachable
-            return routePoints()?.takeIf { failed && !routeFitted }
+            if (!failed || routeFitted) return null
+            return if (mode == TravelMode.Transit) {
+                origin?.let { other -> if (reversed) listOf(place, other) else listOf(other, place) }
+            } else {
+                routePoints()
+            }
         }
 
     /** The steps the route sheet lists: the found route's. */
@@ -587,14 +592,14 @@ class DirectionsController(
         stop: RouteStop,
     ) {
         val current = state.value ?: return
-        if (current.guiding || index !in current.stops.indices) return
+        if (current.guiding || current.mode == TravelMode.Transit || index !in current.stops.indices) return
         updateStops(current, current.stops.toMutableList().apply { set(index, stop) }, minOf(current.reachedStops, index))
     }
 
     /** Removes the stop at [index] and asks again if an origin is known. */
     fun removeStop(index: Int) {
         val current = state.value ?: return
-        if (current.guiding || index !in current.stops.indices) return
+        if (current.guiding || current.mode == TravelMode.Transit || index !in current.stops.indices) return
         val nextReached = if (index < current.reachedStops) (current.reachedStops - 1).coerceAtLeast(0) else current.reachedStops
         updateStops(current, current.stops.toMutableList().apply { removeAt(index) }, nextReached)
     }
@@ -616,7 +621,12 @@ class DirectionsController(
         toIndex: Int,
     ) {
         val current = state.value ?: return
-        if (current.guiding || fromIndex !in current.stops.indices || toIndex !in current.stops.indices || fromIndex == toIndex) return
+        if (current.guiding || current.mode == TravelMode.Transit || fromIndex !in current.stops.indices ||
+            toIndex !in current.stops.indices ||
+            fromIndex == toIndex
+        ) {
+            return
+        }
         val reordered = current.stops.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
         val nextReached = minOf(current.reachedStops, fromIndex, toIndex)
         updateStops(current, reordered, nextReached)
@@ -856,13 +866,15 @@ class DirectionsController(
                         mergeLiveTripRunIntoItinerary(trip, runs)
                     }
                 } else {
+                    val boardingLeg = remainingTransit.first()
                     val startFrom =
-                        if (current.guiding) {
-                            transitPlanStart ?: if (current.reversed) current.place else (current.origin ?: return)
-                        } else {
-                            val origin = current.origin ?: return
-                            if (current.reversed) current.place else origin
-                        }
+                        boardingLeg.from.point
+                            ?: if (current.guiding) {
+                                transitPlanStart ?: if (current.reversed) current.place else (current.origin ?: return)
+                            } else {
+                                val origin = current.origin ?: return
+                                if (current.reversed) current.place else origin
+                            }
                     val destTo =
                         if (current.guiding) {
                             current.transitDestination ?: current.place
@@ -873,10 +885,10 @@ class DirectionsController(
                     val fallbackTime =
                         TransitTimeChoice(
                             TransitTimeMode.DepartAt,
-                            remainingTransit.firstOrNull()?.from?.scheduledTime ?: trip.startTime,
+                            boardingLeg.from.scheduledTime ?: boardingLeg.from.time ?: trip.startTime,
                         )
                     when (val ans = transitClient.plan(startFrom, destTo, fallbackTime, null, bypassCache = true)) {
-                        is TransitPlanAnswer.Found -> mergeLivePlanIntoItinerary(trip, ans.plan)
+                        is TransitPlanAnswer.Found -> mergeLivePlanIntoItinerary(trip, ans.plan, startLeg)
                         else -> trip
                     }
                 }

@@ -41,7 +41,11 @@ import to.pubky.maps.place.StreetPhotosAnswer
 import to.pubky.maps.place.TransitStop
 import to.pubky.maps.place.wikipediaTargets
 import to.pubky.maps.routing.HttpRouting
+import to.pubky.maps.routing.HttpTransitRouting
 import to.pubky.maps.routing.RouteAnswer
+import to.pubky.maps.routing.TransitPlanAnswer
+import to.pubky.maps.routing.TransitTimeChoice
+import to.pubky.maps.routing.TransitTripRunAnswer
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.HttpPlaceSearch
@@ -226,6 +230,58 @@ class ResponseLimitPolicyTest {
                 )
             val routing = HttpRouting(routeClient, servers = { listOf("https://huge200.example", "https://huge400.example") })
             assertEquals(RouteAnswer.Unreachable, routing.route(listOf(point, GeoPoint(47.38, 8.55)), TravelMode.Walk))
+
+            // Transit routing (plan & trip > ROUTE_BYTES, and Swiss connections > SMALL_API_BYTES ignored)
+            val transitClient =
+                HttpClient(
+                    MockEngine { request ->
+                        if (request.url.encodedPath.endsWith("/connections")) {
+                            respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SMALL_API_BYTES))
+                        } else {
+                            respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.ROUTE_BYTES))
+                        }
+                    },
+                )
+            val transit =
+                HttpTransitRouting(
+                    transitClient,
+                    servers = { listOf("https://transit.example") },
+                    swissServers = { listOf("https://swiss.example") },
+                )
+            assertEquals(
+                TransitPlanAnswer.Unreachable,
+                transit.plan(point, GeoPoint(47.38, 8.55), TransitTimeChoice(), pageCursor = null),
+            )
+            assertEquals(TransitTripRunAnswer.Unreachable, transit.trip("trip-1"))
+            var swissCalled = false
+            val swissOverClient =
+                HttpClient(
+                    MockEngine { request ->
+                        if (request.url.encodedPath.endsWith("/connections")) {
+                            swissCalled = true
+                            respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SMALL_API_BYTES))
+                        } else {
+                            respond(
+                                """{"itineraries":[{"startTime":"2026-12-25T20:00:00Z","endTime":"2026-12-25T20:10:00Z","duration":600,"transfers":0,"legs":[{"mode":"RAIL","from":{"name":"Luzern","lat":47.05,"lon":8.31,"departure":"2026-12-25T20:00:00Z"},"to":{"name":"Zürich","lat":47.37,"lon":8.54,"arrival":"2026-12-25T20:10:00Z"},"duration":600,"legGeometry":{"points":"_p~iF~ps|U_ulLnnqC"}}]}]}""",
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        }
+                    },
+                )
+            val swissTransit =
+                HttpTransitRouting(
+                    swissOverClient,
+                    servers = { listOf("https://transit.example") },
+                    swissServers = { listOf("https://swiss.example") },
+                )
+            val swissPlan =
+                assertIs<TransitPlanAnswer.Found>(
+                    swissTransit.plan(GeoPoint(47.05, 8.31), GeoPoint(47.37, 8.54), TransitTimeChoice(), pageCursor = null),
+                )
+            assertTrue(swissCalled)
+            assertEquals(1, swissPlan.plan.itineraries.size)
+            assertEquals(false, swissPlan.plan.enrichedBySwiss)
 
             // Wikipedia
             val wikiClient =

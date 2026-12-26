@@ -122,7 +122,7 @@ class TransitControllerTest {
                         }
                     }
                 }
-            val carRouting = Routing { _, _, _ -> RouteAnswer.Found(Route(listOf(luzern, zurich), 300.0, 4000.0), "https://valhalla.test") }
+            val carRouting = Routing { _, _ -> RouteAnswer.Found(Route(listOf(luzern, zurich), 300.0, 4000.0), "https://valhalla.test") }
             val controller = DirectionsController(carRouting, backgroundScope, transit = transit)
 
             controller.start("osm:node/1", zurich, luzern)
@@ -212,7 +212,7 @@ class TransitControllerTest {
                         return if (tripId == "trip-ir70-full") TransitTripRunAnswer.Found(fullRun) else TransitTripRunAnswer.NotFound
                     }
                 }
-            val carRouting = Routing { _, _, _ -> RouteAnswer.Found(Route(listOf(luzern, zurich), 300.0, 4000.0), "https://valhalla.test") }
+            val carRouting = Routing { _, _ -> RouteAnswer.Found(Route(listOf(luzern, zurich), 300.0, 4000.0), "https://valhalla.test") }
             val controller = DirectionsController(carRouting, backgroundScope, transit = transit)
 
             controller.start("osm:node/1", zurich, luzern)
@@ -291,7 +291,7 @@ class TransitControllerTest {
                         preferredServer: String?,
                     ): TransitTripRunAnswer = gate?.await() ?: nextAnswer
                 }
-            val carRouting = Routing { _, _, _ -> RouteAnswer.Found(Route(listOf(luzern, zurich), 300.0, 4000.0), "https://valhalla.test") }
+            val carRouting = Routing { _, _ -> RouteAnswer.Found(Route(listOf(luzern, zurich), 300.0, 4000.0), "https://valhalla.test") }
             val controller = DirectionsController(carRouting, backgroundScope, health = health, transit = transit)
 
             controller.start("osm:node/1", zurich, luzern)
@@ -527,11 +527,7 @@ class TransitControllerTest {
                         }
                 }
             val carRouting =
-                Routing {
-                    _,
-                    _,
-                    _,
-                    ->
+                Routing { _, _ ->
                     RouteAnswer.Found(Route(listOf(luzern, kunsthaus), 300.0, 4000.0), "https://valhalla.test")
                 }
             val controller = DirectionsController(carRouting, backgroundScope, clock = testClock, transit = transit)
@@ -637,11 +633,7 @@ class TransitControllerTest {
                     TransitPlanAnswer.Found(TransitPlan(listOf(reversedTrip), server = "https://api.transitous.org"))
                 }
             val carRouting =
-                Routing {
-                    _,
-                    _,
-                    _,
-                    ->
+                Routing { _, _ ->
                     RouteAnswer.Found(Route(listOf(luzern, kunsthaus), 300.0, 4000.0), "https://valhalla.test")
                 }
             val controller = DirectionsController(carRouting, backgroundScope, clock = testClock, transit = transit)
@@ -700,7 +692,7 @@ class TransitControllerTest {
                         }
                     }
                 }
-            val carRouting = Routing { _, _, _ -> RouteAnswer.Unreachable }
+            val carRouting = Routing { _, _ -> RouteAnswer.Unreachable }
             val controller = DirectionsController(carRouting, backgroundScope, transit = transit)
 
             controller.start("osm:node/1", zurich, luzern)
@@ -764,7 +756,7 @@ class TransitControllerTest {
                         TransitPlanAnswer.Found(TransitPlan(listOf(t0), server = "https://api.transitous.org"))
                     }
                 }
-            val controller = DirectionsController(Routing { _, _, _ -> RouteAnswer.Unreachable }, backgroundScope, transit = transit)
+            val controller = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope, transit = transit)
 
             controller.start("osm:node/1", zurich, luzern)
             controller.selectMode(TravelMode.Transit)
@@ -804,7 +796,7 @@ class TransitControllerTest {
                 }
             val controller =
                 DirectionsController(
-                    Routing { _, _, _ -> RouteAnswer.Unreachable },
+                    Routing { _, _ -> RouteAnswer.Unreachable },
                     backgroundScope,
                     transit = transit,
                 )
@@ -985,7 +977,7 @@ class TransitControllerTest {
             var now = Instant.parse("2026-12-25T20:00:00Z")
             val controller =
                 DirectionsController(
-                    Routing { _, _, _ -> RouteAnswer.Unreachable },
+                    Routing { _, _ -> RouteAnswer.Unreachable },
                     backgroundScope,
                     clock =
                         object : kotlin.time.Clock {
@@ -1103,5 +1095,160 @@ class TransitControllerTest {
             runCurrent()
             assertEquals(2, refreshes)
             assertEquals(listOf(30_000L, 45_000L, 60_000L, 155_000L), ticks)
+        }
+
+    @Test
+    fun refreshTransitLiveWithoutTripIdsQueriesFromActiveLegBoardingStop() =
+        runTest {
+            val leg1Dep = Instant.parse("2026-12-25T20:00:00Z")
+            val leg1Arr = Instant.parse("2026-12-25T20:20:00Z")
+            val leg2Dep = Instant.parse("2026-12-25T20:30:00Z")
+            val leg2Arr = Instant.parse("2026-12-25T20:45:00Z")
+            val leg2DelayedDep = Instant.parse("2026-12-25T20:34:00Z")
+            val leg2DelayedArr = Instant.parse("2026-12-25T20:49:00Z")
+            val stop2 = GeoPoint(47.1720, 8.5160)
+            val leg1 =
+                TransitLeg(
+                    mode = TransitLegMode.RegionalRail,
+                    routeShortName = "IR70",
+                    routeLongName = null,
+                    routeColorHex = null,
+                    routeTextColorHex = null,
+                    headsign = "Zürich",
+                    agencyName = "SBB",
+                    from = TransitStopPoint("Luzern", luzern, time = leg1Dep, scheduledTime = leg1Dep),
+                    to =
+                        TransitStopPoint(
+                            "Zug",
+                            stop2,
+                            time = leg1Arr,
+                            scheduledTime = leg1Arr,
+                            arrivalTime = leg1Arr,
+                            scheduledArrivalTime = leg1Arr,
+                        ),
+                    durationSeconds = 1200,
+                    distanceMeters = null,
+                    points = listOf(luzern, stop2),
+                    intermediateStops = emptyList(),
+                    realTime = false,
+                    cancelled = false,
+                    tripId = null,
+                )
+            val leg2 =
+                TransitLeg(
+                    mode = TransitLegMode.Bus,
+                    routeShortName = "6",
+                    routeLongName = null,
+                    routeColorHex = null,
+                    routeTextColorHex = null,
+                    headsign = "Kunsthaus",
+                    agencyName = "ZVB",
+                    from = TransitStopPoint("Zug", stop2, time = leg2Dep, scheduledTime = leg2Dep),
+                    to =
+                        TransitStopPoint(
+                            "Zürich HB",
+                            zurich,
+                            time = leg2Arr,
+                            scheduledTime = leg2Arr,
+                            arrivalTime = leg2Arr,
+                            scheduledArrivalTime = leg2Arr,
+                        ),
+                    durationSeconds = 900,
+                    distanceMeters = null,
+                    points = listOf(stop2, zurich),
+                    intermediateStops = emptyList(),
+                    realTime = false,
+                    cancelled = false,
+                    tripId = null,
+                )
+            val fullTrip =
+                TransitItinerary(
+                    id = "no-ids-trip",
+                    startTime = leg1Dep,
+                    endTime = leg2Arr,
+                    durationSeconds = 2700,
+                    transfers = 1,
+                    legs = listOf(leg1, leg2),
+                )
+            val liveRequests = mutableListOf<Triple<GeoPoint, GeoPoint, TransitTimeChoice>>()
+            var planCount = 0
+            val transit =
+                object : TransitRouting {
+                    override suspend fun plan(
+                        from: GeoPoint,
+                        to: GeoPoint,
+                        time: TransitTimeChoice,
+                        pageCursor: String?,
+                    ): TransitPlanAnswer {
+                        planCount++
+                        return if (planCount == 1) {
+                            TransitPlanAnswer.Found(TransitPlan(listOf(fullTrip), server = "https://api.transitous.org"))
+                        } else {
+                            liveRequests += Triple(from, to, time)
+                            val updatedLeg2 =
+                                leg2.copy(
+                                    from = leg2.from.copy(time = leg2DelayedDep),
+                                    to = leg2.to.copy(time = leg2DelayedArr, arrivalTime = leg2DelayedArr),
+                                    realTime = true,
+                                )
+                            TransitPlanAnswer.Found(
+                                TransitPlan(
+                                    listOf(
+                                        TransitItinerary(
+                                            id = "leg2-only",
+                                            startTime = leg2DelayedDep,
+                                            endTime = leg2DelayedArr,
+                                            durationSeconds = 900,
+                                            transfers = 0,
+                                            legs = listOf(updatedLeg2),
+                                        ),
+                                    ),
+                                    server = "https://api.transitous.org",
+                                ),
+                            )
+                        }
+                    }
+                }
+            var now = Instant.parse("2026-12-25T20:00:00Z")
+            val controller =
+                DirectionsController(
+                    Routing { _, _ -> RouteAnswer.Unreachable },
+                    backgroundScope,
+                    clock =
+                        object : kotlin.time.Clock {
+                            override fun now(): Instant = now
+                        },
+                    transit = transit,
+                )
+
+            controller.start("osm:node/1", zurich, luzern)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+            controller.openTransitTrip(0)
+            controller.startGuidance(luzern)
+
+            // Advance into leg 2 (index 1); leg 1 is finished.
+            now = Instant.parse("2026-12-25T20:25:00Z")
+            controller.tickTransit(now)
+            assertEquals(
+                1,
+                controller.directions.value
+                    ?.transitProgress
+                    ?.legIndex,
+            )
+
+            controller.refreshTransitLive()
+            runCurrent()
+
+            assertEquals(1, liveRequests.size)
+            assertEquals(stop2, liveRequests.single().first)
+            assertEquals(zurich, liveRequests.single().second)
+            assertEquals(leg2Dep, liveRequests.single().third.at)
+
+            val refreshed = (controller.directions.value?.status as RouteStatus.TransitFound).selectedTrip!!
+            assertEquals(2, refreshed.legs.size)
+            assertEquals(leg1, refreshed.legs[0])
+            assertEquals(leg2DelayedArr, refreshed.legs[1].to.expectedArrivalTime)
+            assertEquals(4, refreshed.legs[1].to.computedDelayMinutes)
         }
 }

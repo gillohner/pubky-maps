@@ -528,48 +528,56 @@ fun mergeLiveTripRunIntoItinerary(
     return recomputeItineraryWindow(itinerary, newLegs)
 }
 
-/** Merges updated real-time data from a refreshed [freshPlan] into [itinerary] when matching by ID or leg departures. */
+/**
+ * Merges updated real-time data from a refreshed [freshPlan] into [itinerary] from [startLegIndex]
+ * onward, matching by ID when refreshing from the start or by remaining transit legs when queried
+ * from a later boarding stop.
+ */
 fun mergeLivePlanIntoItinerary(
     itinerary: TransitItinerary,
     freshPlan: TransitPlan,
+    startLegIndex: Int = 0,
 ): TransitItinerary {
-    val byId = freshPlan.itineraries.firstOrNull { it.id == itinerary.id }
-    val origFirst = itinerary.firstTransitLeg
-    val origDep = origFirst?.from?.scheduledTime ?: origFirst?.from?.expectedTime ?: itinerary.startTime
+    val startIdx = startLegIndex.coerceIn(0, itinerary.legs.size)
+    val remainingIndices = (startIdx..itinerary.legs.lastIndex).filter { itinerary.legs[it].isTransit }
+    val remainingTransit = remainingIndices.map { itinerary.legs[it] }
+    if (remainingTransit.isEmpty()) return itinerary
+    val origFirst = remainingTransit.first()
+    val origDep = origFirst.from.scheduledTime ?: origFirst.from.expectedTime ?: itinerary.startTime
+    val byId =
+        if (startIdx == 0) {
+            freshPlan.itineraries.firstOrNull { it.id == itinerary.id && it.transitLegs.size == remainingTransit.size }
+        } else {
+            null
+        }
     val match =
         byId
             ?: freshPlan.itineraries.firstOrNull { candidate ->
                 val candFirst = candidate.firstTransitLeg
                 val candDep = candFirst?.from?.scheduledTime ?: candFirst?.from?.expectedTime ?: candidate.startTime
-                candidate.transitLegs.map { it.badgeLabel } == itinerary.transitLegs.map { it.badgeLabel } &&
-                    candFirst?.from?.name == origFirst?.from?.name &&
+                candidate.transitLegs.map { it.badgeLabel } == remainingTransit.map { it.badgeLabel } &&
+                    candFirst?.from?.name == origFirst.from.name &&
                     abs((candDep - origDep).inWholeSeconds) <= 900L
             }
             ?: return itinerary
-    val newLegs =
-        if (match.legs.size == itinerary.legs.size) {
-            itinerary.legs.zip(match.legs) { oldLeg, freshLeg ->
-                if (!oldLeg.isTransit || !freshLeg.isTransit) {
-                    oldLeg
-                } else {
-                    val newMid =
-                        if (freshLeg.intermediateStops.size == oldLeg.intermediateStops.size) {
-                            oldLeg.intermediateStops.zip(freshLeg.intermediateStops) { o, f -> o.mergeLiveFrom(f) }
-                        } else {
-                            freshLeg.intermediateStops.ifEmpty { oldLeg.intermediateStops }
-                        }
-                    oldLeg.copy(
-                        from = oldLeg.from.mergeLiveFrom(freshLeg.from),
-                        to = oldLeg.to.mergeLiveFrom(freshLeg.to),
-                        intermediateStops = newMid,
-                        realTime = oldLeg.realTime || freshLeg.realTime,
-                        cancelled = freshLeg.cancelled,
-                    )
-                }
+    val newLegs = itinerary.legs.toMutableList()
+    for ((legIdx, freshLeg) in remainingIndices.zip(match.transitLegs)) {
+        val oldLeg = newLegs[legIdx]
+        val newMid =
+            if (freshLeg.intermediateStops.size == oldLeg.intermediateStops.size) {
+                oldLeg.intermediateStops.zip(freshLeg.intermediateStops) { o, f -> o.mergeLiveFrom(f) }
+            } else {
+                freshLeg.intermediateStops.ifEmpty { oldLeg.intermediateStops }
             }
-        } else {
-            match.legs
-        }
+        newLegs[legIdx] =
+            oldLeg.copy(
+                from = oldLeg.from.mergeLiveFrom(freshLeg.from),
+                to = oldLeg.to.mergeLiveFrom(freshLeg.to),
+                intermediateStops = newMid,
+                realTime = oldLeg.realTime || freshLeg.realTime,
+                cancelled = freshLeg.cancelled,
+            )
+    }
     return recomputeItineraryWindow(itinerary, newLegs).copy(occupancy = match.occupancy ?: itinerary.occupancy)
 }
 
