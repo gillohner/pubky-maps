@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -1017,6 +1018,7 @@ internal fun rememberCollectionMapUi(
     mapState: MapState,
     moves: CameraMoves,
     latestRoomTop: () -> Dp = { 0.dp },
+    linkedGenerationState: MutableState<Int?>? = null,
 ): PlacePageSlot? {
     val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
     return rememberPlaceListMapSlot(
@@ -1041,6 +1043,7 @@ internal fun rememberCollectionMapUi(
             val bounds = collectionFitBounds(current.places) ?: return@rememberPlaceListMapSlot
             moves.toFit(bounds, CameraFit(fitPadding = collectionFitPadding(size, roomTop = latestRoomTop(), safeTop = safeTop)))
         },
+        linkedGenerationState = linkedGenerationState,
     )
 }
 
@@ -1068,6 +1071,8 @@ fun rememberCollectionMapSlot(
     awaitViewportSize: suspend () -> DpSize,
     fitCollection: suspend (ShownCollection, DpSize) -> Unit,
     showLinkedPlace: ((PlaceRef) -> Int)? = null,
+    linkedGenerationState: MutableState<Int?>? = null,
+    linkedGenerationToken: Long = linkedGenerationProcessToken,
 ): PlacePageSlot? =
     rememberPlaceListMapSlot(
         config = config,
@@ -1090,6 +1095,8 @@ fun rememberCollectionMapSlot(
             if (list is ShownPlaceList.Collection) fitCollection(list.shown, size)
         },
         showLinkedPlace = showLinkedPlace,
+        linkedGenerationState = linkedGenerationState,
+        linkedGenerationToken = linkedGenerationToken,
     )
 
 /** Builds the [PlacePageSlot] for a shown bookmarks view on the map. */
@@ -1113,6 +1120,8 @@ fun rememberBookmarksMapSlot(
     awaitViewportSize: suspend () -> DpSize,
     fitBookmarks: suspend (ShownBookmarks, DpSize) -> Unit,
     showLinkedPlace: ((PlaceRef) -> Int)? = null,
+    linkedGenerationState: MutableState<Int?>? = null,
+    linkedGenerationToken: Long = linkedGenerationProcessToken,
 ): PlacePageSlot? =
     rememberPlaceListMapSlot(
         config = config,
@@ -1135,7 +1144,11 @@ fun rememberBookmarksMapSlot(
             if (list is ShownPlaceList.Bookmarks) fitBookmarks(list.shown, size)
         },
         showLinkedPlace = showLinkedPlace,
+        linkedGenerationState = linkedGenerationState,
+        linkedGenerationToken = linkedGenerationToken,
     )
+
+internal val linkedGenerationProcessToken: Long = kotlin.random.Random.nextLong()
 
 @Composable
 private fun rememberPlaceListMapSlot(
@@ -1157,6 +1170,8 @@ private fun rememberPlaceListMapSlot(
     awaitViewportSize: suspend () -> DpSize,
     fitList: suspend (ShownPlaceList, DpSize) -> Unit,
     showLinkedPlace: ((PlaceRef) -> Int)? = null,
+    linkedGenerationState: MutableState<Int?>? = null,
+    linkedGenerationToken: Long = linkedGenerationProcessToken,
 ): PlacePageSlot? {
     val active = config?.isActive == true
     val listsKnown = own?.listsKnown == true
@@ -1179,7 +1194,8 @@ private fun rememberPlaceListMapSlot(
     }
     val scope: CoroutineScope = rememberCoroutineScope()
     var overtureJob by remember { mutableStateOf<Job?>(null) }
-    var collectionLinkedGen by rememberSaveable { mutableStateOf<Int?>(null) }
+    val fallbackLinkedGenState = rememberSaveable(linkedGenerationToken) { mutableStateOf<Int?>(null) }
+    var collectionLinkedGen by (linkedGenerationState ?: fallbackLinkedGenState)
     LaunchedEffect(config?.shownUri, config?.bookmarks) {
         overtureJob?.cancel()
         if (!active) collectionLinkedGen = null

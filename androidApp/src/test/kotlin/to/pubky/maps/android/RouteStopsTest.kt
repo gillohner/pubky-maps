@@ -2,10 +2,12 @@ package to.pubky.maps.android
 
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
@@ -31,9 +33,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -46,12 +52,20 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.LinkStop
 import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.LinkedRoute
+import to.pubky.maps.links.MapLinks
 import to.pubky.maps.links.OpenInAction
+import to.pubky.maps.links.OpenedLink
+import to.pubky.maps.map.CollectionMapConfig
+import to.pubky.maps.map.CollectionMapPlace
+import to.pubky.maps.map.HandleLinkedPlaceEffect
 import to.pubky.maps.map.IncomingLinkedRouteEffect
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.ShownCollection
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.map.isLinkedPlaceOpening
+import to.pubky.maps.map.rememberCollectionMapSlot
 import to.pubky.maps.place.OPENING_LINK
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
@@ -73,6 +87,9 @@ import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.OwnList
 import kotlin.math.abs
 
 /**
@@ -513,7 +530,12 @@ class RouteStopsTest {
             val scope = rememberCoroutineScope()
             val controller =
                 dir ?: DirectionsController(
-                    Routing { _, _ -> RouteAnswer.Found(Route(emptyList(), 60.0, 200.0), "s") },
+                    Routing { _, _ ->
+                        RouteAnswer.Found(
+                            Route(listOf(GeoPoint(47.3740, 8.5440), GeoPoint(47.3748, 8.5435)), 60.0, 200.0),
+                            "s",
+                        )
+                    },
                     scope,
                 ).also { dir = it }
             IncomingLinkedRouteEffect(
@@ -731,5 +753,300 @@ class RouteStopsTest {
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, OPENING_LINK)).assertDoesNotExist()
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Kunsthaus")).assertExists()
         compose.onNodeWithText("Could not find one or more stops").assertIsDisplayed()
+    }
+
+    @Test
+    fun linkedPlaceRoutePlanningSurvivesRecreationWithoutClosingDirections() {
+        val restoration = StateRestorationTester(compose)
+        val place = PlaceRef("geo:47.3702,8.5486", "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.LinkText)
+        val linkedPlace = LinkedPlaceState(place = place, generation = 1, placedAt = 100L)
+        var dir: DirectionsController? = null
+
+        restoration.setContent {
+            val scope = rememberCoroutineScope()
+            val controller =
+                dir ?: DirectionsController(
+                    Routing { _, _ ->
+                        RouteAnswer.Found(
+                            Route(listOf(GeoPoint(47.3740, 8.5440), GeoPoint(47.3748, 8.5435)), 60.0, 200.0),
+                            "s",
+                        )
+                    },
+                    scope,
+                ).also { dir = it }
+            HandleLinkedPlaceEffect(
+                linkedPlace = linkedPlace,
+                linkOpening = false,
+                fromCollection = false,
+                directions = controller,
+                onClearTapped = {},
+            )
+        }
+        compose.waitForIdle()
+        val controller = dir!!
+        controller.start(place.uri, place.point!!, place.point!!, placeOsm = place.osm)
+        compose.waitForIdle()
+        assertNotNull(controller.directions.value)
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        assertNotNull(
+            "activity recreation must keep route planning open on the linked place",
+            controller.directions.value,
+        )
+    }
+
+    @Test
+    fun newExternalLinkAfterProcessDeathClosesRestoredDirectionsDespiteMatchingGeneration() {
+        val restoration = StateRestorationTester(compose)
+        val first = PlaceRef("geo:47.3702,8.5486", "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.LinkText)
+        val second = PlaceRef("geo:47.3748,8.5435", "Central", GeoPoint(47.3748, 8.5435), null, PlaceSource.LinkText)
+        var linkedPlace by mutableStateOf(LinkedPlaceState(place = first, generation = 1, placedAt = 100L))
+        var dir: DirectionsController? = null
+
+        restoration.setContent {
+            val scope = rememberCoroutineScope()
+            val controller =
+                dir ?: DirectionsController(
+                    Routing { _, _ ->
+                        RouteAnswer.Found(
+                            Route(listOf(GeoPoint(47.3740, 8.5440), GeoPoint(47.3748, 8.5435)), 60.0, 200.0),
+                            "s",
+                        )
+                    },
+                    scope,
+                ).also { dir = it }
+            HandleLinkedPlaceEffect(
+                linkedPlace = linkedPlace,
+                linkOpening = false,
+                fromCollection = false,
+                directions = controller,
+                onClearTapped = {},
+            )
+        }
+        compose.waitForIdle()
+
+        val controller = dir!!
+        controller.start(first.uri, first.point!!, first.point!!, placeOsm = first.osm)
+        compose.waitForIdle()
+        assertNotNull(controller.directions.value)
+
+        // Simulate process death where generation starts from 1 again, with a new placedAt and restored directions.
+        linkedPlace = LinkedPlaceState(place = second, generation = 1, placedAt = 200L)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        assertNull(
+            "a new link in a fresh process must close restored planning directions even if generation matches",
+            controller.directions.value,
+        )
+    }
+
+    @Test
+    fun collectionLinkedPlaceLeavesPlanningDirectionsOpenForAddStopAndSurvivesRecreation() {
+        val restoration = StateRestorationTester(compose)
+        val hostUri = "https://www.openstreetmap.org/node/1"
+        val hostPoint = GeoPoint(47.3722, 8.5446)
+        val hostPlace = PlaceRef(hostUri, "Conditorei Schober", hostPoint, null, PlaceSource.Map)
+        val ovUri = "https://places.example/ov-1"
+        val ovPoint = GeoPoint(35.6762, 139.6503)
+        val ovRef = PlaceRef(ovUri, "Meiji Shrine", ovPoint, null, PlaceSource.Overture)
+        val collection =
+            ShownCollection(
+                list = OwnList("phone:1", Kept.Phone, "Places", listOf(hostUri, ovUri)),
+                places =
+                    listOf(
+                        CollectionMapPlace(hostUri, "Conditorei Schober", "Café", hostPoint, 1, false),
+                        CollectionMapPlace(ovUri, "Meiji Shrine", "No location on this phone", null, null, false),
+                    ),
+                placedCount = 1,
+            )
+        val externalUri = "geo:47.3702,8.5486"
+        val links =
+            object : MapLinks {
+                override fun read(text: String): OpenedLink? =
+                    if (text == externalUri) {
+                        OpenedLink(
+                            externalUri,
+                            LinkProvider.Geo,
+                            "Kunsthaus",
+                            GeoPoint(47.3702, 8.5486),
+                            false,
+                            null,
+                            null,
+                            null,
+                            false,
+                        )
+                    } else {
+                        null
+                    }
+
+                override suspend fun open(
+                    text: String,
+                    pinakesServers: List<String>,
+                ): OpenedLink? = read(text)
+
+                override fun placeLink(
+                    format: to.pubky.maps.links.LinkFormat,
+                    place: to.pubky.maps.links.LinkTarget,
+                ): String? = null
+
+                override fun directionsLink(
+                    format: to.pubky.maps.links.LinkFormat,
+                    place: to.pubky.maps.links.LinkTarget,
+                    mode: to.pubky.maps.links.TravelMode,
+                ): String? = null
+            }
+        var dir: DirectionsController? = null
+        var linked: LinkedPlaces? = null
+        var tappedPlace: PlaceRef? = hostPlace
+        var selectFromCollection: ((CollectionMapPlace) -> Unit)? = null
+        var collectionShown by mutableStateOf(true)
+
+        restoration.setContent {
+            val scope = rememberCoroutineScope()
+            val controller =
+                dir ?: DirectionsController(
+                    Routing { _, _ ->
+                        RouteAnswer.Found(
+                            Route(listOf(GeoPoint(47.3740, 8.5440), GeoPoint(47.3748, 8.5435)), 60.0, 200.0),
+                            "s",
+                        )
+                    },
+                    scope,
+                ).also { dir = it }
+            val linkedPlaces = linked ?: LinkedPlaces(links, scope).also { linked = it }
+            val linkedState = linkedPlaces.state.collectAsState().value
+            val linkedGenState = rememberSaveable { mutableStateOf<Int?>(null) }
+            val linkOpening = isLinkedPlaceOpening(linkedState, hasDirections = true)
+            HandleLinkedPlaceEffect(
+                linkedPlace = linkedState,
+                linkOpening = linkOpening,
+                fromCollection =
+                    linkedGenState.value != null &&
+                        linkedState.generation == linkedGenState.value &&
+                        linkedState.route == null,
+                directions = controller,
+                onClearTapped = { tappedPlace = null },
+            )
+            rememberCollectionMapSlot(
+                config =
+                    if (collectionShown) {
+                        CollectionMapConfig(
+                            shownUri = collection.list.uri,
+                            requestId = 1L,
+                            onClose = { collectionShown = false },
+                        )
+                    } else {
+                        null
+                    },
+                own = OwnData(lists = listOf(collection.list), listsKnown = true),
+                shown = if (collectionShown) collection else null,
+                findOverturePlace = { uri -> if (uri == ovUri) ovRef else null },
+                searchOpen = false,
+                linkedPlaceOpening = linkOpening || (linkedState.place != null && !linkedState.place!!.viewOnly),
+                linkedPlaceGeneration = linkedState.generation,
+                latestLinkedPlaceGeneration = { linkedPlaces.state.value.generation },
+                trackOpenedAt = null,
+                mapTaken = false,
+                hasPlacePage = true,
+                onPrepareFit = {},
+                openTapped = {
+                    linkedPlaces.close()
+                    tappedPlace = it
+                },
+                openLinkedPlace = { uri -> linkedPlaces.open(uri, listOf("https://pinakes.example")) },
+                onPinSelect = { selectFromCollection = it },
+                awaitViewportSize = { DpSize(412.dp, 915.dp) },
+                fitCollection = { _, _ -> },
+                showLinkedPlace = { ref -> linkedPlaces.show(ref) },
+                linkedGenerationState = linkedGenState,
+            )
+        }
+        compose.waitForIdle()
+        val controller = dir!!
+        controller.start(hostUri, hostPoint, hostPoint, placeOsm = null)
+        compose.waitForIdle()
+        assertNotNull(controller.directions.value)
+
+        // Tap a coordinate-less item in the collection while route planning is open.
+        selectFromCollection!!(collection.places[1])
+        compose.waitUntil(3_000) { linked!!.state.value.place == ovRef }
+        compose.waitForIdle()
+
+        assertNull("linked place from collection replaces tapped host place", tappedPlace)
+        assertTrue(collectionShown)
+        assertNotNull(
+            "opening a coordinate-less collection place while planning must keep directions open for Add stop",
+            controller.directions.value,
+        )
+
+        // Activity recreation while viewing the collection place must also keep directions open.
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertNotNull(controller.directions.value)
+
+        // Opening an external map link closes planning directions and the collection.
+        linked!!.open(externalUri, listOf("https://pinakes.example"))
+        compose.waitForIdle()
+        assertNull(controller.directions.value)
+        assertFalse(collectionShown)
+    }
+
+    @Test
+    fun shortExternalLinkClosesPlanningDirectionsOnceResolvedAndGuidingIsUntouched() {
+        val place = PlaceRef("geo:47.3702,8.5486", "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.LinkText)
+        var linkedPlace by mutableStateOf(LinkedPlaceState(place = place, generation = 1, placedAt = 100L))
+        var clearedCount = 0
+        var dir: DirectionsController? = null
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller =
+                dir ?: DirectionsController(
+                    Routing { _, _ ->
+                        RouteAnswer.Found(
+                            Route(listOf(GeoPoint(47.3740, 8.5440), GeoPoint(47.3748, 8.5435)), 60.0, 200.0),
+                            "s",
+                        )
+                    },
+                    scope,
+                ).also { dir = it }
+            HandleLinkedPlaceEffect(
+                linkedPlace = linkedPlace,
+                linkOpening = isLinkedPlaceOpening(linkedPlace, hasDirections = true),
+                fromCollection = false,
+                directions = controller,
+                onClearTapped = { clearedCount++ },
+            )
+        }
+        compose.waitForIdle()
+        val controller = dir!!
+        controller.start(place.uri, place.point!!, place.point!!, placeOsm = place.osm)
+        compose.waitForIdle()
+        assertNotNull(controller.directions.value)
+
+        // An external short link starts resolving (opening = true, placedAt not updated yet).
+        linkedPlace = LinkedPlaceState(place = null, opening = true, generation = 2, placedAt = 100L)
+        compose.waitForIdle()
+        assertEquals(2, clearedCount)
+
+        // Once resolved with a new placedAt, non-guiding planning closes.
+        val resolved = PlaceRef("geo:47.3748,8.5435", "Central", GeoPoint(47.3748, 8.5435), null, PlaceSource.LinkText)
+        linkedPlace = LinkedPlaceState(place = resolved, opening = false, generation = 2, placedAt = 200L)
+        compose.waitForIdle()
+        assertNull(controller.directions.value)
+
+        // While guiding, HandleLinkedPlaceEffect leaves guidance to MapRoute's shownUri check.
+        controller.start(resolved.uri, resolved.point!!, resolved.point!!, placeOsm = resolved.osm)
+        compose.waitUntil(3_000) { controller.directions.value?.status is RouteStatus.Found }
+        controller.startGuidance(position = GeoPoint(47.3740, 8.5440))
+        compose.waitForIdle()
+        assertTrue(controller.directions.value?.guiding == true)
+
+        linkedPlace = LinkedPlaceState(place = place, opening = false, generation = 3, placedAt = 300L)
+        compose.waitForIdle()
+        assertTrue(controller.directions.value?.guiding == true)
     }
 }

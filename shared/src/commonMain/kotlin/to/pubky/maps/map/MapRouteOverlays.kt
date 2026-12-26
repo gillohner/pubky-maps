@@ -467,6 +467,7 @@ internal class MapRouteUiState(
     val cardCoverState: MutableState<Dp?>,
     val trackCardPlacedForState: MutableLongState,
     val sheetMovedState: MutableState<Boolean>,
+    val collectionLinkedGenState: MutableState<Int?> = mutableStateOf(null),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
 
@@ -498,6 +499,7 @@ internal fun rememberMapRouteUiState(): MapRouteUiState {
     val cardCoverState = remember { mutableStateOf<Dp?>(null) }
     val trackCardPlacedForState = remember { mutableLongStateOf(-1L) }
     val sheetMovedState = remember { mutableStateOf(false) }
+    val collectionLinkedGenState = rememberSaveable(linkedGenerationProcessToken) { mutableStateOf<Int?>(null) }
     return remember(
         tappedState,
         routeHostPlaceState,
@@ -514,6 +516,7 @@ internal fun rememberMapRouteUiState(): MapRouteUiState {
         cardCoverState,
         trackCardPlacedForState,
         sheetMovedState,
+        collectionLinkedGenState,
     ) {
         MapRouteUiState(
             tappedState = tappedState,
@@ -531,6 +534,7 @@ internal fun rememberMapRouteUiState(): MapRouteUiState {
             cardCoverState = cardCoverState,
             trackCardPlacedForState = trackCardPlacedForState,
             sheetMovedState = sheetMovedState,
+            collectionLinkedGenState = collectionLinkedGenState,
         )
     }
 }
@@ -929,6 +933,7 @@ internal fun MapRouteOverlaysAndScreen(
                     ?.second
                     ?.top ?: 0.dp
             },
+            linkedGenerationState = ui.collectionLinkedGenState,
         )
     val trackSlot =
         rememberOpenTrackUi(

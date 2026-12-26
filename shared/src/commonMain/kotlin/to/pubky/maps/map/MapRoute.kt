@@ -723,16 +723,16 @@ fun MapRoute(
         snackbarHostState = snackbarHostState,
     )
     // A place from a link or a search replaces a tapped one (multi-stop routes set tapped themselves).
-    var handledLinkGeneration by remember { mutableIntStateOf(0) }
-    LaunchedEffect(linkedPlace.placedAt, linkOpening, linkedPlace.place, linkedPlace.generation) {
-        if (linkOpening || linkedPlace.place != null) {
-            tapped = null
-            if (linkedPlace.generation != handledLinkGeneration && directions?.directions?.value?.guiding != true) {
-                directions?.close()
-            }
-            handledLinkGeneration = linkedPlace.generation
-        }
-    }
+    HandleLinkedPlaceEffect(
+        linkedPlace = linkedPlace,
+        linkOpening = linkOpening,
+        fromCollection =
+            ui.collectionLinkedGenState.value != null &&
+                linkedPlace.generation == ui.collectionLinkedGenState.value &&
+                linkedPlace.route == null,
+        directions = directions,
+        onClearTapped = { tapped = null },
+    )
     LaunchedEffect(clusterTarget) {
         val target = clusterTarget ?: return@LaunchedEffect
         clusterTarget = null

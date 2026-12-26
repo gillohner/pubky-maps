@@ -601,3 +601,32 @@ fun IncomingLinkedRouteEffect(
         }
     }
 }
+
+/**
+ * Replaces any tapped place when a linked place opens, and closes non-guiding route planning once
+ * per [LinkedPlaceState.placedAt] unless the link came from the active collection or bookmarks map
+ * (which stays open for **Add stop**). Saving [handledLinkAt] by [LinkedPlaceState.placedAt] keeps
+ * planned routes alive across activity recreation while still closing a restored route if a new
+ * external link opens in a fresh process.
+ */
+@Composable
+fun HandleLinkedPlaceEffect(
+    linkedPlace: LinkedPlaceState,
+    linkOpening: Boolean,
+    fromCollection: Boolean,
+    directions: DirectionsController?,
+    onClearTapped: () -> Unit,
+) {
+    var handledLinkAt by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(linkedPlace.placedAt, linkOpening, linkedPlace.place, linkedPlace.generation, fromCollection) {
+        if (!linkOpening && linkedPlace.place == null) return@LaunchedEffect
+        onClearTapped()
+        val isNewPlace = linkedPlace.placedAt != 0L && linkedPlace.placedAt != handledLinkAt
+        if (isNewPlace && !fromCollection && directions?.directions?.value?.guiding != true) {
+            directions?.close()
+        }
+        if (linkedPlace.placedAt != 0L && (!linkedPlace.opening || linkedPlace.place != null || linkedPlace.route != null)) {
+            handledLinkAt = linkedPlace.placedAt
+        }
+    }
+}
