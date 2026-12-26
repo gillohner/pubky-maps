@@ -1,17 +1,15 @@
 name: android
 # One build job checks the app (unit tests, Android lint, ktlint, Roborazzi screenshots, the release
 # and CI tools' self-checks) and builds the debug APK, with the Rust core built by Gradle (bindings from a
-# host build, jniLibs with cargo-ndk). The emulator job installs that APK, starts the app, waits for
-# the map to draw, opens Settings and each settings page, checks that a setting survives a restart,
-# goes back, checks that the map opens where a link left it, fails on a crash, then runs the sign-in probe (scripts/ci/sign-in-probe.py): Settings >
-# Account, the QR code's pubkyauth:// link on a fixture relay, Ring's return links, a process kill in
-# the middle, then Pubky Passport's page opened in the browser (a fixture page that reports its URL); the map links (scripts/ci/emulator-links.sh): a geo: link, a Google Maps link and
-# shared text each open the app on their place (screenshots in the artifact); and search
-# (scripts/ci/emulator-search.sh) against recorded Photon and Pinakes answers served on the runner;
-# and the place page (scripts/ci/emulator-place.sh): an OSM link opens its page with the recorded
-# Pinakes card and Nexus tags, posts and lists, the sheet is raised and closed with back; and the
-# Pubky places on the base map (scripts/ci/emulator-pubky-pois.sh): a recorded Pinakes place that
-# is a point of interest of the map is drawn highlighted, light and dark, and opens when tapped.
+# host build, jniLibs with cargo-ndk). The emulator-smoke job runs as three parallel parts
+# (smoke-offline, search-place, sign-in-pois, via scripts/ci/emulator-suite.sh --part): smoke-offline
+# runs the smoke test (installs the APK, waits for the map to draw, Settings and theme persistence,
+# open-source licences, street-level photos, saved map view across theme switches and Back, start-time
+# budget) and offline maps (scripts/ci/emulator-offline.sh); search-place runs search
+# (scripts/ci/emulator-search.sh) against recorded Photon and Pinakes answers and the place page
+# (scripts/ci/emulator-place.sh) with directions, street view and departures; sign-in-pois runs the
+# sign-in probe (scripts/ci/sign-in-probe.py) against a fixture relay and Passport page, the map
+# links (scripts/ci/emulator-links.sh) and Pubky places on the base map (scripts/ci/emulator-pubky-pois.sh).
 # When the app, the core or CI changed, synonym-blocked runs the app with every Synonym host
 # unreachable (scripts/ci/synonym-blocked.py): the map, the cached account and the missing-services notice,
 # a place saved in airplane mode waits and Android starts the closed app for it when the network is
@@ -24,10 +22,13 @@ name: android
 # When the region packs' reader, its test or the MapLibre version changed, region-pack cuts a pack
 # of Liechtenstein from VersaTiles' planet file and has the emulator draw it without a network at
 # zoom 8, 12, 14, 17 and 20, read by the app and by MapLibre (scripts/ci/emulator-region-pack.sh).
-# When the app, the core, CI or the benchmark changed, frame-timing runs the shrunk build through the app's main
-# paths on the emulator (FrameTimingBenchmark in :baselineprofile, scripts/ci/frame-timing.sh) and
-# fails when a path's frames are slower than its gate (scripts/ci/frame_timing.py; the numbers are in
-# the job summary).
+# When the app, the core, CI or the benchmark changed, frame-timing starts after changes (reading
+# main's Gradle cache, with restore-keys fallback and 5 download retries) and runs the shrunk build
+# through the app's main paths on the emulator as two parallel parts (FrameTimingBenchmark in
+# :baselineprofile, scripts/ci/frame-timing.sh --part): baselined keeps all six baselined paths
+# together on one runner so runner-speed scaling works, and reported runs the paths without a
+# baseline; each part fails when a gated path is slower than its gate or when any of its paths gave
+# no result (scripts/ci/frame_timing.py; the numbers are in the job summary).
 # When the updater or the release changed (and on every push to main), update-apks builds two signed
 # release APKs N and N+1 with a throwaway key and checks that the .aab has no updater, and
 # update-probe has the emulator update N to N+1 from inside the app and refuse tampered ones
@@ -195,8 +196,12 @@ jobs:
 
   emulator-smoke:
     needs: [build, changes]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [smoke-offline, search-place, sign-in-pois]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     env:
       API_LEVEL: 35
       TARGET: google_apis
@@ -215,11 +220,14 @@ jobs:
         with:
           name: pubky-maps-debug-apk
           path: apk
-      - name: enable KVM, zbar for reading the QR code
+      - name: enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: zbar for reading the QR code
+        if: matrix.part == 'sign-in-pois'
+        run: |
           # A third-party source of the runner image can fail the update while Ubuntu's own lists,
           # which hold the package, are fetched (packages.microsoft.com answered 403 in run
           # 45884016032); the install still fails when the package cannot be found.
@@ -264,10 +272,10 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --boot-again-without-network
+          script: bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --part ${{ matrix.part }} --boot-again-without-network
       # A boot whose phone got no network proves nothing (run 51241917304 attempt 2): emulator-smoke.sh
-      # ends with the output network=missing and emulator-suite.sh stops before the rest of the
-      # suite so it runs once more on a new boot, which must pass.
+      # (or emulator-suite.sh for the other live-network parts) ends with network=missing and stops
+      # before the part's remaining scripts so it runs once more on a new boot, which must pass.
       - name: smoke test, on a new boot
         if: ${{ !cancelled() && steps.smoke.outputs.network == 'missing' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -280,11 +288,11 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke-new-boot
+          script: bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke-new-boot --part ${{ matrix.part }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: emulator-smoke-api${{ env.API_LEVEL }}
+          name: emulator-smoke-${{ matrix.part }}-api${{ env.API_LEVEL }}
           path: /tmp/smoke/
           if-no-files-found: ignore
           retention-days: 14
@@ -529,15 +537,20 @@ jobs:
 
   # Frame timing of the app's main paths (docs/development.md, "Frame timing"): Macrobenchmark runs
   # the shrunk, profileable build (benchmarkRelease) on the emulator against the fixture servers on
-  # the runner. Animations stay on: the paths measure them. It starts after the build job, whose
-  # Gradle cache then holds every library this job needs (its libraries step downloads them):
-  # fetched from Maven Central instead, they met 429 on every try of runs 49146670607 and
-  # 49146684432.
+  # the runner, split into two parallel parts (baselined keeps the six baselined paths together for
+  # runner_factor; reported runs the paths without a baseline). Animations stay on: the paths
+  # measure them. It starts after changes without waiting for build, reading main's Gradle cache
+  # (which holds downloadDependencies, with restore-keys fallback and 5 download retries when a key
+  # changes).
   frame-timing:
-    needs: [build, changes]
+    needs: changes
     if: needs.changes.outputs.frames == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [baselined, reported]
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       API_LEVEL: 35
       TARGET: google_apis
@@ -629,11 +642,11 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: false
-          script: bash scripts/ci/frame-timing.sh /tmp/frame-timing
+          script: bash scripts/ci/frame-timing.sh /tmp/frame-timing --part ${{ matrix.part }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: frame-timing-api${{ env.API_LEVEL }}
+          name: frame-timing-${{ matrix.part }}-api${{ env.API_LEVEL }}
           path: |
             /tmp/frame-timing/
             baselineprofile/build/reports/
