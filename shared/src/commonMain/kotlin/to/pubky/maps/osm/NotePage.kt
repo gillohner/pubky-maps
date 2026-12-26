@@ -12,7 +12,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -213,9 +215,10 @@ fun NoteRoute(
     val pageId = rememberSaveable { Random.nextLong().toULong().toString(36) }
     var text by rememberSaveable { mutableStateOf("") }
     var seen by rememberSaveable { mutableStateOf<SeenSend?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
     val sends by notes.sends.collectAsStateWithLifecycle()
     val live = sends[pageId]
-    LaunchedEffect(live) { if (live != null) seen = live.seen() }
+    LaunchedEffect(live, attempt) { if (live != null) seen = live.seen() }
     val close = {
         notes.forget(pageId)
         onClose()
@@ -227,9 +230,10 @@ fun NoteRoute(
         onTextChange = { text = it },
         send = shownSend(live, seen),
         onSend = {
-            // Kept before the send starts, so a state saved before the controller's answer is seen still has it.
-            seen = SeenSend.MaybeSent
             notes.send(pageId, target, text)
+            // Kept before the first frame, so a state saved before the controller's answer is seen still has it.
+            notes.sends.value[pageId]?.let { seen = it.seen() }
+            attempt++
         },
         onClose = close,
     )
