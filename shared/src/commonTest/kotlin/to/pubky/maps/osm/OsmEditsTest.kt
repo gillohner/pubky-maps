@@ -21,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -1312,5 +1313,161 @@ class OsmEditsTest {
 
             val filtered = filterOsmPlaceCategories("wc", languages = listOf("en"))
             assertTrue(filtered.any { it.tag == OsmTag("amenity", "toilets") })
+        }
+
+    @Test
+    fun submitCreateUpload5xxIsNotTreatedAsPreUploadFailed() =
+        runTest {
+            val pin = GeoPoint(47.3722, 8.5446)
+            val target = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe", nearbyConfirmed = true)
+            val tags = mapOf("amenity" to "cafe", "name" to "Café Luna")
+
+            val upload500Engine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/map" -> {
+                            respond("""{"version":"0.6","elements":[]}""", HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond("9901", HttpStatusCode.OK)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/node/create" -> {
+                            respond("Internal error", HttpStatusCode.InternalServerError)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val upload500Edits =
+                HttpOsmEdits(
+                    HttpClient(upload500Engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val upload500Answer = upload500Edits.submitCreate(target, tags, "Add Café Luna", surveyed = false)
+            assertEquals(OsmEditAnswer.MaybeSent, upload500Answer)
+
+            // Broken connection during PUT /node/create also returns MaybeSent.
+            val brokenUploadEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/map" -> {
+                            respond("""{"version":"0.6","elements":[]}""", HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond("9901", HttpStatusCode.OK)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/node/create" -> {
+                            throw IOException("Connection reset by peer")
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val brokenUploadEdits =
+                HttpOsmEdits(
+                    HttpClient(brokenUploadEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            assertEquals(OsmEditAnswer.MaybeSent, brokenUploadEdits.submitCreate(target, tags, "Add Café Luna", surveyed = false))
+
+            // Connect timeout before sending on PUT /node/create stays Unreachable.
+            val connectTimeoutEdits =
+                HttpOsmEdits(
+                    HttpClient(
+                        MockEngine { request ->
+                            when {
+                                request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/map" -> {
+                                    respond("""{"version":"0.6","elements":[]}""", HttpStatusCode.OK, jsonHeaders)
+                                }
+
+                                request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                                    respond("9901", HttpStatusCode.OK)
+                                }
+
+                                request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/node/create" -> {
+                                    throw ConnectTimeoutException("connect timed out")
+                                }
+
+                                request.method == HttpMethod.Put && request.url.encodedPath.endsWith("/close") -> {
+                                    respond("", HttpStatusCode.OK)
+                                }
+
+                                else -> {
+                                    error("Unexpected ${request.method} ${request.url.encodedPath}")
+                                }
+                            }
+                        },
+                    ),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            assertEquals(OsmEditAnswer.Unreachable, connectTimeoutEdits.submitCreate(target, tags, "Add Café Luna", surveyed = false))
+
+            // Pre-upload 500 on GET /api/0.6/map or PUT /changeset/create stays OsmEditAnswer.Failed so it retries normally.
+            val nearby500Edits =
+                HttpOsmEdits(
+                    HttpClient(
+                        MockEngine { request ->
+                            when {
+                                request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/map" -> {
+                                    respond("Internal error", HttpStatusCode.InternalServerError)
+                                }
+
+                                else -> {
+                                    error("Unexpected ${request.method} ${request.url.encodedPath}")
+                                }
+                            }
+                        },
+                    ),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            assertEquals(OsmEditAnswer.Failed, nearby500Edits.submitCreate(target, tags, "Add Café Luna", surveyed = false))
+            val cs500Engine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/map" -> {
+                            respond("""{"version":"0.6","elements":[]}""", HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond("Internal error", HttpStatusCode.InternalServerError)
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val cs500Edits =
+                HttpOsmEdits(
+                    HttpClient(cs500Engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            assertEquals(OsmEditAnswer.Failed, cs500Edits.submitCreate(target, tags, "Add Café Luna", surveyed = false))
         }
 }

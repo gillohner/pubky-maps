@@ -79,6 +79,10 @@ fun editNotSentText(answer: OsmEditAnswer): String =
             "No answer in time: your edit may be on OpenStreetMap already. Check the place later before sending again."
         }
 
+        OsmEditAnswer.MaybeSent -> {
+            OSM_CREATE_MAYBE_SENT_REASON
+        }
+
         OsmEditAnswer.Failed -> {
             "Not sent: the server had a problem. Send it again later."
         }
@@ -560,13 +564,15 @@ internal fun ReviewSection(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    change.oldDisplay?.let { old ->
+                        Text(
+                            "Before: $old",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
-                        "Before: ${change.oldDisplay}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "After: ${change.newDisplay}",
+                        if (change.oldDisplay != null) "After: ${change.newDisplay}" else change.newDisplay,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                     )
@@ -729,7 +735,7 @@ internal fun OsmEditSend.seen(): SeenEditSend? =
         OsmEditSend.Sending -> SeenEditSend.MaybeSent
         OsmEditSend.Sent -> SeenEditSend.Sent
         OsmEditSend.Waiting -> SeenEditSend.Waiting
-        is OsmEditSend.NotSent -> SeenEditSend.MaybeSent.takeIf { answer == OsmEditAnswer.NoAnswer }
+        is OsmEditSend.NotSent -> SeenEditSend.MaybeSent.takeIf { answer == OsmEditAnswer.NoAnswer || answer == OsmEditAnswer.MaybeSent }
     }
 
 internal fun shownEditSend(
@@ -845,7 +851,7 @@ fun OsmEditRoute(
     LaunchedEffect(live, attempt) {
         when {
             live == null -> Unit
-            live is OsmEditSend.NotSent && live.answer != OsmEditAnswer.NoAnswer -> seen = null
+            live is OsmEditSend.NotSent && live.answer != OsmEditAnswer.NoAnswer && live.answer != OsmEditAnswer.MaybeSent -> seen = null
             else -> seen = live.seen()
         }
     }

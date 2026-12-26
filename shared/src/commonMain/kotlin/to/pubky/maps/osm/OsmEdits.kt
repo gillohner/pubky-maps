@@ -291,6 +291,8 @@ sealed interface OsmEditAnswer {
     data object Failed : OsmEditAnswer
 
     data object NoAnswer : OsmEditAnswer
+
+    data object MaybeSent : OsmEditAnswer
 }
 
 /** One queued or single edit or place creation sent through [OsmEdits.submitBatch]. */
@@ -794,6 +796,24 @@ fun findNearbyPlaceMatches(
                     (samePrimary && place.distanceMeters <= 35.0 && (normName.isEmpty() || normPlace.isEmpty() || nameMatch))
             OsmNearbyMatch(place = place, isLikelySame = likelySame)
         }.sortedWith(compareByDescending<OsmNearbyMatch> { it.isLikelySame }.thenBy { it.place.distanceMeters })
+}
+
+private const val CREATED_NODE_MATCH_METERS = 2.0
+
+/** Finds an OpenStreetMap node at [point] carrying the same [tags] as an unconfirmed creation upload. */
+internal fun findCreatedNodeMatch(
+    places: List<OsmNearbyPlace>,
+    point: GeoPoint,
+    tags: Map<String, String>,
+): OsmNearbyPlace? {
+    if (tags.isEmpty()) return null
+    return places
+        .filter { place ->
+            place.osm.type == OsmType.Node &&
+                distanceMeters(point, place.point) <= CREATED_NODE_MATCH_METERS &&
+                tags.all { (k, v) -> place.tags[k]?.trim() == v.trim() }
+        }.sortedWith(compareByDescending<OsmNearbyPlace> { it.tags == tags }.thenBy { distanceMeters(point, it.point) })
+        .firstOrNull()
 }
 
 private val osmEditJson =
@@ -1533,8 +1553,12 @@ class HttpOsmEdits(
                         OsmEditAnswer.Refused(readOsmError(response))
                     }
 
-                    else -> {
+                    response.status == HttpStatusCode.TooManyRequests -> {
                         OsmEditAnswer.Failed
+                    }
+
+                    else -> {
+                        OsmEditAnswer.MaybeSent
                     }
                 }
             }
@@ -1546,7 +1570,7 @@ class HttpOsmEdits(
             when {
                 e is ConnectTimeoutException || failedBeforeSending(e) || e.isOfflineMode() -> OsmEditAnswer.Unreachable
                 e is SocketTimeoutException -> OsmEditAnswer.NoAnswer
-                else -> OsmEditAnswer.Failed
+                else -> OsmEditAnswer.MaybeSent
             }
         }
 

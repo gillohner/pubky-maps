@@ -89,7 +89,7 @@ data class OsmPlaceFormState(
 data class OsmEditChange(
     val key: String,
     val label: String,
-    val oldDisplay: String,
+    val oldDisplay: String?,
     val newDisplay: String,
 )
 
@@ -529,7 +529,7 @@ fun buildOsmCreateChanges(form: OsmAddPlaceFormState): List<OsmEditChange> {
         OsmEditChange(
             key = category.tag.key,
             label = "Place type",
-            oldDisplay = "Not on OpenStreetMap",
+            oldDisplay = null,
             newDisplay = category.label,
         )
     val trimmedName = form.name.trim()
@@ -538,12 +538,12 @@ fun buildOsmCreateChanges(form: OsmAddPlaceFormState): List<OsmEditChange> {
             OsmEditChange(
                 key = "name",
                 label = "Name",
-                oldDisplay = "Not set",
+                oldDisplay = null,
                 newDisplay = trimmedName,
             )
     }
     val (_, detailChanges) = buildOsmPlaceDiff(baseTags = emptyMap(), form.details.copy(closedForGood = false))
-    changes += detailChanges
+    changes += detailChanges.map { it.copy(oldDisplay = null) }
     return changes
 }
 

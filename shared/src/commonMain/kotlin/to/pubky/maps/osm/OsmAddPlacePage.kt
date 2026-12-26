@@ -113,20 +113,34 @@ fun OsmAddPlacePage(
             duplicate == null
     val placeLabel = "${formatCoordinate(point.lat)}, ${formatCoordinate(point.lon)}"
 
+    val isHeldMaybeSent =
+        onDeleteWaiting != null &&
+            send is OsmEditSend.NotSent &&
+            (send.answer == OsmEditAnswer.MaybeSent || send.answer == OsmEditAnswer.NoAnswer)
+    val isLiveMaybeSent =
+        onDeleteWaiting == null &&
+            send is OsmEditSend.NotSent &&
+            (send.answer == OsmEditAnswer.NoAnswer || send.answer == OsmEditAnswer.MaybeSent)
     val barAction: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? =
         when {
             send == OsmEditSend.Sent || send == OsmEditSend.Waiting -> {
                 null
             }
 
-            send is OsmEditSend.NotSent && send.answer == OsmEditAnswer.NoAnswer -> {
+            isLiveMaybeSent -> {
                 null
             }
 
             reviewing -> {
                 {
                     Button(onClick = onSend, enabled = canSend) {
-                        Text(if (sending) "Sending" else "Send")
+                        Text(
+                            when {
+                                sending -> "Sending"
+                                isHeldMaybeSent -> "Send again"
+                                else -> "Send"
+                            },
+                        )
                     }
                 }
             }
@@ -144,7 +158,7 @@ fun OsmAddPlacePage(
         reviewing &&
             send != OsmEditSend.Sent &&
             send != OsmEditSend.Waiting &&
-            (send as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.NoAnswer
+            !isLiveMaybeSent
 
     WritePage(
         title = "Add a missing place",
@@ -171,15 +185,34 @@ fun OsmAddPlacePage(
                 )
             }
 
-            send is OsmEditSend.NotSent && send.answer == OsmEditAnswer.NoAnswer -> {
+            isLiveMaybeSent -> {
                 EditDone(
-                    title = "No answer in time",
+                    title = if (send.answer == OsmEditAnswer.MaybeSent) "Maybe already on the map" else "No answer in time",
                     text = editNotSentText(send.answer),
                     onDone = onClose,
                 )
             }
 
             reviewing -> {
+                if (isHeldMaybeSent) {
+                    if (fetchingNearby) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text(
+                                "Checking nearby places on OpenStreetMap…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else if (shownNearby.isNotEmpty()) {
+                        WriteSection("Already on OpenStreetMap nearby") {
+                            NearbyPlacesList(
+                                places = shownNearby.map { it.place },
+                                onSwitchToEdit = onSwitchToEdit,
+                            )
+                        }
+                    }
+                }
                 val changes = buildOsmCreateChanges(form)
                 ReviewSection(
                     changes = changes,
@@ -548,7 +581,15 @@ fun OsmAddPlaceRoute(
     LaunchedEffect(live, attempt) {
         when {
             live == null -> Unit
-            live is OsmEditSend.NotSent && live.answer != OsmEditAnswer.NoAnswer -> seen = null
+
+            waitingEditId != null &&
+                (
+                    (live as? OsmEditSend.NotSent)?.answer == OsmEditAnswer.MaybeSent ||
+                        (live as? OsmEditSend.NotSent)?.answer == OsmEditAnswer.NoAnswer
+                ) -> seen = null
+
+            live is OsmEditSend.NotSent && live.answer != OsmEditAnswer.NoAnswer && live.answer != OsmEditAnswer.MaybeSent -> seen = null
+
             else -> seen = live.seen()
         }
     }
@@ -616,7 +657,13 @@ fun OsmAddPlaceRoute(
         reviewing &&
             shownSend != OsmEditSend.Sent &&
             shownSend != OsmEditSend.Waiting &&
-            (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.NoAnswer
+            (
+                waitingEditId != null ||
+                    (
+                        (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.NoAnswer &&
+                            (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.MaybeSent
+                    )
+            )
     SystemBack(onBack = if (backToFormOnSystemBack) returnToForm else close)
 
     val filteredCategories =
@@ -661,7 +708,14 @@ fun OsmAddPlaceRoute(
             clearedWaitingSend = true
             osmEdits.sendCreate(pageId, target, tags, sendComment, activeForm.details.surveyed)
             osmEdits.sends.value[pageId]?.let { s ->
-                seen = if (s is OsmEditSend.NotSent && s.answer != OsmEditAnswer.NoAnswer) null else s.seen()
+                seen =
+                    if (s is OsmEditSend.NotSent &&
+                        (waitingEditId != null || (s.answer != OsmEditAnswer.NoAnswer && s.answer != OsmEditAnswer.MaybeSent))
+                    ) {
+                        null
+                    } else {
+                        s.seen()
+                    }
             }
             attempt++
         }

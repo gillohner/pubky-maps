@@ -71,7 +71,13 @@ works without an OpenStreetMap account.
   and `waiting_osm_edit`), group into nearby changesets (within 5 km), hold as nearby duplicates if
   a matching place appears online first, and show on the pin's place page at once with
   **"The map updates later."** (and **Correct this place** once OpenStreetMap returns the new node
-  ID).
+  ID). If `PUT /api/0.6/node/create` gets no answer, a `5xx`, or a broken connection (or the app
+  stops mid-upload), the app never sends a second upload by itself: the next round checks nearby
+  places first, settles as sent if a node with the same tags is at that point, or holds the item in
+  **Notes & edits waiting** (**"Maybe already on the map. Check before you send again."**) without
+  keeping the background job running until you tap **Send again** or delete it. New-place review
+  shows only the entered values (no **Before**), and quick place-type picks start with common shops
+  and utilities (such as toilets, ATM, drinking water, charging station and bench).
 
 ## How sign-in works
 

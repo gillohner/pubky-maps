@@ -283,14 +283,19 @@ private val QUICK_OSM_PLACE_TAGS: List<OsmTag> =
         OsmTag("amenity", "bench"),
     )
 
-/** All selectable OpenStreetMap place kinds, built from [CATEGORY_TAGS] and [EXTRA_CATEGORY_TAGS]. */
-fun osmPlaceCategories(): List<OsmPlaceCategory> =
-    (CATEGORY_TAGS + EXTRA_CATEGORY_TAGS)
-        .distinct()
-        .mapNotNull { tag ->
-            val label = categoryOf(tag.key, tag.value, photonType = null) ?: return@mapNotNull null
-            OsmPlaceCategory(tag = tag, label = label, allowsUnnamed = tag in UNNAMED_TOLERANT_TAGS)
-        }
+/** All selectable OpenStreetMap place kinds, quick-pick common categories first, built from [CATEGORY_TAGS] and [EXTRA_CATEGORY_TAGS]. */
+fun osmPlaceCategories(): List<OsmPlaceCategory> {
+    val all =
+        (CATEGORY_TAGS + EXTRA_CATEGORY_TAGS)
+            .distinct()
+            .mapNotNull { tag ->
+                val label = categoryOf(tag.key, tag.value, photonType = null) ?: return@mapNotNull null
+                OsmPlaceCategory(tag = tag, label = label, allowsUnnamed = tag in UNNAMED_TOLERANT_TAGS)
+            }
+    val quickSet = QUICK_OSM_PLACE_TAGS.toSet()
+    val quick = QUICK_OSM_PLACE_TAGS.mapNotNull { tag -> all.firstOrNull { it.tag == tag } }
+    return quick + all.filterNot { it.tag in quickSet }
+}
 
 /**
  * Filters [categories] for [query]: quick-pick common categories first when [query] is blank,

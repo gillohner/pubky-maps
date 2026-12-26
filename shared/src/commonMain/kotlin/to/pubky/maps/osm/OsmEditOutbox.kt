@@ -28,6 +28,9 @@ enum class WaitingOsmEditStatus(
     /** Held for user review because a matching place already exists nearby on OpenStreetMap. */
     DuplicateNearby("duplicate_nearby"),
 
+    /** Held after a place-creation upload got no answer/5xx/cut-off and nothing was found nearby yet. */
+    MaybeSent("maybe_sent"),
+
     /** Held for user review because OpenStreetMap refused the edit. */
     Refused("refused"),
 
@@ -114,6 +117,7 @@ data class StoredOsmConflict(
 
 internal const val OSM_SIGN_IN_ENDED_REASON = "Your OpenStreetMap sign-in ended. Sign in again to send."
 internal const val OSM_WRONG_ACCOUNT_REASON = "Waiting for the OpenStreetMap account that wrote it."
+internal const val OSM_CREATE_MAYBE_SENT_REASON = "Maybe already on the map. Check before you send again."
 
 /** True when [auth] belongs to the OpenStreetMap server and account (by user id or sign-in id) that wrote an item. */
 internal fun osmAccountMatches(
@@ -189,6 +193,7 @@ data class WaitingOsmEdit(
     val errorReason: String? = null,
     val conflict: StoredOsmConflict? = null,
     val createTarget: OsmCreateTarget? = null,
+    val checkNearbyFirst: Boolean = false,
 ) {
     constructor(
         id: String,
@@ -219,6 +224,7 @@ data class WaitingOsmEdit(
         errorReason = errorReason,
         conflict = conflict,
         createTarget = null,
+        checkNearbyFirst = false,
     )
 
     val isCreate: Boolean get() = createTarget != null
@@ -251,6 +257,10 @@ data class WaitingOsmEdit(
 
             WaitingOsmEditStatus.DuplicateNearby -> {
                 OsmEditAnswer.NearbyDuplicate(conflict?.nearbyPlaces?.mapNotNull { it.toNearbyPlace() }.orEmpty())
+            }
+
+            WaitingOsmEditStatus.MaybeSent -> {
+                OsmEditAnswer.MaybeSent
             }
 
             WaitingOsmEditStatus.Refused -> {
@@ -294,6 +304,11 @@ interface OsmEditOutbox {
         id: String,
         onItsWay: Boolean,
     )
+
+    fun setCheckNearbyFirst(
+        id: String,
+        checkNearbyFirst: Boolean,
+    ) {}
 
     fun setUserId(
         id: String,
@@ -426,6 +441,7 @@ class SqlOsmEditOutbox(
                     errorReason = row.error_reason,
                     conflict = row.conflict_json?.let(::decodeStoredOsmConflict),
                     createTarget = createTarget,
+                    checkNearbyFirst = row.check_nearby_first != 0L,
                 )
             }
 
@@ -458,6 +474,7 @@ class SqlOsmEditOutbox(
                     ?.takeIf { it.isNotEmpty() }
                     ?.sorted()
                     ?.joinToString(","),
+            check_nearby_first = if (edit.checkNearbyFirst) 1L else 0L,
         )
     }
 
@@ -470,6 +487,13 @@ class SqlOsmEditOutbox(
         onItsWay: Boolean,
     ) {
         queries.setOsmEditOnItsWay(if (onItsWay) 1L else 0L, id)
+    }
+
+    override fun setCheckNearbyFirst(
+        id: String,
+        checkNearbyFirst: Boolean,
+    ) {
+        queries.setOsmEditCheckNearby(if (checkNearbyFirst) 1L else 0L, id)
     }
 
     override fun setUserId(
@@ -485,12 +509,17 @@ class SqlOsmEditOutbox(
         errorReason: String?,
         conflict: StoredOsmConflict?,
     ) {
-        queries.setOsmEditStatus(
-            status = status.dbValue,
-            error_reason = errorReason,
-            conflict_json = conflict?.let(::encodeStoredOsmConflict),
-            id = id,
-        )
+        queries.transaction {
+            queries.setOsmEditStatus(
+                status = status.dbValue,
+                error_reason = errorReason,
+                conflict_json = conflict?.let(::encodeStoredOsmConflict),
+                id = id,
+            )
+            if (status == WaitingOsmEditStatus.MaybeSent) {
+                queries.setOsmEditCheckNearby(0L, id)
+            }
+        }
     }
 
     override fun deleteAllSignedIn(exceptIds: Set<String>) {

@@ -341,6 +341,7 @@ class OsmEditController(
                                     signInId = authAtStart?.signInId,
                                     status = WaitingOsmEditStatus.Waiting,
                                     createTarget = target,
+                                    checkNearbyFirst = false,
                                 )
                             when (keep(queued, expectedEpoch = epochAtStart)) {
                                 OutboxKeepResult.Kept -> OsmEditSend.Waiting
@@ -348,6 +349,20 @@ class OsmEditController(
                                 OutboxKeepResult.Failed -> OsmEditSend.NotSent(answer)
                             }
                         }
+                    }
+
+                    OsmEditAnswer.NoAnswer, OsmEditAnswer.MaybeSent -> {
+                        updateHeldIfWaiting(
+                            pageId,
+                            null,
+                            target,
+                            patch,
+                            comment,
+                            surveyed,
+                            authAtStart,
+                            OsmEditAnswer.MaybeSent,
+                        )
+                        OsmEditSend.NotSent(answer)
                     }
 
                     else -> {
@@ -469,6 +484,7 @@ class OsmEditController(
             when (answer) {
                 is OsmEditAnswer.Conflict -> WaitingOsmEditStatus.Conflict
                 is OsmEditAnswer.NearbyDuplicate -> WaitingOsmEditStatus.DuplicateNearby
+                OsmEditAnswer.MaybeSent -> WaitingOsmEditStatus.MaybeSent
                 is OsmEditAnswer.Refused -> WaitingOsmEditStatus.Refused
                 OsmEditAnswer.Deleted -> WaitingOsmEditStatus.Deleted
                 OsmEditAnswer.Unauthorized -> WaitingOsmEditStatus.NeedsSignIn
@@ -514,6 +530,7 @@ class OsmEditController(
                     status = newStatus,
                     errorReason = reasonFor(answer),
                     conflict = storedConflict,
+                    checkNearbyFirst = if (newStatus == WaitingOsmEditStatus.MaybeSent) false else existing.checkNearbyFirst,
                 )
             if (onDisk { box.put(updated) } != null) {
                 kept = kept.map { if (it.id == id) updated else it }
@@ -580,13 +597,22 @@ class OsmEditController(
                     publish()
                 } ?: emptyList()
             }
-        // Cut-off runs (onItsWay == true) are cleared and retried rather than discarded: reading live
-        // OSM first ensures an already-applied edit settles as Sent without overwriting or duplicating.
+        // Cut-off runs (onItsWay == true): edits can safely re-read live OSM before writing, whereas
+        // creations may already have created a node and must read nearby first before any retry.
         val cutOff = read.filter { it.onItsWay && it.id !in notTried && it.status == WaitingOsmEditStatus.Waiting }
         if (cutOff.isNotEmpty()) {
             outboxLock.withLock {
                 for (edit in cutOff) {
-                    if (onDisk { box.setOnItsWay(edit.id, false) } != null) {
+                    if (edit.isCreate) {
+                        if (onDisk { box.setCheckNearbyFirst(edit.id, true) } != null) {
+                            kept =
+                                kept.map {
+                                    if (it.id == edit.id) it.copy(onItsWay = false, checkNearbyFirst = true) else it
+                                }
+                        } else {
+                            notTried = notTried + edit.id
+                        }
+                    } else if (onDisk { box.setOnItsWay(edit.id, false) } != null) {
                         kept = kept.map { if (it.id == edit.id) it.copy(onItsWay = false) else it }
                     } else {
                         notTried = notTried + edit.id
@@ -632,14 +658,23 @@ class OsmEditController(
                 republishLocalEdits()
                 publish()
                 kept.filter {
-                    it.id !in settled && it.status == WaitingOsmEditStatus.Waiting && it.matchesAccount(auth)
+                    it.id !in settled &&
+                        it.status == WaitingOsmEditStatus.Waiting &&
+                        it.matchesAccount(auth) &&
+                        (!it.isCreate || (it.id !in notTried && !it.onItsWay))
                 }
             }
         if (waiting.isEmpty()) return
 
+        val (toVerifyCreate, toUpload) = waiting.partition { it.isCreate && it.checkNearbyFirst }
+        if (toVerifyCreate.isNotEmpty()) {
+            if (!verifyPendingCreates(box, toVerifyCreate)) return
+        }
+        if (toUpload.isEmpty()) return
+
         val batches =
             groupNearbyEditBatches(
-                waiting.map {
+                toUpload.map {
                     OsmEditBatchItem(
                         id = it.id,
                         target = it.target,
@@ -653,14 +688,14 @@ class OsmEditController(
                     )
                 },
             )
-        val byId = waiting.associateBy { it.id }
+        val byId = toUpload.associateBy { it.id }
 
         for (batch in batches) {
             val markedItems = mutableListOf<OsmEditBatchItem>()
             outboxLock.withLock {
                 for (item in batch) {
                     val current = kept.firstOrNull { it.id == item.id } ?: continue
-                    if (current.status != WaitingOsmEditStatus.Waiting) continue
+                    if (current.status != WaitingOsmEditStatus.Waiting || (current.isCreate && current.checkNearbyFirst)) continue
                     if (onDisk { box.setOnItsWay(item.id, true) } != null) {
                         notTried = notTried - item.id
                         trying = trying + item.id
@@ -693,13 +728,42 @@ class OsmEditController(
                         settleSent(box, edit, answer.createdOsm)
                     }
 
-                    OsmEditAnswer.Unreachable, OsmEditAnswer.Failed, OsmEditAnswer.NoAnswer -> {
+                    OsmEditAnswer.Unreachable, OsmEditAnswer.Failed -> {
                         if (answer == OsmEditAnswer.Unreachable) stopRemaining = true
                         var dropped = false
                         outboxLock.withLock {
                             if (edit.id in dropAfterRun) {
                                 deleteDroppedLocked(box, edit)
                                 dropped = true
+                            } else {
+                                if (onDisk { box.setOnItsWay(edit.id, false) } == null) notTried = notTried + edit.id
+                                kept = kept.map { if (it.id == edit.id) it.copy(onItsWay = false) else it }
+                            }
+                            trying = trying - edit.id
+                            republishLocalEdits()
+                            publish()
+                        }
+                        if (dropped) {
+                            _sends.update { if (edit.id in it) it + (edit.id to OsmEditSend.NotSent(OsmEditAnswer.Unauthorized)) else it }
+                        }
+                    }
+
+                    OsmEditAnswer.NoAnswer, OsmEditAnswer.MaybeSent -> {
+                        var dropped = false
+                        outboxLock.withLock {
+                            if (edit.id in dropAfterRun) {
+                                deleteDroppedLocked(box, edit)
+                                dropped = true
+                            } else if (edit.isCreate) {
+                                if (onDisk { box.setCheckNearbyFirst(edit.id, true) } != null) {
+                                    kept =
+                                        kept.map {
+                                            if (it.id == edit.id) it.copy(onItsWay = false, checkNearbyFirst = true) else it
+                                        }
+                                } else {
+                                    notTried = notTried + edit.id
+                                    kept = kept.map { if (it.id == edit.id) it.copy(onItsWay = false) else it }
+                                }
                             } else {
                                 if (onDisk { box.setOnItsWay(edit.id, false) } == null) notTried = notTried + edit.id
                                 kept = kept.map { if (it.id == edit.id) it.copy(onItsWay = false) else it }
@@ -772,6 +836,77 @@ class OsmEditController(
             }
             if (stopRemaining) return
         }
+    }
+
+    /**
+     * Checks nearby OpenStreetMap places for creations whose upload may have reached the server.
+     * Returns false when an unreachable response should stop the rest of this flush round.
+     */
+    private suspend fun verifyPendingCreates(
+        box: OsmEditOutbox,
+        items: List<WaitingOsmEdit>,
+    ): Boolean {
+        for (edit in items) {
+            val create = edit.createTarget ?: continue
+            val marked =
+                outboxLock.withLock {
+                    val current = kept.firstOrNull { it.id == edit.id }
+                    if (current == null || current.status != WaitingOsmEditStatus.Waiting || !current.checkNearbyFirst) {
+                        false
+                    } else {
+                        trying = trying + edit.id
+                        publish()
+                        true
+                    }
+                }
+            if (!marked) continue
+
+            val nearby = waitingEdits.fetchNearby(create.point)
+            val dropped =
+                outboxLock.withLock {
+                    if (edit.id in dropAfterRun) {
+                        deleteDroppedLocked(box, edit)
+                        trying = trying - edit.id
+                        republishLocalEdits()
+                        publish()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            if (dropped) {
+                _sends.update { if (edit.id in it) it + (edit.id to OsmEditSend.NotSent(OsmEditAnswer.Unauthorized)) else it }
+                continue
+            }
+
+            when (nearby) {
+                is OsmNearbyFetchResult.Loaded -> {
+                    val match = findCreatedNodeMatch(nearby.places, create.point, edit.patch.setTags)
+                    if (match != null) {
+                        settleSent(box, edit, match.osm)
+                    } else {
+                        holdFromRun(
+                            box,
+                            edit,
+                            WaitingOsmEditStatus.MaybeSent,
+                            OSM_CREATE_MAYBE_SENT_REASON,
+                            null,
+                            OsmEditAnswer.MaybeSent,
+                        )
+                    }
+                }
+
+                OsmNearbyFetchResult.Unreachable, OsmNearbyFetchResult.Failed -> {
+                    outboxLock.withLock {
+                        trying = trying - edit.id
+                        republishLocalEdits()
+                        publish()
+                    }
+                    if (nearby == OsmNearbyFetchResult.Unreachable) return false
+                }
+            }
+        }
+        return true
     }
 
     private suspend fun settleSent(
@@ -863,7 +998,13 @@ class OsmEditController(
         kept =
             kept.map {
                 if (it.id == edit.id) {
-                    it.copy(onItsWay = false, status = status, errorReason = reason, conflict = conflict)
+                    it.copy(
+                        onItsWay = false,
+                        status = status,
+                        errorReason = reason,
+                        conflict = conflict,
+                        checkNearbyFirst = if (status == WaitingOsmEditStatus.MaybeSent) false else it.checkNearbyFirst,
+                    )
                 } else {
                     it
                 }
@@ -991,6 +1132,7 @@ class OsmEditController(
             is OsmEditAnswer.Refused -> answer.reason
             OsmEditAnswer.Deleted -> editNotSentText(answer)
             OsmEditAnswer.Unauthorized -> OSM_SIGN_IN_ENDED_REASON
+            OsmEditAnswer.MaybeSent -> OSM_CREATE_MAYBE_SENT_REASON
             is OsmEditAnswer.Conflict -> editNotSentText(answer)
             is OsmEditAnswer.NearbyDuplicate -> editNotSentText(answer)
             else -> null
@@ -1003,6 +1145,7 @@ class OsmEditController(
             WaitingOsmEditStatus.NeedsSignIn,
             WaitingOsmEditStatus.Conflict,
             WaitingOsmEditStatus.DuplicateNearby,
+            WaitingOsmEditStatus.MaybeSent,
             WaitingOsmEditStatus.Refused,
             WaitingOsmEditStatus.Deleted,
             -> OsmEditSend.NotSent(toAnswer())

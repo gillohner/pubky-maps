@@ -614,4 +614,115 @@ class OsmAddPlacePageTest {
         compose.onNodeWithText("Correct this place").performScrollTo().performClick()
         assertEquals(1, editClicked)
     }
+
+    @Test
+    fun reviewPageForNewPlaceShowsOnlyValuesAndQuickPicksIncludeUtilityPlaces() {
+        val quickTen =
+            to.pubky.maps.search
+                .osmPlaceCategories()
+                .take(10)
+                .map { it.label }
+        assertTrue(quickTen.containsAll(listOf("Toilets", "Drinking water", "Bench", "Charging station")))
+
+        val edits = FakeEdits(OsmNearbyFetchResult.Loaded(emptyList()), OsmEditAnswer.Unreachable)
+        val controller =
+            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmAddPlaceRoute(
+                    osmEdits = controller,
+                    point = pin,
+                    onClose = {},
+                    onSwitchToEdit = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    activeServerName = "OpenStreetMap dev",
+                    activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Toilets").performScrollTo().performClick()
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Review changes").assertExists()
+        compose.onNodeWithText("Before:", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("After:", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Toilets").assertExists()
+    }
+
+    @Test
+    fun notesWaitingShowsMaybeSentAndReopensWithSendAgainAndDelete() {
+        val heldMaybeSent =
+            WaitingOsmEdit(
+                id = "maybe-1",
+                target = null,
+                patch = OsmEditPatch(setTags = mapOf("amenity" to "toilets")),
+                comment = "Add Toilets",
+                surveyed = false,
+                writtenAt = 100L,
+                serverUrl = "https://master.apis.dev.openstreetmap.org",
+                userId = 42L,
+                status = WaitingOsmEditStatus.MaybeSent,
+                errorReason = "Maybe already on the map. Check before you send again.",
+                createTarget = OsmCreateTarget(pin, null, "Toilets", "amenity", "toilets", nearbyConfirmed = true),
+            )
+        val waitingList = OsmEditsWaiting(listOf(heldMaybeSent))
+        val openedIds = mutableListOf<String>()
+        val deletedIds = mutableListOf<String>()
+
+        val outbox = MemoryEditOutbox().apply { put(heldMaybeSent) }
+        val edits =
+            FakeEdits(
+                OsmNearbyFetchResult.Loaded(emptyList()),
+                OsmEditAnswer.Sent(1L, mapOf("amenity" to "toilets"), OsmId(OsmType.Node, 998)),
+            )
+        val controller =
+            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = outbox, io = Dispatchers.Unconfined)
+        var reopened by mutableStateOf(false)
+        var closed = 0
+
+        compose.setContent {
+            PubkyMapsTheme {
+                if (!reopened) {
+                    NotesWaitingScreen(
+                        waiting = NotesWaiting(emptyList(), null),
+                        onTryNow = {},
+                        onDelete = {},
+                        onBack = {},
+                        waitingEdits = waitingList,
+                        onDeleteEdit = { deletedIds += it },
+                        onOpenEdit = {
+                            openedIds += it.id
+                            reopened = true
+                        },
+                    )
+                } else {
+                    OsmAddPlaceRoute(
+                        osmEdits = controller,
+                        point = pin,
+                        onClose = { closed++ },
+                        onSwitchToEdit = {},
+                        onOpenOsmAccount = {},
+                        osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                        activeServerName = "OpenStreetMap dev",
+                        activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                        waitingEditId = "maybe-1",
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Try now").assertDoesNotExist()
+        compose.onNodeWithText("Maybe already on the map. Check before you send again.").performClick()
+        assertEquals(listOf("maybe-1"), openedIds)
+
+        compose.waitForIdle()
+        compose.onNodeWithText("Maybe already on the map. Check before you send again.").assertExists()
+        compose.onNodeWithText("Delete waiting place").assertExists()
+        compose.onNodeWithText("Send again").assertIsEnabled().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Thank you, your place is on OpenStreetMap").assertExists()
+        assertEquals(1, edits.submitted.size)
+        assertEquals(0, closed)
+    }
 }

@@ -320,7 +320,11 @@ private fun WaitingOsmEditRow(
             }
 
             edit.status == WaitingOsmEditStatus.Waiting -> {
-                "Written $written · under your OpenStreetMap account · waits for a connection"
+                if (edit.checkNearbyFirst) {
+                    "Written $written · waiting to check OpenStreetMap before retrying"
+                } else {
+                    "Written $written · under your OpenStreetMap account · waits for a connection"
+                }
             }
 
             edit.status == WaitingOsmEditStatus.NeedsSignIn -> {
@@ -333,6 +337,10 @@ private fun WaitingOsmEditRow(
 
             edit.status == WaitingOsmEditStatus.DuplicateNearby -> {
                 "Possible match found on OpenStreetMap nearby. Tap to review."
+            }
+
+            edit.status == WaitingOsmEditStatus.MaybeSent -> {
+                OSM_CREATE_MAYBE_SENT_REASON
             }
 
             edit.status == WaitingOsmEditStatus.Refused -> {
