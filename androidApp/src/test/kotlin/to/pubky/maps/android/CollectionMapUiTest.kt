@@ -1,6 +1,18 @@
 package to.pubky.maps.android
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -9,24 +21,73 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkFormat
+import to.pubky.maps.links.LinkProvider
+import to.pubky.maps.links.LinkTarget
+import to.pubky.maps.links.LinkedPlaces
+import to.pubky.maps.links.MapLinks
+import to.pubky.maps.links.OpenedLink
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.links.TravelMode
+import to.pubky.maps.map.CollectionMapConfig
 import to.pubky.maps.map.CollectionMapPlace
 import to.pubky.maps.map.CollectionPanel
 import to.pubky.maps.map.CollectionSheet
+import to.pubky.maps.map.MapLayersUi
+import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.NO_COLLECTION_LOCATION_TEXT
+import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.map.ShownCollection
+import to.pubky.maps.map.numberedPinTextStyle
+import to.pubky.maps.map.rememberCollectionMapSlot
+import to.pubky.maps.map.resolvedPinnedPoint
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.MapPlacesPage
+import to.pubky.maps.place.PlaceCardInfo
+import to.pubky.maps.place.PlaceData
+import to.pubky.maps.place.PlacePageActions
+import to.pubky.maps.place.PlacePageContext
+import to.pubky.maps.place.PlacePageController
+import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlacePerson
+import to.pubky.maps.place.PlacePost
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSheet
+import to.pubky.maps.place.ResourceView
+import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetFrame
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
@@ -261,5 +322,600 @@ class CollectionMapUiTest {
         compose.onNodeWithText("Reading and coffee").assertIsDisplayed()
         compose.onNodeWithText("100").assertIsDisplayed()
         compose.onNodeWithText("Conditorei Schober").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingUnplacedOsmItemOpensLinkedPlacePinsMovesCameraAndRestoresCollectionOnClose() {
+        val gate = CompletableDeferred<Unit>()
+        val targetPoint = GeoPoint(47.3730, 8.5410)
+        val links =
+            TestMapLinks(
+                gate = gate,
+                onRead = { text ->
+                    if (text == lindenhof) {
+                        OpenedLink(text, LinkProvider.OpenStreetMap, null, null, false, OsmId(OsmType.Way, 4), null, null, false)
+                    } else {
+                        null
+                    }
+                },
+                onOpen = { text ->
+                    OpenedLink(text, LinkProvider.OpenStreetMap, "Lindenhof", targetPoint, false, OsmId(OsmType.Way, 4), null, null, true)
+                },
+            )
+        val harness = setUpCollectionMapHarness(shown, links, TestPlaceData(card = cardInfo(lindenhof, "Lindenhof", targetPoint)))
+        compose.onNodeWithText("Lindenhof").performClick()
+        compose.waitForIdle()
+        // While resolving, the collection stays open behind the opening place and does not close.
+        assertEquals(0, harness.closeCount)
+        assertTrue(
+            harness.linkedPlaces!!
+                .state.value.opening,
+        )
+
+        gate.complete(Unit)
+        compose.waitUntil(3_000) { harness.pinnedPoint == targetPoint }
+        assertEquals(0, harness.closeCount)
+        assertTrue(harness.movedToPoints.contains(targetPoint))
+        compose.onNodeWithText("Lindenhof").assertIsDisplayed()
+
+        // Closing the opened place returns to the collection sheet.
+        pressBack()
+        compose.waitUntil(3_000) { compose.onAllNodesWithText("Reading and coffee").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, harness.closeCount)
+        assertNull(harness.pinnedPoint)
+        compose.onNodeWithText("Reading and coffee").assertIsDisplayed()
+        compose.onNodeWithText("Conditorei Schober").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingUnplacedGoogleMapsLinkOpensThroughLinkedPlacesAndRestoresCollectionOnClose() {
+        val googleLink = "https://maps.app.goo.gl/abc"
+        val targetPoint = GeoPoint(51.5074, -0.1278)
+        val googleList =
+            ShownCollection(
+                list = OwnList("phone:1", Kept.Phone, "London trip", listOf(schober, googleLink)),
+                places =
+                    listOf(
+                        CollectionMapPlace(schober, "Conditorei Schober", "Café", GeoPoint(47.3722, 8.5446), 1, false),
+                        CollectionMapPlace(googleLink, "Tate Modern", NO_COLLECTION_LOCATION_TEXT, null, null, false),
+                    ),
+                placedCount = 1,
+            )
+        val links =
+            TestMapLinks(
+                onRead = { text ->
+                    if (text == googleLink) {
+                        OpenedLink(text, LinkProvider.Google, null, null, false, null, null, null, false)
+                    } else {
+                        null
+                    }
+                },
+                onOpen = { text ->
+                    OpenedLink(text, LinkProvider.Google, "Tate Modern", targetPoint, false, null, null, null, true)
+                },
+            )
+        val harness =
+            setUpCollectionMapHarness(
+                collection = googleList,
+                links = links,
+                placeData = TestPlaceData(card = cardInfo(googleLink, "Tate Modern", targetPoint)),
+                findOverturePlace = { null },
+            )
+        compose.onNodeWithText("Tate Modern").performClick()
+        compose.waitUntil(3_000) { harness.pinnedPoint == targetPoint }
+        assertEquals(0, harness.closeCount)
+        assertTrue(harness.movedToPoints.contains(targetPoint))
+        compose.onNodeWithText("Tate Modern").assertIsDisplayed()
+
+        pressBack()
+        compose.waitUntil(3_000) { compose.onAllNodesWithText("London trip").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, harness.closeCount)
+        compose.onNodeWithText("London trip").assertIsDisplayed()
+    }
+
+    @Test
+    fun incomingLinkFromAnotherAppStillClosesCollection() {
+        val incoming = "geo:52.5163,13.3777"
+        val links =
+            TestMapLinks(
+                onRead = { text ->
+                    if (text == incoming) {
+                        OpenedLink(text, LinkProvider.Geo, "Brandenburg Gate", GeoPoint(52.5163, 13.3777), false, null, null, null, false)
+                    } else {
+                        null
+                    }
+                },
+                onOpen = { text ->
+                    OpenedLink(text, LinkProvider.Geo, "Brandenburg Gate", GeoPoint(52.5163, 13.3777), false, null, null, null, false)
+                },
+            )
+        val harness = setUpCollectionMapHarness(shown, links, TestPlaceData())
+        assertEquals(0, harness.closeCount)
+        harness.linkedPlaces!!.open(incoming, listOf("https://pinakes.example"))
+        compose.waitUntil(3_000) { harness.closeCount == 1 }
+        assertFalse(harness.collectionShown)
+    }
+
+    @Test
+    fun incomingLinkClosesCollectionEvenWhileCollectionPlaceIsOpen() {
+        val incoming = "geo:52.5163,13.3777"
+        val targetPoint = GeoPoint(47.3730, 8.5410)
+        val links =
+            TestMapLinks(
+                onRead = { text ->
+                    when (text) {
+                        lindenhof -> {
+                            OpenedLink(
+                                text,
+                                LinkProvider.OpenStreetMap,
+                                null,
+                                null,
+                                false,
+                                OsmId(OsmType.Way, 4),
+                                null,
+                                null,
+                                false,
+                            )
+                        }
+
+                        incoming -> {
+                            OpenedLink(
+                                text,
+                                LinkProvider.Geo,
+                                "Brandenburg Gate",
+                                GeoPoint(52.5163, 13.3777),
+                                false,
+                                null,
+                                null,
+                                null,
+                                false,
+                            )
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
+                },
+                onOpen = { text ->
+                    when (text) {
+                        lindenhof -> {
+                            OpenedLink(
+                                text,
+                                LinkProvider.OpenStreetMap,
+                                "Lindenhof",
+                                targetPoint,
+                                false,
+                                OsmId(OsmType.Way, 4),
+                                null,
+                                null,
+                                true,
+                            )
+                        }
+
+                        incoming -> {
+                            OpenedLink(
+                                text,
+                                LinkProvider.Geo,
+                                "Brandenburg Gate",
+                                GeoPoint(52.5163, 13.3777),
+                                false,
+                                null,
+                                null,
+                                null,
+                                false,
+                            )
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
+                },
+            )
+        val harness = setUpCollectionMapHarness(shown, links, TestPlaceData(card = cardInfo(lindenhof, "Lindenhof", targetPoint)))
+        compose.onNodeWithText("Lindenhof").performClick()
+        compose.waitUntil(3_000) { harness.pinnedPoint == targetPoint }
+        assertEquals(0, harness.closeCount)
+
+        harness.linkedPlaces!!.open(incoming, listOf("https://pinakes.example"))
+        compose.waitUntil(3_000) { harness.closeCount == 1 }
+        assertFalse(harness.collectionShown)
+    }
+
+    @Test
+    fun tappingUnplacedItemOfflineOpensPlacePageWithOfflineNoticeAndRestoresCollectionOnClose() {
+        val links =
+            TestMapLinks(
+                onRead = { text ->
+                    if (text == lindenhof) {
+                        OpenedLink(text, LinkProvider.OpenStreetMap, null, null, false, OsmId(OsmType.Way, 4), null, null, false)
+                    } else {
+                        null
+                    }
+                },
+                onOpen = { text ->
+                    OpenedLink(
+                        text,
+                        LinkProvider.OpenStreetMap,
+                        null,
+                        null,
+                        false,
+                        OsmId(OsmType.Way, 4),
+                        null,
+                        null,
+                        fromPinakes = false,
+                        pinakesUnreachable = true,
+                    )
+                },
+            )
+        val harness = setUpCollectionMapHarness(shown, links, TestPlaceData(card = null, failAll = true))
+        compose.onNodeWithText("Lindenhof").performClick()
+        compose.waitUntil(3_000) { compose.onAllNodesWithText("Offline: Pubky details could not load.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, harness.closeCount)
+        assertNull(harness.pinnedPoint)
+        assertTrue(
+            harness.linkedPlaces!!
+                .state.value.place
+                ?.offline == true,
+        )
+        compose.onNodeWithText("Offline: Pubky details could not load.").assertIsDisplayed()
+
+        pressBack()
+        compose.waitUntil(3_000) { compose.onAllNodesWithText("Reading and coffee").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, harness.closeCount)
+        compose.onNodeWithText("Reading and coffee").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingUnplacedOsmItemResolvedViaCardPinsMovesCameraAndRestoresCollection() {
+        val targetPoint = GeoPoint(47.3730, 8.5410)
+        val links =
+            TestMapLinks(
+                onRead = { text ->
+                    if (text == lindenhof) {
+                        OpenedLink(text, LinkProvider.OpenStreetMap, null, null, false, OsmId(OsmType.Way, 4), null, null, false)
+                    } else {
+                        null
+                    }
+                },
+                onOpen = { text ->
+                    OpenedLink(text, LinkProvider.OpenStreetMap, null, null, false, OsmId(OsmType.Way, 4), null, null, false)
+                },
+            )
+        val harness = setUpCollectionMapHarness(shown, links, TestPlaceData(card = cardInfo(lindenhof, "Lindenhof", targetPoint)))
+        compose.onNodeWithText("Lindenhof").performClick()
+        compose.waitUntil(3_000) { harness.pinnedPoint == targetPoint }
+        assertEquals(0, harness.closeCount)
+        assertTrue(harness.movedToPoints.contains(targetPoint))
+
+        pressBack()
+        compose.waitUntil(3_000) { compose.onAllNodesWithText("Reading and coffee").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, harness.closeCount)
+    }
+
+    @Test
+    fun tappingUnplacedOvertureItemUsesShowLinkedPlaceToMoveCameraAndKeepCollection() {
+        val ovUri = "https://places.example/ov-1"
+        val targetPoint = GeoPoint(35.6762, 139.6503)
+        val ovList =
+            ShownCollection(
+                list = OwnList("phone:1", Kept.Phone, "Tokyo", listOf(schober, ovUri)),
+                places =
+                    listOf(
+                        CollectionMapPlace(schober, "Conditorei Schober", "Café", GeoPoint(47.3722, 8.5446), 1, false),
+                        CollectionMapPlace(ovUri, "Meiji Shrine", NO_COLLECTION_LOCATION_TEXT, null, null, false),
+                    ),
+                placedCount = 1,
+            )
+        val links = TestMapLinks(onRead = { null }, onOpen = { null })
+        val harness =
+            setUpCollectionMapHarness(
+                collection = ovList,
+                links = links,
+                placeData = TestPlaceData(),
+                findOverturePlace = { uri ->
+                    if (uri == ovUri) PlaceRef(uri, "Meiji Shrine", targetPoint, null, to.pubky.maps.place.PlaceSource.Overture) else null
+                },
+            )
+        compose.onNodeWithText("Meiji Shrine").performClick()
+        compose.waitUntil(3_000) { harness.pinnedPoint == targetPoint }
+        assertEquals(0, harness.closeCount)
+        assertTrue(harness.movedToPoints.contains(targetPoint))
+
+        pressBack()
+        compose.waitUntil(3_000) { compose.onAllNodesWithText("Tokyo").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, harness.closeCount)
+    }
+
+    @Test
+    fun pinNumbersKeepExactPixelSizeAt200PercentFontScale() {
+        lateinit var normalSizes: List<IntSize>
+        lateinit var largeSizes: List<IntSize>
+        var pinSizePx = 0
+        compose.setContent {
+            val base = LocalDensity.current
+            pinSizePx = with(base) { 28.dp.roundToPx() }
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 1f)) {
+                normalSizes = measurePinLabels(rememberTextMeasurer())
+            }
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                largeSizes = measurePinLabels(rememberTextMeasurer())
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(normalSizes, largeSizes)
+        normalSizes.forEach { size ->
+            assertTrue("pin label $size exceeds 28.dp ($pinSizePx px)", size.width < pinSizePx && size.height < pinSizePx)
+        }
+    }
+
+    private fun pressBack() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun measurePinLabels(measurer: TextMeasurer): List<IntSize> {
+        val s1: TextStyle = numberedPinTextStyle(13.dp)
+        val s2: TextStyle = numberedPinTextStyle(12.dp)
+        val s3: TextStyle = numberedPinTextStyle(10.dp)
+        return listOf(
+            measurer.measure("1", s1).size,
+            measurer.measure("12", s2).size,
+            measurer.measure("100", s3).size,
+        )
+    }
+
+    private fun cardInfo(
+        uri: String,
+        name: String,
+        point: GeoPoint,
+    ) = PlaceCardInfo(
+        id = "card-1",
+        uri = uri,
+        name = name,
+        type = null,
+        category = null,
+        address = null,
+        lat = point.lat,
+        lon = point.lon,
+        description = null,
+        image = null,
+        credits = emptyList(),
+        attribution = null,
+        alsoOn = emptyList(),
+        refs = emptyList(),
+        collections = 0,
+        facts = emptyMap(),
+    )
+
+    private class HarnessState(
+        val movedToPoints: MutableList<GeoPoint> = mutableListOf(),
+    ) {
+        var linkedPlaces: LinkedPlaces? = null
+        var closeCount: Int = 0
+        var collectionShown by mutableStateOf(true)
+        var pinnedPoint by mutableStateOf<GeoPoint?>(null)
+    }
+
+    private fun setUpCollectionMapHarness(
+        collection: ShownCollection,
+        links: MapLinks,
+        placeData: PlaceData,
+        findOverturePlace: (suspend (String) -> PlaceRef?)? = null,
+    ): HarnessState {
+        val harness = HarnessState()
+        val placeContext =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-12-26"), LocalTime(12, 0)),
+                nowMillis = 1_798_286_400_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+            )
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val linked = remember(scope, links) { LinkedPlaces(links, scope).also { harness.linkedPlaces = it } }
+            val pages = remember(scope, placeData) { PlacePageController(placeData, cache = null, scope = scope) }
+            val linkedState by linked.state.collectAsState()
+            val pageState by pages.state.collectAsState()
+            var tapped by remember { mutableStateOf<PlaceRef?>(null) }
+            var centredAt by remember { mutableStateOf(0L) }
+            val place = linkedState.place
+            LaunchedEffect(linkedState.placedAt) {
+                if (linkedState.placedAt != centredAt) {
+                    centredAt = linkedState.placedAt
+                    place?.point?.let { harness.movedToPoints += it }
+                }
+            }
+            val shownPlace =
+                when {
+                    linkedState.opening -> null
+                    place != null && !place.viewOnly -> place
+                    else -> tapped
+                }
+            LaunchedEffect(shownPlace) {
+                if (shownPlace != null) pages.open(shownPlace) else pages.close()
+            }
+            val openCardPoint = pageState?.let { p -> p.card?.point?.let { pt -> p.place.uri to pt } }
+            var centredCardUri by remember { mutableStateOf<String?>(null) }
+            val shownCardPoint =
+                shownPlace
+                    ?.takeIf { it.point == null && !it.pointIsView && it.query == null }
+                    ?.let { current -> openCardPoint?.takeIf { it.first == current.uri }?.second }
+            LaunchedEffect(shownPlace?.uri) {
+                if (shownPlace == null) centredCardUri = null
+            }
+            LaunchedEffect(shownPlace?.uri, shownCardPoint) {
+                val current = shownPlace ?: return@LaunchedEffect
+                val point = shownCardPoint ?: return@LaunchedEffect
+                if (centredCardUri == current.uri) return@LaunchedEffect
+                centredCardUri = current.uri
+                harness.movedToPoints += point
+            }
+            harness.pinnedPoint =
+                resolvedPinnedPoint(
+                    pickingMapEnd = false,
+                    linkedPlace = linkedState,
+                    tapped = tapped,
+                    shownPlace = shownPlace,
+                    openCardPoint = openCardPoint,
+                )
+            val collectionSlot =
+                rememberCollectionMapSlot(
+                    config =
+                        if (harness.collectionShown) {
+                            CollectionMapConfig(
+                                shownUri = collection.list.uri,
+                                requestId = 1L,
+                                onClose = {
+                                    harness.closeCount += 1
+                                    harness.collectionShown = false
+                                },
+                            )
+                        } else {
+                            null
+                        },
+                    own = OwnData(lists = listOf(collection.list), listsKnown = true),
+                    shown = if (harness.collectionShown) collection else null,
+                    findOverturePlace = findOverturePlace,
+                    searchOpen = false,
+                    linkedPlaceOpening = linkedState.opening || (place != null && !place.viewOnly),
+                    linkedPlaceGeneration = linkedState.generation,
+                    latestLinkedPlaceGeneration = { linkedState.generation },
+                    trackOpenedAt = null,
+                    mapTaken = false,
+                    hasPlacePage = shownPlace != null || linkedState.opening,
+                    onPrepareFit = {},
+                    openTapped = {
+                        linked.close()
+                        tapped = it
+                    },
+                    openLinkedPlace = { uri -> linked.open(uri, listOf("https://pinakes.example")) },
+                    onPinSelect = {},
+                    awaitViewportSize = { DpSize(412.dp, 915.dp) },
+                    fitCollection = { _, _ -> },
+                    showLinkedPlace = { ref -> linked.show(ref) },
+                )
+            val placeSlot =
+                if (shownPlace != null) {
+                    val closePlace = {
+                        if (place != null && !place.viewOnly) linked.close() else tapped = null
+                    }
+                    var placeStop by remember(shownPlace.uri) { mutableStateOf(SheetStop.Half) }
+                    SystemBack { placeStop = SheetStop.Hidden }
+                    val currentPage = pageState?.takeIf { it.place.uri == shownPlace.uri } ?: PlacePageState(shownPlace)
+                    val actions =
+                        PlacePageActions(
+                            onClose = closePlace,
+                            onShare = null,
+                            openIn = emptyList(),
+                            onOpenIn = {},
+                            onOpenLink = {},
+                            onLoadMorePosts = {},
+                        )
+                    PlacePageSlot(
+                        full = false,
+                        sheet = { frame ->
+                            PlaceSheet(
+                                page = currentPage,
+                                context = placeContext,
+                                actions = actions,
+                                stop = placeStop,
+                                onStopChange = { placeStop = it },
+                                frame = frame,
+                                onClosed = closePlace,
+                            )
+                        },
+                        panel = { _ -> },
+                    )
+                } else {
+                    null
+                }
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    layers = MapLayersUi(MapLayerChoice.atStart()),
+                    placePage = placeSlot ?: collectionSlot,
+                ) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+        compose.waitForIdle()
+        assertNotNull(harness.linkedPlaces)
+        return harness
+    }
+
+    private class TestMapLinks(
+        private val gate: CompletableDeferred<Unit>? = null,
+        private val onRead: (String) -> OpenedLink?,
+        private val onOpen: (String) -> OpenedLink?,
+    ) : MapLinks {
+        override fun read(text: String): OpenedLink? = onRead(text)
+
+        override suspend fun open(
+            text: String,
+            pinakesServers: List<String>,
+        ): OpenedLink? {
+            gate?.await()
+            return onOpen(text)
+        }
+
+        override fun placeLink(
+            format: LinkFormat,
+            place: LinkTarget,
+        ): String? = null
+
+        override fun directionsLink(
+            format: LinkFormat,
+            place: LinkTarget,
+            mode: TravelMode,
+        ): String? = null
+    }
+
+    private class TestPlaceData(
+        private val card: PlaceCardInfo? = null,
+        private val failAll: Boolean = false,
+    ) : PlaceData {
+        override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> =
+            if (failAll) SourceAnswer.Unreachable else SourceAnswer.Answered(card, "https://pinakes.example")
+
+        override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> =
+            if (failAll) SourceAnswer.Unreachable else SourceAnswer.Answered(listOfNotNull(card), "https://pinakes.example")
+
+        override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> =
+            if (failAll) SourceAnswer.Unreachable else SourceAnswer.Answered(card, "https://pinakes.example")
+
+        override suspend fun placesIn(
+            bbox: GeoBox,
+            cursor: String?,
+        ): SourceAnswer<MapPlacesPage> = SourceAnswer.Unreachable
+
+        override suspend fun views(
+            uris: List<String>,
+            viewer: String?,
+        ): SourceAnswer<List<ResourceView>> =
+            if (failAll) SourceAnswer.Unreachable else SourceAnswer.Answered(emptyList(), "https://nexus.example")
+
+        override suspend fun posts(
+            resourceId: String,
+            embeds: Boolean,
+            skip: Int,
+            limit: Int,
+        ): SourceAnswer<List<PlacePost>> =
+            if (failAll) SourceAnswer.Unreachable else SourceAnswer.Answered(emptyList(), "https://nexus.example")
+
+        override suspend fun people(
+            ids: List<String>,
+            viewer: String?,
+        ): SourceAnswer<List<PlacePerson>> =
+            if (failAll) SourceAnswer.Unreachable else SourceAnswer.Answered(emptyList(), "https://nexus.example")
     }
 }

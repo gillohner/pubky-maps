@@ -44,14 +44,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.filterNotNull
@@ -77,6 +75,7 @@ import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.osmIdFromUrl
@@ -243,22 +242,17 @@ internal fun CollectionPins(
     val features = remember(placed) { collectionPinFeatures(placed) }
     val source = rememberGeoJsonSource(GeoJsonData.Features(features))
     val textMeasurer = rememberTextMeasurer()
+    val oneDigitStyle = numberedPinTextStyle(13.dp)
+    val twoDigitStyle = numberedPinTextStyle(12.dp)
+    val threeDigitStyle = numberedPinTextStyle(10.dp)
     placed.forEach { item ->
         val number = item.number ?: return@forEach
         val label = number.toString()
-        val fontSize =
-            when {
-                label.length >= 3 -> 10.sp
-                label.length == 2 -> 12.sp
-                else -> 13.sp
-            }
         val textStyle =
-            remember(fontSize) {
-                TextStyle(
-                    color = Color.White,
-                    fontSize = fontSize,
-                    fontWeight = FontWeight.Bold,
-                )
+            when {
+                label.length >= 3 -> threeDigitStyle
+                label.length == 2 -> twoDigitStyle
+                else -> oneDigitStyle
             }
         key(number, item.place, item.point) {
             val painter =
@@ -541,6 +535,38 @@ private fun CollectionBadge(
 }
 
 /**
+ * Whether an active [LinkedPlaces] opening came from outside the collection (an incoming link or
+ * Bookmarks/Account) rather than from tapping an unplaced item inside the collection itself.
+ */
+internal fun isExternalLinkedPlaceOpening(
+    linkedPlaceOpening: Boolean,
+    linkedPlaceGeneration: Int,
+    collectionLinkedGeneration: Int?,
+): Boolean = linkedPlaceOpening && linkedPlaceGeneration != collectionLinkedGeneration
+
+/**
+ * The map pin location for the open place, falling back to [openCardPoint] when a place without
+ * a known location on the phone loads its card point via Pinakes resolve.
+ */
+fun resolvedPinnedPoint(
+    pickingMapEnd: Boolean,
+    linkedPlace: LinkedPlaceState,
+    tapped: PlaceRef?,
+    shownPlace: PlaceRef?,
+    openCardPoint: Pair<String, GeoPoint>?,
+): GeoPoint? {
+    if (pickingMapEnd) return null
+    linkedPlace.place
+        ?.takeIf { it.pinned }
+        ?.point
+        ?.let { return it }
+    tapped?.point?.let { return it }
+    val shown = shownPlace ?: return null
+    if (shown.point != null || shown.pointIsView || shown.query != null) return null
+    return openCardPoint?.takeIf { it.first == shown.uri }?.second
+}
+
+/**
  * Wires the collection map state, one-shot bounds fit, Back handling, and sheet/panel slot for [MapRoute],
  * keeping the register count out of [MapRoute].
  */
@@ -552,16 +578,68 @@ internal fun rememberCollectionMapUi(
     findOverturePlace: (suspend (uri: String) -> PlaceRef?)?,
     searchOpen: Boolean,
     linkedPlaceOpening: Boolean,
-    linkedPlaceGeneration: () -> Int,
+    linkedPlaceGeneration: Int,
+    latestLinkedPlaceGeneration: () -> Int,
     trackOpenedAt: Long?,
     mapTaken: Boolean,
     hasPlacePage: Boolean,
     onPrepareFit: () -> Unit,
     openTapped: (PlaceRef) -> Unit,
+    openLinkedPlace: ((String) -> Int)?,
+    showLinkedPlace: ((PlaceRef) -> Int)? = null,
     onPinSelect: ((CollectionMapPlace) -> Unit) -> Unit,
     mapState: MapState,
     moves: CameraMoves,
     computeFitPadding: (DpSize?) -> DpPadding,
+): PlacePageSlot? =
+    rememberCollectionMapSlot(
+        config = config,
+        own = own,
+        shown = shown,
+        findOverturePlace = findOverturePlace,
+        searchOpen = searchOpen,
+        linkedPlaceOpening = linkedPlaceOpening,
+        linkedPlaceGeneration = linkedPlaceGeneration,
+        latestLinkedPlaceGeneration = latestLinkedPlaceGeneration,
+        trackOpenedAt = trackOpenedAt,
+        mapTaken = mapTaken,
+        hasPlacePage = hasPlacePage,
+        onPrepareFit = onPrepareFit,
+        openTapped = openTapped,
+        openLinkedPlace = openLinkedPlace,
+        showLinkedPlace = showLinkedPlace,
+        onPinSelect = onPinSelect,
+        awaitViewportSize = { snapshotFlow { mapState.viewport?.size }.filterNotNull().first() },
+        fitCollection = { current, size ->
+            val bounds = collectionFitBounds(current.places) ?: return@rememberCollectionMapSlot
+            moves.toFit(bounds, CameraFit(fitPadding = computeFitPadding(size)))
+        },
+    )
+
+/**
+ * Builds the [PlacePageSlot] for a shown collection on the map, keeping the collection open
+ * behind places it opens itself while closing on searches or external link openings.
+ */
+@Composable
+fun rememberCollectionMapSlot(
+    config: CollectionMapConfig?,
+    own: OwnData?,
+    shown: ShownCollection?,
+    findOverturePlace: (suspend (uri: String) -> PlaceRef?)?,
+    searchOpen: Boolean,
+    linkedPlaceOpening: Boolean,
+    linkedPlaceGeneration: Int,
+    latestLinkedPlaceGeneration: () -> Int,
+    trackOpenedAt: Long?,
+    mapTaken: Boolean,
+    hasPlacePage: Boolean,
+    onPrepareFit: () -> Unit,
+    openTapped: (PlaceRef) -> Unit,
+    openLinkedPlace: ((String) -> Int)?,
+    onPinSelect: ((CollectionMapPlace) -> Unit) -> Unit,
+    awaitViewportSize: suspend () -> DpSize,
+    fitCollection: suspend (ShownCollection, DpSize) -> Unit,
+    showLinkedPlace: ((PlaceRef) -> Int)? = null,
 ): PlacePageSlot? {
     // Close if the collection disappeared once lists are known (deleted or signed out of a homeserver collection).
     val listsKnown = own?.listsKnown == true
@@ -577,8 +655,21 @@ internal fun rememberCollectionMapUi(
         }
         seenTrackAt = trackOpenedAt
     }
-    LaunchedEffect(searchOpen, linkedPlaceOpening) {
-        if ((searchOpen || linkedPlaceOpening) && config?.shownUri != null) {
+    val scope: CoroutineScope = rememberCoroutineScope()
+    var overtureJob by remember { mutableStateOf<Job?>(null) }
+    var collectionLinkedGen by rememberSaveable { mutableStateOf<Int?>(null) }
+    LaunchedEffect(config?.shownUri) {
+        overtureJob?.cancel()
+        if (config?.shownUri == null) collectionLinkedGen = null
+    }
+    val linkedPlaceFromElsewhere =
+        isExternalLinkedPlaceOpening(
+            linkedPlaceOpening = linkedPlaceOpening,
+            linkedPlaceGeneration = linkedPlaceGeneration,
+            collectionLinkedGeneration = collectionLinkedGen,
+        )
+    LaunchedEffect(searchOpen, linkedPlaceFromElsewhere) {
+        if ((searchOpen || linkedPlaceFromElsewhere) && config?.shownUri != null) {
             config.onClose()
         }
     }
@@ -587,29 +678,41 @@ internal fun rememberCollectionMapUi(
     LaunchedEffect(requestId, shown != null, mapTaken) {
         val current = shown ?: return@LaunchedEffect
         if (mapTaken || requestId <= 0L || requestId == fittedRequestId) return@LaunchedEffect
+        collectionLinkedGen = null
         onPrepareFit()
-        val size = snapshotFlow { mapState.viewport?.size }.filterNotNull().first()
+        val size = awaitViewportSize()
         fittedRequestId = requestId
-        val bounds = collectionFitBounds(current.places) ?: return@LaunchedEffect
-        moves.toFit(bounds, CameraFit(fitPadding = computeFitPadding(size)))
+        fitCollection(current, size)
     }
-    val visible = shown?.takeIf { !searchOpen && !linkedPlaceOpening && !mapTaken }
-    val scope: CoroutineScope = rememberCoroutineScope()
-    var overtureJob by remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(config?.shownUri) { overtureJob?.cancel() }
+    val visible = shown?.takeIf { !searchOpen && !linkedPlaceFromElsewhere && !mapTaken }
+
+    fun openFallback(item: CollectionMapPlace) {
+        if (item.point == null && openLinkedPlace != null) {
+            collectionLinkedGen = openLinkedPlace(item.place)
+        } else {
+            openTapped(collectionPlaceRef(item))
+        }
+    }
     val onSelectPlace: (CollectionMapPlace) -> Unit = select@{ item ->
         if (mapTaken) return@select
         val lookup = findOverturePlace?.takeIf { !item.pointPage && osmIdFromUrl(item.place) == null }
         if (lookup == null) {
-            openTapped(collectionPlaceRef(item))
+            overtureJob?.cancel()
+            openFallback(item)
         } else {
-            val startGen = linkedPlaceGeneration()
+            val startGen = latestLinkedPlaceGeneration()
             overtureJob?.cancel()
             overtureJob =
                 scope.launch {
                     val ovRef = lookup(item.place)
-                    if (linkedPlaceGeneration() != startGen) return@launch
-                    openTapped(ovRef ?: collectionPlaceRef(item))
+                    if (latestLinkedPlaceGeneration() != startGen) return@launch
+                    if (ovRef == null) {
+                        openFallback(item)
+                    } else if (item.point == null && showLinkedPlace != null) {
+                        collectionLinkedGen = showLinkedPlace(ovRef)
+                    } else {
+                        openTapped(ovRef)
+                    }
                 }
         }
     }

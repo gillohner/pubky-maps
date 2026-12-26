@@ -6,6 +6,8 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnData
@@ -14,6 +16,7 @@ import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.collectionPointOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -187,5 +190,57 @@ class CollectionMapTest {
         val osmRef = collectionPlaceRef(osmItem)
         assertEquals(PlaceSource.Map, osmRef.source)
         assertEquals(270803095L, osmRef.osm?.id)
+    }
+
+    @Test
+    fun isExternalLinkedPlaceOpeningAllowsCollectionOpeningAndRejectsExternalOnes() {
+        assertFalse(isExternalLinkedPlaceOpening(linkedPlaceOpening = false, linkedPlaceGeneration = 1, collectionLinkedGeneration = null))
+        assertFalse(isExternalLinkedPlaceOpening(linkedPlaceOpening = true, linkedPlaceGeneration = 3, collectionLinkedGeneration = 3))
+        assertTrue(isExternalLinkedPlaceOpening(linkedPlaceOpening = true, linkedPlaceGeneration = 4, collectionLinkedGeneration = null))
+        assertTrue(isExternalLinkedPlaceOpening(linkedPlaceOpening = true, linkedPlaceGeneration = 5, collectionLinkedGeneration = 3))
+    }
+
+    @Test
+    fun resolvedPinnedPointUsesLinkedOrTappedOrCardPointWhenPlaceOpenedWithoutPoint() {
+        val point = GeoPoint(47.3722, 8.5446)
+        val osmWithoutPoint = PlaceRef(schober, "Schober", point = null, osm = null, source = PlaceSource.LinkText)
+        assertEquals(
+            point,
+            resolvedPinnedPoint(
+                pickingMapEnd = false,
+                linkedPlace = LinkedPlaceState(place = osmWithoutPoint.copy(point = point)),
+                tapped = null,
+                shownPlace = osmWithoutPoint.copy(point = point),
+                openCardPoint = null,
+            ),
+        )
+        assertEquals(
+            point,
+            resolvedPinnedPoint(
+                pickingMapEnd = false,
+                linkedPlace = LinkedPlaceState(place = osmWithoutPoint),
+                tapped = null,
+                shownPlace = osmWithoutPoint,
+                openCardPoint = schober to point,
+            ),
+        )
+        assertNull(
+            resolvedPinnedPoint(
+                pickingMapEnd = true,
+                linkedPlace = LinkedPlaceState(place = osmWithoutPoint.copy(point = point)),
+                tapped = null,
+                shownPlace = osmWithoutPoint.copy(point = point),
+                openCardPoint = schober to point,
+            ),
+        )
+        assertNull(
+            resolvedPinnedPoint(
+                pickingMapEnd = false,
+                linkedPlace = LinkedPlaceState(place = osmWithoutPoint.copy(query = "Schober")),
+                tapped = null,
+                shownPlace = osmWithoutPoint.copy(query = "Schober"),
+                openCardPoint = schober to point,
+            ),
+        )
     }
 }

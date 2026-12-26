@@ -64,11 +64,11 @@ class LinkedPlaces(
 
     private var job: Job? = null
 
-    /** Opens the map link in [text] with the user's Pinakes servers (in order), but those the app cannot read. */
+    /** Opens the map link in [text] with the user's Pinakes servers (in order), returning its [LinkedPlaceState.generation]. */
     fun open(
         text: String,
         list: List<String>,
-    ) {
+    ): Int {
         job?.cancel()
         val pinakesServers = readablePinakes(list)
         val generation = _state.updateAndGet { it.copy(opening = true, generation = it.generation + 1) }.generation
@@ -99,15 +99,19 @@ class LinkedPlaces(
                     placed(refined, generation, placedAt = if (moved) nextPlacedAt(it) else it.placedAt)
                 }
             }
+        return generation
     }
 
     /**
      * Shows [place] as it is, read by no core and asked of no server: a saved point (a dropped pin,
-     * typed coordinates) that stays on the phone. Replaces a link still being read.
+     * typed coordinates) that stays on the phone, returning its [LinkedPlaceState.generation].
+     * Replaces a link still being read.
      */
-    fun show(place: PlaceRef) {
+    fun show(place: PlaceRef): Int {
         job?.cancel()
-        _state.update { LinkedPlaceState(place = place, generation = it.generation + 1, placedAt = nextPlacedAt(it)) }
+        return _state
+            .updateAndGet { LinkedPlaceState(place = place, generation = it.generation + 1, placedAt = nextPlacedAt(it)) }
+            .generation
     }
 
     /** Closes the place card. */

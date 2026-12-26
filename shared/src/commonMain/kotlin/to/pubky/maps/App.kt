@@ -621,12 +621,15 @@ private fun AppNavigation(
                         retrying = retrying,
                     )
                 }
+            val pinakesState = rememberUpdatedState(settings.servers[Service.Pinakes].map { it.url })
             val mapLinks =
                 remember(linkedPlace, links) {
                     MapLinkConfig(
                         linkedPlace = linkedPlace,
                         onSharePlace = links?.let { l -> { place -> l.share(OpenIn.shareText(place, l.mapLinks)) } },
                         onShareFile = links?.shareFile,
+                        onOpenPlace = links?.let { l -> { uri -> l.linkedPlaces.open(uri, pinakesState.value) } },
+                        onShowPlace = links?.let { l -> { place -> l.linkedPlaces.show(place) } },
                         onClosePlace = { links?.linkedPlaces?.close() },
                         messages = links?.linkedPlaces?.messages ?: emptyFlow(),
                     )

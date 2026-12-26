@@ -49,6 +49,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -300,6 +301,8 @@ data class MapLinkConfig(
     val linkedPlace: LinkedPlaceState = LinkedPlaceState(),
     val onSharePlace: ((PlaceRef) -> Unit)? = null,
     val onShareFile: ((SharedFile) -> Unit)? = null,
+    val onOpenPlace: ((String) -> Int)? = null,
+    val onShowPlace: ((PlaceRef) -> Int)? = null,
     val onClosePlace: () -> Unit = {},
     val messages: Flow<String> = emptyFlow(),
 )
@@ -446,15 +449,39 @@ fun MapRoute(
     var choosingEnd by rememberSaveable(stateSaver = RouteEndChoiceSaver) { mutableStateOf<RouteEndChoice?>(null) }
     var pickingMapEnd by rememberSaveable(stateSaver = RouteEndChoiceSaver) { mutableStateOf<RouteEndChoice?>(null) }
     val linkedPlace = links.linkedPlace
+    val searchState =
+        search
+            ?.controller
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val selected = searchState?.selected?.takeIf { searchState.mode == SearchMode.Selected }
+    val openCardPoint by produceState<Pair<String, GeoPoint>?>(null, places) {
+        val pages = places?.pages ?: return@produceState
+        pages.state
+            .map { page ->
+                val p = page?.card?.point ?: return@map null
+                page.place.uri to p
+            }.distinctUntilChanged()
+            .collect { value = it }
+    }
+    val currentShownPlace =
+        when {
+            places == null -> null
+            selected != null -> selected.place
+            linkedPlace.opening -> null
+            linkedPlace.place != null && !linkedPlace.place.viewOnly -> linkedPlace.place
+            else -> tapped
+        }
     // Only a place is pinned: a map view or a search near a point only moves the camera.
     val pinnedPoint by rememberUpdatedState(
-        if (pickingMapEnd !=
-            null
-        ) {
-            null
-        } else {
-            (linkedPlace.place?.takeIf { it.pinned }?.point ?: tapped?.point)
-        },
+        resolvedPinnedPoint(
+            pickingMapEnd = pickingMapEnd != null,
+            linkedPlace = linkedPlace,
+            tapped = tapped,
+            shownPlace = currentShownPlace,
+            openCardPoint = openCardPoint,
+        ),
     )
     // The point whose pin has grown in: kept while the map is away (another page, a turned phone), so
     // the pin of a place still open stands at its size when the map comes back; forgotten with the pin.
@@ -487,12 +514,6 @@ fun MapRoute(
     var clusterTarget by remember { mutableStateOf<Position?>(null) }
     val poiTiles = remember { PoiTiles() }
     val scope = rememberCoroutineScope()
-    val searchState =
-        search
-            ?.controller
-            ?.state
-            ?.collectAsStateWithLifecycle()
-            ?.value
     val recents =
         search
             ?.recents
@@ -915,7 +936,6 @@ fun MapRoute(
         } else {
             null
         }
-    val selected = searchState?.selected?.takeIf { searchState.mode == SearchMode.Selected }
     // Searching closes a tapped place.
     val searchOpen = searchState != null && searchState.mode != SearchMode.Idle
     LaunchedEffect(searchOpen) { if (searchOpen) tapped = null }
@@ -1132,6 +1152,23 @@ fun MapRoute(
         centredAt = linkedPlace.placedAt
         val point = place?.point ?: return@LaunchedEffect
         mapState.moveToPlace(moves, point, place.zoom ?: PLACE_ZOOM, rooms = roomsOf(place.uri).takeIf { shown?.place?.uri == place.uri })
+    }
+    var centredCardUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val shownPlaceUri = shown?.place?.uri
+    val shownCardPoint =
+        shown
+            ?.place
+            ?.takeIf { it.point == null && !it.pointIsView && it.query == null }
+            ?.let { current -> openCardPoint?.takeIf { it.first == current.uri }?.second }
+    LaunchedEffect(shownPlaceUri) {
+        if (shownPlaceUri == null) centredCardUri = null
+    }
+    LaunchedEffect(shownPlaceUri, shownCardPoint) {
+        val current = shown?.place ?: return@LaunchedEffect
+        val point = shownCardPoint ?: return@LaunchedEffect
+        if (centredCardUri == current.uri) return@LaunchedEffect
+        centredCardUri = current.uri
+        mapState.moveToPlace(moves, point, current.zoom ?: PLACE_ZOOM, rooms = roomsOf(current.uri))
     }
     // A picked search result: the map moves to it, the same way, once per pick (SearchState.pickToMoveTo):
     // going back to its card or coming back from Settings keeps where the user has moved the map since.
@@ -1421,7 +1458,8 @@ fun MapRoute(
             findOverturePlace = places?.findOverturePlace,
             searchOpen = searchOpen,
             linkedPlaceOpening = linkedPlace.opening || (place != null && !place.viewOnly),
-            linkedPlaceGeneration = { currentLinkedPlace.generation },
+            linkedPlaceGeneration = linkedPlace.generation,
+            latestLinkedPlaceGeneration = { currentLinkedPlace.generation },
             trackOpenedAt = tracks.track?.openedAt,
             mapTaken = mapTaken,
             hasPlacePage = placePage != null || selected != null || linkedPlace.opening || (place != null && !place.viewOnly),
@@ -1431,6 +1469,8 @@ fun MapRoute(
                 foraging.closeSheets()
             },
             openTapped = ::openTapped,
+            openLinkedPlace = links.onOpenPlace,
+            showLinkedPlace = links.onShowPlace,
             onPinSelect = { handler -> onCollectionPinSelect.value = handler },
             mapState = mapState,
             moves = moves,

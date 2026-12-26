@@ -12,14 +12,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.maplibre.compose.expressions.ast.Expression
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.feature
@@ -209,6 +210,22 @@ internal fun visibleRouteStops(directions: Directions?): Pair<List<RouteStop>, I
 }
 
 /**
+ * Style for the bold number inside a fixed-size map pin ([RouteStopPins] and [CollectionPins]),
+ * converted from [dpSize] so system font scaling never clips digits inside the pin circle.
+ */
+@Composable
+fun numberedPinTextStyle(dpSize: Dp): TextStyle {
+    val fontSize = with(LocalDensity.current) { dpSize.toSp() }
+    return remember(fontSize) {
+        TextStyle(
+            color = Color.White,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/**
  * Numbered pins `1`..`8` for the intermediate stops of a planned or guided route, drawn above the
  * route line in [MapColors.Route] with a white border so each stop matches its row in the route
  * panel.
@@ -221,12 +238,7 @@ internal fun RouteStopPins(
 ) {
     if (stops.isEmpty()) return
     val textMeasurer = rememberTextMeasurer()
-    val textStyle =
-        TextStyle(
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-        )
+    val textStyle = numberedPinTextStyle(13.dp)
     stops.forEachIndexed { index, stop ->
         val number = firstNumber + index
         key(number, stop.placeUri, stop.point) {
