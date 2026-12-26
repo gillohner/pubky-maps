@@ -59,5 +59,7 @@ class StreetPhotoPointTest {
     fun aMapViewOrASearchCentreIsNotThePlace() {
         val view = PlaceRef("https://maps.app.goo.gl/x", "Kunsthaus", schober, null, PlaceSource.LinkText, pointIsView = true)
         assertNull(PlacePageState(view).streetPhotoPoint)
+        val search = PlaceRef("https://maps.app.goo.gl/?q=Kunsthaus", "Kunsthaus", schober, null, PlaceSource.LinkText, query = "Kunsthaus")
+        assertNull(PlacePageState(search).streetPhotoPoint)
     }
 }

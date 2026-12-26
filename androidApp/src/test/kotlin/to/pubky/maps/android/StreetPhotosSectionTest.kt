@@ -145,6 +145,23 @@ class StreetPhotosSectionTest {
     }
 
     @Test
+    fun aLaterPhotosLicenceLinkStillMakesTheCreditClickable() {
+        val withoutLink = koreller.copy(id = "00000000-0000-4000-8000-000000000002", licenceUrl = null)
+        val sameDisplayLicence = koreller.copy(id = "00000000-0000-4000-8000-000000000003", licence = "CC BY-SA 4.0")
+        show(listOf(withoutLink, sameDisplayLicence))
+        compose.onAllNodesWithText("Photos: Panoramax, CC BY-SA 4.0").assertCountEquals(1)
+        compose.onNodeWithText("Photos: Panoramax, CC BY-SA 4.0").performScrollTo().performClick()
+        assertEquals(listOf(koreller.licenceUrl), opened)
+    }
+
+    @Test
+    fun aBlankLicenceFallsBackToPanoramaxCredit() {
+        show(listOf(unnamed.copy(licence = "   ")))
+        compose.onNodeWithText("Photos: Panoramax").assertExists()
+        compose.onAllNodesWithText("Photos: Panoramax,    ").assertCountEquals(0)
+    }
+
+    @Test
     fun aPhotoWithoutAuthorDateOrLicenceStillCreditsPanoramax() {
         show(listOf(unnamed))
         compose.onNodeWithContentDescription("Street-level photo").assertExists()

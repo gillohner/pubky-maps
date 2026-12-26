@@ -53,10 +53,14 @@ internal fun StreetPhotosSection(
                 StreetPhotoTile(photo, onOpen = { onOpenPhoto(photo) }, onFailed = { failed += photo.id })
             }
         }
-        val licences = shown.mapNotNull { photo -> photo.licence?.let { it to photo.licenceUrl } }.distinctBy { it.first }
+        val licences =
+            shown
+                .mapNotNull { photo -> licenceLabel(photo.licence)?.let { it to photo.licenceUrl } }
+                .groupBy({ it.first }, { it.second })
+                .map { (name, urls) -> name to urls.firstNotNullOfOrNull { it } }
         Column(Modifier.padding(horizontal = Space.lg, vertical = Space.xs)) {
             if (licences.isEmpty()) LicenceLine("Photos: Panoramax", null, onOpenLink)
-            licences.forEach { (licence, url) -> LicenceLine("Photos: Panoramax, ${licenceName(licence)}", url, onOpenLink) }
+            licences.forEach { (name, url) -> LicenceLine("Photos: Panoramax, $name", url, onOpenLink) }
         }
     }
 }

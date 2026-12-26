@@ -153,6 +153,43 @@ class StreetPhotosTest {
     }
 
     @Test
+    fun unsafeOrBlankPhotoLinksAndBlankLicencesAreRejected() {
+        val idA = "00000000-0000-4000-8000-00000000001a"
+        val idB = "00000000-0000-4000-8000-00000000001b"
+        val idC = "00000000-0000-4000-8000-00000000001c"
+        val idD = "00000000-0000-4000-8000-00000000001d"
+        val answer =
+            """{"features":[
+                {"id":"$idA","collection":"s1","assets":{"thumb":{"href":"https://user:pass@evil.test/t.jpg"}}},
+                {"id":"$idB","collection":"s2","assets":{"thumb":{"href":"https://\\evil.test/t.jpg"}}},
+                {"id":"$idC","collection":"s3","assets":{"thumb":{"href":"https://"}},"properties":{}},
+                {
+                    "id":"$idD",
+                    "collection":"s4",
+                    "assets":{
+                        "thumb":{"href":"HTTPS://x.test/t.jpg"},
+                        "sd":{"href":"https://user@evil.test/sd.jpg"}
+                    },
+                    "links":[
+                        {"rel":"via","href":"https://user@spoof.test/api"},
+                        {"rel":"license","href":"https://user@evil.test/lic"}
+                    ],
+                    "properties":{"license":"   "}
+                }
+            ]}"""
+        val photos = parsePanoramaxSearch(answer, "https://api.panoramax.xyz")
+        assertEquals(listOf(idD), photos.map { it.id })
+        val kept = photos.single()
+        assertTrue(kept.thumbnailUrl.equals("https://x.test/t.jpg", ignoreCase = true))
+        assertEquals(kept.thumbnailUrl, kept.photoUrl)
+        assertEquals("https://api.panoramax.xyz/#focus=pic&pic=$idD", kept.viewerUrl)
+        assertNull(kept.licenceUrl)
+        assertNull(kept.licence)
+        assertEquals("https://panoramax.ign.fr", originOf("HTTPS://panoramax.ign.fr/api"))
+        assertNull(originOf("https://user@panoramax.ign.fr/api"))
+    }
+
+    @Test
     fun atMostARowOfPhotosIsKept() {
         val many =
             (1..10).joinToString(

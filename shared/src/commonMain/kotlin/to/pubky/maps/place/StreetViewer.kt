@@ -662,7 +662,7 @@ private fun PhotoCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                val licence = photo.licence?.let { "Panoramax, ${licenceName(it)}" } ?: "Panoramax"
+                val licence = licenceLabel(photo.licence)?.let { "Panoramax, $it" } ?: "Panoramax"
                 val licenceUrl = photo.licenceUrl
                 if (licenceUrl != null) {
                     // A link of its own, 48 high; its text starts in line with the lines above.
