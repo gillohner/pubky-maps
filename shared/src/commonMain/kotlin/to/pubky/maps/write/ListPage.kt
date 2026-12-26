@@ -41,11 +41,17 @@ const val LIST_NAME_MAX = 100
 /** The spec's limit for a list's description (`collection_description_max_length`). */
 const val LIST_DESCRIPTION_MAX = 500
 
+/** The spec's limit for a per-place note inside a collection (`collection_item_note_max_length`). */
+const val LIST_ITEM_NOTE_MAX = 1000
+
 /**
  * A description's length as the spec counts it: characters (code points, so an emoji is one) of the
  * text that is sent, trimmed.
  */
 internal fun descriptionLength(description: String): Int = codePointCount(listDescription(description).orEmpty())
+
+/** A place note's length as the spec counts it: code points of the text that is sent, trimmed. */
+internal fun itemNoteLength(note: String): Int = codePointCount(listItemNote(note).orEmpty())
 
 /** A name's length as the spec counts it: characters (code points) of the name that is sent, trimmed. */
 internal fun nameLength(name: String): Int = codePointCount(listName(name).orEmpty())

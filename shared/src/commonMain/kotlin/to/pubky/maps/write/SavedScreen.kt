@@ -129,6 +129,7 @@ fun SavedScreen(
     onRemoveFromList: ((place: String, name: String?, list: OwnList) -> Unit)? = null,
     onDeleteList: ((list: OwnList) -> Unit)? = null,
     onShowOnMap: ((list: OwnList) -> Unit)? = null,
+    onUpdateList: ((list: OwnList, revision: CollectionRevision) -> Unit)? = null,
     initialBookmarks: Boolean = false,
     initialCollection: String? = null,
     onMissingCollection: () -> Unit = onBack,
@@ -141,6 +142,7 @@ fun SavedScreen(
     var newCollectionOpen by rememberSaveable { mutableStateOf(false) }
     var focusNewRow by remember { mutableStateOf(false) }
     var confirmDeleteUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingListUri by rememberSaveable { mutableStateOf<String?>(null) }
     // Read from the state each time, so the page shows the collection as it changes. A collection
     // missing from it is forgotten once all the collections are known without it (removed on another
     // device, none left, signed out); until then it is kept, as a screen restored after Android
@@ -155,16 +157,31 @@ fun SavedScreen(
             ?.takeUnless { retaken && it.kept != Kept.Phone }
     LaunchedEffect(open, state.listsKnown, state.take) {
         when {
-            open == null && (state.listsKnown || retaken) && openedDirectly && initialCollection != null -> onMissingCollection()
-            open == null && (state.listsKnown || retaken) -> openList = null
-            state.take != null -> openFor = state.take
+            open == null && (state.listsKnown || retaken) && openedDirectly && initialCollection != null -> {
+                onMissingCollection()
+            }
+
+            open == null && (state.listsKnown || retaken) -> {
+                openList = null
+                editingListUri = null
+            }
+
+            state.take != null -> {
+                openFor = state.take
+            }
         }
     }
     LaunchedEffect(open, confirmDeleteUri) {
         if (confirmDeleteUri != null && open?.uri != confirmDeleteUri) confirmDeleteUri = null
     }
+    LaunchedEffect(open, editingListUri) {
+        if (editingListUri != null && open != null && open.uri != editingListUri) editingListUri = null
+    }
     LaunchedEffect(onCreateList) {
         if (onCreateList == null) newCollectionOpen = false
+    }
+    LaunchedEffect(onUpdateList) {
+        if (onUpdateList == null) editingListUri = null
     }
     SystemBack(enabled = !openedDirectly && (open != null || bookmarksOpen)) {
         openList = null
@@ -241,6 +258,19 @@ fun SavedScreen(
         )
         return
     }
+    val editing = open?.takeIf { editingListUri == it.uri }
+    if (editing != null && onUpdateList != null) {
+        EditCollectionPage(
+            list = editing,
+            state = state,
+            onSave = { revision ->
+                onUpdateList(editing, revision)
+                editingListUri = null
+            },
+            onClose = { editingListUri = null },
+        )
+        return
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
@@ -300,6 +330,11 @@ fun SavedScreen(
                                 AppIcons.ExportFile,
                                 contentDescription = if (open != null) "Share collection as GPX file" else "Share bookmarks as GPX file",
                             )
+                        }
+                    }
+                    if (open != null && onUpdateList != null && (open.kept == Kept.Phone || state.signedIn)) {
+                        IconButton(onClick = { editingListUri = open.uri }) {
+                            Icon(AppIcons.Edit, contentDescription = "Edit collection")
                         }
                     }
                     if (open != null && onDeleteList != null && (open.kept == Kept.Phone || state.signedIn)) {
@@ -564,9 +599,27 @@ private fun CollectionPage(
                         entriesToTellApart
                 }
             val line = savedLine(summary, where)
+            val note = list.notes[place]
             ListItem(
                 headlineContent = { Text(name ?: placeText(place), maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
-                supportingContent = line?.let { { Text(it, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis) } },
+                supportingContent =
+                    if (line != null || note != null) {
+                        {
+                            Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                                if (line != null) Text(line, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis)
+                                if (note != null) {
+                                    Text(
+                                        note,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = NOTE_PREVIEW_LINES,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 leadingContent = { Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                 trailingContent =
                     if (canRemove) {

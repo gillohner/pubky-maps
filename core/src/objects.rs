@@ -13,7 +13,7 @@ use pubky_social_specs::{
 };
 
 use crate::error::CoreError;
-use crate::place::normalize_place_uri;
+use crate::place::{may_be_map_place, normalize_place_uri};
 
 /// A JSON object ready to PUT: its id, storage path, `pubky://` URI and body.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -57,6 +57,16 @@ pub enum CollectionEdit {
     Add { place: String, note: Option<String> },
     /// Remove a place; a place not in the list is a no-op.
     Remove { place: String },
+    /// Revise title, description, place order and/or per-place notes on the newest version.
+    /// Places added concurrently on another device (absent from `order`) are kept at the end, and
+    /// non-place items keep their slots.
+    Revise {
+        name: Option<String>,
+        set_description: bool,
+        description: Option<String>,
+        order: Option<Vec<String>>,
+        notes: Vec<CollectionItem>,
+    },
 }
 
 pub(crate) fn validation(e: String) -> CoreError {
@@ -492,6 +502,100 @@ pub(crate) fn edit_collection_in(
                 .items
                 .retain(|item| item.uri != place && Some(&item.uri) != normalized.as_ref());
             content.items.len() != before
+        }
+        CollectionEdit::Revise {
+            name,
+            set_description,
+            description,
+            order,
+            notes,
+        } => {
+            let mut updated = false;
+            if let Some(raw_name) = name {
+                let trimmed = pubky_social_specs::frozen_trim(&raw_name).to_string();
+                if trimmed != content.name {
+                    content.name = trimmed;
+                    updated = true;
+                }
+            }
+            if set_description {
+                let trimmed = description.and_then(|d| {
+                    let t = pubky_social_specs::frozen_trim(&d);
+                    (!t.is_empty()).then(|| t.to_string())
+                });
+                if trimmed != content.description {
+                    content.description = trimmed;
+                    updated = true;
+                }
+            }
+            if let Some(requested) = order {
+                let requested_norm = requested
+                    .into_iter()
+                    .map(normalize_place_uri)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let place_key = |uri: &str| {
+                    normalize_place_uri(uri.to_string()).unwrap_or_else(|_| uri.to_string())
+                };
+                let mut is_place_slot = Vec::with_capacity(content.items.len());
+                let mut buckets: std::collections::HashMap<
+                    String,
+                    std::collections::VecDeque<PubkySocialCollectionItem>,
+                > = std::collections::HashMap::new();
+                let mut original_place_keys = Vec::new();
+                for item in &content.items {
+                    let is_place = may_be_map_place(&item.uri);
+                    is_place_slot.push(is_place);
+                    if is_place {
+                        let key = place_key(&item.uri);
+                        original_place_keys.push(key.clone());
+                        buckets.entry(key).or_default().push_back(item.clone());
+                    }
+                }
+                let mut reordered_places = Vec::with_capacity(original_place_keys.len());
+                for uri in requested_norm {
+                    if let Some(item) = buckets.get_mut(&uri).and_then(|q| q.pop_front()) {
+                        reordered_places.push(item);
+                    }
+                }
+                for key in original_place_keys {
+                    if let Some(item) = buckets.get_mut(&key).and_then(|q| q.pop_front()) {
+                        reordered_places.push(item);
+                    }
+                }
+                let mut place_iter = reordered_places.into_iter();
+                let mut new_items = Vec::with_capacity(content.items.len());
+                for (item, is_place) in content.items.iter().zip(is_place_slot) {
+                    if is_place {
+                        if let Some(next_place) = place_iter.next() {
+                            new_items.push(next_place);
+                        }
+                    } else {
+                        new_items.push(item.clone());
+                    }
+                }
+                if new_items != content.items {
+                    content.items = new_items;
+                    updated = true;
+                }
+            }
+            for note_item in notes {
+                let target = normalize_place_uri(note_item.uri)?;
+                let trimmed = note_item.note.and_then(|n| {
+                    let t = pubky_social_specs::frozen_trim(&n);
+                    (!t.is_empty()).then(|| t.to_string())
+                });
+                for item in &mut content.items {
+                    if (item.uri == target
+                        || normalize_place_uri(item.uri.clone()).ok().as_deref()
+                            == Some(target.as_str()))
+                        && item.note != trimmed
+                    {
+                        item.note = trimmed.clone();
+                        updated = true;
+                    }
+                }
+            }
+            updated
         }
     };
     if !changed {
@@ -1161,6 +1265,203 @@ mod tests {
             public.path
         );
         assert!(build_list(AUTHOR.into(), "Big".into(), None, items(101), false).is_err());
+    }
+
+    #[test]
+    fn revise_collection_updates_details_order_and_notes_while_preserving_other_items() {
+        let p1 = "https://www.openstreetmap.org/node/1".to_string();
+        let p2 = "https://www.openstreetmap.org/node/2".to_string();
+        let p3 = "https://www.openstreetmap.org/node/3".to_string();
+        let other = format!("pubky://{AUTHOR}/pub/pubky.app/posts/0034A0000001");
+        let created = build_list(
+            AUTHOR.into(),
+            "Coffee".into(),
+            Some("Old desc".into()),
+            vec![
+                CollectionItem {
+                    uri: other.clone(),
+                    note: None,
+                },
+                CollectionItem {
+                    uri: p1.clone(),
+                    note: Some("First note".into()),
+                },
+                CollectionItem {
+                    uri: p2.clone(),
+                    note: None,
+                },
+            ],
+            false,
+        )
+        .unwrap();
+        // Inject p3 to simulate another device adding a place before this offline edit reaches the server,
+        // and inject an unknown field on the content envelope.
+        let mut head: PubkySocialPost = serde_json::from_str(&created.json).unwrap();
+        let mut content: PubkySocialCollectionContent =
+            serde_json::from_str(&head.content).unwrap();
+        content
+            .items
+            .push(PubkySocialCollectionItem::new(p3.clone(), None));
+        content
+            .extra
+            .insert("future_field".into(), serde_json::json!(42));
+        head.content = serde_json::to_string(&content).unwrap();
+        let head_json = serde_json::to_string(&head).unwrap();
+
+        // Revise title, clear description, reorder [p2, p1], set note on p2 and clear note on p1.
+        let edited = edit_collection(
+            AUTHOR.into(),
+            created.id.clone(),
+            created.edit_id.clone().unwrap(),
+            head_json,
+            CollectionEdit::Revise {
+                name: Some("  Great Coffee  ".into()),
+                set_description: true,
+                description: Some("   ".into()),
+                order: Some(vec![p2.clone(), p1.clone()]),
+                notes: vec![
+                    CollectionItem {
+                        uri: p1.clone(),
+                        note: Some("   ".into()),
+                    },
+                    CollectionItem {
+                        uri: p2.clone(),
+                        note: Some("  Quiet courtyard  ".into()),
+                    },
+                ],
+            },
+        )
+        .unwrap()
+        .expect("changed");
+
+        let revised = collection_of(&edited.json).unwrap();
+        assert_eq!(revised.name, "Great Coffee");
+        assert_eq!(revised.description, None);
+        assert_eq!(
+            revised.extra.get("future_field"),
+            Some(&serde_json::json!(42))
+        );
+        let uris: Vec<&str> = revised.items.iter().map(|i| i.uri.as_str()).collect();
+        // Non-place `other` stays in slot 0; reordered [p2, p1] follow, and concurrent `p3` is preserved at the end.
+        assert_eq!(
+            uris,
+            vec![other.as_str(), p2.as_str(), p1.as_str(), p3.as_str()]
+        );
+        assert_eq!(revised.items[1].note.as_deref(), Some("Quiet courtyard"));
+        assert_eq!(revised.items[2].note, None);
+
+        // No-op revise returns None.
+        let noop = edit_collection(
+            AUTHOR.into(),
+            created.id.clone(),
+            edited.edit_id.unwrap(),
+            edited.json,
+            CollectionEdit::Revise {
+                name: Some("Great Coffee".into()),
+                set_description: true,
+                description: None,
+                order: Some(vec![p2.clone(), p1.clone(), p3.clone()]),
+                notes: vec![CollectionItem {
+                    uri: p2,
+                    note: Some("Quiet courtyard".into()),
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(noop, None);
+    }
+
+    #[test]
+    fn revise_collection_rejects_invalid_title_description_or_note() {
+        let p1 = "https://www.openstreetmap.org/node/1".to_string();
+        let created = build_list(
+            AUTHOR.into(),
+            "Coffee".into(),
+            None,
+            vec![CollectionItem {
+                uri: p1.clone(),
+                note: None,
+            }],
+            true,
+        )
+        .unwrap();
+        let edit_id = created.edit_id.clone().unwrap();
+
+        // Blank title rejected.
+        assert!(
+            edit_collection_in(
+                Root::Priv,
+                AUTHOR.into(),
+                created.id.clone(),
+                edit_id.clone(),
+                created.json.clone(),
+                CollectionEdit::Revise {
+                    name: Some(" \u{0085} ".into()),
+                    set_description: false,
+                    description: None,
+                    order: None,
+                    notes: vec![],
+                },
+            )
+            .is_err()
+        );
+        // Over-100 title rejected.
+        assert!(
+            edit_collection_in(
+                Root::Priv,
+                AUTHOR.into(),
+                created.id.clone(),
+                edit_id.clone(),
+                created.json.clone(),
+                CollectionEdit::Revise {
+                    name: Some("a".repeat(101)),
+                    set_description: false,
+                    description: None,
+                    order: None,
+                    notes: vec![],
+                },
+            )
+            .is_err()
+        );
+        // Over-500 description rejected.
+        assert!(
+            edit_collection_in(
+                Root::Priv,
+                AUTHOR.into(),
+                created.id.clone(),
+                edit_id.clone(),
+                created.json.clone(),
+                CollectionEdit::Revise {
+                    name: None,
+                    set_description: true,
+                    description: Some("b".repeat(501)),
+                    order: None,
+                    notes: vec![],
+                },
+            )
+            .is_err()
+        );
+        // Over-1000 note rejected.
+        assert!(
+            edit_collection_in(
+                Root::Priv,
+                AUTHOR.into(),
+                created.id,
+                edit_id,
+                created.json,
+                CollectionEdit::Revise {
+                    name: None,
+                    set_description: false,
+                    description: None,
+                    order: None,
+                    notes: vec![CollectionItem {
+                        uri: p1,
+                        note: Some("c".repeat(1001)),
+                    }],
+                },
+            )
+            .is_err()
+        );
     }
 
     #[test]

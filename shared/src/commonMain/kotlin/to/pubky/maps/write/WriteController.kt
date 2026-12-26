@@ -826,15 +826,60 @@ class WriteController(
             val items = if (remove) current.items.filterNot { normalize(it) == place } else (current.items + place).distinct()
             val names = if (remove) current.names - place else current.names + listOfNotNull(target.name?.let { place to it })
             val points = if (remove) current.points - place else current.points + listOfNotNull(target.point?.let { place to it })
-            val updated = current.copy(items = items, names = names, points = points)
+            val notes = if (remove) current.notes - place else current.notes
+            val updated = current.copy(items = items, names = names, points = points, notes = notes)
             io { phone.putList(updated) }
-            phoneData = phoneData.copy(lists = phoneData.lists.filterNot { it.uri == list.uri } + updated)
+            phoneData = phoneData.copy(lists = phoneData.lists.replaceOrAppend(list.uri, updated))
             publish()
             return true
         }
         if (!add(target, WriteOp.EditList(target.uri, list.uri, remove))) return false
         send()
         return true
+    }
+
+    /**
+     * Updates [list]'s title, description, item order and/or per-place notes ([revision]) on this
+     * phone or queued for the homeserver.
+     */
+    fun updateList(
+        list: OwnList,
+        revision: CollectionRevision,
+    ) = enqueue {
+        val cleanName =
+            if (revision.name != null) {
+                listName(revision.name) ?: return@enqueue
+            } else {
+                null
+            }
+        val cleanDescription = if (revision.setDescription) listDescription(revision.description) else null
+        val cleanOrder = revision.order?.map(::normalize)
+        val cleanNotes =
+            revision.notes.entries.associate { (place, note) ->
+                normalize(place) to listItemNote(note)
+            }
+        val clean =
+            CollectionRevision(
+                name = cleanName,
+                setDescription = revision.setDescription,
+                description = cleanDescription,
+                order = cleanOrder,
+                notes = cleanNotes,
+            )
+        if (!clean.hasChanges) return@enqueue
+        if (list.kept == Kept.Phone) {
+            val current = phoneData.lists.firstOrNull { it.uri == list.uri } ?: list
+            val updated = current.withRevision(clean, ::normalize)
+            if (updated == current) return@enqueue
+            io { phone.putList(updated) }
+            phoneData = phoneData.copy(lists = phoneData.lists.replaceOrAppend(list.uri, updated))
+            publish()
+            tell("Saved changes to “${updated.name}”.")
+        } else {
+            if (!add(WriteTarget("", null), WriteOp.ReviseList(list = list.uri, revision = clean))) return@enqueue
+            tell("Saved changes to “${clean.name ?: list.name}”.")
+            send()
+        }
     }
 
     /**
@@ -1176,6 +1221,10 @@ class WriteController(
                 core.editList(op.list, op.place, op.remove)
             }
 
+            is WriteOp.ReviseList -> {
+                core.reviseList(op.list, op.revision)
+            }
+
             is WriteOp.DeleteList -> {
                 core.deleteList(op.list)
             }
@@ -1273,11 +1322,11 @@ class WriteController(
                 updateAccount { cached -> cached.copy(bookmarks = cached.bookmarks.filterNot { normalize(it.place) == place }) }
             }
 
-            is WriteOp.CreateList, is WriteOp.EditList -> {
+            is WriteOp.CreateList, is WriteOp.EditList, is WriteOp.ReviseList -> {
                 val list = result as? OwnList
                 if (list != null) {
                     io { store.putList(list) }
-                    lists = lists.filterNot { it.uri == list.uri } + list
+                    lists = lists.replaceOrAppend(list.uri, list)
                     editedLists = editedLists + list.uri
                     if (listsJob?.isActive == true) listsSinceScan = listsSinceScan + (list.uri to list)
                 }
@@ -1528,7 +1577,18 @@ class WriteController(
             ownData(
                 viewer = viewer,
                 cached = cached,
-                lists = lists.withoutPagesOf(notPlacePages, editedLists + queue.mapNotNull { (it.op as? WriteOp.EditList)?.list }),
+                lists =
+                    lists.withoutPagesOf(
+                        notPlacePages,
+                        editedLists +
+                            queue.mapNotNull {
+                                when (val op = it.op) {
+                                    is WriteOp.EditList -> op.list
+                                    is WriteOp.ReviseList -> op.list
+                                    else -> null
+                                }
+                            },
+                    ),
                 phone = phoneData,
                 queue = queue,
                 confirmed = confirmed,
@@ -1583,10 +1643,16 @@ internal fun failedText(
             is WriteOp.Unsave -> "remove the bookmark"
             is WriteOp.CreateList -> "create the collection “${op.name}”"
             is WriteOp.EditList -> if (op.remove) "remove the place from the collection" else "add the place to the collection"
+            is WriteOp.ReviseList -> "update the collection"
             is WriteOp.DeleteList -> "delete the collection “${op.name}”"
         }
     return "Couldn't $what" + (reason?.let { ": $it" } ?: ".")
 }
+
+private fun List<OwnList>.replaceOrAppend(
+    uri: String,
+    updated: OwnList,
+): List<OwnList> = if (any { it.uri == uri }) map { if (it.uri == uri) updated else it } else this + updated
 
 /** [this] cut to 60 characters with "…", for a message that names what failed. */
 private fun String.shortened(): String = if (length <= 60) this else take(59).trimEnd() + "…"

@@ -54,6 +54,7 @@ import to.pubky.maps.osm.db.NoteOutboxDatabase
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.write.BuiltPhotoSet
 import to.pubky.maps.write.BuiltWrite
+import to.pubky.maps.write.CollectionRevision
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.ListScan
 import to.pubky.maps.write.OutboxFiles
@@ -390,6 +391,11 @@ class NetworkReturnsTest {
                             listUri: String,
                             place: String,
                             remove: Boolean,
+                        ) = OwnList("", Kept.Private, "", emptyList(), true)
+
+                        override suspend fun reviseList(
+                            listUri: String,
+                            revision: CollectionRevision,
                         ) = OwnList("", Kept.Private, "", emptyList(), true)
 
                         override suspend fun deleteList(listUri: String) = Unit

@@ -116,6 +116,15 @@ interface PubkyWrites {
         remove: Boolean,
     ): OwnList
 
+    /**
+     * Revises the newest version of [listUri]: title, description, item order and/or per-item notes
+     * (the core reads that version from the homeserver, never from an indexer).
+     */
+    suspend fun reviseList(
+        listUri: String,
+        revision: CollectionRevision,
+    ): OwnList
+
     /** Deletes the collection post at [listUri] with every version of it; one that is gone is no error. */
     suspend fun deleteList(listUri: String)
 

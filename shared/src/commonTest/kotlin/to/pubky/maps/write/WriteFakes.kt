@@ -158,8 +158,22 @@ class FakePubkyWrites : PubkyWrites {
     ): OwnList {
         call("editList($listUri, $place, remove=$remove)")
         val list = scans.values.flatMap { it.lists }.first { it.uri == listUri }
-        val items = if (remove) list.items - normalize(place) else list.items + normalize(place)
-        return list.copy(items = items)
+        val norm = normalize(place)
+        val items = if (remove) list.items - norm else list.items + norm
+        val notes = if (remove) list.notes - norm else list.notes
+        return list.copy(items = items, notes = notes)
+    }
+
+    override suspend fun reviseList(
+        listUri: String,
+        revision: CollectionRevision,
+    ): OwnList {
+        call(
+            "reviseList($listUri, name=${revision.name}, setDesc=${revision.setDescription}, " +
+                "order=${revision.order}, notes=${revision.notes})",
+        )
+        val list = scans.values.flatMap { it.lists }.first { it.uri == listUri }
+        return list.withRevision(revision, ::normalize)
     }
 
     override suspend fun deleteList(listUri: String) {

@@ -211,6 +211,7 @@ fun SavedRoute(
             },
         onDeleteList = if (allowCollectionEdits) writes::deleteList else null,
         onShowOnMap = if (allowCollectionEdits) onShowCollectionOnMap else null,
+        onUpdateList = if (allowCollectionEdits) writes::updateList else null,
         initialBookmarks = initialBookmarks,
         initialCollection = initialCollection,
         onMissingCollection = onMissingCollection,

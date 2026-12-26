@@ -153,6 +153,7 @@ class ListTapTargetsTest {
                     onCreateList = { _, _, _ -> },
                     onRemoveFromList = { _, _, _ -> },
                     onDeleteList = {},
+                    onUpdateList = { _, _ -> },
                 )
             }
         val overviewBadges = badges()
@@ -168,10 +169,10 @@ class ListTapTargetsTest {
         assertEquals(2, overviewBadges)
         assertEquals(3, bookmarkedBadges)
         // Back, Bookmarked places, New collection, two collections; Back and the five places;
-        // Back, Delete collection, the place row and its Remove icon.
+        // Back, Edit collection, Delete collection, the place row and its Remove icon.
         assertEquals(5, overview)
         assertEquals(6, bookmarked)
-        assertEquals(4, collection)
+        assertEquals(5, collection)
     }
 
     private companion object {

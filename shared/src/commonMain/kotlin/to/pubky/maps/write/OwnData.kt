@@ -229,7 +229,11 @@ internal fun ownData(
     }
     phone.lists.forEach {
         ownLists[it.uri] =
-            it.copy(items = it.items.map(normalize), points = it.points.mapKeys { (place, _) -> normalize(place) })
+            it.copy(
+                items = it.items.map(normalize),
+                points = it.points.mapKeys { (place, _) -> normalize(place) },
+                notes = it.notes.mapKeys { (place, _) -> normalize(place) },
+            )
     }
     if (signedIn) {
         cached.tags.forEach { tag ->
@@ -241,7 +245,13 @@ internal fun ownData(
             saved["home|$place"] =
                 SavedEntry(place, Kept.Private, named[place], point = pointOf(place, points), summary = summaries[place])
         }
-        lists.forEach { ownLists[it.uri] = it.copy(items = it.items.map(normalize)) }
+        lists.forEach {
+            ownLists[it.uri] =
+                it.copy(
+                    items = it.items.map(normalize),
+                    notes = it.notes.mapKeys { (place, _) -> normalize(place) },
+                )
+        }
         val readAt = cached.refreshedAt ?: 0
         confirmed.forEach { done ->
             // A refresh read after the write already has it; posts are never in the cache.
@@ -277,7 +287,7 @@ internal fun ownData(
                 }
 
                 // Lists sent are stored as the homeserver returned them (in [lists]).
-                op is WriteOp.CreateList || op is WriteOp.EditList -> {}
+                op is WriteOp.CreateList || op is WriteOp.EditList || op is WriteOp.ReviseList -> {}
 
                 !reflected -> {
                     apply(op, pending = false, tags, saved, ownLists, named, points, summaries, normalize)
@@ -394,7 +404,13 @@ private fun apply(
         is WriteOp.EditList -> {
             val list = lists[op.list] ?: return
             val items = if (op.remove) list.items.filterNot { normalize(it) == place } else (list.items + place).distinct()
-            lists[op.list] = list.copy(items = items, pending = list.pending || pending)
+            val notes = if (op.remove) list.notes - place else list.notes
+            lists[op.list] = list.copy(items = items, notes = notes, pending = list.pending || pending)
+        }
+
+        is WriteOp.ReviseList -> {
+            val list = lists[op.list] ?: return
+            lists[op.list] = list.withRevision(op.revision, normalize).copy(pending = list.pending || pending)
         }
 
         is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost, is WriteOp.DeleteList -> {}

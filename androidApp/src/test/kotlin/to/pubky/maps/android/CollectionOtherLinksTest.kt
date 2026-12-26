@@ -74,6 +74,7 @@ class CollectionOtherLinksTest {
                     onRemoveFromList = { _, _, _ -> },
                     onDeleteList = {},
                     onShowOnMap = {},
+                    onUpdateList = { _, _ -> },
                 )
             }
         }
