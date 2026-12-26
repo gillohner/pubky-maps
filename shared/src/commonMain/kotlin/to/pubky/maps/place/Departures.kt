@@ -9,7 +9,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1707,6 +1709,7 @@ class DeparturesController(
     private var lastCacheKey: Any? = null
     private var activeStop: TransitStop? = null
     private var fetchingStop: TransitStop? = null
+    private var fetchingJob: Job? = null
 
     private var job: Job? = null
     private var runFetchJob: Job? = null
@@ -1752,6 +1755,8 @@ class DeparturesController(
         }
         job?.cancel()
         activeStop = stop
+        fetchingJob = null
+        fetchingStop = null
         if (entry != null) {
             val updatedState = entry.state.copy(stop = stop)
             mutableState.value = updatedState
@@ -2150,6 +2155,7 @@ class DeparturesController(
         key: Any?,
         initialDelay: kotlin.time.Duration?,
     ) {
+        val loopJob = currentCoroutineContext()[Job]
         if (initialDelay != null) {
             delay(initialDelay)
             mutableState.subscriptionCount.first { it > 0 }
@@ -2159,19 +2165,25 @@ class DeparturesController(
             val stopKey = requestedStop.cacheKey()
             val answer =
                 try {
+                    fetchingJob = loopJob
                     fetchingStop = requestedStop
                     source.from(requestedStop)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
                     // Not a server's failure (the fallback takes those, e.g. the list could not
                     // be read): asked again at the next opening, the app goes on.
                     cached.remove(stopKey)
                     mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.Unreachable)
                     return
                 } finally {
-                    fetchingStop = null
+                    if (loopJob != null && fetchingJob === loopJob) {
+                        fetchingJob = null
+                        fetchingStop = null
+                    }
                 }
+            currentCoroutineContext().ensureActive()
             val currentStop = activeStop ?: requestedStop
             val currentKey = currentStop.cacheKey()
             val before = mutableState.value
@@ -2274,6 +2286,7 @@ class DeparturesController(
         job?.cancel()
         job = null
         activeStop = null
+        fetchingJob = null
         fetchingStop = null
         mutableState.value = null
     }

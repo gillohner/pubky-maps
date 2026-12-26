@@ -10,11 +10,13 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import okio.FileSystem
 import okio.Path.Companion.toPath
@@ -1799,5 +1801,90 @@ class DeparturesTest {
             assertTrue(second is DeparturesAnswer.Found && second.board != null)
             assertEquals(1, stopsCalls)
             assertEquals(2, stoptimesCalls)
+        }
+
+    @Test
+    fun aCancelledRefreshFinishingAfterANextStopStartsDoesNotDropKindReuse() =
+        runTest {
+            var now = Instant.fromEpochSeconds(1_000_000)
+            val clock =
+                object : Clock {
+                    override fun now(): Instant = now
+                }
+            val damPoint = GeoPoint(52.3735765, 4.8915153)
+            val damBus = TransitStop("Dam", damPoint, StopKind.Bus)
+            val damRenamedBus = TransitStop("Dam, Centrum", damPoint, StopKind.Bus)
+            val damRenamedRail = TransitStop("Dam, Centrum", damPoint, StopKind.Rail)
+            val askedStops = mutableListOf<TransitStop>()
+            val refresh1Started = CompletableDeferred<Unit>()
+            val refresh1Pending = CompletableDeferred<DeparturesAnswer>()
+            val refresh1Cleanup = CompletableDeferred<Unit>()
+            val nextFetchStarted = CompletableDeferred<Unit>()
+            val nextFetchPending = CompletableDeferred<DeparturesAnswer>()
+            val controller =
+                DeparturesController(
+                    source = { stop ->
+                        askedStops += stop
+                        when (askedStops.size) {
+                            1 -> {
+                                DeparturesAnswer.Found(board)
+                            }
+
+                            2 -> {
+                                try {
+                                    refresh1Started.complete(Unit)
+                                    refresh1Pending.await()
+                                } finally {
+                                    withContext(NonCancellable) {
+                                        refresh1Cleanup.await()
+                                    }
+                                }
+                            }
+
+                            3 -> {
+                                nextFetchStarted.complete(Unit)
+                                nextFetchPending.await()
+                            }
+
+                            else -> {
+                                DeparturesAnswer.Found(later)
+                            }
+                        }
+                    },
+                    scope = backgroundScope,
+                    clock = clock,
+                )
+            watch(controller)
+
+            controller.open(damBus)
+            runCurrent()
+            assertEquals(DeparturesState(damBus, board, loading = false), controller.state.value)
+
+            // Wait for the 60 s background refresh of the first stop to enter source.from().
+            advanceTimeBy(DeparturesController.REFRESH)
+            now += DeparturesController.REFRESH
+            runCurrent()
+            assertTrue(refresh1Started.isCompleted)
+            assertEquals(listOf(damBus, damBus), askedStops)
+
+            // Change the stop (same point, new spelling keeps loading = false) while the refresh runs.
+            controller.open(damRenamedBus)
+            runCurrent()
+            assertTrue(nextFetchStarted.isCompleted)
+            assertEquals(listOf(damBus, damBus, damRenamedBus), askedStops)
+
+            // Let the cancelled refresh's finally run after the next job has set fetchingStop.
+            refresh1Cleanup.complete(Unit)
+            runCurrent()
+
+            // Changing only the stop's kind must still reuse the in-flight request for the new stop.
+            controller.open(damRenamedRail)
+            runCurrent()
+            assertEquals(listOf(damBus, damBus, damRenamedBus), askedStops)
+
+            nextFetchPending.complete(DeparturesAnswer.Found(later))
+            runCurrent()
+            assertEquals(listOf(damBus, damBus, damRenamedBus), askedStops)
+            assertEquals(DeparturesState(damRenamedRail, later, loading = false), controller.state.value)
         }
 }
