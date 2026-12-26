@@ -65,6 +65,9 @@ import to.pubky.maps.routes.SAVED_ROUTES_EMPTY_HINT
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routes.savedRouteFactsText
+import to.pubky.maps.typed.TypedContent
+import to.pubky.maps.typed.TypedPostView
+import to.pubky.maps.typed.toDraftSummary
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
@@ -88,6 +91,7 @@ import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.ROW_LINES
 import to.pubky.maps.write.RowText
 import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.write.TypedKind
 import to.pubky.maps.write.WriteMessage
 import to.pubky.maps.write.listStorageChoices
 import to.pubky.maps.write.placeText
@@ -141,6 +145,7 @@ data class YouPostItem(
     val photo: Boolean = false,
     val pending: Boolean = false,
     val typedKindTitle: String? = null,
+    val typedKind: TypedKind? = null,
     val uri: String? = null,
     val photoFiles: List<String> = emptyList(),
     val photoAttachments: List<String> = emptyList(),
@@ -195,7 +200,7 @@ data class YouUiState(
     val coverFiles: Map<String, String> = emptyMap(),
 )
 
-/** Builds [YouUiState] from [account], phone/cached [own] data and [savedRoutes], without network waits. */
+/** Builds [YouUiState] from [account], phone/cached [own] data, [typedIndex], and [savedRoutes], without network waits. */
 fun youUiState(
     account: AccountState,
     own: OwnData,
@@ -203,6 +208,7 @@ fun youUiState(
     refreshing: Boolean = false,
     settings: AppSettings? = null,
     savedRoutes: List<SavedRoute> = emptyList(),
+    typedIndex: List<TypedPostView> = emptyList(),
 ): YouUiState {
     val signedOutOrEnding = account !is AccountState.SignedIn || account.signingOut
     val visibleSaved =
@@ -249,6 +255,48 @@ fun youUiState(
         if (signedOutOrEnding) {
             emptyList()
         } else {
+            val viewer = account.user.publicKey
+            val seenTypedUris = own.typedPosts.mapNotNull { it.uri }.toSet()
+            val sessionTyped =
+                own.typedPosts
+                    .filter { it.uri == null || it.uri !in own.deletedTypedPosts }
+                    .filter { settings?.typedPosts == true || it.draft is TypedDraft.Rating }
+                    .map { typed ->
+                        YouPostItem(
+                            place = typed.place,
+                            placeName = placeLabel(typed.place),
+                            text = typed.summary.ifEmpty { typed.kind.title },
+                            at = typed.at,
+                            photo = false,
+                            pending = typed.uri == null,
+                            typedKindTitle = typed.kind.title,
+                            typedKind = typed.kind,
+                            uri = typed.uri,
+                            canDelete = typed.uri != null && typed.draft is TypedDraft.Rating,
+                        )
+                    }
+            val indexedTyped =
+                typedIndex
+                    .filter { post ->
+                        post.author == viewer &&
+                            post.uri !in own.deletedTypedPosts &&
+                            post.uri !in seenTypedUris &&
+                            (settings?.typedPosts == true || post.content is TypedContent.Rating)
+                    }.map { post ->
+                        val kind = post.content.kind
+                        YouPostItem(
+                            place = post.parent,
+                            placeName = placeLabel(post.parent),
+                            text = post.content.toDraftSummary().ifEmpty { kind.title },
+                            at = post.createdAt,
+                            photo = false,
+                            pending = false,
+                            typedKindTitle = kind.title,
+                            typedKind = kind,
+                            uri = post.uri,
+                            canDelete = post.content is TypedContent.Rating,
+                        )
+                    }
             (
                 own.posts.map { post ->
                     val trimmed = post.text.trim()
@@ -273,22 +321,7 @@ fun youUiState(
                         photoAttachments = post.attachments,
                         hasText = trimmed.isNotEmpty(),
                     )
-                } +
-                    own.typedPosts
-                        .filter { settings?.typedPosts == true || it.draft is TypedDraft.Rating }
-                        .map { typed ->
-                            YouPostItem(
-                                place = typed.place,
-                                placeName = placeLabel(typed.place),
-                                text = typed.summary.ifEmpty { typed.kind.title },
-                                at = typed.at,
-                                photo = false,
-                                pending = typed.uri == null,
-                                typedKindTitle = typed.kind.title,
-                                uri = typed.uri,
-                                canDelete = typed.uri != null && typed.draft is TypedDraft.Rating,
-                            )
-                        }
+                } + sessionTyped + indexedTyped
             ).sortedByDescending { it.at }
         }
     val orderedTags =
@@ -368,6 +401,26 @@ fun youUiState(
 }
 
 private fun collectionRecencyKey(uri: String): String = uri.substringAfterLast('/').removePrefix(OwnList.PHONE_PREFIX)
+
+/**
+ * Stable item keys for [YouPostItem] lists: confirmed posts key by their unique URI so filtering or
+ * adding/removing items keeps photo fallback state and scroll anchors intact, while pending items
+ * (`uri == null`) disambiguate only identical tuples.
+ */
+internal fun postRowKeys(posts: List<YouPostItem>): List<String> {
+    val seen = HashMap<String, Int>(posts.size)
+    return posts.map { item ->
+        val base =
+            if (item.uri != null) {
+                "uri:${item.uri}"
+            } else {
+                "pending:${item.place}:${item.at}:${item.typedKind?.key ?: "social"}:${item.text}"
+            }
+        val count = seen[base] ?: 0
+        seen[base] = count + 1
+        if (count == 0) base else "$base#$count"
+    }
+}
 
 /**
  * The "You" page: everything that belongs to the user on this phone and on their homeserver in one
@@ -615,7 +668,8 @@ fun YouScreen(
                         } else {
                             state.posts.take(YOU_PREVIEW_ITEMS)
                         }
-                    itemsIndexed(shownPosts, key = { idx, item -> "post:$idx:${item.place}:${item.at}" }) { _, item ->
+                    val postKeys = postRowKeys(shownPosts)
+                    itemsIndexed(shownPosts, key = { idx, _ -> postKeys[idx] }) { _, item ->
                         PostPreviewRow(
                             item = item,
                             nexusServers = state.nexusServers,

@@ -876,7 +876,46 @@ class PlaceNamesTest {
                 lists = emptyList(),
             )
         assertEquals(listOf("https://kunsthaus.ch/"), placesToRead(withPost))
+
+        val withMapsTypedPost =
+            own.copy(
+                typedPosts =
+                    listOf(
+                        OwnTypedPost("https://kunsthaus.ch/", TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = 10L, uri = "t1"),
+                    ),
+                saved = emptyList(),
+                tags = emptyList(),
+                lists = emptyList(),
+            )
+        assertEquals(listOf("https://kunsthaus.ch/"), placesToRead(withMapsTypedPost))
+        assertEquals(
+            listOf("https://kunsthaus.ch/", SCHOBER),
+            placesToRead(withMapsTypedPost, extraPlaces = listOf(SCHOBER)),
+        )
     }
+
+    @Test
+    fun watchTypedPlacesNamesIndexedPlacesOnlineAndWhenOpened() =
+        runTest {
+            cards = mapOf(SCHOBER to card(SCHOBER, "Conditorei Schober"))
+            signedIn()
+            val c = controller()
+            runCurrent()
+            assertEquals(emptyList(), asked)
+
+            // Supplied from TypedPostIndex: read online via Pinakes and stored in own.names.
+            c.watchTypedPlaces(listOf(SCHOBER))
+            runCurrent()
+            assertEquals(listOf(SCHOBER), asked)
+            assertEquals("Conditorei Schober", c.own.value.names[SCHOBER])
+
+            // When Pinakes had no card for another indexed place, opening its page remembers its name.
+            c.watchTypedPlaces(listOf(SCHOBER, HENRICI))
+            runCurrent()
+            c.remember(WriteTarget(HENRICI, "Café Henrici"), setOf(HENRICI))
+            runCurrent()
+            assertEquals("Café Henrici", c.own.value.names[HENRICI])
+        }
 
     private fun nameOf(
         controller: WriteController,

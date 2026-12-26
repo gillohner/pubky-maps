@@ -12,6 +12,8 @@ import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.routes.SavedRoutesController
 import to.pubky.maps.routes.SavedRoutesState
+import to.pubky.maps.typed.TypedIndexState
+import to.pubky.maps.typed.TypedPostIndex
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
@@ -34,6 +36,7 @@ fun YouRoute(
     onOpenAllPosts: (() -> Unit)? = null,
     settings: AppSettings? = null,
     updateReady: Boolean = false,
+    typedIndex: TypedPostIndex? = null,
 ) {
     val accountState =
         account
@@ -52,10 +55,16 @@ fun YouRoute(
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value ?: SavedRoutesState()
-    LaunchedEffect(account, writes, savedRoutes) {
+    val typedIndexState =
+        typedIndex
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value ?: TypedIndexState()
+    LaunchedEffect(account, writes, savedRoutes, typedIndex) {
         account?.controller?.refresh()
         writes?.controller?.refreshLists()
         savedRoutes?.load()
+        typedIndex?.refresh()
     }
     val controller = writes?.controller
     val names = own.names
@@ -70,6 +79,7 @@ fun YouRoute(
                 refreshing = own.listsLoading,
                 settings = settings,
                 savedRoutes = routesState.routes,
+                typedIndex = typedIndexState.posts,
             ),
         onBack = onBack,
         onOpenSettings = onOpenSettings,

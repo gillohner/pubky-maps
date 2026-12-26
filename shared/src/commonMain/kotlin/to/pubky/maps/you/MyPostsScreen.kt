@@ -2,6 +2,7 @@ package to.pubky.maps.you
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -63,6 +66,8 @@ import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlacePhoto
 import to.pubky.maps.place.ageText
 import to.pubky.maps.place.nexusImage
+import to.pubky.maps.typed.TypedIndexState
+import to.pubky.maps.typed.TypedPostIndex
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.PageBar
@@ -74,6 +79,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.TypedKind
 import to.pubky.maps.write.WriteMessage
 import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
@@ -85,7 +91,32 @@ import kotlin.time.Instant
 private val POST_GRID_PHOTO_SIZE = 96.dp
 private val POST_PENDING_ICON_SIZE = 16.sp
 
-/** Full Posts page wired to live [account] and [writes] state. */
+/** Filter options on [MyPostsScreen] for regular posts, ratings, and maps typed kinds. */
+enum class PostsFilter(
+    val label: String,
+) {
+    All("All"),
+    Posts("Posts"),
+    Ratings("Ratings"),
+    Payments("Payments"),
+    Conditions("Conditions"),
+    Facts("Facts"),
+    Finds("Finds"),
+    ;
+
+    fun matches(item: YouPostItem): Boolean =
+        when (this) {
+            All -> true
+            Posts -> item.typedKind == null
+            Ratings -> item.typedKind == TypedKind.Rating
+            Payments -> item.typedKind == TypedKind.Paid
+            Conditions -> item.typedKind == TypedKind.Condition
+            Facts -> item.typedKind == TypedKind.Facts
+            Finds -> item.typedKind == TypedKind.Found
+        }
+}
+
+/** Full Posts page wired to live [account], [writes], and [typedIndex] state. */
 @Composable
 fun MyPostsRoute(
     account: AccountUi?,
@@ -94,6 +125,7 @@ fun MyPostsRoute(
     onOpenPlace: ((place: String) -> Unit)? = null,
     onOpenLink: ((String) -> Unit)? = null,
     settings: AppSettings? = null,
+    typedIndex: TypedPostIndex? = null,
 ) {
     val accountState =
         account
@@ -107,9 +139,15 @@ fun MyPostsRoute(
             ?.own
             ?.collectAsStateWithLifecycle()
             ?.value ?: OwnData()
-    LaunchedEffect(account, writes) {
+    val typedIndexState =
+        typedIndex
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value ?: TypedIndexState()
+    LaunchedEffect(account, writes, typedIndex) {
         account?.controller?.refresh()
         if (!own.postsLoaded) writes?.controller?.refreshLists()
+        typedIndex?.refresh()
     }
     val controller = writes?.controller
     val names = own.names
@@ -136,6 +174,7 @@ fun MyPostsRoute(
                 placeLabel = placeLabel,
                 refreshing = own.listsLoading,
                 settings = settings,
+                typedIndex = typedIndexState.posts,
             ),
         onBack = onBack,
         onOpenPlace = onOpenPlace,
@@ -179,6 +218,22 @@ fun MyPostsScreen(
     LaunchedEffect(writeMessages) {
         writeMessages.collect { message -> launch { snackbars.showWriteMessage(message) } }
     }
+
+    val availableFilters =
+        remember(state.posts) {
+            PostsFilter.entries.filter { it != PostsFilter.All && state.posts.any(it::matches) }
+        }
+    var selectedFilter by rememberSaveable { mutableStateOf(PostsFilter.All) }
+    LaunchedEffect(availableFilters, selectedFilter) {
+        if (selectedFilter != PostsFilter.All && (availableFilters.size < 2 || selectedFilter !in availableFilters)) {
+            selectedFilter = PostsFilter.All
+        }
+    }
+    val activeFilter = if (availableFilters.size >= 2 && selectedFilter in availableFilters) selectedFilter else PostsFilter.All
+    val shownPosts =
+        remember(state.posts, activeFilter) {
+            if (activeFilter == PostsFilter.All) state.posts else state.posts.filter(activeFilter::matches)
+        }
 
     val deletingPost = deletingPostUri?.let { uri -> state.posts.firstOrNull { it.uri == uri && it.canDelete } }
     if (deletingPost != null && deletePost != null) {
@@ -246,6 +301,33 @@ fun MyPostsScreen(
                         }
                     }
                 }
+                if (availableFilters.size >= 2) {
+                    item(key = "filter") {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = Space.lg, vertical = Space.xs),
+                        ) {
+                            FilterChip(
+                                selected = activeFilter == PostsFilter.All,
+                                onClick = { selectedFilter = PostsFilter.All },
+                                label = { Text(PostsFilter.All.label) },
+                            )
+                            availableFilters.forEach { filter ->
+                                val picked = activeFilter == filter
+                                FilterChip(
+                                    selected = picked,
+                                    onClick = { selectedFilter = if (picked) PostsFilter.All else filter },
+                                    label = { Text(filter.label) },
+                                )
+                            }
+                        }
+                    }
+                }
                 if (state.posts.isEmpty()) {
                     item(key = "empty") {
                         val hint =
@@ -257,8 +339,9 @@ fun MyPostsScreen(
                         PageIntro(hint)
                     }
                 } else {
-                    itemsIndexed(state.posts, key = { idx, item -> "post:$idx:${item.uri ?: item.at}" }) { _, item ->
-                        MyPostCard(
+                    val postKeys = postRowKeys(shownPosts)
+                    itemsIndexed(shownPosts, key = { idx, _ -> postKeys[idx] }) { index, item ->
+                        MyPostRow(
                             item = item,
                             nexusServers = state.nexusServers,
                             showRetry = item.pending && (state.offline || state.busy),
@@ -274,6 +357,12 @@ fun MyPostsScreen(
                             nowMillis = nowMillis,
                             timeZone = timeZone,
                         )
+                        if (index < shownPosts.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.padding(horizontal = Space.lg),
+                            )
+                        }
                     }
                     item(key = "note") {
                         val note =
@@ -292,7 +381,7 @@ fun MyPostsScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MyPostCard(
+private fun MyPostRow(
     item: YouPostItem,
     nexusServers: List<String>,
     showRetry: Boolean,
@@ -306,90 +395,86 @@ private fun MyPostCard(
     val dateLine = postAgeText(item.at, nowMillis, timeZone)
     val bodyLine = item.typedKindTitle?.takeUnless { it == item.text }?.let { "$it · ${item.text}" } ?: item.text
     val hasPhotoSources = item.photo && (item.photoFiles.isNotEmpty() || item.photoAttachments.isNotEmpty())
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),
-    ) {
-        Column(modifier = Modifier.padding(bottom = Space.md)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = Space.md)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = TouchTarget)
-                            .then(
-                                if (onOpenPlace != null) {
-                                    Modifier.clickable(onClickLabel = "Open ${item.placeName}", onClick = onOpenPlace)
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = TouchTarget)
+                        .then(
+                            if (onOpenPlace != null) {
+                                Modifier.clickable(onClickLabel = "Open ${item.placeName}", onClick = onOpenPlace)
+                            } else {
+                                Modifier
+                            },
+                        ).padding(
+                            start = Space.lg,
+                            end =
+                                if (onDelete !=
+                                    null
+                                ) {
+                                    Space.xs
                                 } else {
-                                    Modifier
+                                    Space.lg
                                 },
-                            ).padding(
-                                start = Space.md,
-                                end =
-                                    if (onDelete !=
-                                        null
-                                    ) {
-                                        Space.xs
-                                    } else {
-                                        Space.md
-                                    },
-                                top = Space.sm,
-                                bottom = Space.sm,
-                            ),
-                ) {
-                    Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(Space.sm))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            item.placeName,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (dateLine != null) {
-                            Text(
-                                dateLine,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (onOpenPlace != null) {
-                        Icon(AppIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                if (onDelete != null) {
-                    IconButton(onClick = onDelete) {
-                        Icon(AppIcons.Delete, contentDescription = "Delete rating")
-                    }
-                }
-            }
-            Column(
-                verticalArrangement = Arrangement.spacedBy(Space.sm),
-                modifier = Modifier.padding(horizontal = Space.md),
+                            top = Space.sm,
+                            bottom = Space.sm,
+                        ),
             ) {
-                if (item.hasText || !hasPhotoSources || item.typedKindTitle != null) {
-                    Text(bodyLine, style = MaterialTheme.typography.bodyLarge)
-                }
-                if (hasPhotoSources) {
-                    PostPhotoGrid(item = item, nexusServers = nexusServers, onOpenLink = onOpenLink)
-                }
-                if (item.pending) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextIcon(AppIcons.Schedule, contentDescription = null, size = POST_PENDING_ICON_SIZE)
-                        Spacer(Modifier.width(Space.xs))
+                Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(Space.sm))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        item.placeName,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (dateLine != null) {
                         Text(
-                            rowFactsText(facts = null, pending = true),
+                            dateLine,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (showRetry && onRetryWrites != null) {
-                            Spacer(Modifier.width(Space.sm))
-                            TextButton(onClick = onRetryWrites) { Text("Retry") }
-                        }
+                    }
+                }
+            }
+            if (onDelete != null) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.padding(end = Space.xs),
+                ) {
+                    Icon(AppIcons.Delete, contentDescription = "Delete rating")
+                }
+            }
+        }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(Space.sm),
+            modifier = Modifier.padding(horizontal = Space.lg),
+        ) {
+            if (item.hasText || !hasPhotoSources || item.typedKindTitle != null) {
+                Text(bodyLine, style = MaterialTheme.typography.bodyLarge)
+            }
+            if (hasPhotoSources) {
+                PostPhotoGrid(item = item, nexusServers = nexusServers, onOpenLink = onOpenLink)
+            }
+            if (item.pending) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextIcon(AppIcons.Schedule, contentDescription = null, size = POST_PENDING_ICON_SIZE)
+                    Spacer(Modifier.width(Space.xs))
+                    Text(
+                        rowFactsText(facts = null, pending = true),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (showRetry && onRetryWrites != null) {
+                        Spacer(Modifier.width(Space.sm))
+                        TextButton(onClick = onRetryWrites) { Text("Retry") }
                     }
                 }
             }

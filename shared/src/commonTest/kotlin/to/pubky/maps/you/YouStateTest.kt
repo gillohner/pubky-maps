@@ -13,6 +13,9 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.SavedRouteKind
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.typed.TypedContent
+import to.pubky.maps.typed.TypedPostView
+import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
@@ -22,6 +25,7 @@ import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.write.TypedKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -308,5 +312,136 @@ class YouStateTest {
         assertTrue(onState.posts[0].canDelete)
         assertFalse(onState.posts[1].canDelete)
         assertFalse(onState.posts[2].canDelete)
+    }
+
+    @Test
+    fun typedIndexOwnMapsKindsMergeDeduplicateAndFilterBySettingAndAuthor() {
+        val otherAuthor = "y4euc58yekpqjh9x4m6h4c3d3f7r7f7h7p7r7s7t7u7v7w7x7y7z"
+        val paidUri = "pubky://$pk/pub/maps/v1/posts/pay1"
+        val deletedUri = "pubky://$pk/pub/maps/v1/posts/cond-del"
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                posts = listOf(OwnPost(cafe, "Nice patio", at = 500L, uri = "pubky://$pk/pub/social/v1/posts/n1")),
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = 400L, uri = paidUri),
+                    ),
+                deletedTypedPosts = setOf(deletedUri),
+                names = mapOf(cafe to "Cafe"),
+            )
+        val indexed =
+            listOf(
+                TypedPostView(
+                    uri = paidUri,
+                    author = pk,
+                    createdAt = 400L,
+                    parent = cafe,
+                    content = TypedContent.Paid(true, listOf(PaidHow.Lightning), at = 400L),
+                ),
+                TypedPostView(
+                    uri = "pubky://$pk/pub/maps/v1/posts/cond1",
+                    author = pk,
+                    createdAt = 350L,
+                    parent = cafe,
+                    content = TypedContent.Condition("amenity=toilets", ConditionIs.Ok, expiresAt = 999L),
+                ),
+                TypedPostView(
+                    uri = deletedUri,
+                    author = pk,
+                    createdAt = 340L,
+                    parent = cafe,
+                    content = TypedContent.Condition("amenity=bench", ConditionIs.Broken, expiresAt = 999L),
+                ),
+                TypedPostView(
+                    uri = "pubky://$pk/pub/maps/v1/posts/found1",
+                    author = pk,
+                    createdAt = 300L,
+                    parent = cafe,
+                    content = TypedContent.Found("Cantharellus cibarius", vernacularName = "Chanterelle"),
+                ),
+                TypedPostView(
+                    uri = "pubky://$pk/pub/maps/v1/posts/facts1",
+                    author = pk,
+                    createdAt = 250L,
+                    parent = cafe,
+                    content = TypedContent.Facts(mapOf("wheelchair" to "yes")),
+                ),
+                TypedPostView(
+                    uri = "pubky://$pk/pub/social/v1/posts/rat1",
+                    author = pk,
+                    createdAt = 200L,
+                    parent = cafe,
+                    content = TypedContent.Rating(8, "Solid"),
+                ),
+                TypedPostView(
+                    uri = "pubky://$otherAuthor/pub/maps/v1/posts/other1",
+                    author = otherAuthor,
+                    createdAt = 600L,
+                    parent = cafe,
+                    content = TypedContent.Paid(false, listOf(PaidHow.Onchain), at = 600L),
+                ),
+            )
+        val cached = CachedAccount(pk, user.name, 1L, emptyList(), emptyList())
+        val account = AccountState.SignedIn(user, cached, Connection.Online)
+
+        val onState =
+            youUiState(
+                account = account,
+                own = own,
+                placeLabel = { own.names[it] ?: it },
+                settings = AppSettings(typedPosts = true),
+                typedIndex = indexed,
+            )
+        assertEquals(
+            listOf(null, TypedKind.Paid, TypedKind.Condition, TypedKind.Found, TypedKind.Facts, TypedKind.Rating),
+            onState.posts.map { it.typedKind },
+        )
+        assertEquals(listOf(false, false, false, false, false, true), onState.posts.map { it.canDelete })
+
+        val offState =
+            youUiState(
+                account = account,
+                own = own,
+                placeLabel = { own.names[it] ?: it },
+                settings = AppSettings(typedPosts = false),
+                typedIndex = indexed,
+            )
+        assertEquals(listOf(null, TypedKind.Rating), offState.posts.map { it.typedKind })
+    }
+
+    @Test
+    fun postsFilterMatchesEachKindSeparately() {
+        val sample =
+            listOf(
+                YouPostItem(cafe, "Cafe", "Note", 1L, typedKind = null),
+                YouPostItem(cafe, "Cafe", "★ 4", 2L, typedKind = TypedKind.Rating),
+                YouPostItem(cafe, "Cafe", "Paid", 3L, typedKind = TypedKind.Paid),
+                YouPostItem(cafe, "Cafe", "OK", 4L, typedKind = TypedKind.Condition),
+                YouPostItem(cafe, "Cafe", "Facts", 5L, typedKind = TypedKind.Facts),
+                YouPostItem(cafe, "Cafe", "Found", 6L, typedKind = TypedKind.Found),
+            )
+        assertEquals(6, sample.count { PostsFilter.All.matches(it) })
+        assertEquals(listOf("Note"), sample.filter { PostsFilter.Posts.matches(it) }.map { it.text })
+        assertEquals(listOf("★ 4"), sample.filter { PostsFilter.Ratings.matches(it) }.map { it.text })
+        assertEquals(listOf("Paid"), sample.filter { PostsFilter.Payments.matches(it) }.map { it.text })
+        assertEquals(listOf("OK"), sample.filter { PostsFilter.Conditions.matches(it) }.map { it.text })
+        assertEquals(listOf("Facts"), sample.filter { PostsFilter.Facts.matches(it) }.map { it.text })
+        assertEquals(listOf("Found"), sample.filter { PostsFilter.Finds.matches(it) }.map { it.text })
+    }
+
+    @Test
+    fun postRowKeysStayStableAcrossFiltersAndDisambiguatePendingDuplicates() {
+        val note = YouPostItem(cafe, "Cafe", "Note", 10L, uri = "pubky://$pk/pub/social/v1/posts/n1")
+        val paid = YouPostItem(cafe, "Cafe", "Paid", 20L, typedKind = TypedKind.Paid, uri = "pubky://$pk/pub/maps/v1/posts/p1")
+        val pendingA = YouPostItem(cafe, "Cafe", "Same", 30L, uri = null)
+        val pendingB = YouPostItem(cafe, "Cafe", "Same", 30L, uri = null)
+
+        val allKeys = postRowKeys(listOf(pendingA, pendingB, paid, note))
+        val filteredKeys = postRowKeys(listOf(paid))
+        assertEquals(allKeys[2], filteredKeys[0])
+        assertEquals(4, allKeys.distinct().size)
     }
 }

@@ -43,13 +43,17 @@ Sections appear in this order:
    on your homeserver in one scan (newest first, up to 2000 unskipped posts per scan with older
    cached collections, posts and ratings kept until a full scan completes, cached on the phone in
    `account-cache.db` so they show offline and at start, and merged by post address with waiting
-   and just-sent writes plus typed posts written in this session); place ratings stay listed even
-   when typed posts are switched off, each with **Delete** to remove every version. When signed out
-   it reads **Posts (`0`)**; when signed in, the count appears once the homeserver scan runs; each
-   preview row shows the place name, date, text and a photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens **Posts** (re-scanning on
-   open only when the earlier scan is not yet complete), which shows each post in full with its photo
-   grid, opens its place or remote photos on tap, and offers **Retry** when waiting offline or busy.
-   A note states that only things about places show here (other Pubky posts stay out).
+   and just-sent writes; when Settings → Experimental → **Typed posts** is on, your own payments,
+   conditions, facts and finds from the homeserver index `typed-posts.json` and this session also
+   appear); place ratings stay listed even when typed posts are switched off, each with **Delete**
+   to remove every version. When signed out it reads **Posts (`0`)**; when signed in, the count
+   appears once the homeserver scan runs; each preview row shows the place name, date, text and a
+   photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens **Posts** (re-scanning on
+   open only when the earlier scan is not yet complete), which shows each post in a borderless list
+   with its photo grid, opens its place or remote photos on tap, offers **Retry** when waiting
+   offline or busy, and shows kind filter chips (**All**, **Posts**, **Ratings**, **Payments**,
+   **Conditions**, **Facts**, **Finds**) whenever two or more kinds are present. A note states that
+   only things about places show here (other Pubky posts stay out).
 5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone (newest first, up to
    3 previews with a small offline map, length, duration and climb); tapping opens the route on the
    map. **All routes** (or **See all `N` routes** past 3) opens **Routes** to open, rename, share as

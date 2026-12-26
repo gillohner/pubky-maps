@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -35,12 +37,25 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.account.AccountController
+import to.pubky.maps.account.AccountSession
 import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.account.Connection
+import to.pubky.maps.account.Page
 import to.pubky.maps.account.PageAnswer
+import to.pubky.maps.account.PubkyCore
+import to.pubky.maps.account.PubkyRing
+import to.pubky.maps.account.RingCallback
+import to.pubky.maps.account.SavedPlace
+import to.pubky.maps.account.SecretStore
+import to.pubky.maps.account.SignInLink
+import to.pubky.maps.account.SignInStep
+import to.pubky.maps.account.Signer
 import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.account.accountPlaceLabel
+import to.pubky.maps.cache.AccountCache
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
@@ -50,12 +65,20 @@ import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.LocalRemoteImage
+import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.typed.StoredTypedIndex
+import to.pubky.maps.typed.TypedContent
+import to.pubky.maps.typed.TypedIndexStore
+import to.pubky.maps.typed.TypedPostIndex
+import to.pubky.maps.typed.TypedPostReader
+import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.write.BuiltPhotoSet
 import to.pubky.maps.write.BuiltWrite
 import to.pubky.maps.write.CachedOwnPost
 import to.pubky.maps.write.CollectionRevision
+import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptSummary
 import to.pubky.maps.write.ListScan
@@ -611,4 +634,300 @@ class MyPostsUiTest {
         compose.onNodeWithText("Delete").performClick()
         assertEquals(listOf(ratingUri), deleted.map { it.uri })
     }
+
+    @Test
+    fun mapsKindsFilterChipsFilterRowsToggleAndResetWhenLastMatchLeaves() {
+        var postsState by mutableStateOf(
+            OwnData(
+                viewer = user.publicKey,
+                known = true,
+                postsKnown = true,
+                posts = listOf(OwnPost(cafe, "Sunny terrace", at = now - 1_000L, uri = "p1")),
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = now - 2_000L, uri = "t-paid"),
+                        OwnTypedPost(
+                            park,
+                            TypedDraft.Condition("amenity=drinking_water", ConditionIs.Ok),
+                            at = now - 3_000L,
+                            uri = "t-cond",
+                        ),
+                        OwnTypedPost(
+                            park,
+                            TypedDraft.Found("Cantharellus cibarius", "Chanterelle", where = to.pubky.maps.write.FoundWhere.Place),
+                            at = now - 4_000L,
+                            uri = "t-found",
+                        ),
+                        OwnTypedPost(cafe, TypedDraft.Rating(10, "Friendly"), at = now - 5_000L, uri = "t-rat"),
+                    ),
+                names = mapOf(cafe to "Café Henrici", park to "Lindenhof"),
+            ),
+        )
+        val cached = CachedAccount(user.publicKey, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        val account = AccountState.SignedIn(user, cached, Connection.Online)
+        compose.setContent {
+            PubkyMapsTheme {
+                MyPostsScreen(
+                    state =
+                        youUiState(
+                            account = account,
+                            own = postsState,
+                            placeLabel = { postsState.names[it] ?: it },
+                            settings = AppSettings(typedPosts = true),
+                        ),
+                    onBack = {},
+                    nowMillis = now,
+                    timeZone = TimeZone.UTC,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("All").assertIsSelected()
+        for (chip in listOf("All", "Posts", "Ratings", "Payments", "Conditions")) {
+            val bounds = compose.onNodeWithText(chip).fetchSemanticsNode().touchBoundsInRoot
+            assertTrue("$chip touch target too small: $bounds", bounds.height >= TouchTarget.value - 1f)
+        }
+        compose.onNodeWithText("Sunny terrace").assertIsDisplayed()
+        compose.onNodeWithText("Paid here · Paid with Lightning").assertIsDisplayed()
+        compose.onNodeWithText("Condition · Drinking water: ok").assertIsDisplayed()
+        compose.onNodeWithText("Found · Chanterelle (Cantharellus cibarius)").assertIsDisplayed()
+
+        compose.onNodeWithText("Payments").performClick()
+        compose.onNodeWithText("Payments").assertIsSelected()
+        compose.onNodeWithText("Paid here · Paid with Lightning").assertIsDisplayed()
+        compose.onAllNodesWithText("Sunny terrace").assertCountEquals(0)
+        compose.onAllNodesWithText("Condition · Drinking water: ok").assertCountEquals(0)
+
+        // Tapping the active chip again returns to All.
+        compose.onNodeWithText("Payments").performClick()
+        compose.onNodeWithText("All").assertIsSelected()
+        for (chip in listOf("All", "Posts", "Ratings", "Payments", "Conditions")) {
+            val bounds = compose.onNodeWithText(chip).fetchSemanticsNode().touchBoundsInRoot
+            assertTrue("$chip touch target too small: $bounds", bounds.height >= TouchTarget.value - 1f)
+        }
+        compose.onNodeWithText("Sunny terrace").assertIsDisplayed()
+
+        // Removing all other kinds drops the filter bar and resets back to All (and stays All if another kind returns).
+        compose.onNodeWithText("Conditions").performClick()
+        compose.onNodeWithText("Conditions").assertIsSelected()
+        compose.runOnUiThread {
+            postsState = postsState.copy(typedPosts = emptyList())
+        }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("All").assertCountEquals(0)
+        compose.onNodeWithText("Sunny terrace").assertIsDisplayed()
+
+        compose.runOnUiThread {
+            postsState =
+                postsState.copy(
+                    typedPosts =
+                        listOf(
+                            OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = now - 2_000L, uri = "t-paid"),
+                        ),
+                )
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("All").assertIsSelected()
+        compose.onNodeWithText("Sunny terrace").assertIsDisplayed()
+        compose.onNodeWithText("Paid here · Paid with Lightning").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun myPostsRouteIncludesOwnMapsKindsFromTypedIndexOnlyWhenEnabled() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val otherUser = "y4euc58yekpqjh9x4m6h4c3d3f7r7f7h7p7r7s7t7u7v7w7x7y7z"
+            val secrets =
+                object : SecretStore {
+                    private val map = mutableMapOf("session" to "stored-secret")
+
+                    override suspend fun read(name: String): String? = map[name]
+
+                    override suspend fun write(
+                        name: String,
+                        value: String,
+                    ) {
+                        map[name] = value
+                    }
+
+                    override suspend fun delete(name: String) {
+                        map.remove(name)
+                    }
+                }
+            val emptyCache =
+                object : AccountCache {
+                    override fun read(): CachedAccount? = cached
+
+                    override fun begin(publicKey: String) = Unit
+
+                    override fun replace(account: CachedAccount) = Unit
+
+                    override fun clear() = Unit
+                }
+            val noRing =
+                object : PubkyRing {
+                    override fun isInstalled() = false
+
+                    override fun open(link: String) = false
+                }
+            val noWebPages =
+                object : WebPagePlaces {
+                    override fun needsCard(target: String) = false
+
+                    override suspend fun known(uri: String): PageAnswer? = null
+
+                    override suspend fun forget() = Unit
+
+                    override suspend fun askAgain() = Unit
+
+                    override suspend fun isPlace(uri: String): Boolean? = null
+
+                    override suspend fun save() = Unit
+                }
+            val health = ServiceHealth()
+            val fakeCore =
+                object : PubkyCore {
+                    override fun startSignIn(
+                        typedPosts: Boolean,
+                        signer: Signer,
+                    ) = SignInLink("", "", "", signer)
+
+                    override fun resumeSignIn(pendingState: String) = SignInLink("", "", "", Signer.PubkyRing)
+
+                    override suspend fun awaitSignIn(): SignInStep = throw UnsupportedOperationException()
+
+                    override fun cancelSignIn() = Unit
+
+                    override fun ringCallback(
+                        url: String,
+                        nonce: String,
+                    ): RingCallback? = null
+
+                    override suspend fun installedSession(): SignInStep.SignedIn? = null
+
+                    override suspend fun restoreSession(secret: String) = AccountSession(pk, "homeserver.example")
+
+                    override suspend fun signOut(): Boolean = true
+
+                    override fun forgetSession() = Unit
+
+                    override suspend fun publicGet(uri: String): ByteArray = error("unused")
+
+                    override suspend fun get(path: String): ByteArray = error("unused")
+
+                    override suspend fun list(
+                        dir: String,
+                        cursor: String?,
+                    ) = Page<String>(emptyList(), null)
+
+                    override suspend fun listBookmarks(cursor: String?) = Page<SavedPlace>(emptyList(), null)
+
+                    override fun mayBeMapPlace(target: String) = true
+                }
+            val accountController =
+                AccountController(
+                    createCore = { fakeCore },
+                    secrets = secrets,
+                    cache = emptyCache,
+                    health = health,
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { now },
+                    webPages = noWebPages,
+                )
+            accountController.start()
+            runCurrent()
+            val accountUi = AccountUi(accountController, noRing, health)
+            val accountFlow = accountController.state
+            val enabledFlow = MutableStateFlow(true)
+            val typedIndex =
+                TypedPostIndex(
+                    reader = {
+                        object : TypedPostReader {
+                            override suspend fun own(limit: Int): List<TypedPostView> =
+                                listOf(
+                                    TypedPostView(
+                                        uri = "pubky://$pk/pub/maps/v1/posts/pay1",
+                                        author = pk,
+                                        createdAt = now - 2_000L,
+                                        parent = cafe,
+                                        content = TypedContent.Paid(true, listOf(PaidHow.Lightning), at = now - 2_000L),
+                                    ),
+                                    TypedPostView(
+                                        uri = "pubky://$pk/pub/maps/v1/posts/cond1",
+                                        author = pk,
+                                        createdAt = now - 3_000L,
+                                        parent = park,
+                                        content = TypedContent.Condition("amenity=toilets", ConditionIs.Ok, expiresAt = now + 86_400_000L),
+                                    ),
+                                )
+
+                            override suspend fun of(
+                                user: String,
+                                limit: Int,
+                            ) = emptyList<TypedPostView>()
+
+                            override suspend fun follows() = emptyList<String>()
+
+                            override suspend fun read(versionUri: String) = throw UnsupportedOperationException()
+
+                            override fun normalize(link: String) = link
+                        }
+                    },
+                    store =
+                        object : TypedIndexStore {
+                            private var kept: StoredTypedIndex? = null
+
+                            override fun read(): StoredTypedIndex? = kept
+
+                            override fun write(index: StoredTypedIndex) {
+                                kept = index
+                            }
+
+                            override fun clear() {
+                                kept = null
+                            }
+                        },
+                    account = accountFlow,
+                    enabled = enabledFlow,
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { now },
+                )
+            typedIndex.start()
+            runCurrent()
+
+            var typedSetting by mutableStateOf(true)
+            compose.setContent {
+                PubkyMapsTheme {
+                    MyPostsRoute(
+                        account = accountUi,
+                        writes = null,
+                        onBack = {},
+                        settings = AppSettings(typedPosts = typedSetting),
+                        typedIndex = typedIndex,
+                    )
+                }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText("Posts").assertIsDisplayed()
+            compose.onNodeWithText("Payments").assertIsDisplayed()
+            compose.onNodeWithText("Conditions").assertIsDisplayed()
+            compose.onNodeWithText("Paid here · Paid with Lightning").assertIsDisplayed()
+            compose.onNodeWithText("Condition · Toilet: ok").assertIsDisplayed()
+            assertTrue(
+                typedIndex.state.value.posts
+                    .none { it.author == otherUser },
+            )
+
+            compose.runOnUiThread {
+                typedSetting = false
+                enabledFlow.value = false
+            }
+            runCurrent()
+            compose.waitForIdle()
+            compose.onAllNodesWithText("Paid here · Paid with Lightning").assertCountEquals(0)
+        }
 }

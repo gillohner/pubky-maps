@@ -71,7 +71,10 @@ internal data class CardName(
  * place and which may be a point of the user's own (a dropped pin's), asked of no server; nor what the
  * user keeps on this phone only, which never leaves it.
  */
-internal fun placesToRead(own: OwnData): List<String> {
+internal fun placesToRead(
+    own: OwnData,
+    extraPlaces: List<String> = emptyList(),
+): List<String> {
     if (own.viewer == null) return emptyList()
     val unplaced = unplacedPlaces(own)
     val places =
@@ -79,7 +82,8 @@ internal fun placesToRead(own: OwnData): List<String> {
             own.tags.map { it.place } +
             own.lists.filter { it.kept != Kept.Phone }.flatMap { it.items } +
             own.posts.map { it.place } +
-            own.typedPosts.filter { it.draft is TypedDraft.Rating }.map { it.place }
+            own.typedPosts.map { it.place } +
+            extraPlaces
     return places.distinct().filter { (it !in own.names || it in unplaced) && !it.startsWith("geo:", ignoreCase = true) }
 }
 

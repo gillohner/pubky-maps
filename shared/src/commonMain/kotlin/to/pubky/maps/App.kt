@@ -582,6 +582,21 @@ fun AppNavigation(
                 openWriteDestination = { intent, target -> navController.open(WriteDestination(intent, target)) },
             )
         }
+        val typedIndex = places?.typed?.index
+        if (typedIndex != null) {
+            LaunchedEffect(controller, typedIndex, accountState) {
+                val viewer = (accountState as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user?.publicKey
+                if (viewer == null) {
+                    controller.watchTypedPlaces(emptyList())
+                    return@LaunchedEffect
+                }
+                typedIndex.state.collect { indexState ->
+                    controller.watchTypedPlaces(
+                        indexState.posts.filter { it.author == viewer }.map { it.parent },
+                    )
+                }
+            }
+        }
     }
 
     // A place of the user's own (a Bookmarks or Account page row) opens on the map. A point saved from
@@ -941,6 +956,7 @@ fun AppNavigation(
                 onOpenAllPosts = writes?.let { { navController.open(MyPostsDestination) } },
                 settings = settings,
                 updateReady = updatesState?.readyToInstall != null,
+                typedIndex = places?.typed?.index,
             )
         }
         composable<MyPostsDestination> {
@@ -952,6 +968,7 @@ fun AppNavigation(
                 onOpenPlace = accountPlaceOpener(links, writes?.controller, openOwnPlace),
                 onOpenLink = openLink,
                 settings = settings,
+                typedIndex = places?.typed?.index,
             )
         }
         composable<SavedRoutesDestination> {
