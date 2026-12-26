@@ -24,6 +24,7 @@ import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.Connection
 import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.account.WebPagePlaces
+import to.pubky.maps.account.isSupportedImageBytes
 import to.pubky.maps.account.notPlaces
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedBookmark
@@ -131,6 +132,8 @@ class WriteController(
     private val pinakesServers: Flow<List<String>> = emptyFlow(),
     /** Waits between attempts while offline; the last one repeats. */
     private val retryDelays: List<Duration> = listOf(15.seconds, 30.seconds, 60.seconds, 120.seconds, 300.seconds),
+    /** Keeps phone-only collection covers and cached homeserver collection covers on this phone. */
+    private val covers: CollectionCoverStore = NoCollectionCoverStore,
 ) {
     private val mutableOwn = MutableStateFlow(OwnData())
 
@@ -235,6 +238,9 @@ class WriteController(
     private var sendJob: Job? = null
     private var retryJob: Job? = null
     private var listsJob: Job? = null
+    private var coverFetchJob: Job? = null
+    private var coverFiles: Map<String, String> = emptyMap()
+    private var coversFailed: Set<String> = emptySet()
 
     /**
      * The web pages in the homeserver lists that Pinakes knows as no place ([checkListPages]); [own]
@@ -305,6 +311,7 @@ class WriteController(
             phoneData = io { phone.read() }
             mutableHiddenOverture.value = phoneData.hiddenOverture
             mutablePublicWritesExplained.value = io { phone.flag(PUBLIC_WRITES_EXPLAINED) }
+            ioOrNull { covers.prunePhoneCovers(phoneData.lists.mapNotNull { it.coverImage }.toSet()) }
             publish()
         }
         // The core's library spells places for comparing them; the writes are built once, beside the
@@ -317,6 +324,7 @@ class WriteController(
                 publish()
                 // The places are compared as the core spells them: the names wait for it.
                 nameMissing()
+                syncAccountCovers(prune = false)
             }
         }
         scope.launch { account.collect { state -> enqueue { accountChanged(state) } } }
@@ -1197,12 +1205,14 @@ class WriteController(
     }
 
     /**
-     * Updates [list]'s title, description, item order and/or per-place notes ([revision]) on this
-     * phone or queued for the homeserver.
+     * Updates [list]'s title, description, cover photo, item order and/or per-place notes
+     * ([revision], plus an optional newly picked [newCover] photo) on this phone or queued for
+     * the homeserver.
      */
     fun updateList(
         list: OwnList,
         revision: CollectionRevision,
+        newCover: PreparedPhoto? = null,
     ) = enqueue {
         val cleanName =
             if (revision.name != null) {
@@ -1216,25 +1226,66 @@ class WriteController(
             revision.notes.entries.associate { (place, note) ->
                 normalize(place) to listItemNote(note)
             }
-        val clean =
+        var clean =
             CollectionRevision(
                 name = cleanName,
                 setDescription = revision.setDescription,
                 description = cleanDescription,
+                setCoverImage = revision.setCoverImage,
+                coverImage = if (revision.setCoverImage) revision.coverImage?.trim()?.ifEmpty { null } else null,
                 order = cleanOrder,
                 notes = cleanNotes,
             )
-        if (!clean.hasChanges) return@enqueue
+        if (newCover == null && !clean.hasChanges) return@enqueue
         if (list.kept == Kept.Phone) {
             val current = phoneData.lists.firstOrNull { it.uri == list.uri } ?: list
+            if (newCover != null) {
+                val localUri = ioOrNull { covers.writePhoneCover(newCover.bytes) }
+                if (localUri == null) {
+                    tell("Couldn't keep the cover photo on this phone.")
+                    return@enqueue
+                }
+                clean = clean.copy(setCoverImage = true, coverImage = localUri)
+            }
             val updated = current.withRevision(clean, ::normalize)
             if (updated == current) return@enqueue
             io { phone.putList(updated) }
             phoneData = phoneData.copy(lists = phoneData.lists.replaceOrAppend(list.uri, updated))
+            ioOrNull { covers.prunePhoneCovers(phoneData.lists.mapNotNull { it.coverImage }.toSet()) }
             publish()
             tell("Saved changes to “${updated.name}”.")
         } else {
-            if (!add(WriteTarget("", null), WriteOp.ReviseList(list = list.uri, revision = clean))) return@enqueue
+            var upload: WriteOp.PhotoUpload? = null
+            if (newCover != null) {
+                val built =
+                    build { core, author ->
+                        core.buildCoverFile(author, newCover.bytes, newCover.mimeType, private = list.kept == Kept.Private)
+                    } ?: return@enqueue
+                val outboxPath = ioOrNull { files.write(newCover.bytes) }
+                if (outboxPath == null) {
+                    tell("Couldn't keep the cover photo on this phone.")
+                    return@enqueue
+                }
+                clean = clean.copy(setCoverImage = true, coverImage = built.uri)
+                upload = WriteOp.PhotoUpload(outboxPath, built.path)
+            }
+            val added =
+                add(
+                    WriteTarget("", null),
+                    WriteOp.ReviseList(list = list.uri, revision = clean, coverUpload = upload),
+                )
+            if (!added) {
+                if (upload != null) {
+                    withContext(NonCancellable + io) { runCatching { files.delete(upload.file) } }
+                }
+                return@enqueue
+            }
+            if (newCover != null && clean.coverImage != null) {
+                ioOrNull { covers.writeAccountCover(clean.coverImage, newCover.bytes) }?.let { localUri ->
+                    coverFiles = coverFiles + (clean.coverImage to localUri)
+                    publish()
+                }
+            }
             tell("Saved changes to “${clean.name ?: list.name}”.")
             send()
         }
@@ -1288,6 +1339,7 @@ class WriteController(
             if (list.kept == Kept.Phone) {
                 io { phone.deleteList(list.uri) }
                 phoneData = phoneData.copy(lists = phoneData.lists.filterNot { it.uri == list.uri })
+                ioOrNull { covers.prunePhoneCovers(phoneData.lists.mapNotNull { it.coverImage }.toSet()) }
                 publish()
                 tell("Deleted “${list.name}”.")
             } else {
@@ -1479,6 +1531,10 @@ class WriteController(
             retryJob = null
             listsJob?.cancel()
             listsJob = null
+            coverFetchJob?.cancel()
+            coverFetchJob = null
+            coverFiles = emptyMap()
+            coversFailed = emptySet()
             pagesJob?.cancel()
             pagesJob = null
             pagesChecks++
@@ -1528,8 +1584,9 @@ class WriteController(
                 // The answers Pinakes gave in this process apply at once; the next scan asks about the rest.
                 checkListPages(ask = false)
                 // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
-                val keepFiles = queue.flatMap { (it.op as? WriteOp.Photo)?.uploads.orEmpty().map { u -> u.file } }.toSet()
+                val keepFiles = queuedPhotoFiles(queue)
                 io { files.deleteAllBut(keepFiles) }
+                syncAccountCovers(prune = false)
             } else {
                 queue = emptyList()
                 lists = emptyList()
@@ -1542,13 +1599,17 @@ class WriteController(
         }
         // Signed out, the account's cache and the outbox in it are gone (sign-out, or a start with no
         // stored session); the outbox's photos go too. Loading at start is not signed out.
-        if (state is AccountState.SignedOut) io { files.deleteAllBut(emptySet()) }
+        if (state is AccountState.SignedOut) {
+            io { files.deleteAllBut(emptySet()) }
+            ioOrNull { covers.clearAccountCovers() }
+        }
         accountKnown = state != AccountState.Loading
         publish()
         if (canSend()) {
             send()
             if (!listsTried) loadLists()
             nameMissing()
+            syncAccountCovers(prune = false)
         }
     }
 
@@ -1642,6 +1703,10 @@ class WriteController(
             }
 
             is WriteOp.ReviseList -> {
+                op.coverUpload?.let { upload ->
+                    val bytes = io { files.read(upload.file) } ?: throw CoreFailure.Other("the cover photo is no longer on this phone")
+                    core.putFile(upload.filePath, bytes)
+                }
                 core.reviseList(op.list, op.revision)
             }
 
@@ -1721,14 +1786,34 @@ class WriteController(
     private suspend fun drop(head: QueuedOp) {
         io { store.remove(head.seq) }
         queue = queue.drop(1)
-        (head.op as? WriteOp.Photo)?.let { op ->
-            val remaining = queue.flatMap { (it.op as? WriteOp.Photo)?.uploads.orEmpty().map { u -> u.file } }.toSet()
-            op.uploads.forEach { upload ->
-                if (upload.file !in remaining) io { files.delete(upload.file) }
-            }
-        }
+        deleteUnusedOutboxFiles(head.op)
+        if (head.op is WriteOp.ReviseList) syncAccountCovers(prune = false)
         publish()
     }
+
+    private suspend fun deleteUnusedOutboxFiles(op: WriteOp) {
+        val candidates =
+            when (op) {
+                is WriteOp.Photo -> op.uploads.map { it.file }
+                is WriteOp.ReviseList -> listOfNotNull(op.coverUpload?.file)
+                else -> emptyList()
+            }
+        if (candidates.isEmpty()) return
+        val remaining = queuedPhotoFiles(queue)
+        candidates.forEach { file ->
+            if (file !in remaining) io { files.delete(file) }
+        }
+    }
+
+    private fun queuedPhotoFiles(ops: List<QueuedOp>): Set<String> =
+        ops
+            .flatMap { (_, op) ->
+                when (op) {
+                    is WriteOp.Photo -> op.uploads.map { it.file }
+                    is WriteOp.ReviseList -> listOfNotNull(op.coverUpload?.file)
+                    else -> emptyList()
+                }
+            }.toSet()
 
     private suspend fun confirm(
         op: WriteOp,
@@ -1769,6 +1854,10 @@ class WriteController(
                     editedLists = editedLists + list.uri
                     if (listsLoading) listsSinceScan = listsSinceScan + (list.uri to list)
                 }
+                if (op is WriteOp.ReviseList) {
+                    deleteUnusedOutboxFiles(op)
+                    syncAccountCovers(prune = false)
+                }
             }
 
             is WriteOp.DeleteList -> {
@@ -1776,6 +1865,7 @@ class WriteController(
                 lists = lists.filterNot { it.uri == op.list }
                 editedLists = editedLists - op.list
                 if (listsLoading) listsSinceScan = listsSinceScan - op.list
+                syncAccountCovers(prune = true)
             }
 
             is WriteOp.Post -> {
@@ -1947,6 +2037,7 @@ class WriteController(
         // A root that could not be read, a scan stopped at the cap, or unread folders keep their
         // lists as last read; the page says they may be out of date.
         listsLoaded = scans.all { (_, scan) -> scan != null && scan.complete && scan.unreadPostIds.isEmpty() }
+        syncAccountCovers(prune = listsLoaded)
         publish()
         nameMissing()
     }
@@ -1958,6 +2049,60 @@ class WriteController(
         if (scan.complete || id == null) return false
         val oldest = scan.oldestScannedId ?: return true
         return id < oldest
+    }
+
+    private fun neededAccountCoverUris(): Set<String> =
+        buildSet {
+            lists.mapNotNullTo(this) { it.coverImage?.takeIf { u -> u.startsWith("pubky://", ignoreCase = true) } }
+            queue.forEach { (_, op) ->
+                val uri = (op as? WriteOp.ReviseList)?.revision?.coverImage
+                if (uri != null && uri.startsWith("pubky://", ignoreCase = true)) add(uri)
+            }
+        }
+
+    private suspend fun syncAccountCovers(prune: Boolean) {
+        val needed = neededAccountCoverUris()
+        var updated = coverFiles.filterKeys { it in needed }
+        for (uri in needed) {
+            if (uri !in updated) {
+                ioOrNull { covers.uri(uri) }?.let { localUri -> updated = updated + (uri to localUri) }
+            }
+        }
+        if (updated != coverFiles) coverFiles = updated
+        if (prune) ioOrNull { covers.pruneAccountCovers(needed) }
+        val writer = core
+        if (!canSend() || writer == null || coverFetchJob?.isActive == true) return
+        val missing = needed.filter { it !in coverFiles && it !in coversFailed }
+        if (missing.isEmpty()) return
+        val attempted = missing.toSet()
+        val made = generation
+        coverFetchJob =
+            scope.launch {
+                val loaded = mutableMapOf<String, String>()
+                val failed = mutableSetOf<String>()
+                for (uri in missing) {
+                    val result = attempt { writer.readFile(uri) }
+                    if (result.isFailure) continue
+                    val bytes = result.getOrNull()
+                    if (bytes != null && bytes.size <= MAX_COLLECTION_COVER_BYTES && isSupportedImageBytes(bytes)) {
+                        val localUri = ioOrNull { covers.writeAccountCover(uri, bytes) }
+                        if (localUri != null) loaded[uri] = localUri
+                    } else {
+                        failed += uri
+                    }
+                }
+                enqueue {
+                    if (made != generation) return@enqueue
+                    coverFetchJob = null
+                    if (loaded.isNotEmpty()) coverFiles = coverFiles + loaded
+                    if (failed.isNotEmpty()) coversFailed = coversFailed + failed
+                    if (loaded.isNotEmpty()) publish()
+                    val nowNeeded = neededAccountCoverUris()
+                    if (nowNeeded.any { it !in coverFiles && it !in coversFailed && it !in attempted }) {
+                        syncAccountCovers(prune = false)
+                    }
+                }
+            }
     }
 
     /**
@@ -2148,6 +2293,7 @@ class WriteController(
                 offline = offline && queue.isNotEmpty(),
                 busy =
                     busy && offline && queue.isNotEmpty(),
+                collectionCovers = coverFiles,
             )
     }
 

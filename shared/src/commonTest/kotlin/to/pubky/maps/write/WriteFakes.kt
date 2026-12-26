@@ -102,6 +102,30 @@ class FakePubkyWrites : PubkyWrites {
         )
     }
 
+    override fun buildCoverFile(
+        author: String,
+        image: ByteArray,
+        mimeType: String,
+        private: Boolean,
+    ): BuiltCoverFile {
+        builds += "cover(${image.size}, $mimeType, private=$private)"
+        val root = if (private) "priv" else "pub"
+        val id = "C${image.size}"
+        return BuiltCoverFile(
+            path = "/$root/social/v1/files/$id.jpg",
+            uri = "pubky://$author/$root/social/v1/files/$id.jpg",
+        )
+    }
+
+    var readableFiles: Map<String, ByteArray> = emptyMap()
+    val readFileFailures = ArrayDeque<Throwable?>()
+
+    override suspend fun readFile(uri: String): ByteArray? {
+        call("readFile($uri)")
+        readFileFailures.removeFirstOrNull()?.let { throw it }
+        return readableFiles[uri]
+    }
+
     override fun buildList(
         author: String,
         name: String,
@@ -177,6 +201,7 @@ class FakePubkyWrites : PubkyWrites {
     ): OwnList {
         call(
             "reviseList($listUri, name=${revision.name}, setDesc=${revision.setDescription}, " +
+                "setCover=${revision.setCoverImage}, cover=${revision.coverImage}, " +
                 "order=${revision.order}, notes=${revision.notes})",
         )
         val list = scans.values.flatMap { it.lists }.first { it.uri == listUri }

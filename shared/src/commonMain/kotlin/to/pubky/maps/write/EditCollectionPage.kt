@@ -5,12 +5,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -18,16 +22,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -46,9 +56,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.DragHandleBox
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageBarTitle
@@ -94,6 +106,7 @@ private val BaselineSaver: Saver<CollectionBaseline, Any> =
             buildList {
                 add(b.name)
                 add(b.description)
+                add(b.coverImage)
                 add(b.items.size)
                 addAll(b.items)
                 add(b.notes.size)
@@ -112,6 +125,7 @@ private val BaselineSaver: Saver<CollectionBaseline, Any> =
             var i = 0
             val name = raw[i++] as String
             val description = raw[i++] as String?
+            val coverImage = raw[i++] as String?
             val itemCount = raw[i++] as Int
             val items = (0 until itemCount).map { raw[i++] as String }
             val noteCount = raw[i++] as Int
@@ -132,7 +146,7 @@ private val BaselineSaver: Saver<CollectionBaseline, Any> =
                         put(k, v)
                     }
                 }
-            CollectionBaseline(name, description, items, notes, names)
+            CollectionBaseline(name, description, items, notes, names, coverImage)
         },
     )
 
@@ -143,6 +157,7 @@ internal data class CollectionBaseline(
     val items: List<String>,
     val notes: Map<String, String>,
     val names: Map<String, String> = emptyMap(),
+    val coverImage: String? = null,
 )
 
 /** Builds the minimal [CollectionRevision] between [baseline] and the editor's current state. */
@@ -151,11 +166,13 @@ internal fun buildCollectionRevision(
     name: String,
     description: String,
     entries: List<EditCollectionEntry>,
+    removeCover: Boolean = false,
 ): CollectionRevision {
     val cleanName = listName(name)
     val nameChange = cleanName?.takeIf { it != baseline.name }
     val cleanDescription = listDescription(description)
     val descriptionChanged = cleanDescription != baseline.description
+    val clearCover = removeCover && baseline.coverImage != null
     val order = entries.map { it.place }.takeIf { it != baseline.items }
     val notes = LinkedHashMap<String, String?>()
     for (entry in entries) {
@@ -168,22 +185,26 @@ internal fun buildCollectionRevision(
         name = nameChange,
         setDescription = descriptionChanged,
         description = if (descriptionChanged) cleanDescription else null,
+        setCoverImage = clearCover,
+        coverImage = null,
         order = order,
         notes = notes,
     )
 }
 
 /**
- * Full page to edit an existing collection: title, optional description, drag-to-reorder places (and
- * Move up / Move down actions for TalkBack), and per-place notes. Saving writes one revision (at
- * most one new post version on the homeserver).
+ * Full page to edit an existing collection: title, optional description, cover photo, drag-to-reorder
+ * places (and Move up / Move down actions for TalkBack), and per-place notes. Saving writes one
+ * revision (at most one new post version on the homeserver).
  */
 @Composable
 internal fun EditCollectionPage(
     list: OwnList,
     state: SavedScreenState,
-    onSave: (CollectionRevision) -> Unit,
+    onSave: (CollectionRevision) -> Unit = {},
     onClose: () -> Unit,
+    photos: PhotoInput? = null,
+    onSaveWithCover: ((CollectionRevision, PreparedPhoto?) -> Unit)? = null,
 ) {
     val baseline =
         rememberSaveable(list.uri, stateSaver = BaselineSaver) {
@@ -197,6 +218,7 @@ internal fun EditCollectionPage(
                         list.items
                             .mapNotNull { place -> (list.names[place] ?: state.names[place])?.let { place to it } }
                             .toMap(),
+                    coverImage = list.coverImage,
                 ),
             )
         }.value
@@ -209,15 +231,62 @@ internal fun EditCollectionPage(
             },
         )
     }
+    var pickedCover by remember(list.uri) { mutableStateOf<PreparedPhoto?>(null) }
+    var removeCover by rememberSaveable(list.uri) { mutableStateOf(false) }
+    var preparingCover by remember { mutableStateOf(false) }
+    var coverError by rememberSaveable(list.uri) { mutableStateOf<String?>(null) }
     var editingNoteId by rememberSaveable(list.uri) { mutableStateOf<Int?>(null) }
     var confirmDiscard by rememberSaveable(list.uri) { mutableStateOf(false) }
 
-    val revision = remember(baseline, name, description, entries) { buildCollectionRevision(baseline, name, description, entries) }
+    val launchers =
+        photos?.rememberLaunchers { result ->
+            when (result) {
+                PhotoResult.Preparing -> {
+                    preparingCover = true
+                    coverError = null
+                }
+
+                is PhotoResult.Ready -> {
+                    preparingCover = false
+                    val photo = result.photos.firstOrNull()
+                    if (photo != null) {
+                        pickedCover = photo
+                        removeCover = false
+                        coverError = null
+                    }
+                }
+
+                is PhotoResult.Failed -> {
+                    preparingCover = false
+                    coverError = result.reason
+                }
+
+                PhotoResult.Cancelled -> {
+                    preparingCover = false
+                }
+            }
+        }
+
+    val revision =
+        remember(baseline, name, description, entries, removeCover, pickedCover) {
+            buildCollectionRevision(
+                baseline = baseline,
+                name = name,
+                description = description,
+                entries = entries,
+                removeCover = removeCover && pickedCover == null,
+            )
+        }
+    val hasChanges = revision.hasChanges || pickedCover != null
     val valid =
         canCreateCollection(name, description) &&
             entries.all { itemNoteLength(it.note.orEmpty()) <= LIST_ITEM_NOTE_MAX }
+    val submitSave = {
+        val submit = onSaveWithCover ?: { rev, _ -> onSave(rev) }
+        submit(revision, pickedCover)
+    }
     val closeRequested = {
-        if (revision.hasChanges) confirmDiscard = true else onClose()
+        if (hasChanges) confirmDiscard = true else onClose()
     }
     SystemBack(onBack = closeRequested)
 
@@ -277,8 +346,8 @@ internal fun EditCollectionPage(
                 actions = {
                     Row(Modifier.padding(end = WriteActionEndPadding), verticalAlignment = Alignment.CenterVertically) {
                         Button(
-                            onClick = { onSave(revision) },
-                            enabled = valid && revision.hasChanges,
+                            onClick = submitSave,
+                            enabled = valid && hasChanges && !preparingCover,
                         ) {
                             Text("Save")
                         }
@@ -343,6 +412,26 @@ internal fun EditCollectionPage(
                                 list.kept.explanation,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val shownExistingCover = baseline.coverImage.takeUnless { removeCover }
+                        if (pickedCover != null || shownExistingCover != null || preparingCover || coverError != null ||
+                            launchers != null
+                        ) {
+                            CollectionCoverField(
+                                pickedCover = pickedCover,
+                                existingCover = shownExistingCover,
+                                coverFiles = state.coverFiles,
+                                nexusServers = state.nexusServers,
+                                preparing = preparingCover,
+                                error = coverError,
+                                onChoose = launchers?.let { l -> { l.choose(false, 1) } },
+                                onTake = launchers?.take?.let { take -> { take(false) } },
+                                onRemove = {
+                                    pickedCover = null
+                                    removeCover = baseline.coverImage != null
+                                    coverError = null
+                                },
                             )
                         }
                     }
@@ -519,6 +608,116 @@ private fun EditPlaceNotePage(
                             null
                         },
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CollectionCoverField(
+    pickedCover: PreparedPhoto?,
+    existingCover: String?,
+    coverFiles: Map<String, String>,
+    nexusServers: List<String>,
+    preparing: Boolean,
+    error: String?,
+    onChoose: (() -> Unit)?,
+    onTake: (() -> Unit)?,
+    onRemove: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+        if (pickedCover != null) {
+            var previewFailed by remember(pickedCover) { mutableStateOf(false) }
+            if (!previewFailed) {
+                LocalBytesImage.current(
+                    pickedCover.bytes,
+                    "Selected cover photo",
+                    Modifier.collectionCoverBannerFrame(),
+                    ContentScale.Crop,
+                ) { previewFailed = true }
+            }
+        } else if (existingCover != null) {
+            CollectionCoverBanner(
+                coverImage = existingCover,
+                coverFiles = coverFiles,
+                nexusServers = nexusServers,
+                contentDescription = "Cover photo",
+            )
+        }
+        if (preparing) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        val hasCover = pickedCover != null || existingCover != null
+        if (onChoose != null || hasCover) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
+                if (onChoose != null) {
+                    CoverPickButton(
+                        label = if (hasCover) "Change photo" else "Add cover photo",
+                        enabled = !preparing,
+                        onChoose = onChoose,
+                        onTake = onTake,
+                    )
+                }
+                if (hasCover) {
+                    OutlinedButton(
+                        onClick = onRemove,
+                        enabled = !preparing,
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    ) {
+                        LabelIcon(AppIcons.Delete)
+                        Spacer(Modifier.width(Space.sm))
+                        Text("Remove cover")
+                    }
+                }
+            }
+        }
+        error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun CoverPickButton(
+    label: String,
+    enabled: Boolean,
+    onChoose: () -> Unit,
+    onTake: (() -> Unit)?,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) { if (!enabled) menuOpen = false }
+    Box {
+        OutlinedButton(
+            onClick = { if (onTake != null) menuOpen = true else onChoose() },
+            enabled = enabled,
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+        ) {
+            LabelIcon(AppIcons.AddPhoto)
+            Spacer(Modifier.width(Space.sm))
+            Text(label)
+        }
+        if (onTake != null) {
+            AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Choose photo") },
+                    leadingIcon = { Icon(AppIcons.Gallery, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onChoose()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Take a photo") },
+                    leadingIcon = { Icon(AppIcons.Camera, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onTake()
+                    },
                 )
             }
         }

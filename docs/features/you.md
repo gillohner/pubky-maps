@@ -33,11 +33,12 @@ Sections appear in this order:
    signed in, items kept only on this phone carry the **On this phone** badge, and unsent writes
    show **Not sent yet**. When there is at least one bookmark, **All bookmarks** (or
    **See all `N` bookmarks** past 3) opens the full list directly (Back returns to **You**).
-3. **Collections (`N`):** newest collections (up to 3) with their badge (`On this phone`,
-   `Private`, `Public`) and place count; **New collection** right under the heading creates an
-   empty collection on your phone or homeserver (Title, optional Description, and where it is kept
-   with a plain sentence); tapping a collection opens its page directly (Back returns to **You**).
-   Past 3 collections, **See all `N` collections** opens the collections overview.
+3. **Collections (`N`):** newest collections (up to 3) with their cover thumbnail (when set), badge
+   (`On this phone`, `Private`, `Public`) and place count; **New collection** right under the
+   heading creates an empty collection on your phone or homeserver (Title, optional Description, and
+   where it is kept with a plain sentence); tapping a collection opens its page directly (Back
+   returns to **You**). Past 3 collections, **See all `N` collections** opens the collections
+   overview.
 4. **Posts (`N`):** your public posts, photos and place ratings read from `/pub/social/v1/posts/`
    on your homeserver in one scan (newest first, up to 2000 unskipped posts per scan with older
    cached collections, posts and ratings kept until a full scan completes, cached on the phone in

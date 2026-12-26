@@ -77,6 +77,7 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.write.CollectionCoverThumbnail
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
 import to.pubky.maps.write.KeptLine
@@ -191,6 +192,8 @@ data class YouUiState(
     val refreshing: Boolean = false,
     val keptChoices: List<Kept> = Kept.entries.toList(),
     val defaultKept: Kept = Kept.Private,
+    val coverFiles: Map<String, String> = emptyMap(),
+    val nexusServers: List<String> = emptyList(),
 )
 
 /** Builds [YouUiState] from [account], phone/cached [own] data and [savedRoutes], without network waits. */
@@ -361,6 +364,13 @@ fun youUiState(
         refreshing = refreshing,
         keptChoices = keptChoices,
         defaultKept = defaultKept,
+        coverFiles = own.collectionCovers,
+        nexusServers =
+            settings
+                ?.servers
+                ?.get(Service.Nexus)
+                ?.map { it.url }
+                .orEmpty(),
     )
 }
 
@@ -572,6 +582,8 @@ fun YouScreen(
                     items(state.collections.take(YOU_PREVIEW_ITEMS), key = { "col:${it.uri}" }) { collection ->
                         CollectionPreviewRow(
                             collection = collection,
+                            coverFiles = state.coverFiles,
+                            nexusServers = state.nexusServers,
                             onClick = onOpenCollection?.let { open -> { open(collection.uri) } },
                         )
                     }
@@ -867,13 +879,21 @@ private fun BookmarkPreviewRow(
 @Composable
 private fun CollectionPreviewRow(
     collection: OwnList,
+    coverFiles: Map<String, String>,
+    nexusServers: List<String>,
     onClick: (() -> Unit)?,
 ) {
     ListRow(
         title = collection.name,
         summary = null,
         end = if (onClick != null) RowEnd.Page else RowEnd.None,
-        icon = AppIcons.SavedList,
+        icon = if (collection.coverImage == null) AppIcons.SavedList else null,
+        leading =
+            if (collection.coverImage != null) {
+                { CollectionCoverThumbnail(collection.coverImage, coverFiles, nexusServers) }
+            } else {
+                null
+            },
         onClick = onClick,
         onClickLabel = "Open collection",
         titleMaxLines = ROW_LINES,

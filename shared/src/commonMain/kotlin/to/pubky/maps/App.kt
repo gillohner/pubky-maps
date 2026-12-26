@@ -1278,6 +1278,8 @@ fun AppNavigation(
                         showMapList()
                     },
                     referencePoint = lastUserLocation ?: lastMapCenter,
+                    photos = writes.photos,
+                    onShareText = links?.share,
                 )
             }
         }

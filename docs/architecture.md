@@ -84,6 +84,7 @@ in an Android backup.
 | `account-cache.db` | The user's Profile name, Tags, Bookmarks, Collections, and public place posts/photos; the names, points and summaries kept for homeserver Bookmarks, collection items and posts; the outbox of writes; Pinakes' no-place and no-name answers (SQLDelight) | Deleted |
 | `avatars/` | The signed-in user's cached Profile picture (`<publicKey>-<hash>.img`) | Deleted |
 | `outbox-photos/` | Photos waiting in the outbox | Deleted |
+| `collection-covers/` | Phone-only collection covers (`phone/`, kept) and cached homeserver collection covers (`account/`, deleted) | `account/` deleted, `phone/` kept |
 | `phone-data.db` | What the user keeps on the phone only (Bookmarks, Collections) with their names, points and summaries; which `geo:` places were Bookmarked from a dropped pin or typed coordinates; locally hidden Overture places (`hidden_overture`) | Kept |
 | `place-cache.db` | What each place page showed, for reopening offline | Kept (own Tags and collections shown only to the account that saw them) |
 | `maplibre.db` | MapLibre's map cache and offline maps | Kept |

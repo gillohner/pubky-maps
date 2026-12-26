@@ -62,6 +62,23 @@ interface PubkyWrites {
         return BuiltPhoto(filePath = built.filePaths.single(), post = built.post)
     }
 
+    /**
+     * A collection cover photo's remote path (`/{pub|priv}/social/v1/files/<hash>.<ext>`) and
+     * `pubky://` URI.
+     */
+    fun buildCoverFile(
+        author: String,
+        image: ByteArray,
+        mimeType: String,
+        private: Boolean,
+    ): BuiltCoverFile = throw UnsupportedOperationException("cover uploads are not supported in this test fake")
+
+    /**
+     * Reads a stored file URI (`pubky://<owner>/{pub|priv}/social/v1/files/<name>`) for caching
+     * collection covers locally; returns null when missing or unsupported.
+     */
+    suspend fun readFile(uri: String): ByteArray? = null
+
     /** A list holding [places], with [description] when not null: public under `/pub`, [private] under `/priv`. */
     fun buildList(
         author: String,
@@ -178,6 +195,12 @@ data class BuiltPhotoSet(
 data class BuiltPhoto(
     val filePath: String,
     val post: BuiltWrite,
+)
+
+/** A collection cover photo's upload path and `pubky://` URI. */
+data class BuiltCoverFile(
+    val path: String,
+    val uri: String,
 )
 
 /** The lists, place posts and place ratings found in one root, and the posts read that are none of them (pass as `skip`). */

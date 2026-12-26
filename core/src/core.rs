@@ -134,6 +134,7 @@ pub struct OwnCollection {
     pub private: bool,
     pub name: String,
     pub description: Option<String>,
+    pub cover_image: Option<String>,
     /// Its items that can be places on a map, in the list's order.
     pub items: Vec<CollectionItem>,
     /// How many of its items are not places (another app's posts or profiles: the folders are
@@ -880,6 +881,7 @@ fn own_collection(
         private,
         name: content.name,
         description: content.description,
+        cover_image: content.cover_image,
         other_items: u32::try_from(all - items.len()).unwrap_or(u32::MAX),
         items,
     })
@@ -2024,6 +2026,41 @@ mod tests {
         assert!(missing.complete);
         assert!(missing.ids.is_empty());
         assert_eq!(missing.oldest_scanned_id, None);
+    }
+
+    #[test]
+    fn collection_scan_keeps_cover_image() {
+        let cover = format!("pubky://{SCAN_AUTHOR}/pub/social/v1/files/abc.jpg");
+        let list = objects::build_collection(SCAN_AUTHOR.into(), "With cover".into(), None, vec![])
+            .unwrap();
+        let edited = objects::edit_collection(
+            SCAN_AUTHOR.into(),
+            list.id.clone(),
+            list.edit_id.unwrap(),
+            list.json,
+            objects::CollectionEdit::Revise {
+                name: None,
+                set_description: false,
+                description: None,
+                set_cover_image: true,
+                cover_image: Some(cover.clone()),
+                order: None,
+                notes: vec![],
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let scan = collection_scan(
+            Root::Pub,
+            SCAN_AUTHOR,
+            false,
+            vec![(list.id, Ok(Some((edited.edit_id.unwrap(), edited.json))))],
+        )
+        .unwrap();
+        assert_eq!(
+            scan.collections[0].cover_image.as_deref(),
+            Some(cover.as_str())
+        );
     }
 
     #[test]

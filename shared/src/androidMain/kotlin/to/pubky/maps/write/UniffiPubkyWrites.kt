@@ -17,6 +17,7 @@ import to.pubky.maps.core.PaymentMethod
 import to.pubky.maps.core.PhotoAttachment
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.TypedPostDraft
+import to.pubky.maps.core.buildCollectionCoverFile
 import to.pubky.maps.core.buildPhotoFile
 import to.pubky.maps.core.buildPhotoPost
 import to.pubky.maps.core.buildReview
@@ -73,6 +74,48 @@ class UniffiPubkyWrites(
                 post = buildPhotoPost(author, place, attachments, caption).toWrite(),
             )
         }
+
+    override fun buildCoverFile(
+        author: String,
+        image: ByteArray,
+        mimeType: String,
+        private: Boolean,
+    ): BuiltCoverFile =
+        mapped {
+            val built = buildCollectionCoverFile(author, image, mimeType, private)
+            BuiltCoverFile(path = built.path, uri = built.uri)
+        }
+
+    override suspend fun readFile(uri: String): ByteArray? {
+        val rest = uri.removePrefix("pubky://")
+        if (rest == uri) return null
+        val slash = rest.indexOf('/')
+        if (slash <= 0) return null
+        val owner = rest.substring(0, slash)
+        val path = rest.substring(slash)
+        if (!path.startsWith("/pub/social/v1/files/") && !path.startsWith("/priv/social/v1/files/")) return null
+        return try {
+            mapped {
+                val c = core()
+                if (path.startsWith("/priv/")) {
+                    if (c.currentSession()?.publicKey == owner) c.get(path) else null
+                } else {
+                    try {
+                        c.publicGetBounded(uri, MAX_COLLECTION_COVER_BYTES.toULong())
+                    } catch (e: CoreException.NotFound) {
+                        throw e
+                    } catch (e: CoreException) {
+                        // Public file of the signed-in user may still be readable via own storage.
+                        if (c.currentSession()?.publicKey == owner) c.get(path) else throw e
+                    }
+                }
+            }
+        } catch (_: CoreFailure.NotFound) {
+            null
+        } catch (_: CoreFailure.Other) {
+            null
+        }
+    }
 
     override fun buildList(
         author: String,
@@ -138,6 +181,8 @@ class UniffiPubkyWrites(
                 name = revision.name,
                 setDescription = revision.setDescription,
                 description = revision.description,
+                setCoverImage = revision.setCoverImage,
+                coverImage = revision.coverImage,
                 order = revision.order,
                 notes = revision.notes.map { (uri, note) -> CollectionItem(uri, note) },
             )
@@ -234,6 +279,7 @@ internal fun OwnCollection.toOwnList() =
         description = listDescription(description),
         otherItems = otherItems.toInt(),
         notes = items.mapNotNull { item -> listItemNote(item.note)?.let { item.uri to it } }.toMap(),
+        coverImage = coverImage?.trim()?.takeIf { it.isNotEmpty() },
     )
 
 private fun BuiltObject.toWrite() = BuiltWrite(path = path, uri = uri, json = json)

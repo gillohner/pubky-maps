@@ -69,6 +69,8 @@ pub enum CollectionEdit {
         name: Option<String>,
         set_description: bool,
         description: Option<String>,
+        set_cover_image: bool,
+        cover_image: Option<String>,
         order: Option<Vec<String>>,
         notes: Vec<CollectionItem>,
     },
@@ -240,9 +242,10 @@ fn heic_error() -> CoreError {
     CoreError::validation("HEIC/HEIF photos are not supported: convert to JPEG or WebP first")
 }
 
-/// The file object of a photo: `/pub/social/v1/files/{blake3}.{jpg|png|webp}`. The type is
-/// detected from the bytes and must match `mime_type`; HEIC is refused. Strip EXIF before.
-pub(crate) fn photo_file(
+/// The file object of a photo under `root`: `/{pub|priv}/social/v1/files/{blake3}.{jpg|png|webp}`.
+/// The type is detected from the bytes and must match `mime_type`; HEIC is refused. Strip EXIF before.
+pub(crate) fn photo_file_in(
+    root: Root,
     author: &str,
     bytes: Vec<u8>,
     mime_type: &str,
@@ -264,20 +267,45 @@ pub(crate) fn photo_file(
         )));
     }
     debug_assert!(PHOTO_TYPES.contains(&detected));
-    let created = PubkySocialFile::create_file(bytes, detected, Root::Pub).map_err(validation)?;
+    let created = PubkySocialFile::create_file(bytes, detected, root).map_err(validation)?;
     let filename = created
         .path
         .rsplit('/')
         .next()
         .unwrap_or_default()
         .to_string();
+    let uri = match root {
+        Root::Pub => file_uri_builder(author.to_string(), filename),
+        Root::Priv => format!("pubky://{author}{}", created.path),
+    };
     let file = BuiltFile {
-        uri: file_uri_builder(author.to_string(), filename),
+        uri,
         id: created.id,
         path: created.path,
         mime_type: detected.to_string(),
     };
     Ok((file, created.file.0))
+}
+
+/// The file object of a photo: `/pub/social/v1/files/{blake3}.{jpg|png|webp}`. The type is
+/// detected from the bytes and must match `mime_type`; HEIC is refused. Strip EXIF before.
+pub(crate) fn photo_file(
+    author: &str,
+    bytes: Vec<u8>,
+    mime_type: &str,
+) -> Result<(BuiltFile, Vec<u8>), CoreError> {
+    photo_file_in(Root::Pub, author, bytes, mime_type)
+}
+
+/// The address a collection cover photo will be uploaded to (under `/pub` or, when `private`, `/priv`).
+#[uniffi::export]
+pub fn build_collection_cover_file(
+    author: String,
+    image: Vec<u8>,
+    mime_type: String,
+    private: bool,
+) -> Result<BuiltFile, CoreError> {
+    photo_file_in(root_of(private), &author, image, &mime_type).map(|(file, _)| file)
 }
 
 /// The address a photo will be uploaded to (no bytes are kept).
@@ -617,6 +645,8 @@ pub(crate) fn edit_collection_in(
             name,
             set_description,
             description,
+            set_cover_image,
+            cover_image,
             order,
             notes,
         } => {
@@ -635,6 +665,16 @@ pub(crate) fn edit_collection_in(
                 });
                 if trimmed != content.description {
                     content.description = trimmed;
+                    updated = true;
+                }
+            }
+            if set_cover_image {
+                let trimmed = cover_image.and_then(|c| {
+                    let t = pubky_social_specs::frozen_trim(&c);
+                    (!t.is_empty()).then(|| t.to_string())
+                });
+                if trimmed != content.cover_image {
+                    content.cover_image = trimmed;
                     updated = true;
                 }
             }
@@ -1428,6 +1468,8 @@ mod tests {
                 name: Some("  Great Coffee  ".into()),
                 set_description: true,
                 description: Some("   ".into()),
+                set_cover_image: false,
+                cover_image: None,
                 order: Some(vec![p2.clone(), p1.clone()]),
                 notes: vec![
                     CollectionItem {
@@ -1470,6 +1512,8 @@ mod tests {
                 name: Some("Great Coffee".into()),
                 set_description: true,
                 description: None,
+                set_cover_image: false,
+                cover_image: None,
                 order: Some(vec![p2.clone(), p1.clone(), p3.clone()]),
                 notes: vec![CollectionItem {
                     uri: p2,
@@ -1479,6 +1523,125 @@ mod tests {
         )
         .unwrap();
         assert_eq!(noop, None);
+    }
+
+    #[test]
+    fn revise_collection_sets_and_clears_cover_image_and_enforces_root_rules() {
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+        let pub_cover =
+            build_collection_cover_file(AUTHOR.into(), jpeg.to_vec(), "image/jpeg".into(), false)
+                .unwrap();
+        let priv_cover =
+            build_collection_cover_file(AUTHOR.into(), jpeg.to_vec(), "image/jpeg".into(), true)
+                .unwrap();
+        assert!(pub_cover.path.starts_with("/pub/social/v1/files/"));
+        assert!(
+            pub_cover
+                .uri
+                .starts_with(&format!("pubky://{AUTHOR}/pub/social/v1/files/"))
+        );
+        assert!(priv_cover.path.starts_with("/priv/social/v1/files/"));
+        assert!(
+            priv_cover
+                .uri
+                .starts_with(&format!("pubky://{AUTHOR}/priv/social/v1/files/"))
+        );
+
+        let pub_list =
+            build_collection(AUTHOR.into(), "Public spots".into(), None, vec![]).unwrap();
+        let with_cover = edit_collection(
+            AUTHOR.into(),
+            pub_list.id.clone(),
+            pub_list.edit_id.clone().unwrap(),
+            pub_list.json.clone(),
+            CollectionEdit::Revise {
+                name: None,
+                set_description: false,
+                description: None,
+                set_cover_image: true,
+                cover_image: Some(pub_cover.uri.clone()),
+                order: None,
+                notes: vec![],
+            },
+        )
+        .unwrap()
+        .expect("cover added");
+        assert_eq!(
+            collection_of(&with_cover.json)
+                .unwrap()
+                .cover_image
+                .as_deref(),
+            Some(pub_cover.uri.as_str())
+        );
+
+        // Public collection rejects a /priv cover file.
+        assert!(
+            edit_collection(
+                AUTHOR.into(),
+                pub_list.id.clone(),
+                with_cover.edit_id.clone().unwrap(),
+                with_cover.json.clone(),
+                CollectionEdit::Revise {
+                    name: None,
+                    set_description: false,
+                    description: None,
+                    set_cover_image: true,
+                    cover_image: Some(priv_cover.uri.clone()),
+                    order: None,
+                    notes: vec![],
+                },
+            )
+            .is_err()
+        );
+
+        // Clearing cover removes it cleanly.
+        let cleared = edit_collection(
+            AUTHOR.into(),
+            pub_list.id,
+            with_cover.edit_id.unwrap(),
+            with_cover.json,
+            CollectionEdit::Revise {
+                name: None,
+                set_description: false,
+                description: None,
+                set_cover_image: true,
+                cover_image: None,
+                order: None,
+                notes: vec![],
+            },
+        )
+        .unwrap()
+        .expect("cover cleared");
+        assert_eq!(collection_of(&cleared.json).unwrap().cover_image, None);
+
+        // Private collection accepts its own /priv cover file.
+        let priv_list =
+            build_list(AUTHOR.into(), "Private spots".into(), None, vec![], true).unwrap();
+        let priv_edited = edit_collection_in(
+            Root::Priv,
+            AUTHOR.into(),
+            priv_list.id,
+            priv_list.edit_id.unwrap(),
+            priv_list.json,
+            CollectionEdit::Revise {
+                name: None,
+                set_description: false,
+                description: None,
+                set_cover_image: true,
+                cover_image: Some(priv_cover.uri.clone()),
+                order: None,
+                notes: vec![],
+            },
+        )
+        .unwrap()
+        .expect("private cover added");
+        assert_eq!(
+            collection_of(&priv_edited.json)
+                .unwrap()
+                .cover_image
+                .as_deref(),
+            Some(priv_cover.uri.as_str())
+        );
     }
 
     #[test]
@@ -1509,6 +1672,8 @@ mod tests {
                     name: Some(" \u{0085} ".into()),
                     set_description: false,
                     description: None,
+                    set_cover_image: false,
+                    cover_image: None,
                     order: None,
                     notes: vec![],
                 },
@@ -1527,6 +1692,8 @@ mod tests {
                     name: Some("a".repeat(101)),
                     set_description: false,
                     description: None,
+                    set_cover_image: false,
+                    cover_image: None,
                     order: None,
                     notes: vec![],
                 },
@@ -1545,6 +1712,8 @@ mod tests {
                     name: None,
                     set_description: true,
                     description: Some("b".repeat(501)),
+                    set_cover_image: false,
+                    cover_image: None,
                     order: None,
                     notes: vec![],
                 },
@@ -1563,6 +1732,8 @@ mod tests {
                     name: None,
                     set_description: false,
                     description: None,
+                    set_cover_image: false,
+                    cover_image: None,
                     order: None,
                     notes: vec![CollectionItem {
                         uri: p1,

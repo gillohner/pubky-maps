@@ -141,6 +141,8 @@ data class OwnData(
      * a write, a card read). A place in a collection on this phone has its own ([OwnList.points]).
      */
     val points: Map<String, GeoPoint> = emptyMap(),
+    /** Cached local `file://...` URIs for homeserver collection covers (`coverImage` URI -> local URI). */
+    val collectionCovers: Map<String, String> = emptyMap(),
 ) {
     /** What the user has about the place whose links are [links] (each spelled as the core stores it). */
     fun forPlace(links: Set<String>): OwnPlace {
