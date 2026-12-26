@@ -1,5 +1,6 @@
 package to.pubky.maps.map
 
+import androidx.compose.ui.unit.dp
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -68,6 +69,7 @@ import to.pubky.maps.status.ServicePart
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -94,7 +96,11 @@ class MapLayerStatusTest {
                 MapDetailStatus.Offline,
                 MapDetailStatus.NeedsConnection,
             )
+        val cities = listOf(lucerneView, nairobiView, tokyoView)
         for (detail in MapDetail.entries) {
+            assertFalse(detail.title.isBlank(), "${detail.name} title must not be blank")
+            assertFalse(detail.reachName.isBlank(), "${detail.name} reachName must not be blank")
+            assertTrue(detail.nearestTargetZoom(0.0) > 0.0, "${detail.name} nearestTargetZoom must be positive")
             for (status in allStates) {
                 val message = layerStatusMessage(detail, status)
                 if (status == MapDetailStatus.Drawn) {
@@ -110,51 +116,81 @@ class MapLayerStatusTest {
                     }
                 }
             }
-            // Verify detailStatus evaluates every detail across Offline, Loading, Empty, Drawn, Unreachable and TooFarOut.
-            val offlineSignal = MapDetailStatusSignals(MapLayerChoice(MapType.Default, setOf(detail), usable = false), 15.0, lucerneView)
-            val offlineStatus = assertNotNull(detailStatus(detail, offlineSignal), "${detail.name} offline")
-            if (detail.needsConnection) {
-                assertEquals(MapDetailStatus.Offline, offlineStatus, "${detail.name} must be Offline when !usable")
-            } else {
-                assertTrue(offlineStatus != MapDetailStatus.Offline, "${detail.name} works offline")
-            }
+            for (cityView in cities) {
+                // Verify detailStatus evaluates every detail across Offline, Loading, Empty, Drawn, Unreachable and TooFarOut.
+                val offlineSignal = MapDetailStatusSignals(MapLayerChoice(MapType.Default, setOf(detail), usable = false), 15.0, cityView)
+                val offlineStatus = assertNotNull(detailStatus(detail, offlineSignal), "${detail.name} offline in $cityView")
+                if (detail.needsConnection) {
+                    assertEquals(MapDetailStatus.Offline, offlineStatus, "${detail.name} must be Offline when !usable")
+                } else {
+                    assertTrue(offlineStatus != MapDetailStatus.Offline, "${detail.name} works offline")
+                }
 
-            val loadingSignals = loadingSignalsFor(detail)
-            assertEquals(MapDetailStatus.Loading, detailStatus(detail, loadingSignals), "${detail.name} loading")
+                val loadingSignals = loadingSignalsFor(detail, cityView)
+                assertEquals(MapDetailStatus.Loading, detailStatus(detail, loadingSignals), "${detail.name} loading in $cityView")
 
-            val drawnSignals = drawnSignalsFor(detail)
-            assertEquals(MapDetailStatus.Drawn, detailStatus(detail, drawnSignals), "${detail.name} drawn")
+                val drawnSignals = drawnSignalsFor(detail, cityView)
+                assertEquals(MapDetailStatus.Drawn, detailStatus(detail, drawnSignals), "${detail.name} drawn in $cityView")
 
-            val emptySignals = emptySignalsFor(detail)
-            if (detail !in setOf(MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking)) {
-                assertIs<MapDetailStatus.Empty>(detailStatus(detail, emptySignals), "${detail.name} empty")
-            }
+                val emptySignals = emptySignalsFor(detail, cityView)
+                if (detail !in setOf(MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking)) {
+                    assertIs<MapDetailStatus.Empty>(detailStatus(detail, emptySignals), "${detail.name} empty in $cityView")
+                }
 
-            if (detail.service != null) {
-                val unreachableSignals = unreachableSignalsFor(detail)
-                assertEquals(
-                    MapDetailStatus.Unreachable,
-                    detailStatus(detail, unreachableSignals),
-                    "${detail.name} unreachable",
-                )
-            }
-
-            val minZoom = minZoomOf(detail)
-            if (minZoom > 0.0) {
-                val tooFarSignals =
-                    MapDetailStatusSignals(
-                        choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true),
-                        zoom = minZoom - 0.5,
-                        view = lucerneView,
+                if (detail.service != null) {
+                    val unreachableSignals = unreachableSignalsFor(detail, cityView)
+                    assertEquals(
+                        MapDetailStatus.Unreachable,
+                        detailStatus(detail, unreachableSignals),
+                        "${detail.name} unreachable in $cityView",
                     )
-                val status = assertIs<MapDetailStatus.TooFarOut>(detailStatus(detail, tooFarSignals), "${detail.name} too far out")
-                assertEquals(minZoom, status.minZoom)
+                }
+
+                val minZoom = minZoomOf(detail)
+                if (minZoom > 0.0) {
+                    val tooFarSignals =
+                        MapDetailStatusSignals(
+                            choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true),
+                            zoom = minZoom - 0.5,
+                            view = cityView,
+                        )
+                    val status =
+                        assertIs<MapDetailStatus.TooFarOut>(
+                            detailStatus(detail, tooFarSignals),
+                            "${detail.name} too far out in $cityView",
+                        )
+                    assertEquals(minZoom, status.minZoom)
+                }
             }
         }
         assertEquals(14.0, WheelchairLayer.MIN_ZOOM)
         assertEquals(14.0, VeganLayer.MIN_ZOOM)
         assertEquals(14.1, MapDetail.Wheelchair.nearestTargetZoom(12.0))
         assertEquals(14.1, MapDetail.Vegan.nearestTargetZoom(12.0))
+        val bitcoinOfflineNeedsList =
+            MapDetailStatusSignals(
+                choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Bitcoin), usable = false),
+                zoom = 15.0,
+                view = nairobiView,
+                bitcoin = BitcoinLayerState.NeedsConnection,
+            )
+        assertEquals(MapDetailStatus.NeedsConnection, detailStatus(MapDetail.Bitcoin, bitcoinOfflineNeedsList))
+    }
+
+    @Test
+    fun detailGridColumnsAdaptAcrossPhoneWidthsAndFontScales() {
+        assertEquals(3, detailGridColumns(availableWidth = 312.dp, fontScale = 1.0f)) // 360 dp phone
+        assertEquals(2, detailGridColumns(availableWidth = 312.dp, fontScale = 1.3f))
+        assertEquals(2, detailGridColumns(availableWidth = 312.dp, fontScale = 2.0f))
+        assertEquals(3, detailGridColumns(availableWidth = 336.dp, fontScale = 1.0f)) // 384 dp phone
+        assertEquals(3, detailGridColumns(availableWidth = 336.dp, fontScale = 1.3f))
+        assertEquals(2, detailGridColumns(availableWidth = 336.dp, fontScale = 1.5f))
+        assertEquals(4, detailGridColumns(availableWidth = 345.dp, fontScale = 1.0f)) // 393 dp phone
+        assertEquals(3, detailGridColumns(availableWidth = 345.dp, fontScale = 1.15f))
+        assertEquals(4, detailGridColumns(availableWidth = 363.4.dp, fontScale = 1.0f)) // 412 dp @ 2.625x Pixel 7
+        assertEquals(3, detailGridColumns(availableWidth = 364.dp, fontScale = 1.3f))
+        assertEquals(2, detailGridColumns(availableWidth = 364.dp, fontScale = 2.0f))
+        assertEquals(4, detailGridColumns(availableWidth = 384.dp, fontScale = 1.0f)) // tablet cap
     }
 
     @Test
@@ -969,12 +1005,15 @@ class MapLayerStatusTest {
             MapDetail.Bookmarks, MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking, MapDetail.Bitcoin -> 0.0
         }
 
-    private fun loadingSignalsFor(detail: MapDetail): MapDetailStatusSignals {
+    private fun loadingSignalsFor(
+        detail: MapDetail,
+        view: GeoBox = lucerneView,
+    ): MapDetailStatusSignals {
         val choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true)
         return MapDetailStatusSignals(
             choice = choice,
             zoom = 17.0,
-            view = lucerneView,
+            view = view,
             tileStates = detail.service?.let { mapOf(it to TileLayerState.Finding) }.orEmpty(),
             pubkyPlaces = MapPlacesState(hidden = false, loading = true),
             ownLoaded = false,
@@ -988,14 +1027,17 @@ class MapLayerStatusTest {
         )
     }
 
-    private fun drawnSignalsFor(detail: MapDetail): MapDetailStatusSignals {
+    private fun drawnSignalsFor(
+        detail: MapDetail,
+        view: GeoBox = lucerneView,
+    ): MapDetailStatusSignals {
         val choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true)
         val server = detail.service?.let { ServerDefaults.lists[it].firstOrNull() }
-        val point = GeoPoint(47.05, 8.31)
+        val point = view.center
         return MapDetailStatusSignals(
             choice = choice,
             zoom = 17.0,
-            view = lucerneView,
+            view = view,
             tileStates =
                 if (detail.service != null &&
                     server != null
@@ -1010,7 +1052,7 @@ class MapLayerStatusTest {
                         listOf(
                             MapPlace("https://osm.org/node/1", "A", point.lat, point.lon, type = "Cafe", category = "amenity/cafe"),
                         ),
-                    area = lucerneView,
+                    area = view,
                     hidden = false,
                 ),
             ownLoaded = true,
@@ -1036,29 +1078,59 @@ class MapLayerStatusTest {
                 ),
             trailConditions =
                 CellLayerState(
-                    places = listOf(TrailWay(OsmId(OsmType.Way, 1), listOf(point, GeoPoint(47.051, 8.311)), "T", SacScale.Hiking)),
+                    places =
+                        listOf(
+                            TrailWay(
+                                OsmId(OsmType.Way, 1),
+                                listOf(point, GeoPoint(point.lat + 0.001, point.lon + 0.001)),
+                                "T",
+                                SacScale.Hiking,
+                            ),
+                        ),
                     zoomedOut = false,
                 ),
             foraging =
                 ForagingLayerState(
-                    cells = listOf(ForagingForecast(ForagingCell(470, 83), 50, ForagingRating.Fair, 10.0, 5.0, 12.0, 6.0, emptyList(), 0L)),
+                    cells =
+                        listOf(
+                            ForagingForecast(
+                                ForagingCell((point.lat * 10.0).roundToInt(), (point.lon * 10.0).roundToInt()),
+                                50,
+                                ForagingRating.Fair,
+                                10.0,
+                                5.0,
+                                12.0,
+                                6.0,
+                                emptyList(),
+                                0L,
+                            ),
+                        ),
                     zoomedOut = false,
                 ),
             foragingFinds =
                 ForagingFindsState(
-                    cells = listOf(ForagingFindArea(ForagingFindCell(4705, 831), 1)),
+                    cells =
+                        listOf(
+                            ForagingFindArea(
+                                ForagingFindCell((point.lat * 100.0).roundToInt(), (point.lon * 100.0).roundToInt()),
+                                1,
+                            ),
+                        ),
                     zoomedOut = false,
                 ),
         )
     }
 
-    private fun emptySignalsFor(detail: MapDetail): MapDetailStatusSignals {
+    private fun emptySignalsFor(
+        detail: MapDetail,
+        view: GeoBox = lucerneView,
+    ): MapDetailStatusSignals {
         val choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true)
         return MapDetailStatusSignals(
             choice = choice,
             zoom = 17.0,
-            view = lucerneView,
-            pubkyPlaces = MapPlacesState(places = emptyList(), area = lucerneView, hidden = false),
+            view = view,
+            pubkyPlaces = MapPlacesState(places = emptyList(), area = view, hidden = false),
             ownLoaded = true,
             savedPins = emptyList(),
             streetPhotos = StreetPhotoLayerState.Shown(StreetPhotoTiles("https://p.test/{z}/{x}/{y}.mvt", 15, "https://p.test")),
@@ -1073,14 +1145,17 @@ class MapLayerStatusTest {
         )
     }
 
-    private fun unreachableSignalsFor(detail: MapDetail): MapDetailStatusSignals {
+    private fun unreachableSignalsFor(
+        detail: MapDetail,
+        view: GeoBox = lucerneView,
+    ): MapDetailStatusSignals {
         val choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true)
         return MapDetailStatusSignals(
             choice = choice,
             zoom = 17.0,
-            view = lucerneView,
+            view = view,
             tileStates = detail.service?.let { mapOf(it to TileLayerState.Unreachable) }.orEmpty(),
-            pubkyPlaces = MapPlacesState(places = emptyList(), area = lucerneView, hidden = false, unreachable = true),
+            pubkyPlaces = MapPlacesState(places = emptyList(), area = view, hidden = false, unreachable = true),
             streetPhotos = StreetPhotoLayerState.Unreachable,
             bitcoin = BitcoinLayerState.Unreachable,
             wheelchair = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),

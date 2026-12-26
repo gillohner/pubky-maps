@@ -263,7 +263,8 @@ sheet:
    streets from zoom 15), borders, white labels with a dark halo for places, streets and water,
    POI icons and names, and Pubky places, Bookmarks and route lines on top (the same in light and
    dark themes; restored when switched off).
-2. **On the map**: one toggle per layer, four to a row on a phone (fewer at a large font).
+2. **On the map**: one toggle per layer, four to a row on a phone (fewer on a narrow phone or at a
+   large font, each row filled edge to edge).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes), and
    **Hiking** (signed hiking trails and mountain trail difficulty from `sac_scale` at zoom 14+) are

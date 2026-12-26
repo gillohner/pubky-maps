@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -65,6 +63,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapDetailSection
@@ -274,7 +273,16 @@ private fun MapTypeTile(
     }
 }
 
-/** The map details as toggles, as many to a row as fit their names: TalkBack reads each as a switch. */
+/** How many detail tiles fit side-by-side inside [availableWidth] at [fontScale]. */
+internal fun detailGridColumns(
+    availableWidth: Dp,
+    fontScale: Float,
+): Int {
+    val least = DETAIL_TILE_WIDTH * fontScale.coerceIn(1f, 2f)
+    return ((availableWidth + Space.md) / (least + Space.md)).toInt().coerceIn(2, 4)
+}
+
+/** The map details as toggles, in weighted rows so pixel rounding never wraps a tile off its row: TalkBack reads each as a switch. */
 @Composable
 private fun DetailGrid(
     details: List<MapDetail>,
@@ -283,24 +291,25 @@ private fun DetailGrid(
     onChange: (MapDetail, Boolean) -> Unit,
 ) {
     BoxWithConstraints(Modifier.padding(horizontal = Space.xl).widthIn(max = LAYER_ROWS_MAX_WIDTH).fillMaxWidth()) {
-        val fontScale = LocalDensity.current.fontScale
-        val least = DETAIL_TILE_WIDTH * fontScale.coerceIn(1f, 2f)
-        val columns = ((maxWidth + Space.md) / (least + Space.md)).toInt().coerceIn(2, 4)
-        val width = (maxWidth - Space.md * (columns - 1)) / columns
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(Space.md),
-            verticalArrangement = Arrangement.spacedBy(Space.md),
-            maxItemsInEachRow = columns,
-        ) {
-            for (detail in details) {
-                DetailToggle(
-                    detail = detail,
-                    on = detail in choice.details,
-                    available = choice.available(detail),
-                    status = statuses[detail],
-                    onChange = { onChange(detail, it) },
-                    modifier = Modifier.width(width),
-                )
+        val columns = detailGridColumns(maxWidth, LocalDensity.current.fontScale)
+        Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
+            for (row in details.chunked(columns)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Space.md),
+                ) {
+                    for (detail in row) {
+                        DetailToggle(
+                            detail = detail,
+                            on = detail in choice.details,
+                            available = choice.available(detail),
+                            status = statuses[detail],
+                            onChange = { onChange(detail, it) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
     }
