@@ -90,11 +90,11 @@ class WriteControllerTest {
     /** Calls to the homeserver other than reading the lists. */
     private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") }
 
-    private fun TestScope.controller(): WriteController {
+    private fun TestScope.controller(writeStore: WriteStore = store): WriteController {
         val controller =
             WriteController(
                 writes = { writes },
-                store = store,
+                store = writeStore,
                 phone = phone,
                 files = files,
                 account = account,
@@ -3162,5 +3162,438 @@ class WriteControllerTest {
                     .savedAt,
             )
             assertEquals(0L, cached.bookmarks.single().savedAt)
+        }
+
+    @Test
+    fun unsaveManyQueuesHomeserverPartBeforeRemovingPhoneBookmarks() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            phone.save(PhoneSaved(phonePlace, "Phone spot", savedAt = 400L, point = GeoPoint(47.37, 8.54)))
+            signedIn()
+            val failingOutbox =
+                object : MemoryWriteStore() {
+                    var failEnqueue = false
+
+                    override fun enqueue(op: WriteOp): QueuedOp {
+                        check(!failEnqueue) { "outbox full" }
+                        return super.enqueue(op)
+                    }
+                }
+            val writer = controller(writeStore = failingOutbox)
+            writer.save(WriteTarget(OSM, "Conditorei Schober", SCHOBER))
+            runCurrent()
+            failingOutbox.failEnqueue = true
+
+            var accepted: Boolean? = null
+            val items =
+                writer.own.value.saved.map {
+                    BookmarkActionTarget(it.kept, WriteTarget(it.place, it.name, it.point, it.pointPage), it.savedAt)
+                }
+            writer.unsaveMany(items) { accepted = it }
+            runCurrent()
+
+            assertEquals(false, accepted)
+            assertEquals(listOf(phonePlace), phone.data.saved.map { it.place })
+            assertEquals(
+                setOf(phonePlace, OSM),
+                writer.own.value.saved
+                    .map { it.place }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun unsaveManyRefusalOnHomeserverKeepsUndoForRemovedPhoneBookmark() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            phone.save(PhoneSaved(phonePlace, "Phone spot", savedAt = 400L, point = GeoPoint(47.37, 8.54), summary = "Park"))
+            phone.putPointPlace(phonePlace)
+            signedIn()
+            val writer = controller()
+            writer.save(WriteTarget(OSM, "Conditorei Schober", SCHOBER, summary = SCHOBER_SUMMARY))
+            runCurrent()
+
+            messages.clear()
+            actions.clear()
+            writes.failures.addLast(CoreFailure.Other("refused"))
+            var accepted: Boolean? = null
+            val items =
+                writer.own.value.saved.map {
+                    BookmarkActionTarget(it.kept, WriteTarget(it.place, it.name, it.point, it.pointPage, it.summary), it.savedAt)
+                }
+            writer.unsaveMany(items) { accepted = it }
+            runCurrent()
+
+            assertEquals(true, accepted)
+            assertTrue(phone.data.saved.isEmpty())
+            assertEquals(
+                listOf(OSM),
+                writer.own.value.saved
+                    .map { it.place },
+            )
+            val refusal = actions.last()
+            assertEquals("Couldn't remove the bookmark: refused", refusal.text)
+            assertEquals("Undo", refusal.actionLabel)
+
+            refusal.action!!.invoke()
+            runCurrent()
+
+            assertEquals(listOf(phonePlace), phone.data.saved.map { it.place })
+            assertEquals(
+                "Park",
+                phone.data.saved
+                    .single()
+                    .summary,
+            )
+            assertEquals(
+                setOf(phonePlace, OSM),
+                writer.own.value.saved
+                    .map { it.place }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun unsaveManyMidBatchRefusalKeepsUndoForPhoneAndConfirmedHomeserverBookmarks() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            val second = "https://www.openstreetmap.org/node/2"
+            phone.save(PhoneSaved(phonePlace, "Phone spot", savedAt = 400L, point = GeoPoint(47.37, 8.54)))
+            signedIn()
+            account.value =
+                (account.value as AccountState.SignedIn).let {
+                    it.copy(
+                        cached =
+                            it.cached.copy(
+                                bookmarks =
+                                    listOf(
+                                        CachedBookmark("/priv/social/v1/bookmarks/a.json", OSM, savedAt = 200L),
+                                        CachedBookmark("/priv/social/v1/bookmarks/b.json", second, savedAt = 300L),
+                                    ),
+                            ),
+                    )
+                }
+            val writer = controller()
+            runCurrent()
+
+            messages.clear()
+            actions.clear()
+            writes.failures.addLast(null)
+            writes.failures.addLast(CoreFailure.Other("refused"))
+            val items =
+                listOf(
+                    BookmarkActionTarget(Kept.Phone, WriteTarget(phonePlace, "Phone spot", GeoPoint(47.37, 8.54)), savedAt = 400L),
+                    BookmarkActionTarget(Kept.Private, WriteTarget(OSM, "Schober"), savedAt = 200L),
+                    BookmarkActionTarget(Kept.Private, WriteTarget(second, "Second"), savedAt = 300L),
+                )
+            writer.unsaveMany(items)
+            runCurrent()
+
+            assertEquals(
+                listOf(second),
+                writer.own.value.saved
+                    .map { it.place },
+            )
+            val refusal = actions.last()
+            assertEquals("Couldn't remove the bookmark: refused", refusal.text)
+            assertEquals("Undo", refusal.actionLabel)
+
+            refusal.action!!.invoke()
+            runCurrent()
+
+            assertEquals(listOf(phonePlace), phone.data.saved.map { it.place })
+            assertEquals(setOf(OSM, second), cached.bookmarks.map { it.place }.toSet())
+            assertEquals(
+                setOf(phonePlace, OSM, second),
+                writer.own.value.saved
+                    .map { it.place }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun unsaveManyAuthFailureKeepsUndoForRemovedPhoneBookmarks() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            phone.save(PhoneSaved(phonePlace, "Phone spot", savedAt = 400L, point = GeoPoint(47.37, 8.54)))
+            signedIn()
+            val writer = controller()
+            writer.save(WriteTarget(OSM, "Conditorei Schober", SCHOBER))
+            runCurrent()
+
+            messages.clear()
+            actions.clear()
+            writes.failures.addLast(CoreFailure.Auth("expired"))
+            val items =
+                writer.own.value.saved.map {
+                    BookmarkActionTarget(it.kept, WriteTarget(it.place, it.name, it.point, it.pointPage), it.savedAt)
+                }
+            writer.unsaveMany(items)
+            runCurrent()
+            account.value = AccountState.SignedOut()
+            runCurrent()
+
+            val authMessage = actions.last()
+            assertEquals("Your sign-in has ended, so the change was not sent. Please sign in again.", authMessage.text)
+            assertEquals("Undo", authMessage.actionLabel)
+
+            authMessage.action!!.invoke()
+            runCurrent()
+
+            assertEquals(listOf(phonePlace), phone.data.saved.map { it.place })
+            assertEquals(
+                listOf(phonePlace),
+                writer.own.value.saved
+                    .map { it.place },
+            )
+        }
+
+    @Test
+    fun unsaveManyInitialUndoBeforeRefusalDoesNotOfferDuplicateUndo() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            phone.save(PhoneSaved(phonePlace, "Phone spot", savedAt = 400L, point = GeoPoint(47.37, 8.54)))
+            signedIn()
+            val writer = controller()
+            writer.save(WriteTarget(OSM, "Conditorei Schober", SCHOBER))
+            runCurrent()
+
+            messages.clear()
+            actions.clear()
+            val gate = CompletableDeferred<Unit>()
+            writes.gate = gate
+            writes.failures.addLast(CoreFailure.Other("refused"))
+            val items =
+                writer.own.value.saved.map {
+                    BookmarkActionTarget(it.kept, WriteTarget(it.place, it.name, it.point, it.pointPage), it.savedAt)
+                }
+            writer.unsaveMany(items)
+            runCurrent()
+
+            actions.single { it.text == "Removed 2 bookmarks." }.action!!.invoke()
+            runCurrent()
+            actions.clear()
+            gate.complete(Unit)
+            runCurrent()
+
+            val refusal = actions.single { it.text == "Couldn't remove the bookmark: refused" }
+            assertNull(refusal.actionLabel)
+            assertEquals(
+                setOf(phonePlace, OSM),
+                writer.own.value.saved
+                    .map { it.place }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun unsaveManyHomeserverOnlyFirstItemRefusalHasNoUndo() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            writer.save(WriteTarget(OSM, "Conditorei Schober", SCHOBER))
+            runCurrent()
+
+            messages.clear()
+            actions.clear()
+            writes.failures.addLast(CoreFailure.Other("refused"))
+            val items =
+                writer.own.value.saved.map {
+                    BookmarkActionTarget(it.kept, WriteTarget(it.place, it.name, it.point, it.pointPage), it.savedAt)
+                }
+            writer.unsaveMany(items)
+            runCurrent()
+
+            val refusal = actions.last()
+            assertEquals("Couldn't remove the bookmark: refused", refusal.text)
+            assertNull(refusal.actionLabel)
+            assertEquals(
+                listOf(OSM),
+                writer.own.value.saved
+                    .map { it.place },
+            )
+        }
+
+    @Test
+    fun unsaveManyHomeserverOnlyFirstRefusalKeepsUndoForRemainingPendingItem() =
+        runTest {
+            val second = "https://www.openstreetmap.org/node/2"
+            signedIn()
+            account.value =
+                (account.value as AccountState.SignedIn).let {
+                    it.copy(
+                        cached =
+                            it.cached.copy(
+                                bookmarks =
+                                    listOf(
+                                        CachedBookmark("/priv/social/v1/bookmarks/a.json", OSM, savedAt = 200L),
+                                        CachedBookmark("/priv/social/v1/bookmarks/b.json", second, savedAt = 300L),
+                                    ),
+                            ),
+                    )
+                }
+            val writer = controller()
+            runCurrent()
+
+            messages.clear()
+            actions.clear()
+            writes.failures.addLast(CoreFailure.Other("refused"))
+            writes.failures.addLast(null)
+            val items =
+                listOf(
+                    BookmarkActionTarget(Kept.Private, WriteTarget(OSM, "Schober"), savedAt = 200L),
+                    BookmarkActionTarget(Kept.Private, WriteTarget(second, "Second"), savedAt = 300L),
+                )
+            writer.unsaveMany(items)
+            runCurrent()
+
+            assertEquals(
+                listOf(OSM),
+                writer.own.value.saved
+                    .map { it.place },
+            )
+            val refusal = actions.last()
+            assertEquals("Couldn't remove the bookmark: refused", refusal.text)
+            assertEquals("Undo", refusal.actionLabel)
+
+            refusal.action!!.invoke()
+            runCurrent()
+
+            assertEquals(setOf(OSM, second), cached.bookmarks.map { it.place }.toSet())
+            assertEquals(
+                setOf(OSM, second),
+                writer.own.value.saved
+                    .map { it.place }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun unsaveManyMixedRefusalUndoWhileLaterItemPendingRestoresPhoneAndPendingHomeserver() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            val second = "https://www.openstreetmap.org/node/2"
+            phone.save(PhoneSaved(phonePlace, "Phone spot", savedAt = 400L, point = GeoPoint(47.37, 8.54)))
+            signedIn()
+            account.value =
+                (account.value as AccountState.SignedIn).let {
+                    it.copy(
+                        cached =
+                            it.cached.copy(
+                                bookmarks =
+                                    listOf(
+                                        CachedBookmark("/priv/social/v1/bookmarks/a.json", OSM, savedAt = 200L),
+                                        CachedBookmark("/priv/social/v1/bookmarks/b.json", second, savedAt = 300L),
+                                    ),
+                            ),
+                    )
+                }
+            val writer = controller()
+            runCurrent()
+
+            messages.clear()
+            actions.clear()
+            writes.failures.addLast(CoreFailure.Other("refused"))
+            val items =
+                listOf(
+                    BookmarkActionTarget(Kept.Phone, WriteTarget(phonePlace, "Phone spot", GeoPoint(47.37, 8.54)), savedAt = 400L),
+                    BookmarkActionTarget(Kept.Private, WriteTarget(OSM, "Schober"), savedAt = 200L),
+                    BookmarkActionTarget(Kept.Private, WriteTarget(second, "Second"), savedAt = 300L),
+                )
+            val gate = CompletableDeferred<Unit>()
+            writes.gate = gate
+            writer.unsaveMany(items)
+            runCurrent()
+            val secondGate = CompletableDeferred<Unit>()
+            writes.gate = secondGate
+            gate.complete(Unit)
+            runCurrent()
+
+            val refusal = actions.last()
+            assertEquals("Couldn't remove the bookmark: refused", refusal.text)
+            assertEquals("Undo", refusal.actionLabel)
+
+            // Tapping Undo while the later item is still queued restores both the phone item and the pending item.
+            refusal.action!!.invoke()
+            runCurrent()
+            secondGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf(phonePlace), phone.data.saved.map { it.place })
+            assertEquals(setOf(OSM, second), cached.bookmarks.map { it.place }.toSet())
+            assertEquals(
+                setOf(phonePlace, OSM, second),
+                writer.own.value.saved
+                    .map { it.place }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun unsaveManyNetworkFailureThenLaterRefusalKeepsUndoForRemovedPhoneBookmark() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            phone.save(PhoneSaved(phonePlace, "Phone spot", savedAt = 400L, point = GeoPoint(47.37, 8.54)))
+            signedIn()
+            val writer = controller()
+            writer.save(WriteTarget(OSM, "Conditorei Schober", SCHOBER))
+            runCurrent()
+
+            messages.clear()
+            actions.clear()
+            writes.failures.addLast(CoreFailure.Network("offline"))
+            writes.failures.addLast(CoreFailure.Other("refused"))
+            val items =
+                writer.own.value.saved.map {
+                    BookmarkActionTarget(it.kept, WriteTarget(it.place, it.name, it.point, it.pointPage), it.savedAt)
+                }
+            writer.unsaveMany(items)
+            runCurrent()
+            assertTrue(writer.own.value.offline)
+
+            writer.flush()
+            runCurrent()
+
+            val refusal = actions.last()
+            assertEquals("Couldn't remove the bookmark: refused", refusal.text)
+            assertEquals("Undo", refusal.actionLabel)
+
+            refusal.action!!.invoke()
+            runCurrent()
+
+            assertEquals(listOf(phonePlace), phone.data.saved.map { it.place })
+            assertEquals(
+                setOf(phonePlace, OSM),
+                writer.own.value.saved
+                    .map { it.place }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun restoreBookmarksQueuesHomeserverPartBeforeSavingPhoneBookmarks() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            signedIn()
+            val failingOutbox =
+                object : MemoryWriteStore() {
+                    override fun enqueue(op: WriteOp): QueuedOp {
+                        error("outbox full")
+                    }
+                }
+            val writer = controller(writeStore = failingOutbox)
+            writer.restoreBookmarks(
+                listOf(
+                    BookmarkActionTarget(Kept.Phone, WriteTarget(phonePlace, "Phone spot", GeoPoint(47.37, 8.54)), savedAt = 400L),
+                    BookmarkActionTarget(Kept.Private, WriteTarget(OSM, "Conditorei Schober", SCHOBER), savedAt = 1_000L),
+                ),
+            )
+            runCurrent()
+
+            assertTrue(phone.data.saved.isEmpty())
+            assertTrue(
+                writer.own.value.saved
+                    .isEmpty(),
+            )
         }
 }

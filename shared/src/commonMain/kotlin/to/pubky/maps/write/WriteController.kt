@@ -205,6 +205,15 @@ class WriteController(
 
     /** The outbox entry being sent, until its result is applied. */
     private var inFlight: Long? = null
+
+    private class UnsaveBatch(
+        val removed: MutableList<BookmarkActionTarget>,
+        val pendingBySeq: MutableMap<Long, BookmarkActionTarget>,
+        var undone: Boolean = false,
+    )
+
+    /** Phone and already-confirmed removals of an [unsaveMany] batch, until its queued unsaves finish. */
+    private val unsaveBatches = HashMap<Long, UnsaveBatch>()
     private var listsLoading = false
     private var offline = false
 
@@ -779,112 +788,139 @@ class WriteController(
         items: List<BookmarkActionTarget>,
         onDone: (Boolean) -> Unit = {},
     ) = enqueue {
-        val current = own.value.saved.associateBy { normalize(it.place) to it.kept }
-        val distinct =
-            items
-                .distinctBy { normalize(it.target.uri) to it.kept }
-                .mapNotNull { item ->
-                    val key = normalize(item.target.uri) to item.kept
-                    val entry = current[key] ?: return@mapNotNull null
-                    val partial =
-                        if (item.target.summary != null) {
-                            item.target.summaryPartial
-                        } else if (entry.kept == Kept.Phone) {
-                            phoneData.saved.firstOrNull { normalize(it.place) == key.first }?.summaryPartial == true
-                        } else {
-                            summaries[key.first]?.partial == true
-                        }
-                    item.copy(
-                        target =
-                            item.target.copy(
-                                name = item.target.name ?: entry.name,
-                                point = item.target.point ?: entry.point,
-                                pointPage = item.target.pointPage || entry.pointPage,
-                                summary = item.target.summary ?: entry.summary,
-                                summaryPartial = partial,
-                            ),
-                        savedAt = item.savedAt.takeIf { it > 0L } ?: entry.savedAt,
-                    )
-                }
-        if (distinct.isEmpty()) {
-            onDone(false)
-            return@enqueue
-        }
-        val hasHomeserver = distinct.any { it.kept != Kept.Phone }
-        if (hasHomeserver && signedIn == null) {
-            tell("Sign in to change this.")
-            onDone(false)
-            return@enqueue
-        }
-        val phonePlaces = distinct.filter { it.kept == Kept.Phone }.map { normalize(it.target.uri) }.toSet()
-        if (phonePlaces.isNotEmpty()) {
-            phonePlaces.forEach { place -> io { phone.unsave(place) } }
-            phoneData = phoneData.copy(saved = phoneData.saved.filterNot { normalize(it.place) in phonePlaces })
-        }
-        val homeOps =
-            distinct
-                .filter { it.kept != Kept.Phone }
-                .distinctBy { normalize(it.target.uri) }
-                .map { it.target to WriteOp.Unsave(it.target.uri) }
-        if (homeOps.isNotEmpty()) {
-            if (!addTargets(homeOps)) {
-                onDone(false)
-                return@enqueue
-            }
-            send()
-        } else {
-            publish()
-        }
-        onDone(true)
-        val count = distinct.size
-        val text = if (count == 1) "Removed 1 bookmark." else "Removed $count bookmarks."
-        tell(WriteMessage(text, "Undo") { restoreBookmarks(distinct) })
-    }
-
-    /** Restores bookmarks removed by [unsaveMany]. */
-    fun restoreBookmarks(items: List<BookmarkActionTarget>) =
-        enqueue {
-            if (items.isEmpty()) return@enqueue
-            val hasHomeserver = items.any { it.kept != Kept.Phone }
+        var done = false
+        try {
+            val current = own.value.saved.associateBy { normalize(it.place) to it.kept }
+            val distinct =
+                items
+                    .distinctBy { normalize(it.target.uri) to it.kept }
+                    .mapNotNull { item ->
+                        val key = normalize(item.target.uri) to item.kept
+                        val entry = current[key] ?: return@mapNotNull null
+                        val partial =
+                            if (item.target.summary != null) {
+                                item.target.summaryPartial
+                            } else if (entry.kept == Kept.Phone) {
+                                phoneData.saved.firstOrNull { normalize(it.place) == key.first }?.summaryPartial == true
+                            } else {
+                                summaries[key.first]?.partial == true
+                            }
+                        item.copy(
+                            target =
+                                item.target.copy(
+                                    name = item.target.name ?: entry.name,
+                                    point = item.target.point ?: entry.point,
+                                    pointPage = item.target.pointPage || entry.pointPage,
+                                    summary = item.target.summary ?: entry.summary,
+                                    summaryPartial = partial,
+                                ),
+                            savedAt = item.savedAt.takeIf { it > 0L } ?: entry.savedAt,
+                        )
+                    }
+            if (distinct.isEmpty()) return@enqueue
+            val hasHomeserver = distinct.any { it.kept != Kept.Phone }
             if (hasHomeserver && signedIn == null) {
                 tell("Sign in to change this.")
                 return@enqueue
             }
-            val phoneItems = items.filter { it.kept == Kept.Phone }
+            val homeTargets = distinct.filter { it.kept != Kept.Phone }.distinctBy { normalize(it.target.uri) }
+            val homeOps = homeTargets.map { it.target to WriteOp.Unsave(it.target.uri) }
+            val phoneItems = distinct.filter { it.kept == Kept.Phone }
+            val queuedHomeOps =
+                if (homeOps.isEmpty()) {
+                    emptyList()
+                } else {
+                    // Queue the homeserver unsaves before deleting phone bookmarks so a failure leaves phone data intact.
+                    addTargetsWithQueued(homeOps, publish = phoneItems.isEmpty()) ?: return@enqueue
+                }
+            val batch =
+                if (queuedHomeOps.isEmpty()) {
+                    null
+                } else {
+                    val pendingBySeq = queuedHomeOps.zip(homeTargets).associate { (op, item) -> op.seq to item }.toMutableMap()
+                    UnsaveBatch(removed = mutableListOf(), pendingBySeq = pendingBySeq).also { created ->
+                        queuedHomeOps.forEach { op -> unsaveBatches[op.seq] = created }
+                    }
+                }
+            if (homeOps.isNotEmpty()) send()
             if (phoneItems.isNotEmpty()) {
-                val restored =
-                    phoneItems.map { item ->
-                        keepPointPage(item.target)
-                        val place = normalize(item.target.uri)
-                        val partial = item.target.summary != null && item.target.summaryPartial
-                        PhoneSaved(
-                            place = place,
-                            name = item.target.name,
-                            savedAt = item.savedAt,
-                            point = item.target.point,
-                            summary = item.target.summary,
-                            summaryPartial = partial,
-                        )
-                    }
-                val replaced = restored.map { it.place }.toSet()
-                restored.forEach { saved -> io { phone.save(saved) } }
-                phoneData = phoneData.copy(saved = restored + phoneData.saved.filterNot { normalize(it.place) in replaced })
-            }
-            val homeOps =
-                items
-                    .filter { it.kept != Kept.Phone }
-                    .distinctBy { normalize(it.target.uri) }
-                    .map { item ->
-                        keepPointPage(item.target)
-                        item.target to WriteOp.Save(item.target.uri, savedAt = item.savedAt)
-                    }
-            if (homeOps.isNotEmpty()) {
-                if (!addTargets(homeOps)) return@enqueue
-                send()
-            } else {
+                phoneItems.forEach { item ->
+                    val place = normalize(item.target.uri)
+                    io { phone.unsave(place) }
+                    phoneData = phoneData.copy(saved = phoneData.saved.filterNot { normalize(it.place) == place })
+                    batch?.removed?.add(item)
+                }
                 publish()
             }
+            done = true
+            onDone(true)
+            val count = distinct.size
+            val text = if (count == 1) "Removed 1 bookmark." else "Removed $count bookmarks."
+            tell(
+                WriteMessage(text, "Undo") {
+                    enqueue {
+                        batch?.undone = true
+                        restoreBookmarksNow(distinct)
+                    }
+                },
+            )
+        } finally {
+            if (!done) onDone(false)
         }
+    }
+
+    /** Restores bookmarks removed by [unsaveMany]. */
+    fun restoreBookmarks(items: List<BookmarkActionTarget>) = enqueue { restoreBookmarksNow(items) }
+
+    private fun restoreUnsaveBatch(
+        batch: UnsaveBatch,
+        phoneOnly: Boolean = false,
+    ) = enqueue {
+        if (batch.undone) return@enqueue
+        batch.undone = true
+        val items =
+            if (phoneOnly) {
+                batch.removed.filter { it.kept == Kept.Phone }
+            } else {
+                batch.removed.toList() + batch.pendingBySeq.values
+            }
+        restoreBookmarksNow(items)
+    }
+
+    private suspend fun restoreBookmarksNow(items: List<BookmarkActionTarget>) {
+        if (items.isEmpty()) return
+        val hasHomeserver = items.any { it.kept != Kept.Phone }
+        if (hasHomeserver && signedIn == null) {
+            tell("Sign in to change this.")
+            return
+        }
+        val phoneItems = items.filter { it.kept == Kept.Phone }
+        val homeTargets = items.filter { it.kept != Kept.Phone }.distinctBy { normalize(it.target.uri) }
+        val homeOps = homeTargets.map { it.target to WriteOp.Save(it.target.uri, savedAt = it.savedAt) }
+        if (homeOps.isNotEmpty() && !addTargets(homeOps, publish = phoneItems.isEmpty())) return
+        if (homeOps.isNotEmpty()) send()
+        homeTargets.forEach { keepPointPage(it.target) }
+        if (phoneItems.isNotEmpty()) {
+            val restored =
+                phoneItems.map { item ->
+                    keepPointPage(item.target)
+                    val place = normalize(item.target.uri)
+                    val partial = item.target.summary != null && item.target.summaryPartial
+                    PhoneSaved(
+                        place = place,
+                        name = item.target.name,
+                        savedAt = item.savedAt,
+                        point = item.target.point,
+                        summary = item.target.summary,
+                        summaryPartial = partial,
+                    )
+                }
+            val replaced = restored.map { it.place }.toSet()
+            restored.forEach { saved -> io { phone.save(saved) } }
+            phoneData = phoneData.copy(saved = restored + phoneData.saved.filterNot { normalize(it.place) in replaced })
+            publish()
+        }
+    }
 
     /** Adds all [targets] not already in [list], respecting the collection capacity limit, with Undo. */
     fun addManyToList(
@@ -1352,11 +1388,23 @@ class WriteController(
     /**
      * Enqueues all [opsWithTargets] in one outbox batch and keeps metadata for each non-empty target.
      */
-    private suspend fun addTargets(opsWithTargets: List<Pair<WriteTarget, WriteOp>>): Boolean {
-        if (opsWithTargets.isEmpty()) return true
+    private suspend fun addTargets(
+        opsWithTargets: List<Pair<WriteTarget, WriteOp>>,
+        publish: Boolean = true,
+    ): Boolean = addTargetsWithQueued(opsWithTargets, publish) != null
+
+    /**
+     * Enqueues all [opsWithTargets] in one outbox batch and keeps metadata for each non-empty target,
+     * returning the queued operations or null when nobody is signed in.
+     */
+    private suspend fun addTargetsWithQueued(
+        opsWithTargets: List<Pair<WriteTarget, WriteOp>>,
+        publish: Boolean = true,
+    ): List<QueuedOp>? {
+        if (opsWithTargets.isEmpty()) return emptyList()
         if (signedIn == null) {
             tell("Sign in to change this.")
-            return false
+            return null
         }
         val ops = opsWithTargets.map { it.second }
         val queuedOps =
@@ -1365,8 +1413,8 @@ class WriteController(
             }
         queue = queue + queuedOps
         opsWithTargets.map { it.first }.distinctBy { it.uri }.forEach { keepTargetMetadata(it) }
-        publish()
-        return true
+        if (publish) publish()
+        return queuedOps
     }
 
     private suspend fun keepTargetMetadata(target: WriteTarget) {
@@ -1418,6 +1466,7 @@ class WriteController(
             editedLists = emptySet()
             confirmed = emptyList()
             inFlight = null
+            unsaveBatches.clear()
             listsLoaded = false
             listsTried = false
             listsSinceScan = emptyMap()
@@ -1570,6 +1619,11 @@ class WriteController(
             failure == null -> {
                 io { store.remove(head.seq) }
                 queue = queue.drop(1)
+                unsaveBatches.remove(head.seq)?.let { batch ->
+                    batch.pendingBySeq.remove(head.seq)?.let { item ->
+                        if (!batch.undone) batch.removed.add(item)
+                    }
+                }
                 confirm(head.op, result.getOrNull())
                 offline = false
                 toldOffline = false
@@ -1589,14 +1643,27 @@ class WriteController(
             }
 
             failure is CoreFailure.Auth -> {
+                val batch = unsaveBatches.remove(head.seq)
+                batch?.pendingBySeq?.remove(head.seq)
                 drop(head)
-                tell(SESSION_ENDED_MESSAGE)
+                if (batch != null && !batch.undone && batch.removed.any { it.kept == Kept.Phone }) {
+                    tell(WriteMessage(SESSION_ENDED_MESSAGE, "Undo") { restoreUnsaveBatch(batch, phoneOnly = true) })
+                } else {
+                    tell(SESSION_ENDED_MESSAGE)
+                }
                 refreshAccount(true)
             }
 
             else -> {
+                val batch = unsaveBatches.remove(head.seq)
+                batch?.pendingBySeq?.remove(head.seq)
                 drop(head)
-                tell(failedText(head.op, (failure as? CoreFailure)?.reason ?: failure.message))
+                val message = failedText(head.op, (failure as? CoreFailure)?.reason ?: failure.message)
+                if (batch != null && !batch.undone && (batch.removed.isNotEmpty() || batch.pendingBySeq.isNotEmpty())) {
+                    tell(WriteMessage(message, "Undo") { restoreUnsaveBatch(batch) })
+                } else {
+                    tell(message)
+                }
                 send()
             }
         }

@@ -249,7 +249,10 @@ The **Bookmarks** screen opens from the search page (or from **You**).
     full ones or ones that cannot fit the selected places (and disables **New collection** above
     100 places), adds all in one version (with **Undo**), or creates a new one holding all selected
     places (keeping the selection and typed details if refused), and **Remove** removes the selected
-    bookmarks with **Undo** restoring their names, points, summaries and save times.
+    bookmarks with **Undo** restoring their names, points, summaries and save times (leaving
+    phone-only bookmarks untouched when queueing the homeserver removals fails, and keeping
+    **Undo** for already-removed bookmarks if a homeserver removal is refused or the sign-in has
+    ended).
 - A page says once where its rows are kept, at its top: a badge and a sentence ("Kept on your
   homeserver, not public."), when more than half of its rows are kept there. Only a row kept
   elsewhere carries its own badge, and only a row not sent yet its clock and "Not sent yet"
