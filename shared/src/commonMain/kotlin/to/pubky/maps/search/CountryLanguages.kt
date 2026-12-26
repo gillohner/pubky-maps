@@ -16,7 +16,7 @@ import kotlin.concurrent.Volatile
 
 /**
  * Looks up the country code and official languages of any coordinate on Earth from the bundled
- * Natural Earth 50m country polygons and CLDR territory languages (`countries.tsv.gz`).
+ * Natural Earth 50m/10m country polygons and CLDR territory languages (`countries.tsv.gz`).
  */
 internal object CountryLanguages {
     private const val ASSET_NAME = "countries.tsv.gz"

@@ -98,6 +98,12 @@ class OverpassCategoryTest {
                     "Bangkok" to GeoPoint(13.7563, 100.5018) to "https://ovp.dresel.systems/api-as/interpreter",
                     "Tokyo" to GeoPoint(35.6762, 139.6503) to "https://ovp.dresel.systems/api-as/interpreter",
                     "Sydney" to GeoPoint(-33.8688, 151.2093) to "https://ovp.dresel.systems/api-oc/interpreter",
+                    "Baku" to GeoPoint(40.4093, 49.8671) to "https://ovp.dresel.systems/api-as/interpreter",
+                    "Kinshasa" to GeoPoint(-4.3276, 15.3136) to "https://ovp.dresel.systems/api-af/interpreter",
+                    "Dili" to GeoPoint(-8.5569, 125.5603) to "https://ovp.dresel.systems/api-as/interpreter",
+                    "Midway (UM)" to GeoPoint(28.2070, -177.3730) to "https://ovp.dresel.systems/api-na/interpreter",
+                    "Wake Island (UM)" to GeoPoint(19.2800, 166.6500) to "https://ovp.dresel.systems/api-oc/interpreter",
+                    "Navassa (UM)" to GeoPoint(18.4000, -75.0100) to "https://ovp.dresel.systems/api-ca/interpreter",
                 )
             for ((cityAndPoint, expectedFirst) in expectedByTown) {
                 val (name, centre) = cityAndPoint
@@ -115,8 +121,11 @@ class OverpassCategoryTest {
                 ServerDefaults.overpassServersForBox(defaultServers, seaCentreLisbonCorner).first(),
             )
 
-            // Over open sea or Antarctica (no country polygon), planet servers come first and dresel is deferred.
-            for (oceanPoint in listOf(GeoPoint(-77.85, 166.67), GeoPoint(0.0, -140.0), GeoPoint(25.0, -40.0))) {
+            // Over open sea or Antarctica (no dresel extract), planet servers come first and dresel is deferred.
+            assertEquals("AQ", CountryLanguages.countryCodeOf(GeoPoint(-77.85, 166.67)))
+            assertEquals("AQ", CountryLanguages.countryCodeOf(GeoPoint(-78.46, 106.84)))
+            assertEquals("AQ", CountryLanguages.countryCodeOf(GeoPoint(-89.0, 0.0)))
+            for (oceanPoint in listOf(GeoPoint(-77.85, 166.67), GeoPoint(-78.46, 106.84), GeoPoint(0.0, -140.0), GeoPoint(25.0, -40.0))) {
                 val box = overpassCategoryBox(SearchArea(oceanPoint, zoom = 14.0, halfDiagonalMeters = 1_500.0))
                 val ordered = ServerDefaults.overpassServersForBox(defaultServers, box)
                 assertEquals("https://overpass-api.de/api/interpreter", ordered.first(), oceanPoint.toString())
@@ -166,6 +175,7 @@ class OverpassCategoryTest {
                     "AU" to Triple("Sydney", -33.8678, 151.2073),
                     "AW" to Triple("Oranjestad", 12.5240, -70.0270),
                     "AX" to Triple("Mariehamn", 60.0973, 19.9348),
+                    "AZ" to Triple("Baku", 40.4093, 49.8671),
                     "BA" to Triple("Sarajevo", 43.8486, 18.3564),
                     "BB" to Triple("Bridgetown", 13.1073, -59.6202),
                     "BD" to Triple("Dhaka", 23.7104, 90.4074),
@@ -186,6 +196,7 @@ class OverpassCategoryTest {
                     "BY" to Triple("Minsk", 53.9002, 27.5665),
                     "BZ" to Triple("Belize City", 17.4995, -88.1976),
                     "CA" to Triple("Toronto", 43.6533, -79.3839),
+                    "CD" to Triple("Kinshasa", -4.3276, 15.3136),
                     "CF" to Triple("Bangui", 4.3612, 18.5550),
                     "CG" to Triple("Brazzaville", -4.2661, 15.2832),
                     "CH" to Triple("Zürich", 47.3667, 8.5500),
@@ -218,6 +229,7 @@ class OverpassCategoryTest {
                     "FJ" to Triple("Nasinu", -18.0705, 178.5131),
                     "FK" to Triple("Stanley", -51.6938, -57.8570),
                     "FM" to Triple("Weno", 7.4465, 151.8414),
+                    "FO" to Triple("Tórshavn", 62.0079, -6.7910),
                     "FR" to Triple("Paris", 48.8534, 2.3488),
                     "GA" to Triple("Libreville", 0.3924, 9.4536),
                     "GB" to Triple("London", 51.5085, -0.1257),
@@ -225,16 +237,19 @@ class OverpassCategoryTest {
                     "GE" to Triple("Tbilisi", 41.6914, 44.8341),
                     "GG" to Triple("Saint Peter Port", 49.4598, -2.5353),
                     "GH" to Triple("Kumasi", 6.6885, -1.6244),
+                    "GI" to Triple("Gibraltar", 36.1408, -5.3536),
                     "GL" to Triple("Nuuk", 64.1835, -51.7216),
                     "GM" to Triple("Serekunda", 13.4383, -16.6781),
                     "GN" to Triple("Conakry", 9.5380, -13.6773),
                     "GQ" to Triple("Bata", 1.8639, 9.7658),
                     "GR" to Triple("Athens", 37.9838, 23.7278),
+                    "GS" to Triple("Grytviken", -54.2814, -36.5092),
                     "GT" to Triple("Guatemala City", 14.6407, -90.5133),
                     "GU" to Triple("Dededo Village", 13.5178, 144.8391),
                     "GW" to Triple("Bissau", 11.8636, -15.5977),
                     "GY" to Triple("Georgetown", 6.8045, -58.1553),
                     "HK" to Triple("Hong Kong", 22.2783, 114.1747),
+                    "HM" to Triple("Heard Island", -53.1000, 73.5100),
                     "HN" to Triple("Tegucigalpa", 14.0818, -87.2068),
                     "HR" to Triple("Zagreb", 45.8144, 15.9780),
                     "HT" to Triple("Port-au-Prince", 18.5435, -72.3388),
@@ -255,6 +270,7 @@ class OverpassCategoryTest {
                     "JP" to Triple("Tokyo", 35.6895, 139.6917),
                     "KE" to Triple("Nairobi", -1.2833, 36.8167),
                     "KG" to Triple("Bishkek", 42.8700, 74.5900),
+                    "KH" to Triple("Phnom Penh", 11.5564, 104.9282),
                     "KI" to Triple("Tarawa", 1.3278, 172.9770),
                     "KM" to Triple("Moroni", -11.7022, 43.2551),
                     "KN" to Triple("Basseterre", 17.2955, -62.7250),
@@ -263,6 +279,7 @@ class OverpassCategoryTest {
                     "KW" to Triple("Al Aḩmadī", 29.0769, 48.0839),
                     "KY" to Triple("George Town", 19.2866, -81.3744),
                     "KZ" to Triple("Almaty", 43.2525, 76.9115),
+                    "LA" to Triple("Vientiane", 17.9757, 102.6331),
                     "LB" to Triple("Beirut", 33.8933, 35.5016),
                     "LC" to Triple("Gros Islet", 14.0667, -60.9500),
                     "LI" to Triple("Schaan", 47.1650, 9.5087),
@@ -282,6 +299,7 @@ class OverpassCategoryTest {
                     "MH" to Triple("Majuro", 7.0897, 171.3803),
                     "MK" to Triple("Skopje", 41.9965, 21.4314),
                     "ML" to Triple("Bamako", 12.6091, -7.9752),
+                    "MM" to Triple("Yangon", 16.8409, 96.1735),
                     "MN" to Triple("Ulan Bator", 47.9077, 106.8832),
                     "MO" to Triple("Macau", 22.2006, 113.5461),
                     "MP" to Triple("Saipan", 15.2123, 145.7545),
@@ -352,15 +370,18 @@ class OverpassCategoryTest {
                     "TG" to Triple("Lomé", 6.1287, 1.2215),
                     "TH" to Triple("Bangkok", 13.7540, 100.5014),
                     "TJ" to Triple("Dushanbe", 38.5358, 68.7790),
+                    "TL" to Triple("Dili", -8.5569, 125.5603),
                     "TM" to Triple("Ashgabat", 37.9500, 58.3833),
                     "TN" to Triple("Tunis", 36.8190, 10.1658),
                     "TO" to Triple("Nuku‘alofa", -21.1368, -175.2011),
                     "TR" to Triple("Istanbul", 41.0138, 28.9497),
                     "TT" to Triple("Chaguanas", 10.5167, -61.4167),
+                    "TV" to Triple("Funafuti", -8.5211, 179.1962),
                     "TW" to Triple("Taipei", 25.0531, 121.5264),
                     "TZ" to Triple("Dar es Salaam", -6.8235, 39.2695),
                     "UA" to Triple("Kyiv", 50.4547, 30.5238),
                     "UG" to Triple("Kampala", 0.3163, 32.5822),
+                    "UM" to Triple("Wake Island", 19.2800, 166.6500),
                     "US" to Triple("New York City", 40.7143, -74.0060),
                     "UY" to Triple("Montevideo", -34.9033, -56.1882),
                     "UZ" to Triple("Tashkent", 41.2647, 69.2163),

@@ -3,6 +3,8 @@ package to.pubky.maps.search
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 
@@ -13,6 +15,7 @@ import kotlin.concurrent.Volatile
  */
 internal object CategoryPresets {
     private const val ASSET_NAME = "id-presets.tsv.gz"
+    private val loadMutex = Mutex()
 
     /** Language -> (normalized phrase -> matching OSM tags). */
     @Volatile
@@ -26,7 +29,17 @@ internal object CategoryPresets {
 
     suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) {
         if (byLang != null) return
-        withContext(io) { index() }
+        loadMutex.withLock {
+            if (byLang != null) return
+            val parsed = withContext(io) { readSearchAssetText(ASSET_NAME)?.let(::parse) }
+            if (parsed != null) byLang = parsed
+        }
+    }
+
+    internal fun isLoaded(): Boolean = byLang != null
+
+    internal fun clearLoadedForTest() {
+        byLang = null
     }
 
     /**

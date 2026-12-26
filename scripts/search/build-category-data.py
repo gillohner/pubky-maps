@@ -3,7 +3,7 @@
 
 Outputs into androidApp/src/main/assets/search/:
   - id-presets.tsv.gz: single-tag POI preset names & aliases per language from @openstreetmap/id-tagging-schema
-  - countries.tsv.gz: simplified 50m country polygons (world-atlas) + official languages (cldr-core)
+  - countries.tsv.gz: simplified 50m (+ 10m small-island) country polygons (world-atlas) + official languages (cldr-core)
 
 Usage:
   python3 scripts/search/build-category-data.py \\
@@ -280,43 +280,46 @@ def build_presets(id_schema: pathlib.Path, out_path: pathlib.Path) -> set[str]:
     return set(by_lang.keys())
 
 
+def dp_open(arr: list[tuple[float, float]], tol: float) -> list[tuple[float, float]]:
+    if len(arr) <= 2:
+        return list(arr)
+    stack = [(0, len(arr) - 1)]
+    keep = [False] * len(arr)
+    keep[0] = keep[-1] = True
+    while stack:
+        s, e = stack.pop()
+        if e <= s + 1:
+            continue
+        ax, ay = arr[s]
+        bx, by = arr[e]
+        dx, dy = bx - ax, by - ay
+        len2 = dx * dx + dy * dy
+        best_d2 = -1.0
+        best_i = -1
+        for i in range(s + 1, e):
+            px, py = arr[i]
+            if len2 == 0.0:
+                d2 = (px - ax) ** 2 + (py - ay) ** 2
+            else:
+                t = ((px - ax) * dx + (py - ay) * dy) / len2
+                d2 = (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2
+            if d2 > best_d2:
+                best_d2 = d2
+                best_i = i
+        if best_d2 > tol * tol and best_i != -1:
+            keep[best_i] = True
+            stack.append((s, best_i))
+            stack.append((best_i, e))
+    return [arr[i] for i, k in enumerate(keep) if k]
+
+
 def dp_simplify(pts: list[tuple[float, float]], tol: float) -> list[tuple[float, float]]:
     if len(pts) <= 4:
         return pts
 
-    def dp_open(arr: list[tuple[float, float]]) -> list[tuple[float, float]]:
-        stack = [(0, len(arr) - 1)]
-        keep = [False] * len(arr)
-        keep[0] = keep[-1] = True
-        while stack:
-            s, e = stack.pop()
-            if e <= s + 1:
-                continue
-            ax, ay = arr[s]
-            bx, by = arr[e]
-            dx, dy = bx - ax, by - ay
-            len2 = dx * dx + dy * dy
-            best_d2 = -1.0
-            best_i = -1
-            for i in range(s + 1, e):
-                px, py = arr[i]
-                if len2 == 0.0:
-                    d2 = (px - ax) ** 2 + (py - ay) ** 2
-                else:
-                    t = ((px - ax) * dx + (py - ay) * dy) / len2
-                    d2 = (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2
-                if d2 > best_d2:
-                    best_d2 = d2
-                    best_i = i
-            if best_d2 > tol * tol and best_i != -1:
-                keep[best_i] = True
-                stack.append((s, best_i))
-                stack.append((best_i, e))
-        return [arr[i] for i, k in enumerate(keep) if k]
-
     far = max(range(1, len(pts)), key=lambda i: (pts[i][0] - pts[0][0]) ** 2 + (pts[i][1] - pts[0][1]) ** 2)
-    a = dp_open(pts[: far + 1])
-    b = dp_open(pts[far:] + [pts[0]])
+    a = dp_open(pts[: far + 1], tol)
+    b = dp_open(pts[far:] + [pts[0]], tol)
     res = a[:-1] + b[:-1]
     return res if len(res) >= 3 else pts
 
@@ -324,10 +327,13 @@ def dp_simplify(pts: list[tuple[float, float]], tol: float) -> list[tuple[float,
 def build_countries(cldr: pathlib.Path, atlas: pathlib.Path, available_langs: set[str], out_path: pathlib.Path) -> None:
     territory_info = json.loads((cldr / "supplemental/territoryInfo.json").read_text(encoding="utf-8"))["supplemental"]["territoryInfo"]
     code_mappings = json.loads((cldr / "supplemental/codeMappings.json").read_text(encoding="utf-8"))["supplemental"]["codeMappings"]
+    territory_aliases = json.loads((cldr / "supplemental/aliases.json").read_text(encoding="utf-8"))["supplemental"]["metadata"]["alias"]["territoryAlias"]
+    # Exclude deprecated ISO 3166-1 aliases (e.g. ZR -> CD, TP -> TL, BU -> MM) so they never
+    # overwrite current codes that share the same UN M.49 numeric ID.
     num_to_alpha2 = {
         info["_numeric"]: a2
         for a2, info in code_mappings.items()
-        if info.get("_numeric") and len(a2) == 2
+        if info.get("_numeric") and len(a2) == 2 and a2 not in territory_aliases
     }
 
     def langs_for_cc(cc: str) -> list[str]:
@@ -365,20 +371,22 @@ def build_countries(cldr: pathlib.Path, atlas: pathlib.Path, available_langs: se
                 seen.append(code)
         return seen
 
-    topo = json.loads((atlas / "countries-50m.json").read_text(encoding="utf-8"))
-    tx = topo["transform"]["translate"]
-    sc = topo["transform"]["scale"]
-    arcs: list[list[tuple[float, float]]] = []
-    for arc in topo["arcs"]:
-        pts: list[tuple[float, float]] = []
-        x = y = 0
-        for dx, dy in arc:
-            x += dx
-            y += dy
-            pts.append((round(x * sc[0] + tx[0], 3), round(y * sc[1] + tx[1], 3)))
-        arcs.append(pts)
+    def load_atlas(path: pathlib.Path) -> tuple[list[dict], list[list[tuple[float, float]]]]:
+        topo = json.loads(path.read_text(encoding="utf-8"))
+        tx = topo["transform"]["translate"]
+        sc = topo["transform"]["scale"]
+        arcs: list[list[tuple[float, float]]] = []
+        for arc in topo["arcs"]:
+            pts: list[tuple[float, float]] = []
+            x = y = 0
+            for dx, dy in arc:
+                x += dx
+                y += dy
+                pts.append((round(x * sc[0] + tx[0], 3), round(y * sc[1] + tx[1], 3)))
+            arcs.append(pts)
+        return topo["objects"]["countries"]["geometries"], arcs
 
-    def decode_ring(ring_arcs: list[int]) -> list[tuple[float, float]]:
+    def decode_ring(arcs: list[list[tuple[float, float]]], ring_arcs: list[int]) -> list[tuple[float, float]]:
         pts: list[tuple[float, float]] = []
         for idx in ring_arcs:
             a = arcs[~idx][::-1] if idx < 0 else arcs[idx]
@@ -449,21 +457,30 @@ def build_countries(cldr: pathlib.Path, atlas: pathlib.Path, available_langs: se
         return parts or [pts]
 
     by_country: dict[str, tuple[list[str], list[tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]]]] = {}
-    for geom in topo["objects"]["countries"]["geometries"]:
-        a2 = num_to_alpha2.get(geom.get("id")) or EXTRA_TERRITORY_CODES.get(geom.get("properties", {}).get("name", ""))
-        if not a2:
-            continue
+
+    def add_geometry(geom: dict, arcs: list[list[tuple[float, float]]], a2: str) -> None:
         langs = langs_for_cc(a2)
-        if not langs:
-            continue
         polys = [geom["arcs"]] if geom["type"] == "Polygon" else (geom["arcs"] if geom["type"] == "MultiPolygon" else [])
         _, poly_list = by_country.setdefault(a2, (langs, []))
         for poly in polys:
-            raw_outer = decode_ring(poly[0])
+            raw_outer = decode_ring(arcs, poly[0])
+            if len(poly) > 1 and raw_outer and all(y <= -89.9 for _, y in raw_outer):
+                # Polar-cap TopoJSON convention (Antarctica mainland): poly[0] is a -89.999 cap and
+                # poly[1] is the coastline running from -180° eastward to +180°. Close via -90°.
+                coast = decode_ring(arcs, poly[1])
+                if len(coast) >= 3:
+                    simplified = [(round(x, 2), round(y, 2)) for x, y in dp_open(coast, 0.02)]
+                    if simplified[0][0] > -180.0:
+                        simplified.insert(0, (-180.0, simplified[0][1]))
+                    if simplified[-1][0] < 180.0:
+                        simplified.append((180.0, simplified[-1][1]))
+                    simplified.extend([(180.0, -90.0), (-180.0, -90.0)])
+                    poly_list.append((simplified, []))
+                continue
             split_outers = split_antimeridian_ring(raw_outer)
             split_holes: list[list[tuple[float, float]]] = []
             for h_arcs in poly[1:]:
-                for sh in split_antimeridian_ring(decode_ring(h_arcs)):
+                for sh in split_antimeridian_ring(decode_ring(arcs, h_arcs)):
                     h = dp_simplify(sh, 0.02)
                     if len(h) >= 3:
                         split_holes.append([(round(x, 2), round(y, 2)) for x, y in h])
@@ -471,7 +488,11 @@ def build_countries(cldr: pathlib.Path, atlas: pathlib.Path, available_langs: se
                 outer = dp_simplify(raw_part, 0.02)
                 if len(outer) < 3:
                     continue
-                outer = [(round(x, 2), round(y, 2)) for x, y in outer]
+                raw_xs = [p[0] for p in outer]
+                raw_ys = [p[1] for p in outer]
+                # Tiny islands (e.g. GI, TV, UM atolls) collapse to zero-width lines at 0.01° rounding.
+                digits = 3 if (max(raw_xs) - min(raw_xs) < 0.05 or max(raw_ys) - min(raw_ys) < 0.05) else 2
+                outer = [(round(x, digits), round(y, digits)) for x, y in outer]
                 xs = [p[0] for p in outer]
                 ys = [p[1] for p in outer]
                 ox0, oy0, ox1, oy1 = min(xs), min(ys), max(xs), max(ys)
@@ -481,6 +502,22 @@ def build_countries(cldr: pathlib.Path, atlas: pathlib.Path, available_langs: se
                     if all(ox0 <= hx <= ox1 and oy0 <= hy <= oy1 for hx, hy in h)
                 ]
                 poly_list.append((outer, part_holes))
+
+    geoms_50m, arcs_50m = load_atlas(atlas / "countries-50m.json")
+    for geom in geoms_50m:
+        a2 = num_to_alpha2.get(geom.get("id")) or EXTRA_TERRITORY_CODES.get(geom.get("properties", {}).get("name", ""))
+        if a2:
+            add_geometry(geom, arcs_50m, a2)
+
+    atlas_10m = atlas / "countries-10m.json"
+    if atlas_10m.exists():
+        # Include small ISO 3166-1 territories (e.g. GI, TV, UM) omitted from the 50m scale.
+        geoms_10m, arcs_10m = load_atlas(atlas_10m)
+        seen_50m = set(by_country.keys())
+        for geom in geoms_10m:
+            a2 = num_to_alpha2.get(geom.get("id"))
+            if a2 and a2 not in seen_50m:
+                add_geometry(geom, arcs_10m, a2)
 
     lines: list[str] = []
     for a2, (langs, poly_list) in sorted(by_country.items()):
