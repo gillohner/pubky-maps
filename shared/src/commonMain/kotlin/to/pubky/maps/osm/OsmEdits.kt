@@ -163,6 +163,28 @@ data class OsmEditPatch(
             hasBaseline = hasBaseline && newer.hasBaseline,
         )
     }
+
+    /**
+     * Fills missing [expectedOld] entries for keys touched by this offline patch from what [prior]
+     * (an earlier edit of the same place that already ran or is queued ahead) set or removed.
+     */
+    internal fun withPriorBaseline(prior: OsmEditPatch?): OsmEditPatch {
+        if (prior == null || prior.isEmpty || hasBaseline || closedForGood) return this
+        val extraExpected = linkedMapOf<String, String?>()
+        for (key in setTags.keys + removeTags) {
+            val checkKeys = listOfNotNull(key, contactSiblingKey(key))
+            for (checkKey in checkKeys) {
+                if (checkKey in expectedOld || checkKey in extraExpected) continue
+                when {
+                    checkKey in prior.setTags -> extraExpected[checkKey] = prior.setTags[checkKey]
+                    checkKey in prior.removeTags -> extraExpected[checkKey] = null
+                    prior.closedForGood && checkKey == "opening_hours" -> extraExpected[checkKey] = null
+                }
+            }
+        }
+        if (extraExpected.isEmpty()) return this
+        return copy(expectedOld = expectedOld + extraExpected)
+    }
 }
 
 /** One tag whose current value on OpenStreetMap changed since the user read the place. */
@@ -224,6 +246,7 @@ data class OsmEditBatchItem(
     val surveyed: Boolean,
     val expectedServerUrl: String? = null,
     val expectedUserId: Long? = null,
+    val expectedSignInId: String? = null,
 )
 
 /** Reads and updates OpenStreetMap elements through OSM API v0.6. */
@@ -584,14 +607,12 @@ class HttpOsmEdits(
         val readyItems = mutableListOf<OsmEditBatchItem>()
         val fetched = mutableMapOf<OsmId, FetchOutcome>()
         val projectedTags = mutableMapOf<OsmId, Map<String, String>>()
+        val step1AppliedPrior = mutableMapOf<OsmId, OsmEditPatch>()
         val currentSnapshots = mutableMapOf<OsmId, OsmElementSnapshot>()
 
         // Step 1: read each distinct object live right before writing, before opening any changeset.
         for ((itemIdx, item) in items.withIndex()) {
-            if (
-                item.expectedServerUrl != null &&
-                (ServerUrl.parse(item.expectedServerUrl) != authParsed || item.expectedUserId != activeAuth.userId)
-            ) {
+            if (!osmAccountMatches(item.expectedServerUrl, item.expectedUserId, item.expectedSignInId, activeAuth)) {
                 results[item.id] = OsmEditAnswer.Unauthorized
                 continue
             }
@@ -629,21 +650,24 @@ class HttpOsmEdits(
                         currentSnapshots[item.target.osm] = outcome.snapshot
                     }
                     val baselineTags = projectedTags[item.target.osm] ?: outcome.snapshot.tags
-                    val conflicts = detectOsmConflicts(baselineTags, item.patch)
+                    val effectivePatch = item.patch.withPriorBaseline(step1AppliedPrior[item.target.osm])
+                    val conflicts = detectOsmConflicts(baselineTags, effectivePatch)
                     if (conflicts.isNotEmpty()) {
                         results[item.id] = OsmEditAnswer.Conflict(outcome.snapshot, conflicts)
                     } else if (
-                        item.patch.closedForGood &&
+                        effectivePatch.closedForGood &&
                         primaryPoiTag(baselineTags) == null &&
                         !isAlreadyDisusedPoi(baselineTags)
                     ) {
                         results[item.id] = OsmEditAnswer.Refused("This place cannot be marked closed from the app")
                     } else {
-                        val merged = item.patch.applyTo(baselineTags)
+                        val merged = effectivePatch.applyTo(baselineTags)
                         if (merged == baselineTags) {
                             results[item.id] = OsmEditAnswer.Sent(outcome.snapshot.version, merged)
                         } else {
                             projectedTags[item.target.osm] = merged
+                            step1AppliedPrior[item.target.osm] =
+                                step1AppliedPrior[item.target.osm]?.merge(effectivePatch) ?: effectivePatch
                             readyItems += item
                         }
                     }
@@ -653,6 +677,7 @@ class HttpOsmEdits(
 
         // Step 2: group ready edits within 5 km and same survey flag into one changeset per batch.
         val uploadBatches = groupNearbyEditBatches(readyItems)
+        val step2AppliedPrior = mutableMapOf<OsmId, OsmEditPatch>()
 
         fun fillRemaining(
             batchIndex: Int,
@@ -712,30 +737,35 @@ class HttpOsmEdits(
                     try {
                         for ((itemIdx, item) in batch.withIndex()) {
                             val snapshot = currentSnapshots.getValue(item.target.osm)
-                            val conflicts = detectOsmConflicts(snapshot.tags, item.patch)
+                            val effectivePatch = item.patch.withPriorBaseline(step2AppliedPrior[item.target.osm])
+                            val conflicts = detectOsmConflicts(snapshot.tags, effectivePatch)
                             if (conflicts.isNotEmpty()) {
                                 results[item.id] = OsmEditAnswer.Conflict(snapshot, conflicts)
                                 continue
                             }
                             if (
-                                item.patch.closedForGood &&
+                                effectivePatch.closedForGood &&
                                 primaryPoiTag(snapshot.tags) == null &&
                                 !isAlreadyDisusedPoi(snapshot.tags)
                             ) {
                                 results[item.id] = OsmEditAnswer.Refused("This place cannot be marked closed from the app")
                                 continue
                             }
-                            val merged = item.patch.applyTo(snapshot.tags)
+                            val merged = effectivePatch.applyTo(snapshot.tags)
                             if (merged == snapshot.tags) {
                                 results[item.id] = OsmEditAnswer.Sent(snapshot.version, merged)
+                                step2AppliedPrior[item.target.osm] =
+                                    step2AppliedPrior[item.target.osm]?.merge(effectivePatch) ?: effectivePatch
                                 continue
                             }
-                            val answer = uploadElement(activeAuth, csId, snapshot, merged, item.patch)
+                            val answer = uploadElement(activeAuth, csId, snapshot, merged, effectivePatch)
                             results[item.id] = answer
                             when (answer) {
                                 is OsmEditAnswer.Sent -> {
                                     currentSnapshots[item.target.osm] =
                                         snapshot.copy(version = answer.newVersion, tags = answer.mergedTags)
+                                    step2AppliedPrior[item.target.osm] =
+                                        step2AppliedPrior[item.target.osm]?.merge(effectivePatch) ?: effectivePatch
                                 }
 
                                 is OsmEditAnswer.Conflict -> {

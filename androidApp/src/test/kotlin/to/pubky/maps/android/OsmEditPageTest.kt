@@ -113,6 +113,14 @@ class OsmEditPageTest {
             if (i >= 0) edits[i] = edits[i].copy(onItsWay = onItsWay)
         }
 
+        override fun setUserId(
+            id: String,
+            userId: Long,
+        ) {
+            val i = edits.indexOfFirst { it.id == id }
+            if (i >= 0) edits[i] = edits[i].copy(userId = userId)
+        }
+
         override fun setOutcome(
             id: String,
             status: WaitingOsmEditStatus,

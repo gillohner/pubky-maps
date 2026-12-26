@@ -1,5 +1,15 @@
 package to.pubky.maps.osm
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -11,6 +21,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -70,6 +81,14 @@ class OsmEditControllerTest {
         ) {
             val i = edits.indexOfFirst { it.id == id }
             if (i >= 0) edits[i] = edits[i].copy(onItsWay = onItsWay)
+        }
+
+        override fun setUserId(
+            id: String,
+            userId: Long,
+        ) {
+            val i = edits.indexOfFirst { it.id == id }
+            if (i >= 0) edits[i] = edits[i].copy(userId = userId)
         }
 
         override fun setOutcome(
@@ -537,5 +556,187 @@ class OsmEditControllerTest {
             ctrl.reconcileWithCard(bakery.osm, cardFacts = null, keptDetails = null)
             runCurrent()
             assertNull(ctrl.localEdits.value[bakery.osm])
+        }
+
+    @Test
+    fun twoUnknownAccountsNeverMatch() {
+        val unknownEdit =
+            WaitingOsmEdit(
+                id = "w1",
+                target = bakery,
+                patch = patchHours,
+                comment = "c",
+                surveyed = false,
+                writtenAt = 10,
+                serverUrl = "https://api.osm.test",
+                userId = null,
+            )
+        assertFalse(unknownEdit.matchesAccount(OsmNoteAuth("https://api.osm.test", "tok-b", userId = null)))
+    }
+
+    @Test
+    fun unknownAccountEditDoesNotGoOutAsAnotherUnknownAccount() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = null, signInId = "sign-in-a")
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = null, signInId = "sign-in-b")
+            var activeAuth: OsmNoteAuth? = accountA
+            val outbox = FakeEditOutbox()
+            val fake = FakeEdits(OsmEditAnswer.Unreachable, OsmEditAnswer.Sent(9, emptyMap()))
+            val ctrl = controller(fake, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+            assertEquals("sign-in-a", outbox.waiting().single().signInId)
+            assertNull(outbox.waiting().single().userId)
+
+            activeAuth = null
+            ctrl.flush()
+            runCurrent()
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().single().status)
+
+            activeAuth = accountB
+            ctrl.onSignedIn()
+            runCurrent()
+            assertEquals(1, fake.batches.size)
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().single().status)
+            assertEquals(false, ctrl.waiting.value)
+        }
+
+    @Test
+    fun unknownAccountEditGoesOutOnceIdIsKnownForSameSignInAndSurvives401ReSignIn() =
+        runTest {
+            var activeAuth: OsmNoteAuth? = OsmNoteAuth("https://api.osm.test", "tok-a", userId = null, signInId = "sign-in-a")
+            val outbox = FakeEditOutbox()
+            val fake =
+                FakeEdits(
+                    OsmEditAnswer.Unreachable, // queued while userId is unknown
+                    OsmEditAnswer.Unauthorized, // 401 after userId became known for sign-in-a
+                    OsmEditAnswer.Sent(10, emptyMap()), // sent after A signs in again with known id
+                )
+            val ctrl = controller(fake, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+            assertNull(outbox.waiting().single().userId)
+
+            // Same sign-in learns A's user id; flush writes it into the waiting edit, then hits 401.
+            activeAuth = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            ctrl.onSignedIn()
+            runCurrent()
+            assertEquals(2, fake.batches.size)
+            assertEquals(101L, outbox.waiting().single().userId)
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().single().status)
+
+            // A signs in again (new signInId) with the known user id -> edit goes out.
+            activeAuth = null
+            ctrl.flush()
+            runCurrent()
+            activeAuth = OsmNoteAuth("https://api.osm.test", "tok-a2", userId = 101L, signInId = "sign-in-a2")
+            ctrl.onSignedIn()
+            runCurrent()
+            assertEquals(3, fake.batches.size)
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["e1"])
+            assertTrue(outbox.waiting().isEmpty())
+        }
+
+    @Test
+    fun unknownAccountEditGoesOutImmediatelyWhenIdBecomesKnownOnSameSignIn() =
+        runTest {
+            var activeAuth: OsmNoteAuth? = OsmNoteAuth("https://api.osm.test", "tok-a", userId = null, signInId = "sign-in-a")
+            val outbox = FakeEditOutbox()
+            val fake = FakeEdits(OsmEditAnswer.Unreachable, OsmEditAnswer.Sent(11, emptyMap()))
+            val ctrl = controller(fake, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+            assertEquals(OsmEditSend.Waiting, ctrl.sends.value["e1"])
+
+            activeAuth = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            ctrl.onSignedIn()
+            runCurrent()
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["e1"])
+            assertTrue(outbox.waiting().isEmpty())
+        }
+
+    @Test
+    fun twoOfflineCorrectionsOfSamePlaceAcrossSeparateBatchesDoNotConflictWithOwnFirstEdit() =
+        runTest {
+            var online = false
+            var version = 4L
+            var livePhone: String? = null
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val engine =
+                MockEngine(
+                    MockEngineConfig().apply {
+                        dispatcher = testDispatcher
+                        addHandler { request ->
+                            if (!online) throw ConnectTimeoutException("offline")
+                            when {
+                                request.method == HttpMethod.Get -> {
+                                    val phoneJson = livePhone?.let { ""","phone":"$it"""" }.orEmpty()
+                                    respond(
+                                        """{"version":"0.6","elements":[{"type":"node","id":270803095,"lat":47.3722,"lon":8.5446,"version":$version,"visible":true,"tags":{"shop":"bakery"$phoneJson}}]}""",
+                                        HttpStatusCode.OK,
+                                        headersOf(HttpHeaders.ContentType, "application/json"),
+                                    )
+                                }
+
+                                request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                                    respond("701", HttpStatusCode.OK)
+                                }
+
+                                request.url.encodedPath.endsWith("/close") -> {
+                                    respond("", HttpStatusCode.OK)
+                                }
+
+                                else -> {
+                                    val body = (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
+                                    livePhone = Regex("""k="phone" v="([^"]+)"""").find(body)?.groupValues?.get(1)
+                                    version++
+                                    respond(version.toString(), HttpStatusCode.OK)
+                                }
+                            }
+                        }
+                    },
+                )
+            val auth = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L)
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { auth },
+                )
+            val outbox = FakeEditOutbox()
+            val ctrl = controller(edits, outbox, currentAuth = { auth })
+            runCurrent()
+
+            val patch1 = OsmEditPatch(setTags = mapOf("phone" to "+41 44 111 22 33"), hasBaseline = false)
+            val patch2 = OsmEditPatch(setTags = mapOf("phone" to "+41 44 111 22 44"), hasBaseline = false)
+            // Distinct surveyed flags force separate changeset batches in sendWaiting.
+            ctrl.send("e1", bakery, patch1, "c1", surveyed = false)
+            runCurrent()
+            ctrl.send("e2", bakery, patch2, "c2", surveyed = true)
+            runCurrent()
+            assertEquals(listOf("e1", "e2"), outbox.waiting().map { it.id })
+
+            online = true
+            ctrl.flush()
+            runCurrent()
+
+            assertTrue(outbox.waiting().isEmpty())
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["e1"])
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["e2"])
+            assertEquals("+41 44 111 22 44", livePhone)
+            assertEquals(
+                "+41 44 111 22 44",
+                ctrl.localEdits.value[bakery.osm]
+                    ?.patch
+                    ?.setTags
+                    ?.get("phone"),
+            )
         }
 }

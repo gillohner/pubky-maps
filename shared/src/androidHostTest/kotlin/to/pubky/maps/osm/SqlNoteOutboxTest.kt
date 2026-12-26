@@ -144,6 +144,7 @@ class SqlNoteOutboxTest {
                 writtenAt = 100L,
                 serverUrl = "https://api.openstreetmap.org",
                 userId = 777L,
+                signInId = "signin-777",
             ),
         )
         outbox.put(
@@ -155,9 +156,11 @@ class SqlNoteOutboxTest {
                 surveyed = false,
                 writtenAt = 200L,
                 serverUrl = "https://api.openstreetmap.org",
-                userId = 777L,
+                userId = null,
+                signInId = "signin-777",
             ),
         )
+        outbox.setUserId("e2", 777L)
         outbox.setOnItsWay("e1", true)
         outbox.setOutcome("e1", WaitingOsmEditStatus.Conflict, "Conflict reason", storedConflict)
 
@@ -169,11 +172,14 @@ class SqlNoteOutboxTest {
         assertEquals(storedConflict, e1.conflict)
         assertEquals("https://api.openstreetmap.org", e1.serverUrl)
         assertEquals(777L, e1.userId)
+        assertEquals("signin-777", e1.signInId)
         assertEquals(true, e1.patch.expectedOld.containsKey("opening_hours"))
         assertEquals(null, e1.patch.expectedOld["opening_hours"])
         assertEquals("+41 44 000 00 00", e1.patch.expectedOld["phone"])
 
         val e2 = loaded.getValue("e2")
+        assertEquals(777L, e2.userId)
+        assertEquals("signin-777", e2.signInId)
         assertEquals(mapOf("shop" to "bakery", "amenity" to "cafe"), e2.patch.effectiveExpectedPrimaryTags())
 
         // Local edits: deletePendingLocalEdits keeps sent=1 and removes sent=0 except exceptOsms.

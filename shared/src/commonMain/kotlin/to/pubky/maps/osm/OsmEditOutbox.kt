@@ -60,6 +60,21 @@ data class StoredOsmConflict(
     }
 }
 
+/** True when [auth] belongs to the OpenStreetMap server and account (by user id or sign-in id) that wrote an edit. */
+internal fun osmAccountMatches(
+    expectedServerUrl: String?,
+    expectedUserId: Long?,
+    expectedSignInId: String?,
+    auth: OsmNoteAuth?,
+): Boolean {
+    val expectedServer = expectedServerUrl ?: return true
+    if (auth == null) return false
+    if (ServerUrl.parse(auth.serverUrl) != ServerUrl.parse(expectedServer)) return false
+    if (expectedUserId != null && auth.userId != null) return expectedUserId == auth.userId
+    if (expectedSignInId != null && auth.signInId != null) return expectedSignInId == auth.signInId
+    return false
+}
+
 /** A place correction queued while no OpenStreetMap server could be reached or held for attention. */
 data class WaitingOsmEdit(
     val id: String,
@@ -71,17 +86,13 @@ data class WaitingOsmEdit(
     val onItsWay: Boolean = false,
     val serverUrl: String? = null,
     val userId: Long? = null,
+    val signInId: String? = null,
     val status: WaitingOsmEditStatus = WaitingOsmEditStatus.Waiting,
     val errorReason: String? = null,
     val conflict: StoredOsmConflict? = null,
 ) {
-    /** True when [auth] belongs to the exact OpenStreetMap server and user account that wrote this edit. */
-    fun matchesAccount(auth: OsmNoteAuth?): Boolean {
-        val expectedServer = serverUrl ?: return true
-        if (auth == null) return false
-        if (ServerUrl.parse(auth.serverUrl) != ServerUrl.parse(expectedServer)) return false
-        return userId == auth.userId
-    }
+    /** True when [auth] belongs to the OpenStreetMap server and account that wrote this edit. */
+    fun matchesAccount(auth: OsmNoteAuth?): Boolean = osmAccountMatches(serverUrl, userId, signInId, auth)
 
     fun toAnswer(): OsmEditAnswer =
         when (status) {
@@ -114,6 +125,11 @@ interface OsmEditOutbox {
         id: String,
         onItsWay: Boolean,
     )
+
+    fun setUserId(
+        id: String,
+        userId: Long,
+    ) {}
 
     fun setOutcome(
         id: String,
@@ -188,6 +204,7 @@ class SqlOsmEditOutbox(
                     onItsWay = row.on_its_way != 0L,
                     serverUrl = row.server_url,
                     userId = row.user_id,
+                    signInId = row.sign_in_id,
                     status = WaitingOsmEditStatus.fromDb(row.status),
                     errorReason = row.error_reason,
                     conflict = row.conflict_json?.let(::decodeStoredOsmConflict),
@@ -207,6 +224,7 @@ class SqlOsmEditOutbox(
             written_at = edit.writtenAt,
             server_url = edit.serverUrl,
             user_id = edit.userId,
+            sign_in_id = edit.signInId,
             status = edit.status.dbValue,
             error_reason = edit.errorReason,
             conflict_json = edit.conflict?.let(::encodeStoredOsmConflict),
@@ -222,6 +240,13 @@ class SqlOsmEditOutbox(
         onItsWay: Boolean,
     ) {
         queries.setOsmEditOnItsWay(if (onItsWay) 1L else 0L, id)
+    }
+
+    override fun setUserId(
+        id: String,
+        userId: Long,
+    ) {
+        queries.setOsmEditUserId(userId, id)
     }
 
     override fun setOutcome(

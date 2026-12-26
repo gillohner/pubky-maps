@@ -837,4 +837,125 @@ class OsmEditsTest {
             assertEquals(OsmEditAnswer.Unauthorized, ans)
             assertEquals("expired-tok", rejected)
         }
+
+    @Test
+    fun submitBatchRejectsUnknownIdsAndUsesOwnEarlierEditAsBaseline() =
+        runTest {
+            var hitNetwork = false
+            val noMatchEngine =
+                MockEngine {
+                    hitNetwork = true
+                    respond("", HttpStatusCode.OK)
+                }
+            val unknownEdits =
+                HttpOsmEdits(
+                    HttpClient(noMatchEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok-b", userId = null) },
+                )
+            val rejected =
+                unknownEdits.submitBatch(
+                    listOf(
+                        OsmEditBatchItem(
+                            "e1",
+                            bakery,
+                            OsmEditPatch(setTags = mapOf("phone" to "+41 44 111 22 33"), hasBaseline = false),
+                            "c1",
+                            surveyed = false,
+                            expectedServerUrl = "https://api.osm.test",
+                            expectedUserId = null,
+                        ),
+                    ),
+                )
+            assertFalse(hitNetwork)
+            assertEquals(OsmEditAnswer.Unauthorized, rejected["e1"])
+
+            val uploaded = mutableListOf<String>()
+            var currentTags = mapOf("shop" to "bakery")
+            var currentVersion = 4L
+            val okEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            respond(nodeJson(version = currentVersion, tags = currentTags), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond("501", HttpStatusCode.OK)
+                        }
+
+                        request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            val body = (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
+                            uploaded += body
+                            currentVersion++
+                            val phone = Regex("""k="phone" v="([^"]+)"""").find(body)?.groupValues?.get(1)
+                            if (phone != null) currentTags = currentTags + ("phone" to phone)
+                            respond(currentVersion.toString(), HttpStatusCode.OK)
+                        }
+                    }
+                }
+            val batchEdits =
+                HttpOsmEdits(
+                    HttpClient(okEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val twoOffline =
+                listOf(
+                    OsmEditBatchItem(
+                        "e1",
+                        bakery,
+                        OsmEditPatch(setTags = mapOf("phone" to "+41 44 111 22 33"), hasBaseline = false),
+                        "c1",
+                        surveyed = false,
+                    ),
+                    OsmEditBatchItem(
+                        "e2",
+                        bakery,
+                        OsmEditPatch(setTags = mapOf("phone" to "+41 44 111 22 44"), hasBaseline = false),
+                        "c2",
+                        surveyed = false,
+                    ),
+                )
+            val ans = batchEdits.submitBatch(twoOffline)
+            assertIs<OsmEditAnswer.Sent>(ans["e1"])
+            assertIs<OsmEditAnswer.Sent>(ans["e2"])
+            assertTrue(uploaded.last().contains("""k="phone" v="+41 44 111 22 44""""))
+
+            // When live OSM already carries somebody else's phone, both offline edits conflict with that value.
+            val conflictEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            respond(
+                                nodeJson(version = 4, tags = mapOf("shop" to "bakery", "phone" to "+41 44 999 88 77")),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val conflictEdits =
+                HttpOsmEdits(
+                    HttpClient(conflictEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val conflictAns = conflictEdits.submitBatch(twoOffline)
+            val c1 = assertIs<OsmEditAnswer.Conflict>(conflictAns["e1"])
+            val c2 = assertIs<OsmEditAnswer.Conflict>(conflictAns["e2"])
+            assertEquals("+41 44 999 88 77", c1.conflicts.single().currentOsmValue)
+            assertEquals("+41 44 999 88 77", c2.conflicts.single().currentOsmValue)
+        }
 }

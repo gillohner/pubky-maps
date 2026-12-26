@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.loadedServers
@@ -194,7 +195,8 @@ class OsmEditController(
         _sends.update { it + (pageId to OsmEditSend.Sending) }
         scope.launch {
             val authAtStart = currentAuth()
-            val answer = edits.submit(target, patch, comment, surveyed)
+            val sentPrior = outboxLock.withLock { sentLocals[target.osm]?.patch }
+            val answer = edits.submit(target, patch.withPriorBaseline(sentPrior), comment, surveyed)
             val now = clock.now().toEpochMilliseconds()
             val send =
                 when (answer) {
@@ -205,9 +207,22 @@ class OsmEditController(
                     }
 
                     OsmEditAnswer.Unreachable -> {
-                        if (authAtStart != null && currentAuth() == null) {
+                        val latestAuth = currentAuth()
+                        if (authAtStart != null && latestAuth == null) {
                             OsmEditSend.NotSent(OsmEditAnswer.Unauthorized)
                         } else {
+                            val boundUserId =
+                                if (
+                                    latestAuth != null &&
+                                    authAtStart != null &&
+                                    ServerUrl.parse(latestAuth.serverUrl) == ServerUrl.parse(authAtStart.serverUrl) &&
+                                    latestAuth.signInId != null &&
+                                    latestAuth.signInId == authAtStart.signInId
+                                ) {
+                                    latestAuth.userId ?: authAtStart.userId
+                                } else {
+                                    authAtStart?.userId
+                                }
                             val queued =
                                 WaitingOsmEdit(
                                     id = pageId,
@@ -217,7 +232,8 @@ class OsmEditController(
                                     surveyed = surveyed,
                                     writtenAt = now,
                                     serverUrl = authAtStart?.serverUrl,
-                                    userId = authAtStart?.userId,
+                                    userId = boundUserId,
+                                    signInId = authAtStart?.signInId,
                                     status = WaitingOsmEditStatus.Waiting,
                                 )
                             if (keep(queued)) OsmEditSend.Waiting else OsmEditSend.NotSent(answer)
@@ -250,6 +266,7 @@ class OsmEditController(
             outboxLock.withLock {
                 lastKnownAuth = auth
                 hasKnownAuth = true
+                bindKnownUserIdLocked(box, auth)
                 val resumed = kept.filter { it.status == WaitingOsmEditStatus.NeedsSignIn && it.matchesAccount(auth) }
                 if (resumed.isNotEmpty()) {
                     for (edit in resumed) {
@@ -355,6 +372,7 @@ class OsmEditController(
                     onItsWay = false,
                     serverUrl = auth?.serverUrl ?: existing.serverUrl,
                     userId = auth?.userId ?: existing.userId,
+                    signInId = auth?.signInId ?: existing.signInId,
                     status = newStatus,
                     errorReason = reasonFor(answer),
                     conflict = (answer as? OsmEditAnswer.Conflict)?.let(StoredOsmConflict::from),
@@ -435,6 +453,7 @@ class OsmEditController(
                     )
                 }
             } else {
+                bindKnownUserIdLocked(box, auth)
                 val resumed = kept.filter { it.status == WaitingOsmEditStatus.NeedsSignIn && it.matchesAccount(auth) }
                 for (edit in resumed) {
                     promoteToWaiting(box, edit)
@@ -471,6 +490,7 @@ class OsmEditController(
                         surveyed = it.surveyed,
                         expectedServerUrl = it.serverUrl,
                         expectedUserId = it.userId,
+                        expectedSignInId = it.signInId,
                     )
                 },
             )
@@ -486,7 +506,12 @@ class OsmEditController(
                         notTried = notTried - item.id
                         trying = trying + item.id
                         kept = kept.map { if (it.id == item.id) it.copy(onItsWay = true) else it }
-                        markedItems += item
+                        markedItems +=
+                            item.copy(
+                                patch = current.patch.withPriorBaseline(sentLocals[current.target.osm]?.patch),
+                                expectedUserId = current.userId,
+                                expectedSignInId = current.signInId,
+                            )
                     }
                 }
                 publish()
@@ -646,6 +671,32 @@ class OsmEditController(
                     it
                 }
             }
+    }
+
+    private suspend fun bindKnownUserIdLocked(
+        box: OsmEditOutbox,
+        auth: OsmNoteAuth,
+    ) {
+        val knownId = auth.userId ?: return
+        val knownSignIn = auth.signInId ?: return
+        val authServer = ServerUrl.parse(auth.serverUrl)
+        val toBind =
+            kept.filter { edit ->
+                edit.userId == null &&
+                    edit.serverUrl != null &&
+                    ServerUrl.parse(edit.serverUrl) == authServer &&
+                    edit.signInId == knownSignIn
+            }
+        if (toBind.isEmpty()) return
+        val boundIds = mutableSetOf<String>()
+        for (edit in toBind) {
+            if (onDisk { box.setUserId(edit.id, knownId) } != null) {
+                boundIds += edit.id
+            }
+        }
+        if (boundIds.isNotEmpty()) {
+            kept = kept.map { if (it.id in boundIds) it.copy(userId = knownId) else it }
+        }
     }
 
     private suspend fun promoteToWaiting(

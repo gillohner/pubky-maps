@@ -71,6 +71,7 @@ class OsmAccountControllerTest {
                     io = StandardTestDispatcher(testScheduler),
                     createVerifier = { "verifier-abc" },
                     createState = { "state-abc" },
+                    createSignInId = { "signin-abc" },
                 )
             controller.start()
             runCurrent()
@@ -89,7 +90,7 @@ class OsmAccountControllerTest {
             assertEquals(devServer.url, signedIn.serverUrl)
             assertNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN])
             assertNotNull(secrets.values[SecretStore.OSM_SESSION])
-            assertEquals(OsmNoteAuth(devServer.url, "tok-dev", userId = 7L), controller.currentAuth())
+            assertEquals(OsmNoteAuth(devServer.url, "tok-dev", userId = 7L, signInId = "signin-abc"), controller.currentAuth())
 
             var dropped = 0
             controller.signOut { dropped++ }
@@ -417,16 +418,18 @@ class OsmAccountControllerTest {
                     secrets = secrets,
                     scope = backgroundScope,
                     io = StandardTestDispatcher(testScheduler),
+                    createSignInId = { "signin-legacy" },
                 ).apply { start() }
             runCurrent()
 
             val authJob = async { controller.currentAuth() }
             runCurrent()
-            assertEquals(OsmNoteAuth(devServer.url, "tok-saved"), authJob.await())
+            assertEquals(OsmNoteAuth(devServer.url, "tok-saved", signInId = "signin-legacy"), authJob.await())
 
             gate.complete(Unit)
             runCurrent()
             val signedIn = assertIs<OsmAccountState.SignedIn>(controller.state.value)
             assertEquals("Refreshed", signedIn.user.displayName)
+            assertEquals(OsmNoteAuth(devServer.url, "tok-saved", userId = 9L, signInId = "signin-legacy"), controller.currentAuth())
         }
 }
