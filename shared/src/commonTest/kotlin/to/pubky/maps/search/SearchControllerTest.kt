@@ -2860,6 +2860,31 @@ class SearchControllerTest {
         }
 
     @Test
+    fun anUnfinishedPlusCodeBeforeALabelInTheBarIsHeldUntilSearch() =
+        runTest {
+            for (typed in listOf("9G8F+6(H", "9G8F+ (Home)", "Zürich 9G8F+6(Ho")) {
+                search.photonQueries.clear()
+                search.pinakesQueries.clear()
+                val c = controller()
+                c.startEditing()
+                c.onQueryChange(typed, area)
+                advanceUntilIdle()
+                assertEquals(emptyList<String>(), search.photonQueries, typed)
+                assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries, typed)
+                assertEquals(pressSearchFor(typed), statusLine(c.state.value), typed)
+                c.submit(area)
+                runCurrent()
+                assertEquals(listOf(typed), search.photonQueries, typed)
+            }
+            search.photonQueries.clear()
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("9G8F+6X (Home) x", area)
+            advanceUntilIdle()
+            assertEquals(listOf("9G8F+6X (Home) x"), search.photonQueries)
+        }
+
+    @Test
     fun aFullPlusCodeWithItsTownIsItsOwnPointAndNothingIsAskedAlsoInAGeoLink() =
         runTest {
             val full = (parseGeoInput("8FVC9G8F+6X") as GeoInput.Point).point

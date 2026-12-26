@@ -55,13 +55,24 @@ private fun plusCodeWithLabel(
     input: String,
     reference: GeoPoint?,
 ): GeoInput.Point? {
+    val (code, label) = splitBarLabel(input) ?: return null
+    val point = parsePlusCode(code, reference) ?: fullPlusCodeWithTown(code) ?: return null
+    return GeoInput.Point(point, label = label, zoom = PLUS_CODE_ZOOM)
+}
+
+/**
+ * Splits a bar input at a trailing `(label)` (whose closing `)` may still be missing), returning
+ * the non-empty part before `(` and the trimmed label (or null when empty). Text after `)` makes
+ * it no label, returning null.
+ */
+private fun splitBarLabel(input: String): Pair<String, String?>? {
     val open = input.indexOf('(')
     if (open <= 0) return null
-    val label = input.substring(open + 1).trim()
-    if (')' in label && !label.endsWith(')')) return null
-    val code = input.substring(0, open).trim()
-    val point = parsePlusCode(code, reference) ?: fullPlusCodeWithTown(code) ?: return null
-    return GeoInput.Point(point, label = label.removeSuffix(")").trim().ifEmpty { null }, zoom = PLUS_CODE_ZOOM)
+    val rawLabel = input.substring(open + 1).trim()
+    if (')' in rawLabel && !rawLabel.endsWith(')')) return null
+    val before = input.substring(0, open).trim()
+    if (before.isEmpty()) return null
+    return before to rawLabel.removeSuffix(")").trim().ifEmpty { null }
 }
 
 /**
@@ -177,7 +188,8 @@ private val CODE_AND_POSTCODE =
  * - a plus code before its `+` (`9G8`, `CFG`, `8FVC9G8F`: 3 to 8 characters of the plus-code
  *   alphabet with a letter), just after it (`8FVC9G8F+6`), with the comma before its town
  *   (`8FVC9G8F+6X,`), with the postcode before its town (`9G8F+6X 8001`, until the town's first
- *   letter), edited before its town (`9G8F+6 Zürich`), or being typed after its town (`Zürich 9G8F`,
+ *   letter), edited before its town (`9G8F+6 Zürich`), before a `(label)` (`9G8F+6(H`, `9G8F+ (Home)`),
+ *   or being typed after its town (`Zürich 9G8F`,
  *   `Zürich 9G8F+6`, from its 4th character until it is whole, or with its `+` and text after it:
  *   `Zürich 9G8F+6, Switzerland`);
  * - a `geo:` URI whose `q=` holds one of these, also with its `+` as typed (`q=8FVC9G8F+6`,
@@ -269,6 +281,10 @@ private fun mayBeCoordinatesBeingTyped(input: String): Boolean {
 }
 
 private fun mayBePlusCodeBeingTyped(input: String): Boolean =
+    mayBePlusCodeTextBeingTyped(input) ||
+        splitBarLabel(input)?.first?.let(::mayBePlusCodeTextBeingTyped) == true
+
+private fun mayBePlusCodeTextBeingTyped(input: String): Boolean =
     // A comma after a code comes before its town (`9G8F+6X, Zürich`).
     PLUS_CODE.matches(input.trimEnd { it == ',' || it.isWhitespace() }) ||
         // So may a postcode (`9G8F+6X 8001 Zürich`): the code waits for the town's first letter.
@@ -295,6 +311,7 @@ private fun mayBePlusCodeBeforeTown(input: String): Boolean {
     val wordEnd = input.indexOfFirst { it == ',' || it.isWhitespace() }
     if (wordEnd <= 0) return false
     val town = input.substring(wordEnd).trimStart { it == ',' || it.isWhitespace() }
+    // A trailing `(label)` without text after `)` goes through [splitBarLabel]; `(Home) x` is not a town.
     return PLUS_CODE.matches(input.substring(0, wordEnd)) && town.any { it.isLetter() } && !town.startsWith('(')
 }
 
