@@ -174,6 +174,7 @@ import to.pubky.maps.place.summarizeForests
 import to.pubky.maps.place.summary
 import to.pubky.maps.place.summaryPartial
 import to.pubky.maps.place.title
+import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
@@ -347,6 +348,11 @@ data class MapTrackConfig(
     val track: OpenTrack? = null,
     val onClose: () -> Unit = {},
     val onShare: (() -> Unit)? = null,
+    val saved: Boolean = false,
+    val onSave: (() -> Unit)? = null,
+    val isRouteSaved: (Directions, String) -> Boolean = { _, _ -> false },
+    val onSaveRoute: ((Directions, String) -> Unit)? = null,
+    val savedMessages: Flow<SavedRouteMessage> = emptyFlow(),
     val messages: Flow<String> = emptyFlow(),
 )
 
@@ -887,6 +893,18 @@ fun MapRoute(
     val place = linkedPlace.place
     LaunchedEffect(links.messages) { links.messages.collect { snackbarHostState.showOnly(it) } }
     LaunchedEffect(tracks.messages) { tracks.messages.collect { snackbarHostState.showOnly(it) } }
+    LaunchedEffect(tracks.savedMessages) {
+        tracks.savedMessages.collectLatest { message ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result =
+                snackbarHostState.showSnackbar(
+                    message = message.text,
+                    actionLabel = message.undo?.let { "Undo" },
+                    duration = SnackbarDuration.Short,
+                )
+            if (result == SnackbarResult.ActionPerformed) message.undo?.invoke()
+        }
+    }
     // A write that could not be made, or that waits for a connection, says so.
     writes.controller?.let { WriteMessages(it, snackbarHostState) }
     // A place from a link or a search replaces a tapped one.
@@ -1077,7 +1095,15 @@ fun MapRoute(
             scope = scope,
         )
     val startDirections = mapDirections.startDirections
-    val directionsUi = mapDirections.directionsUi
+    val directionsUi =
+        mapDirections.directionsUi?.let { ui ->
+            tracks.onSaveRoute?.let { saveRoute ->
+                ui.copy(
+                    isRouteSaved = { name -> tracks.isRouteSaved(ui.directions, name) },
+                    onSaveRoute = { name -> saveRoute(ui.directions, name) },
+                )
+            } ?: ui
+        }
 
     fun applyPickedRoutePlace(
         choice: RouteEndChoice,
@@ -1488,6 +1514,8 @@ fun MapRoute(
             track = tracks.track,
             onCloseTrack = tracks.onClose,
             onShareTrack = tracks.onShare,
+            trackSaved = tracks.saved,
+            onSaveTrack = tracks.onSave,
             placeOpen = placePage != null || selected != null || linkedPlace.opening || (place != null && !place.viewOnly),
             searchOpen = searchOpen,
             mapTaken = mapTaken,
@@ -3888,6 +3916,8 @@ private fun rememberOpenTrackUi(
     track: OpenTrack?,
     onCloseTrack: () -> Unit,
     onShareTrack: (() -> Unit)?,
+    trackSaved: Boolean,
+    onSaveTrack: (() -> Unit)?,
     placeOpen: Boolean,
     searchOpen: Boolean,
     mapTaken: Boolean,
@@ -3946,6 +3976,8 @@ private fun rememberOpenTrackUi(
                         frame = frame,
                         sheetModifier = Modifier.onPlaced { onCardPlacedFor(open.openedAt) },
                         onShare = onShareTrack,
+                        saved = trackSaved,
+                        onSave = onSaveTrack,
                         onDirectionsToStart = toStart,
                         profileMark = mark,
                         onProfileMark = onMark,
@@ -3958,6 +3990,8 @@ private fun rememberOpenTrackUi(
                     onClose = onCloseTrack,
                     modifier = modifier.onPlaced { onCardPlacedFor(open.openedAt) },
                     onShare = onShareTrack,
+                    saved = trackSaved,
+                    onSave = onSaveTrack,
                     onDirectionsToStart = toStart,
                     profileMark = mark,
                     onProfileMark = onMark,

@@ -1,0 +1,274 @@
+package to.pubky.maps.routes
+
+import okio.ByteString.Companion.encodeUtf8
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.elevationValueAndUnit
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.durationText
+import to.pubky.maps.routing.hasGpxLine
+import to.pubky.maps.routing.routeGpxName
+import to.pubky.maps.search.formatDistance
+import to.pubky.maps.tracks.GPX_MIME_TYPE
+import to.pubky.maps.tracks.GpxWaypoint
+import to.pubky.maps.tracks.GpxWriter
+import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.SharedFile
+import to.pubky.maps.tracks.Track
+import to.pubky.maps.tracks.cutEnd
+import to.pubky.maps.tracks.gpxFileName
+import to.pubky.maps.tracks.showsClimb
+import to.pubky.maps.tracks.spokenDuration
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.seconds
+
+/** Maximum characters allowed in a saved route's name. */
+const val MAX_SAVED_ROUTE_NAME = 100
+
+/** Maximum routes kept on the phone in the local saved-routes store. */
+const val MAX_SAVED_ROUTES = 500
+
+/** Maximum geometry points kept per route in the saved-routes index for fast mini-map drawing. */
+internal const val MAX_PREVIEW_POINTS = 48
+
+/** Where a saved route came from. */
+enum class SavedRouteKind {
+    Planned,
+    Track,
+}
+
+/**
+ * A route or GPX track kept on this phone for quick reopening, renaming, sharing or deleting
+ * from the You page and Saved routes screen.
+ */
+data class SavedRoute(
+    val id: String,
+    val name: String,
+    val kind: SavedRouteKind,
+    val mode: TravelMode? = null,
+    val meters: Double,
+    val seconds: Double? = null,
+    val climbUpMeters: Double? = null,
+    val climbDownMeters: Double? = null,
+    val waypointsCount: Int = 0,
+    val previewLines: List<List<GeoPoint>> = emptyList(),
+    val previewWaypoints: List<GeoPoint> = emptyList(),
+    val savedAt: Long = 0L,
+    val gpxHash: String? = null,
+    val routeSignature: String? = null,
+)
+
+/** Normalizes a route name by collapsing whitespace/newlines and trimming safely to [MAX_SAVED_ROUTE_NAME]. */
+fun normalizeSavedRouteName(raw: String): String {
+    val clean =
+        buildString(raw.length) {
+            var lastSpace = true
+            for (c in raw) {
+                val space = c == '\n' || c == '\r' || c == '\t' || c == ' '
+                if (space) {
+                    if (!lastSpace) append(' ')
+                    lastSpace = true
+                } else if (c >= ' ') {
+                    append(c)
+                    lastSpace = false
+                }
+            }
+        }.trim()
+    return clean.take(cutEnd(clean, MAX_SAVED_ROUTE_NAME)).trim()
+}
+
+/** Computes a stable SHA-256 hex digest of [text] for deduplication without keeping GPX bodies in RAM. */
+fun gpxSha256(text: String): String = text.encodeUtf8().sha256().hex()
+
+/** Builds a lightweight, deterministic key for a found planned route so [isRouteSaved] never builds full GPX on UI recomposition. */
+fun plannedRouteSignature(
+    placeName: String,
+    directions: Directions,
+): String? {
+    val route = (directions.status as? RouteStatus.Found)?.route ?: return null
+    if (!directions.hasGpxLine) return null
+    val start = route.points.firstOrNull()
+    val end = route.points.lastOrNull()
+    val stops = directions.stops.joinToString(",") { it.placeUri }
+    return "${directions.mode.name}|$placeName|${directions.from?.placeUri.orEmpty()}|${directions.reversed}|$stops|" +
+        "${route.meters}|${route.seconds}|${route.points.size}|${start?.lat},${start?.lon}|${end?.lat},${end?.lon}"
+}
+
+/** Builds GPX 1.1 text and metadata for a found planned route ([directions]). Returns null when no route line is present. */
+fun savedRouteGpxForDirections(
+    placeName: String,
+    directions: Directions,
+): SharedFile? {
+    if (!directions.hasGpxLine) return null
+    val route = (directions.status as? RouteStatus.Found)?.route ?: return null
+    val name = normalizeSavedRouteName(routeGpxName(placeName, directions)).ifEmpty { "Route" }
+    val waypoints = directions.stops.map { GpxWaypoint(name = it.name, point = it.point) }
+    val text = GpxWriter.track(name, route.points, GpxWriter.OpenStreetMap, waypoints = waypoints)
+    return SharedFile(name = gpxFileName(name), mimeType = GPX_MIME_TYPE, text = text)
+}
+
+/** Builds fallback GPX 1.1 text for an [OpenTrack] when the original file bytes are unavailable. */
+fun fallbackGpxForTrack(track: OpenTrack): String {
+    val t = track.track
+    val waypoints =
+        t.waypoints.map {
+            GpxWaypoint(name = it.name ?: "Waypoint", point = it.point, description = it.description, link = it.osm?.url)
+        }
+    return if (t.lines.isEmpty()) {
+        GpxWriter.waypoints(track.title, waypoints)
+    } else {
+        GpxWriter.track(track.title, t.lines.flatten(), waypoints = waypoints)
+    }
+}
+
+/** Downsamples [points] to at most [maxPoints] finite coordinates while always preserving the start and end. */
+fun downsamplePreviewPoints(
+    points: List<GeoPoint>,
+    maxPoints: Int = MAX_PREVIEW_POINTS,
+): List<GeoPoint> {
+    val valid = points.filter { it.lat.isFinite() && it.lon.isFinite() && it.lat in -90.0..90.0 && it.lon in -180.0..180.0 }
+    if (maxPoints <= 0) return emptyList()
+    if (valid.size <= maxPoints) return valid
+    if (maxPoints == 1) return listOf(valid.first())
+    val last = valid.lastIndex
+    return List(maxPoints) { i ->
+        val index = (i.toLong() * last / (maxPoints - 1)).toInt()
+        valid[index]
+    }
+}
+
+/** Builds proportional preview polylines for each non-empty segment of [track] within [maxPoints] total vertices. */
+fun trackPreviewLines(
+    track: Track,
+    maxPoints: Int = MAX_PREVIEW_POINTS,
+): List<List<GeoPoint>> {
+    val segments = track.lines.filter { it.size >= 2 }
+    if (segments.isEmpty()) return emptyList()
+    val total = segments.sumOf { it.size }.coerceAtLeast(1)
+    if (total <= maxPoints) return segments.map { downsamplePreviewPoints(it, it.size) }
+    return segments.map { seg ->
+        val share = ((seg.size.toLong() * maxPoints) / total).toInt().coerceAtLeast(2)
+        downsamplePreviewPoints(seg, share)
+    }
+}
+
+/** Builds a [SavedRoute] metadata record from a found planned route ([directions]). Returns null when no route line exists. */
+fun savedRouteFromDirections(
+    id: String,
+    placeName: String,
+    directions: Directions,
+    gpxText: String,
+    savedAt: Long,
+): SavedRoute? {
+    val route = (directions.status as? RouteStatus.Found)?.route ?: return null
+    if (!directions.hasGpxLine) return null
+    val name = normalizeSavedRouteName(routeGpxName(placeName, directions)).ifEmpty { "Route" }
+    val preview = downsamplePreviewPoints(route.points)
+    return SavedRoute(
+        id = id,
+        name = name,
+        kind = SavedRouteKind.Planned,
+        mode = directions.mode,
+        meters = route.meters,
+        seconds = route.seconds.takeIf { it > 0.0 },
+        waypointsCount = directions.stops.size,
+        previewLines = if (preview.size >= 2) listOf(preview) else emptyList(),
+        previewWaypoints = directions.stops.map { it.point }.take(MAX_PREVIEW_POINTS),
+        savedAt = savedAt,
+        gpxHash = gpxSha256(gpxText),
+        routeSignature = plannedRouteSignature(placeName, directions),
+    )
+}
+
+/** Builds a [SavedRoute] metadata record from an opened [OpenTrack] and its GPX [gpxText]. */
+fun savedRouteFromTrack(
+    id: String,
+    track: OpenTrack,
+    gpxText: String,
+    savedAt: Long,
+): SavedRoute {
+    val t = track.track
+    val name = normalizeSavedRouteName(track.title).ifEmpty { if (t.lines.isEmpty()) "Waypoints" else "Track" }
+    val hasClimb = showsClimb(t)
+    return SavedRoute(
+        id = id,
+        name = name,
+        kind = SavedRouteKind.Track,
+        mode = null,
+        meters = t.length,
+        seconds =
+            t.duration
+                ?.inWholeSeconds
+                ?.takeIf { it > 0L }
+                ?.toDouble(),
+        climbUpMeters = if (hasClimb) t.climb?.up else null,
+        climbDownMeters = if (hasClimb) t.climb?.down else null,
+        waypointsCount = t.waypoints.size,
+        previewLines = trackPreviewLines(t),
+        previewWaypoints = downsamplePreviewPoints(t.waypoints.map { it.point }, MAX_PREVIEW_POINTS),
+        savedAt = savedAt,
+        gpxHash = track.gpxHash ?: gpxSha256(gpxText),
+    )
+}
+
+/** Formats the summary line for a [SavedRoute] ("Car · 1.4 km · 5 min", "Track · 4.3 km · 1 h 35 min · ↑ 468 m ↓ 7 m"). */
+fun savedRouteFactsText(
+    route: SavedRoute,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+    spoken: Boolean = false,
+): String {
+    val sep = if (spoken) ", " else " · "
+    val parts = mutableListOf<String>()
+    when (route.kind) {
+        SavedRouteKind.Planned -> {
+            parts += modeLabel(route.mode)
+            parts += formatDistance(route.meters, unit)
+            route.seconds?.takeIf { it > 0.0 }?.let { parts += formatDuration(it, spoken) }
+            if (route.waypointsCount > 0) {
+                parts += if (route.waypointsCount == 1) "1 stop" else "${route.waypointsCount} stops"
+            }
+        }
+
+        SavedRouteKind.Track -> {
+            if (route.previewLines.isEmpty() && route.meters <= 0.0 && route.waypointsCount > 0) {
+                parts += if (route.waypointsCount == 1) "1 waypoint" else "${route.waypointsCount} waypoints"
+            } else {
+                parts += "Track"
+                parts += formatDistance(route.meters, unit)
+                route.seconds?.takeIf { it > 0.0 }?.let { parts += formatDuration(it, spoken) }
+                val up = route.climbUpMeters
+                val down = route.climbDownMeters
+                if (up != null && down != null && (up.roundToInt() != 0 || down.roundToInt() != 0)) {
+                    val (upVal, heightUnit) = elevationValueAndUnit(up, unit)
+                    val (downVal, _) = elevationValueAndUnit(down, unit)
+                    parts +=
+                        if (spoken) {
+                            "$upVal $heightUnit up, $downVal $heightUnit down"
+                        } else {
+                            "↑\u00A0$upVal\u00A0$heightUnit ↓\u00A0$downVal\u00A0$heightUnit"
+                        }
+                }
+                if (route.waypointsCount > 0) {
+                    parts += if (route.waypointsCount == 1) "1 waypoint" else "${route.waypointsCount} waypoints"
+                }
+            }
+        }
+    }
+    return parts.joinToString(sep)
+}
+
+private fun formatDuration(
+    seconds: Double,
+    spoken: Boolean,
+): String = if (spoken) spokenDuration(seconds.seconds) else durationText(seconds).replace(' ', '\u00A0')
+
+private fun modeLabel(mode: TravelMode?): String =
+    when (mode) {
+        TravelMode.Car -> "Car"
+        TravelMode.Bike -> "Bike"
+        TravelMode.Walk -> "On foot"
+        TravelMode.Transit -> "Transit"
+        null -> "Route"
+    }

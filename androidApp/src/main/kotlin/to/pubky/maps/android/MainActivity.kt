@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
                 onMapDrawn = ::reportMapDrawn,
                 lastMapView = app.lastMapView,
                 onDarkChange = ::setSystemBars,
-                tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow()),
+                tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow(), app.savedRoutes),
                 onMapRenderStats = benchmarkMapRenderStats(this),
                 voiceQueryInput = voiceQueryInput,
                 osmAccount = app.osmAccount,

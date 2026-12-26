@@ -7,6 +7,9 @@ import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routes.SavedRoute
+import to.pubky.maps.routes.SavedRouteKind
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
@@ -45,10 +48,21 @@ class YouStateTest {
                 tags = listOf(OwnTag(cafe, "coffee")),
             )
 
-        val state = youUiState(AccountState.SignedOut(), own, placeLabel = { it })
+        val route =
+            SavedRoute(
+                id = "r1",
+                name = "Morning bike",
+                kind = SavedRouteKind.Planned,
+                mode = TravelMode.Bike,
+                meters = 3200.0,
+                seconds = 600.0,
+                savedAt = 50L,
+            )
+        val state = youUiState(AccountState.SignedOut(), own, placeLabel = { it }, savedRoutes = listOf(route))
 
         assertEquals(listOf("Coop"), state.bookmarks.map { it.title })
         assertEquals(listOf("Phone spots"), state.collections.map { it.name })
+        assertEquals(listOf("Morning bike"), state.routes.map { it.name })
         assertTrue(state.posts.isEmpty())
         assertTrue(state.tags.isEmpty())
         assertEquals(0, state.pendingWrites)

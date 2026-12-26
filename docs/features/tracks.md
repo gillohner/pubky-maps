@@ -18,6 +18,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   Directions, Bookmark. A waypoint that is an OpenStreetMap place (each place of a Collection shared
   from Pubky Maps) opens that place's page, with its details, Tags and Posts.
 - Tap **Directions to start** on the track's sheet to get a route to where the track begins.
+- Tap the bookmark-add icon beside **Directions to start** (TalkBack: "Keep track", "Keep
+  waypoints", or "Kept in Routes") to keep the track on this phone under [You](you.md) →
+  **Routes**, or tap again to remove it with **Undo**.
 - Tap the file icon beside **Directions to start** (TalkBack: "Share track as GPX file", "Share
   waypoints as GPX file") to send the file on: to a friend, or to an app that leads you along it
   (OsmAnd, Komoot, a watch's app).

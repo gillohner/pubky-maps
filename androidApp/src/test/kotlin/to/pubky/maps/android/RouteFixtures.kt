@@ -150,6 +150,8 @@ internal object RouteFixtures {
         canTurnOnLocation: Boolean = true,
         canSearch: Boolean = true,
         onAddStop: (() -> Unit)? = if (canSearch && directions.canAddStop) ({ tapped += "add stop" }) else null,
+        isRouteSaved: (String) -> Boolean = { false },
+        onSaveRoute: ((String) -> Unit)? = { tapped += "save $it" },
     ) = DirectionsUi(
         directions = directions,
         onMode = { tapped += "mode $it" },
@@ -173,6 +175,8 @@ internal object RouteFixtures {
         onRemoveStop = { index -> tapped += "remove stop $index" },
         onMoveStop = { from, to -> tapped += "move stop $from->$to" },
         legArrivals = legArrivals,
+        isRouteSaved = isRouteSaved,
+        onSaveRoute = onSaveRoute,
     )
 
     fun placeActions(

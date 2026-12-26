@@ -1,0 +1,247 @@
+package to.pubky.maps.android
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.MutableSharedFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routes.MAX_SAVED_ROUTE_NAME
+import to.pubky.maps.routes.SAVED_ROUTES_EMPTY_HINT
+import to.pubky.maps.routes.SavedRoute
+import to.pubky.maps.routes.SavedRouteKind
+import to.pubky.maps.routes.SavedRouteMessage
+import to.pubky.maps.routes.SavedRoutesScreen
+import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.you.YouScreen
+import to.pubky.maps.you.youUiState
+
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+class SavedRoutesUiTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val zurich = GeoPoint(47.3769, 8.5417)
+    private val uetliberg = GeoPoint(47.3497, 8.4914)
+
+    private val samplePlanned =
+        SavedRoute(
+            id = "r1",
+            name = "To Kunsthaus by bike",
+            kind = SavedRouteKind.Planned,
+            mode = TravelMode.Bike,
+            meters = 2400.0,
+            seconds = 540.0,
+            previewLines = listOf(listOf(zurich, GeoPoint(47.372, 8.546), uetliberg)),
+            savedAt = 200L,
+        )
+
+    private val sampleTrack =
+        SavedRoute(
+            id = "r2",
+            name = "Uetliberg ridge hike",
+            kind = SavedRouteKind.Track,
+            meters = 4300.0,
+            seconds = 5700.0,
+            climbUpMeters = 468.0,
+            climbDownMeters = 7.0,
+            waypointsCount = 2,
+            previewLines = listOf(listOf(zurich, uetliberg)),
+            savedAt = 100L,
+        )
+
+    @Test
+    fun emptyStateShowsHelpfulInstruction() {
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedRoutesScreen(
+                    routes = emptyList(),
+                    onBack = {},
+                    onOpen = {},
+                    onRename = { _, _ -> },
+                    onShare = {},
+                    onDelete = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Routes").assert(isHeading()).assertIsDisplayed()
+        compose.onNodeWithText(SAVED_ROUTES_EMPTY_HINT).assertIsDisplayed()
+    }
+
+    @Test
+    fun openShareAndDeleteWithUndoWorkEndToEnd() {
+        var routes by mutableStateOf(listOf(samplePlanned, sampleTrack))
+        val messages = MutableSharedFlow<SavedRouteMessage>(extraBufferCapacity = 1)
+        val opened = mutableListOf<String>()
+        val shared = mutableListOf<String>()
+
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedRoutesScreen(
+                    routes = routes,
+                    onBack = {},
+                    onOpen = { opened += it },
+                    onRename = { id, newName ->
+                        routes = routes.map { if (it.id == id) it.copy(name = newName) else it }
+                    },
+                    onShare = { shared += it },
+                    onDelete = { id ->
+                        val removed = routes.first { it.id == id }
+                        routes = routes.filterNot { it.id == id }
+                        messages.tryEmit(
+                            SavedRouteMessage("Removed “${removed.name}”") {
+                                routes = (listOf(removed) + routes).sortedByDescending { it.savedAt }
+                            },
+                        )
+                    },
+                    messages = messages,
+                )
+            }
+        }
+
+        // Row tap opens on the map, and exposes TalkBack custom actions.
+        val row = compose.onNodeWithText("To Kunsthaus by bike").assertHasClickAction()
+        val actions =
+            row
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.CustomActions)
+                .orEmpty()
+        assertEquals(listOf("Rename", "Share as GPX file", "Delete"), actions.map { it.label })
+        row.performClick()
+        assertEquals(listOf("r1"), opened)
+
+        // Share GPX.
+        compose.onNodeWithContentDescription("More actions for To Kunsthaus by bike").performClick()
+        compose.onNodeWithText("Share as GPX file").performClick()
+        assertEquals(listOf("r1"), shared)
+
+        // Delete shows Undo and restores the row.
+        compose.onNodeWithContentDescription("More actions for To Kunsthaus by bike").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onAllNodesWithText("To Kunsthaus by bike").assertCountEquals(0)
+        compose.onNodeWithText("Undo").performClick()
+        compose.onNodeWithText("To Kunsthaus by bike").assertIsDisplayed()
+    }
+
+    @Test
+    fun renameFromMenuValidatesAndUpdatesRouteName() {
+        var routes by mutableStateOf(listOf(samplePlanned))
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedRoutesScreen(
+                    routes = routes,
+                    onBack = {},
+                    onOpen = {},
+                    onRename = { id, newName ->
+                        routes = routes.map { if (it.id == id) it.copy(name = newName) else it }
+                    },
+                    onShare = {},
+                    onDelete = {},
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("More actions for To Kunsthaus by bike").performClick()
+        compose.onNodeWithText("Rename").performClick()
+        compose.onNodeWithText("Rename route").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear name").performClick()
+        compose.onNodeWithText("Done").assertIsNotEnabled()
+        compose.onNodeWithText("Name").performTextInput("a".repeat(MAX_SAVED_ROUTE_NAME + 1))
+        compose.onNodeWithText("${MAX_SAVED_ROUTE_NAME + 1} / $MAX_SAVED_ROUTE_NAME").assertIsDisplayed()
+        compose.onNodeWithText("Done").assertIsNotEnabled()
+        compose.onNodeWithText("Name").performTextClearance()
+        compose.onNodeWithText("Name").performTextInput("Evening cycle")
+        compose.onNodeWithText("Done").assertIsEnabled().performClick()
+        compose.onNodeWithText("Evening cycle").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun tabletBarAndRowsAlignWith720DpColumn() {
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedRoutesScreen(
+                    routes = listOf(samplePlanned),
+                    onBack = {},
+                    onOpen = {},
+                    onRename = { _, _ -> },
+                    onShare = {},
+                    onDelete = {},
+                )
+            }
+        }
+        val back = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+        assertEquals(296f, ((back.left + back.right) / 2 - 12.dp).value, 0.5f)
+        val clickables = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+        for (node in clickables) {
+            assertTrue(node.touchBoundsInRoot.height >= TouchTarget.value - 1f)
+        }
+    }
+
+    @Test
+    fun youPageShowsSavedRoutesWhileSignedOutAndOpensAllRoutes() {
+        val routes =
+            (1..4).map { i ->
+                samplePlanned.copy(id = "r$i", name = "Saved route $i", savedAt = i.toLong())
+            }
+        val opened = mutableListOf<String>()
+        val messages = MutableSharedFlow<SavedRouteMessage>(extraBufferCapacity = 1)
+        var allRoutes = 0
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state = youUiState(AccountState.SignedOut(), OwnData(), placeLabel = { it }, savedRoutes = routes),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onOpenRoute = { opened += it },
+                    onOpenAllRoutes = { allRoutes++ },
+                    routeMessages = messages,
+                )
+            }
+        }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("See all 4 routes"))
+        compose.onNodeWithText("Routes (4)").assert(isHeading()).assertIsDisplayed()
+        compose.onNodeWithText("Saved route 1").assertIsDisplayed().performClick()
+        assertEquals(listOf("r1"), opened)
+        compose.onNodeWithText("Saved route 4").assertDoesNotExist()
+        compose.onNodeWithText("See all 4 routes").performClick()
+        assertEquals(1, allRoutes)
+
+        messages.tryEmit(SavedRouteMessage("Could not read this route."))
+        compose.onNodeWithText("Could not read this route.").assertIsDisplayed()
+    }
+}

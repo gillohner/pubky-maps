@@ -2,6 +2,8 @@ package to.pubky.maps.tracks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +33,7 @@ import to.pubky.maps.place.clock
 import to.pubky.maps.place.dateText
 import to.pubky.maps.routing.durationText
 import to.pubky.maps.search.formatDistance
+import to.pubky.maps.ui.ActionTooltip
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSheet
@@ -61,6 +65,8 @@ fun TrackSheet(
     frame: SheetFrame,
     sheetModifier: Modifier = Modifier,
     onShare: (() -> Unit)? = null,
+    saved: Boolean = false,
+    onSave: (() -> Unit)? = null,
     onDirectionsToStart: (() -> Unit)? = null,
     profileMark: Double? = null,
     onProfileMark: ((Double) -> Unit)? = null,
@@ -81,7 +87,7 @@ fun TrackSheet(
         snackbarSpace = frame.snackbarSpace,
         onMapBottom = frame.onMapBottom,
         header = { TrackHeader(track, Modifier.padding(start = Space.lg, end = Space.lg, bottom = Space.md)) },
-        body = { TrackDetails(track, onShare, onDirectionsToStart, profileMark, onProfileMark, zone) },
+        body = { TrackDetails(track, onShare, saved, onSave, onDirectionsToStart, profileMark, onProfileMark, zone) },
     )
 }
 
@@ -95,6 +101,8 @@ fun TrackPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onShare: (() -> Unit)? = null,
+    saved: Boolean = false,
+    onSave: (() -> Unit)? = null,
     onDirectionsToStart: (() -> Unit)? = null,
     profileMark: Double? = null,
     onProfileMark: ((Double) -> Unit)? = null,
@@ -110,7 +118,7 @@ fun TrackPanel(
             }
         },
     ) {
-        TrackDetails(track, onShare, onDirectionsToStart, profileMark, onProfileMark, zone)
+        TrackDetails(track, onShare, saved, onSave, onDirectionsToStart, profileMark, onProfileMark, zone)
     }
 }
 
@@ -144,10 +152,13 @@ private fun TrackHeader(
  * one thing to do with a hike from a file is to get to where it starts) and Share as GPX file (the
  * file as it came, to a friend or to an app that leads along it).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TrackDetails(
     track: OpenTrack,
     onShare: (() -> Unit)?,
+    saved: Boolean,
+    onSave: (() -> Unit)?,
     onDirectionsToStart: (() -> Unit)?,
     profileMark: Double?,
     onProfileMark: ((Double) -> Unit)?,
@@ -169,33 +180,67 @@ private fun TrackDetails(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (onDirectionsToStart != null || onShare != null) {
-            Row(Modifier.padding(top = Space.md), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        if (onDirectionsToStart != null || onSave != null || onShare != null) {
+            FlowRow(
+                Modifier.padding(top = Space.md),
+                horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
                 if (onDirectionsToStart != null) {
-                    Button(onClick = onDirectionsToStart, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                    Button(
+                        onClick = onDirectionsToStart,
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    ) {
                         LabelIcon(AppIcons.Directions)
                         Spacer(Modifier.width(Space.sm))
                         Text(DIRECTIONS_TO_START)
                     }
                 }
+                if (onSave != null) {
+                    val label = saveTrackLabel(track.track, saved)
+                    ActionTooltip(label) {
+                        if (saved) {
+                            FilledTonalIconButton(onClick = onSave) {
+                                Icon(AppIcons.Bookmark, contentDescription = label)
+                            }
+                        } else {
+                            OutlinedIconButton(onClick = onSave, border = ButtonDefaults.outlinedButtonBorder()) {
+                                Icon(AppIcons.BookmarkAdd, contentDescription = label)
+                            }
+                        }
+                    }
+                }
                 if (onShare != null) {
                     val shareCooldown = rememberShareCooldown(track.openedAt)
-                    OutlinedIconButton(
-                        onClick = {
-                            shareCooldown.runNow {
-                                onShare()
-                                true
-                            }
-                        },
-                        border = ButtonDefaults.outlinedButtonBorder(),
-                    ) {
-                        Icon(AppIcons.ExportFile, contentDescription = shareLabel(track.track))
+                    val label = shareLabel(track.track)
+                    ActionTooltip(label) {
+                        OutlinedIconButton(
+                            onClick = {
+                                shareCooldown.runNow {
+                                    onShare()
+                                    true
+                                }
+                            },
+                            border = ButtonDefaults.outlinedButtonBorder(),
+                        ) {
+                            Icon(AppIcons.ExportFile, contentDescription = label)
+                        }
                     }
                 }
             }
         }
     }
 }
+
+internal fun saveTrackLabel(
+    track: Track,
+    saved: Boolean,
+): String =
+    when {
+        saved -> "Kept in Routes"
+        track.lines.isEmpty() -> "Keep waypoints"
+        else -> "Keep track"
+    }
 
 /** The track card's button that routes to the track's first point. */
 internal const val DIRECTIONS_TO_START = "Directions to start"

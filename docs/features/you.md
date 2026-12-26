@@ -42,12 +42,16 @@ Sections appear in this order:
    outbox, newest first. Past 3 posts, **Show all** expands inline. Notes state that posts and
    photos sent earlier are on their places' pages, and that only things about places show here
    (other Pubky posts are left out).
-5. **Tags (`N`):** Tags you placed on map places, newest first, showing each place's name (or its
+5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone (newest first, up to
+   3 previews with a small offline map, length, duration and climb); tapping opens the route on the
+   map. **All routes** (or **See all `N` routes** past 3) opens **Routes** to open, rename, share as
+   GPX or delete with **Undo**.
+6. **Tags (`N`):** Tags you placed on map places, newest first, showing each place's name (or its
    link in words) and Tag label; tapping opens the place on the map. Past 3 tags, **Show all `N`
    tags** expands inline. While signing out, place rows are disabled.
 
-While signed out, only phone-only Bookmarks and Collections are shown; homeserver Posts and Tags
-stay out and note how signing in adds them.
+While signed out, only phone-only Bookmarks, Collections and phone-saved Routes are shown;
+homeserver Posts and Tags stay out and note how signing in adds them.
 
 On screens wider than 720 dp (tablets and phones in landscape), **You** uses the same centred
 720 dp column as Settings, Account and Bookmarks (`ui/PageBar.kt`).
@@ -55,6 +59,9 @@ On screens wider than 720 dp (tablets and phones in landscape), **You** uses the
 ## Code
 
 - `shared/src/commonMain/kotlin/to/pubky/maps/you/`: `YouScreen.kt`, `YouRoute.kt`
+- `shared/src/commonMain/kotlin/to/pubky/maps/routes/`: `SavedRoutes.kt`, `SavedRoutesStore.kt`,
+  `SavedRoutesController.kt`, `RouteMiniMap.kt`, `SavedRoutesScreen.kt`;
+  `shared/src/androidMain/kotlin/to/pubky/maps/routes/AndroidSavedRoutes.kt`
 - `shared/src/commonMain/kotlin/to/pubky/maps/account/`: `AccountAvatar.kt` (`ProfileAvatar`,
   `AvatarStore`), `AccountLoader.kt`, `AndroidAvatarStore.kt`
 - `shared/src/commonMain/kotlin/to/pubky/maps/map/`: `MapScreen.kt` (`YouInBar`, `YouMapButton`)

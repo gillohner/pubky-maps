@@ -32,10 +32,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,6 +91,7 @@ import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.rememberShareCooldown
+import to.pubky.maps.ui.ActionTooltip
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.DragHandleBox
@@ -177,6 +181,10 @@ data class DirectionsUi(
     val onLaterTransit: () -> Unit = {},
     /** Clock time used to format relative Transit dates; defaults to `Clock.System.now()`. */
     val transitNow: Instant? = null,
+    /** Whether the found route for [placeName] is already saved on this phone. */
+    val isRouteSaved: (placeName: String) -> Boolean = { false },
+    /** Saves or removes the found route for [placeName] on this phone; null hides Save. */
+    val onSaveRoute: ((placeName: String) -> Unit)? = null,
 )
 
 /** Test tag of a stop row's drag handle in the multi-stop route panel. */
@@ -856,6 +864,7 @@ private fun RouteSummary(
 ) {
     val directions = ui.directions
     val start = ui.onStart?.takeIf { directions.canGuide }
+    val save = ui.onSaveRoute?.takeIf { directions.hasGpxLine }
     val gpx = ui.onShareGpx?.takeIf { directions.hasGpxLine }
     val more = gpx != null || ui.onOpenMapData != null || ui.onReportMapError != null
     NoteWithAction(
@@ -873,7 +882,7 @@ private fun RouteSummary(
             }
         },
         action =
-            if (start == null && !more) {
+            if (start == null && save == null && !more) {
                 null
             } else {
                 {
@@ -883,6 +892,25 @@ private fun RouteSummary(
                                 LabelIcon(AppIcons.Navigation)
                                 Spacer(Modifier.width(Space.sm))
                                 Text("Start")
+                            }
+                        }
+                        if (save != null) {
+                            if (start != null) Spacer(Modifier.width(Space.xs))
+                            val saved = ui.isRouteSaved(placeName)
+                            val label = if (saved) "Kept in Routes" else "Keep route"
+                            ActionTooltip(label) {
+                                if (saved) {
+                                    FilledTonalIconButton(onClick = { save(placeName) }) {
+                                        Icon(AppIcons.Bookmark, contentDescription = label)
+                                    }
+                                } else {
+                                    OutlinedIconButton(
+                                        onClick = { save(placeName) },
+                                        border = ButtonDefaults.outlinedButtonBorder(),
+                                    ) {
+                                        Icon(AppIcons.BookmarkAdd, contentDescription = label)
+                                    }
+                                }
                             }
                         }
                         if (more) RouteMore(ui, gpx, placeName) else Spacer(Modifier.width(Space.md))

@@ -98,6 +98,8 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StreetViewRoute
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.start
+import to.pubky.maps.routes.SavedRoutesScreen
+import to.pubky.maps.routes.SavedRoutesState
 import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SourceAnswer
@@ -190,6 +192,9 @@ private data class SavedDestination(
     val bookmarks: Boolean = false,
     val collection: String? = null,
 )
+
+@Serializable
+private data object SavedRoutesDestination
 
 @Serializable
 private data object NotesWaitingDestination
@@ -709,8 +714,15 @@ private fun AppNavigation(
                         onMapRenderStats = onMapRenderStats,
                     )
                 }
+            val savedRoutesState =
+                tracks
+                    ?.saved
+                    ?.state
+                    ?.collectAsStateWithLifecycle()
+                    ?.value
             val mapTracks =
-                remember(openTrack, tracks, links) {
+                remember(openTrack, tracks, links, savedRoutesState) {
+                    val savedController = tracks?.saved
                     MapTrackConfig(
                         track = openTrack,
                         onClose = { tracks?.files?.close() },
@@ -718,6 +730,16 @@ private fun AppNavigation(
                             tracks?.files?.takeIf { it.canShare }?.let { files ->
                                 links?.shareFile?.let { share -> { files.share(share) } }
                             },
+                        saved = savedController?.isTrackSaved(openTrack) == true,
+                        onSave =
+                            openTrack?.let { open ->
+                                savedController?.let { ctrl ->
+                                    { ctrl.toggleSaveTrack(open) { tracks.files.currentKeptGpx(open.openedAt) } }
+                                }
+                            },
+                        isRouteSaved = { dir, name -> savedController?.isPlannedRouteSaved(name, dir) == true },
+                        onSaveRoute = savedController?.let { ctrl -> { dir, name -> ctrl.toggleSavePlannedRoute(name, dir) } },
+                        savedMessages = savedController?.mapMessages ?: emptyFlow(),
                         messages = tracks?.files?.messages ?: emptyFlow(),
                     )
                 }
@@ -797,6 +819,7 @@ private fun AppNavigation(
         composable<YouDestination> {
             val controller = writes?.controller
             val normalize: (String) -> String = { controller?.normalize(it) ?: it }
+            val savedController = tracks?.saved
             YouRoute(
                 account = account,
                 writes = writes,
@@ -813,8 +836,55 @@ private fun AppNavigation(
                 onOpenAllBookmarks = writes?.let { { navController.open(SavedDestination(bookmarks = true)) } },
                 onOpenCollection = writes?.let { { uri -> navController.open(SavedDestination(collection = uri)) } },
                 onOpenAllCollections = writes?.let { { navController.open(SavedDestination()) } },
+                savedRoutes = savedController,
+                onOpenRoute =
+                    savedController?.let { ctrl ->
+                        { id ->
+                            val callerEntry = navController.currentBackStackEntry
+                            ctrl.open(id) { name, gpxText ->
+                                if (navController.currentBackStackEntry == callerEntry) {
+                                    ownOpener.cancel()
+                                    navController.popBackStack(MapDestination, inclusive = false)
+                                    search?.controller?.close()
+                                    tracks.files.openText(name, gpxText, preferName = true)
+                                }
+                            }
+                        }
+                    },
+                onOpenAllRoutes = savedController?.let { { navController.open(SavedRoutesDestination) } },
                 settings = settings,
                 updateReady = updatesState?.readyToInstall != null,
+            )
+        }
+        composable<SavedRoutesDestination> {
+            val savedController = tracks?.saved
+            val routesState =
+                savedController
+                    ?.state
+                    ?.collectAsStateWithLifecycle()
+                    ?.value ?: SavedRoutesState()
+            LaunchedEffect(savedController) { savedController?.load() }
+            SavedRoutesScreen(
+                routes = routesState.routes,
+                onBack = back,
+                onOpen = { id ->
+                    val callerEntry = navController.currentBackStackEntry
+                    savedController?.open(id) { name, gpxText ->
+                        if (navController.currentBackStackEntry == callerEntry) {
+                            ownOpener.cancel()
+                            navController.popBackStack(MapDestination, inclusive = false)
+                            search?.controller?.close()
+                            tracks.files.openText(name, gpxText, preferName = true)
+                        }
+                    }
+                },
+                onRename = { id, newName -> savedController?.rename(id, newName) },
+                onShare =
+                    links?.shareFile?.let { share ->
+                        savedController?.let { ctrl -> { id -> ctrl.share(id, share) } }
+                    },
+                onDelete = { id -> savedController?.delete(id) },
+                messages = savedController?.screenMessages ?: emptyFlow(),
             )
         }
         composable<SettingsDestination> {

@@ -14,6 +14,9 @@ A place page routes you to the place by car, bike, on foot or by public transpor
   remove a stop with **Undo**.
 - Tap **Start here** on a place page to route from this place to other places.
 - Tap **Start** to be guided along the route, with voice prompts.
+- Tap the bookmark-add icon beside **Start** (TalkBack: "Keep route", or "Kept in Routes") to keep
+  the found route on this phone under [You](you.md) → **Routes** (with its intermediate stops as
+  GPX waypoints), or tap again to remove it with **Undo**.
 - Tap **More** → **Share as GPX file** to send the route to a watch, a bike computer, another map
   app or a message.
 
@@ -71,7 +74,7 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 
 | Stop | What shows |
 | --- | --- |
-| Lowest | The handle, the route's time and length ("5 min · 1.4 km"), when you get there if you leave now ("Arrive at 14:32"), **Start** and **More**. About 108 dp over the navigation bar |
+| Lowest | The handle, the route's time and length ("5 min · 1.4 km"), when you get there if you leave now ("Arrive at 14:32"), **Start**, **Save** and **More**. About 108 dp over the navigation bar |
 | Half | Half the room under the route panel: the steps |
 | Full | Its top 8 dp under the route panel, or the end of a short list |
 

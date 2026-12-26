@@ -20,6 +20,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okio.ByteString.Companion.encodeUtf8
+import to.pubky.maps.routes.SavedRoutesController
 import kotlin.time.Clock
 
 /** What reading a file another app handed over gave. */
@@ -54,6 +56,8 @@ data class OpenTrack(
      * [KEPT] for a track shown again from the phone, which the map does not fit.
      */
     val openedAt: Long,
+    /** SHA-256 hex digest of the GPX file text, used to detect whether this track is already saved in Routes. */
+    val gpxHash: String? = null,
 ) {
     companion object {
         /** The [openedAt] of a track kept from an earlier run: shown where the user left the map. */
@@ -140,13 +144,23 @@ class TrackFiles(
                 val message =
                     when (val file = read(uri)) {
                         is TrackFile.Read -> {
-                            val track = withContext(parsing) { Gpx.read(file.text) }
-                            if (track == null) {
+                            val parsed =
+                                withContext(parsing) {
+                                    Gpx.read(file.text)?.let {
+                                        it to
+                                            file.text
+                                                .encodeUtf8()
+                                                .sha256()
+                                                .hex()
+                                    }
+                                }
+                            if (parsed == null) {
                                 NO_TRACK
                             } else {
+                                val (track, hash) = parsed
                                 opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
                                 keptTrack = null
-                                _state.value = OpenTrack(track, titleOf(track, file.name), opened)
+                                _state.value = OpenTrack(track, titleOf(track, file.name), opened, gpxHash = hash)
                                 keep(file, opened)
                                 null
                             }
@@ -165,6 +179,49 @@ class TrackFiles(
                 message?.let(_messages::trySend)
                 if (message != null && _state.value == null) keptTrack?.await()?.let { _state.value = it }
             }
+    }
+
+    /**
+     * Opens an in-memory GPX [text] (e.g. a saved route from You → Routes) on the map, keeping it
+     * in [kept] so rotation, restart and Share work as with an opened file.
+     */
+    fun openText(
+        name: String?,
+        text: String,
+        preferName: Boolean = false,
+    ) {
+        job?.cancel()
+        asked++
+        job =
+            scope.launch {
+                val parsed =
+                    withContext(parsing) {
+                        Gpx.read(text)?.let { it to text.encodeUtf8().sha256().hex() }
+                    }
+                if (parsed == null) {
+                    _messages.trySend(NO_TRACK)
+                    return@launch
+                }
+                val (track, hash) = parsed
+                val title =
+                    if (preferName) {
+                        name?.trim()?.takeIf { it.isNotEmpty() } ?: titleOf(track, name)
+                    } else {
+                        titleOf(track, name)
+                    }
+                opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
+                keptTrack = null
+                _state.value = OpenTrack(track, title, opened, gpxHash = hash)
+                keep(TrackFile.Read(name = title, text = text), opened)
+            }
+    }
+
+    /** Returns the kept GPX file text for [openedAt], or null if unavailable or superseded. */
+    suspend fun currentKeptGpx(openedAt: Long): String? {
+        val store = kept ?: return null
+        return keeping.withLock {
+            if (keptFor == openedAt) ignoringFailure { store.read() }?.text else null
+        }
     }
 
     /** Closes the track: the map no longer draws it, and it is no longer kept on the phone. */
@@ -237,8 +294,18 @@ class TrackFiles(
             keeping.withLock {
                 ignoringFailure { store.read() }?.also { if (keptFor == null) keptFor = OpenTrack.KEPT }
             } ?: return null
-        val track = withContext(parsing) { Gpx.read(file.text) } ?: return null
-        return OpenTrack(track, titleOf(track, file.name), OpenTrack.KEPT)
+        val parsed =
+            withContext(parsing) {
+                Gpx.read(file.text)?.let {
+                    it to
+                        file.text
+                            .encodeUtf8()
+                            .sha256()
+                            .hex()
+                }
+            } ?: return null
+        val (track, hash) = parsed
+        return OpenTrack(track, titleOf(track, file.name), OpenTrack.KEPT, gpxHash = hash)
     }
 
     /** [block]'s answer, or null when it failed: the phone's storage must never crash the app. */
@@ -285,8 +352,9 @@ class TrackFiles(
     }
 }
 
-/** What the app needs for tracks: the opened track, and the files other apps sent (their uris), each to be opened once. */
+/** What the app needs for tracks: the opened track, the files other apps sent, and saved routes on this phone. */
 class AppTracks(
     val files: TrackFiles,
     val incoming: Flow<String>,
+    val saved: SavedRoutesController? = null,
 )

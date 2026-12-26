@@ -32,6 +32,7 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 - the Pubky session, OpenStreetMap OAuth token, and a running sign-in, encrypted with an Android Keystore key;
 - what you chose to keep on the phone only (`phone-data.db`, kept at sign-out);
 - the GPX file of the track shown, until you close it (`open-track.txt`; see [Tracks](tracks.md));
+- planned routes and GPX tracks you saved on the phone (`saved-routes/`, kept at sign-out; see [You](you.md#what-you-shows));
 - the names, points and summaries of your Bookmarked places (never sent).
 
 A file you share (a route's GPX, your Bookmarks, a Collection, the track shown) is copied to the app's

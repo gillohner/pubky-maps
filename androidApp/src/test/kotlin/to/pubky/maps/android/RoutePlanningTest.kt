@@ -160,7 +160,7 @@ class RoutePlanningTest {
     @Test
     fun thePanelHasEightTapTargetsAndTheSheetThree() {
         show()
-        assertEquals(listOf(SHEET_HANDLE, "Start", "More"), sheetTargets())
+        assertEquals(listOf(SHEET_HANDLE, "Start", "Keep route", "More"), sheetTargets())
         val panel = tapTargets() - sheetTargets().toSet() - onTheMap.toSet()
         assertEquals(
             listOf(
@@ -179,7 +179,7 @@ class RoutePlanningTest {
         // The search bar has left for the panel, and the place's own actions for the route's.
         compose.onNodeWithContentDescription("You").assertDoesNotExist()
         compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
-        assertEquals(15, tapTargets().size)
+        assertEquals(16, tapTargets().size)
     }
 
     @Test
@@ -211,7 +211,7 @@ class RoutePlanningTest {
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
-        assertEquals(listOf(SHEET_HANDLE, "Start", "More"), sheetTargets())
+        assertEquals(listOf(SHEET_HANDLE, "Start", "Keep route", "More"), sheetTargets())
         // Another mode: asked for again, the sheet as high as before.
         route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding, TravelMode.Walk), tapped = tapped)
         compose.waitForIdle()
@@ -408,10 +408,10 @@ class RoutePlanningTest {
     @Test
     fun aRouteBackToTheUserOrFromAChosenStartHasNoStart() {
         show(RouteFixtures.ui(RouteFixtures.directions(reversed = true), tapped = tapped))
-        assertEquals(listOf(SHEET_HANDLE, "More"), sheetTargets("Directions from Kunsthaus Zürich"))
+        assertEquals(listOf(SHEET_HANDLE, "Keep route", "More"), sheetTargets("Directions from Kunsthaus Zürich"))
         route = RouteFixtures.ui(RouteFixtures.directions(from = RouteFixtures.hotel), tapped = tapped)
         compose.waitForIdle()
-        assertEquals(listOf(SHEET_HANDLE, "More"), sheetTargets())
+        assertEquals(listOf(SHEET_HANDLE, "Keep route", "More"), sheetTargets())
     }
 
     @Test

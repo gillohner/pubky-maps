@@ -95,6 +95,7 @@ in an Android backup.
 | `regions/` | The signed list of offline regions as fetched (`manifest.json`), when it was last fetched, the regions on the phone and their downloads (`regions.json`), the region packs, the regions' search and Overture files (`<region>.search.db`, `<region>.overture.db`, SQLite, opened read-only), the parts being downloaded and the regions' boundaries (`boundaries-<sha256>.geojson.gz`) | Kept |
 | `typed-posts.json` | The app index of [typed posts](features/typed-posts.md#where-they-come-from) (experimental): yours and those of the people you follow | Deleted |
 | `open-track.txt` | The GPX file of the track shown, under a line with its name, until the track is closed | Kept |
+| `saved-routes/` | Planned routes and GPX tracks kept on the phone: the list (`index.json`, up to 500) and each route's GPX file (`<id>.gpx`; see [You](features/you.md#what-you-shows)) | Kept |
 
 Other files:
 
