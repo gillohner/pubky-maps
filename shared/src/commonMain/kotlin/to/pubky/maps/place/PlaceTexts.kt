@@ -56,9 +56,10 @@ data class EventLine(
 
 /**
  * When the page's event is and whether it still takes place, in [zone]: its time as its search row
- * says it ([eventTimeText]: "Tomorrow, 19:00–22:00", "Now, until 22:00", "Ended"); "Cancelled · Wed 6
- * Jan, 19:00–22:00" (just "Cancelled" once its time has begun), "Postponed" (its times are the old
- * ones, so none is shown), "Online · Tomorrow, 19:00" for one moved online.
+ * says it ([eventTimeText]: "Tomorrow, 19:00–22:00", "Now, until 22:00", "Now" without an end,
+ * "Ended"); "Cancelled · Wed 6 Jan, 19:00–22:00" (just "Cancelled" once its time has begun),
+ * "Postponed" (its times are the old ones, so none is shown), "Online · Tomorrow, 19:00" for one
+ * moved online.
  */
 fun eventLine(
     event: CardEvent,

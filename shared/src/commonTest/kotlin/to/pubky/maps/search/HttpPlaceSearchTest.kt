@@ -360,6 +360,8 @@ class HttpPlaceSearchTest {
                 {"items":[
                   {"uri":"https://www.openstreetmap.org/node/270803095","type":"CafeOrCoffeeShop","type_path":["Thing","Place","CafeOrCoffeeShop"],"name":"Conditorei schober","point":{"lat":47.37087,"lon":8.54182},"collections":3},
                   {"uri":"https://events.example/past","type":"Event","type_path":["Thing","Event"],"name":"Past Cupping","point":{"lat":47.371,"lon":8.542},"start":"2026-11-10T18:00:00Z","end":"2026-11-10T20:00:00Z"},
+                  {"uri":"https://events.example/ended-start-only","type":"Event","type_path":["Thing","Event"],"name":"Morning Cupping","point":{"lat":47.371,"lon":8.542},"start":"2026-11-11T15:30:00Z"},
+                  {"uri":"https://events.example/now-start-only","type":"Event","type_path":["Thing","Event"],"name":"Ongoing Cupping","point":{"lat":47.371,"lon":8.542},"start":"2026-11-11T17:30:00Z"},
                   {"uri":"https://events.example/future","type":"Event","type_path":["Thing","Event"],"name":"Future Cupping","point":{"lat":47.371,"lon":8.542},"start":"2026-12-20T18:00:00Z"}
                 ],
                 "facets":{"tags":[{"label":"coffee","count":2},{"label":"brunch","count":1}]}}
@@ -379,7 +381,7 @@ class HttpPlaceSearchTest {
                 )
 
             val single = s.pinakes("#coffee", Fixtures.zurich, viewer = "pk:viewer") as SourceAnswer.Answered
-            assertEquals(listOf("Conditorei schober", "Future Cupping"), single.value.items.map { it.name })
+            assertEquals(listOf("Conditorei schober", "Ongoing Cupping", "Future Cupping"), single.value.items.map { it.name })
             assertEquals(listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("brunch", 1)), single.value.tagFacets)
             val u1 = Url(requests.last())
             assertEquals("coffee", u1.parameters["tags"])
@@ -410,7 +412,7 @@ class HttpPlaceSearchTest {
             assertEquals("start", u4.parameters["sort"])
             assertEquals("tags", u4.parameters["facet"])
             assertNull(u4.parameters["viewer"])
-            assertEquals(listOf("Future Cupping"), eventsOnly.value.items.map { it.name })
+            assertEquals(listOf("Ongoing Cupping", "Future Cupping"), eventsOnly.value.items.map { it.name })
         }
 
     @Test

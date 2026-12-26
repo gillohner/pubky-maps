@@ -472,6 +472,17 @@ class PlaceTextsTest {
             line("2026-12-14T08:00:00Z", "2026-12-14T11:30:00Z", EventStatus.Cancelled),
             "under way, its time would say it is on",
         )
+        assertEquals(EventLine("Now", EventTone.Now), line("2026-12-14T08:00:00Z"), "started without an end stays Now")
+        assertEquals(
+            EventLine("Online · Now", EventTone.Now),
+            line("2026-12-14T08:00:00Z", status = EventStatus.MovedOnline),
+        )
+        assertEquals(
+            EventLine("Cancelled", EventTone.Off),
+            line("2026-12-14T08:00:00Z", status = EventStatus.Cancelled),
+            "started without an end, cancelled",
+        )
+        assertEquals(EventLine("Ended", EventTone.Off), line("2026-12-14T06:00:00Z"), "three hours past start without an end")
         val allDay = { start: String, end: String? ->
             eventLine(
                 CardEvent(Instant.parse(start).toEpochMilliseconds(), end?.let { Instant.parse(it).toEpochMilliseconds() }, allDay = true),
