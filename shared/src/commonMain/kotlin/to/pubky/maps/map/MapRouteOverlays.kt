@@ -56,6 +56,8 @@ import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.place.DepartureRunRestore
+import to.pubky.maps.place.DepartureRunState
 import to.pubky.maps.place.ForagingFindCell
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.OpenInApps
@@ -73,6 +75,7 @@ import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitItinerary
+import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchMode
@@ -84,8 +87,10 @@ import to.pubky.maps.search.notListed
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
+import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.reducedMotion
+import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.WriteController
@@ -213,6 +218,8 @@ internal class MapStyleRouteState(
     val routeKey: String?,
     val selectedTransit: TransitItinerary?,
     val focusedTransitStop: GeoPoint?,
+    val departureRun: DepartureRunState? = null,
+    val onSelectDepartureStop: ((TransitStopPoint) -> Unit)? = null,
     val routeStart: GeoPoint?,
     val visibleStops: Pair<List<RouteStop>, Int>,
     val markedStep: GeoPoint?,
@@ -309,8 +316,22 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             onDrawn = { routes.onDrawnRouteChange(routeKey) },
         )
     }
-    routes.selectedTransit?.let { itinerary ->
-        TransitRouteLine(itinerary, dark = input.dark, focusedStop = routes.focusedTransitStop)
+    val departureRun = routes.departureRun
+    when {
+        routes.selectedTransit != null -> {
+            TransitRouteLine(routes.selectedTransit, dark = input.dark, focusedStop = routes.focusedTransitStop)
+        }
+
+        departureRun != null -> {
+            TransitRouteLine(
+                itinerary = departureRun.itinerary,
+                dark = input.dark,
+                focusedStop = departureRun.focusedStop?.point,
+                departureRunMode = true,
+                boardStopIndex = departureRun.boardStopIndex,
+                onSelectStop = routes.onSelectDepartureStop,
+            )
+        }
     }
     routes.routeStart?.let { RouteStartMark(it) }
     RouteStopPins(routes.visibleStops.first, firstNumber = routes.visibleStops.second, onSelect = if (input.guiding) null else openTapped)
@@ -468,6 +489,18 @@ internal class MapRouteUiState(
     val trackCardPlacedForState: MutableLongState,
     val sheetMovedState: MutableState<Boolean>,
     val collectionLinkedGenState: MutableState<Int?> = mutableStateOf(null),
+    val browsingDepartureStopState: MutableState<PlaceRef?> = mutableStateOf(null),
+    val centeredBrowsedStopKeyState: MutableState<String?> = mutableStateOf(null),
+    val departureBackStackState: MutableState<List<DepartureBackEntry>> = mutableStateOf(emptyList()),
+    val activeDepartureHostState: MutableState<DepartureActiveHost?> = mutableStateOf(null),
+    val activeDepartureRestoreState: MutableState<DepartureRunRestore?> = mutableStateOf(null),
+    val departureRunSheetStopState: MutableState<SheetStop?> = mutableStateOf(null),
+    val pendingPlaceStopRestoreState: MutableState<Pair<String, SheetStop>?> = mutableStateOf(null),
+    val currentPlaceSheetStopState: MutableState<Pair<String, SheetStop>?> = mutableStateOf(null),
+    val pendingDepartureScrollState: MutableState<DeparturePendingScroll?> = mutableStateOf(null),
+    val currentPlaceScrollState: MutableState<Pair<String, Int>?> = mutableStateOf(null),
+    val pendingCameraRestoreState: MutableState<SavedCameraView?> = mutableStateOf(null),
+    val suppressAutoCentreUriState: MutableState<String?> = mutableStateOf(null),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
 
@@ -500,6 +533,19 @@ internal fun rememberMapRouteUiState(): MapRouteUiState {
     val trackCardPlacedForState = remember { mutableLongStateOf(-1L) }
     val sheetMovedState = remember { mutableStateOf(false) }
     val collectionLinkedGenState = rememberSaveable(linkedGenerationProcessToken) { mutableStateOf<Int?>(null) }
+    val browsingDepartureStopState = rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
+    val centeredBrowsedStopKeyState = rememberSaveable { mutableStateOf<String?>(null) }
+    val departureBackStackState = rememberSaveable(stateSaver = DepartureBackStackSaver) { mutableStateOf(emptyList()) }
+    val activeDepartureHostState = rememberSaveable(stateSaver = DepartureActiveHostSaver) { mutableStateOf<DepartureActiveHost?>(null) }
+    val activeDepartureRestoreState =
+        rememberSaveable(stateSaver = DepartureRunRestoreSaver) { mutableStateOf<DepartureRunRestore?>(null) }
+    val departureRunSheetStopState = rememberSaveable { mutableStateOf<SheetStop?>(null) }
+    val pendingPlaceStopRestoreState = remember { mutableStateOf<Pair<String, SheetStop>?>(null) }
+    val currentPlaceSheetStopState = remember { mutableStateOf<Pair<String, SheetStop>?>(null) }
+    val pendingDepartureScrollState = remember { mutableStateOf<DeparturePendingScroll?>(null) }
+    val currentPlaceScrollState = remember { mutableStateOf<Pair<String, Int>?>(null) }
+    val pendingCameraRestoreState = remember { mutableStateOf<SavedCameraView?>(null) }
+    val suppressAutoCentreUriState = remember { mutableStateOf<String?>(null) }
     return remember(
         tappedState,
         routeHostPlaceState,
@@ -517,6 +563,18 @@ internal fun rememberMapRouteUiState(): MapRouteUiState {
         trackCardPlacedForState,
         sheetMovedState,
         collectionLinkedGenState,
+        browsingDepartureStopState,
+        centeredBrowsedStopKeyState,
+        departureBackStackState,
+        activeDepartureHostState,
+        activeDepartureRestoreState,
+        departureRunSheetStopState,
+        pendingPlaceStopRestoreState,
+        currentPlaceSheetStopState,
+        pendingDepartureScrollState,
+        currentPlaceScrollState,
+        pendingCameraRestoreState,
+        suppressAutoCentreUriState,
     ) {
         MapRouteUiState(
             tappedState = tappedState,
@@ -535,6 +593,18 @@ internal fun rememberMapRouteUiState(): MapRouteUiState {
             trackCardPlacedForState = trackCardPlacedForState,
             sheetMovedState = sheetMovedState,
             collectionLinkedGenState = collectionLinkedGenState,
+            browsingDepartureStopState = browsingDepartureStopState,
+            centeredBrowsedStopKeyState = centeredBrowsedStopKeyState,
+            departureBackStackState = departureBackStackState,
+            activeDepartureHostState = activeDepartureHostState,
+            activeDepartureRestoreState = activeDepartureRestoreState,
+            departureRunSheetStopState = departureRunSheetStopState,
+            pendingPlaceStopRestoreState = pendingPlaceStopRestoreState,
+            currentPlaceSheetStopState = currentPlaceSheetStopState,
+            pendingDepartureScrollState = pendingDepartureScrollState,
+            currentPlaceScrollState = currentPlaceScrollState,
+            pendingCameraRestoreState = pendingCameraRestoreState,
+            suppressAutoCentreUriState = suppressAutoCentreUriState,
         )
     }
 }
@@ -658,6 +728,21 @@ internal fun MapRouteOverlaysAndScreen(
     val currentLinkedPlace by rememberUpdatedState(linkedPlace)
     val startDirections = session.mapDirections.startDirections
     val directionsUi = session.directionsUi
+    val openLink = rememberSafeLinkOpener()
+    LaunchedEffect(directionsState != null) {
+        if (directionsState != null) clearDepartureRunNavigation(ui, places?.departures)
+    }
+    val departureRunConfig =
+        rememberDepartureRunSlotConfig(
+            places = places,
+            shown = shown,
+            linkOpening = session.linkOpening,
+            hasDirections = directionsState != null,
+            ui = ui,
+            mapState = map.mapState,
+            moves = map.moves,
+            onOpenLink = openLink,
+        )
     val placePage =
         places?.let {
             rememberPlacePage(
@@ -711,6 +796,7 @@ internal fun MapRouteOverlaysAndScreen(
                 opening = session.linkOpening,
                 offlineMode = regions.offlineMode,
                 nexusServers = servers[Service.Nexus].map { it.url },
+                departureRun = departureRunConfig,
             ) {
                 ui.sheetMovedState.value = true
             }
@@ -827,6 +913,7 @@ internal fun MapRouteOverlaysAndScreen(
     val trackOpen by rememberUpdatedState(context.tracks.track)
     LaunchedEffect(context.offline, map.mapState) {
         context.offline?.areaToShow?.filterNotNull()?.collectLatest { area ->
+            clearDepartureRunNavigation(ui, places?.departures)
             links.onClosePlace()
             ui.tappedState.value = null
             val size = snapshotFlow { map.mapState.viewport?.size }.filterNotNull().first()
@@ -869,7 +956,10 @@ internal fun MapRouteOverlaysAndScreen(
         linkedPlaceGeneration = linkedPlace.generation,
         closeSearch = { search?.controller?.close() },
         closeLinkedPlace = links.onClosePlace,
-        clearTapped = { ui.tappedState.value = null },
+        clearTapped = {
+            clearDepartureRunNavigation(ui, places?.departures)
+            ui.tappedState.value = null
+        },
         cardLaidOut = { CardLaidOut(ui.trackCardPlacedForState.longValue, ui.cardCoverState.value) },
         fitTrack = { opened, cover ->
             map.moves.toFit(
@@ -878,7 +968,12 @@ internal fun MapRouteOverlaysAndScreen(
             )
         },
     )
-    val hasPlacePage = placePage != null || selected != null || session.linkOpening || session.linkedShownPlace != null
+    val hasPlacePage =
+        placePage != null ||
+            selected != null ||
+            ui.browsingDepartureStopState.value != null ||
+            session.linkOpening ||
+            session.linkedShownPlace != null
     val collectionSlot =
         rememberCollectionMapUi(
             config = writes.collectionMap,
@@ -893,6 +988,7 @@ internal fun MapRouteOverlaysAndScreen(
             mapTaken = mapTaken,
             hasPlacePage = hasPlacePage,
             onPrepareFit = {
+                clearDepartureRunNavigation(ui, places?.departures)
                 links.onClosePlace()
                 ui.tappedState.value = null
                 foraging.closeSheets()

@@ -3,6 +3,7 @@ package to.pubky.maps.map
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -617,12 +618,19 @@ fun HandleLinkedPlaceEffect(
     fromCollection: Boolean,
     directions: DirectionsController?,
     onClearTapped: () -> Unit,
+    onNewLink: () -> Unit = {},
 ) {
     var handledLinkAt by rememberSaveable { mutableLongStateOf(0L) }
+    var clearedOpeningGeneration by remember { mutableIntStateOf(0) }
     LaunchedEffect(linkedPlace.placedAt, linkOpening, linkedPlace.place, linkedPlace.generation, fromCollection) {
         if (!linkOpening && linkedPlace.place == null) return@LaunchedEffect
         onClearTapped()
         val isNewPlace = linkedPlace.placedAt != 0L && linkedPlace.placedAt != handledLinkAt
+        val isNewOpening = linkOpening && linkedPlace.generation != clearedOpeningGeneration
+        if (isNewOpening || isNewPlace) {
+            if (isNewOpening) clearedOpeningGeneration = linkedPlace.generation
+            onNewLink()
+        }
         if (isNewPlace && !fromCollection && directions?.directions?.value?.guiding != true) {
             directions?.close()
         }

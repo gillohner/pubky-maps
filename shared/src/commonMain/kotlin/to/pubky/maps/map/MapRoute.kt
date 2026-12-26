@@ -269,7 +269,7 @@ internal fun searchCredits(
 internal const val USER_LOCATION_LAYER_ID = "user-location"
 
 /** The zoom a tapped route step is shown at: its crossing and the streets' names, as Google Maps shows a step. */
-private const val STEP_ZOOM = 17.0
+internal const val STEP_ZOOM = 17.0
 
 /** Update offer and You-button badge state for [MapRoute]. */
 @Immutable
@@ -479,6 +479,7 @@ fun MapRoute(
     val currentShownPlace =
         when {
             places == null -> null
+            ui.browsingDepartureStopState.value != null -> ui.browsingDepartureStopState.value
             selected != null -> selected.place
             linkOpening -> null
             linkedShownPlace != null -> linkedShownPlace
@@ -547,6 +548,14 @@ fun MapRoute(
     val routePoints by rememberUpdatedState(foundRoute?.route?.points)
     val selectedTransit by rememberUpdatedState(directionsState?.shownTransitLine)
     val focusedTransitStop by rememberUpdatedState(directionsState?.focusedTransitStop)
+    val departureRun by rememberUpdatedState(
+        places
+            ?.departures
+            ?.runState
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            ?.takeIf { directionsState == null },
+    )
     // The route whose line has drawn in: kept while the map is away (another page, a turned phone), so
     // the line of a route still open stands whole when the map comes back.
     var drawnRoute by rememberSaveable { mutableStateOf<String?>(null) }
@@ -585,6 +594,7 @@ fun MapRoute(
             return
         }
         savedPinJob?.cancel()
+        clearDepartureRunNavigation(ui, places?.departures)
         search?.controller?.close()
         links.onClosePlace()
         tapped = place
@@ -606,6 +616,7 @@ fun MapRoute(
             shownDetails = shownDetails,
             guiding = { guiding },
             onPrepareOpen = {
+                clearDepartureRunNavigation(ui, places?.departures)
                 search?.controller?.close()
                 links.onClosePlace()
                 tapped = null
@@ -675,6 +686,8 @@ fun MapRoute(
                     routeKey = routeKey,
                     selectedTransit = selectedTransit,
                     focusedTransitStop = focusedTransitStop,
+                    departureRun = departureRun,
+                    onSelectDepartureStop = { stop -> places?.departures?.focusRunStop(stop) },
                     routeStart = routeStart,
                     visibleStops = visibleStops,
                     markedStep = markedStep,
@@ -736,6 +749,7 @@ fun MapRoute(
                 linkedPlace.route == null,
         directions = directions,
         onClearTapped = { tapped = null },
+        onNewLink = { clearDepartureRunNavigation(ui, places?.departures) },
     )
     LaunchedEffect(clusterTarget) {
         val target = clusterTarget ?: return@LaunchedEffect
@@ -908,17 +922,36 @@ private fun MapRouteSessionAndOverlays(
     // Searching closes a tapped place.
     val searchOpen = searchState != null && searchState.mode != SearchMode.Idle
     LaunchedEffect(searchOpen) { if (searchOpen) tapped = null }
+    var previousSearchMode by remember { mutableStateOf(searchState?.mode) }
+    LaunchedEffect(searchState?.mode) {
+        val mode = searchState?.mode
+        if (mode == SearchMode.Editing || mode == SearchMode.Results ||
+            (previousSearchMode == SearchMode.Selected && mode == SearchMode.Idle)
+        ) {
+            clearDepartureRunNavigation(ui, places?.departures)
+        }
+        previousSearchMode = mode
+    }
     LaunchedEffect(searchOpen, linkOpening, linkedShownPlace, tapped, guiding) {
         if (searchOpen || linkOpening || linkedShownPlace != null || tapped != null || guiding) {
             map.foraging.clearSelection()
         }
     }
 
-    // The place page: a search pick, else a place a link opened, else a tapped one.
+    // The place page: a stop opened from a departure run, else a search pick, else a link, else a tapped one.
+    val browsedDepartureStop = ui.browsingDepartureStopState.value
     val shown: ShownPlace? =
         when {
             places == null -> {
                 null
+            }
+
+            browsedDepartureStop != null -> {
+                ShownPlace(
+                    browsedDepartureStop,
+                    SheetStop.Half,
+                    onClose = { popDepartureBackStack(ui, places.departures) },
+                )
             }
 
             selected != null -> {
@@ -1152,6 +1185,11 @@ private fun MapRouteSessionAndOverlays(
     LaunchedEffect(shownPlaceUri, shownCardPoint) {
         val current = shown?.place ?: return@LaunchedEffect
         val point = shownCardPoint ?: return@LaunchedEffect
+        if (ui.suppressAutoCentreUriState.value == current.uri) {
+            ui.suppressAutoCentreUriState.value = null
+            centredCardUri = current.uri
+            return@LaunchedEffect
+        }
         if (centredCardUri == current.uri) return@LaunchedEffect
         centredCardUri = current.uri
         mapState.moveToPlace(moves, point, current.zoom ?: PLACE_ZOOM, rooms = ui.roomsOf(current.uri))
@@ -1650,6 +1688,7 @@ fun rememberPlacePage(
     opening: Boolean,
     offlineMode: Boolean,
     nexusServers: List<String> = emptyList(),
+    departureRun: DepartureRunSlotConfig? = null,
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     val currentPlaceUri by rememberUpdatedState(shown?.place?.uri)
@@ -1691,6 +1730,18 @@ fun rememberPlacePage(
             ?.collectAsStateWithLifecycle()
             ?.value
     var stop by rememberSaveable(shown?.place?.uri) { mutableStateOf(shown?.initialStop ?: SheetStop.Lowest) }
+    val pendingPlaceStopRestore = departureRun?.pendingPlaceStopRestore
+    LaunchedEffect(pendingPlaceStopRestore, shown?.place?.uri) {
+        val placeUri = shown?.place?.uri ?: return@LaunchedEffect
+        if (pendingPlaceStopRestore != null && pendingPlaceStopRestore.first == placeUri) {
+            stop = pendingPlaceStopRestore.second
+            departureRun.onPlaceStopRestored()
+        }
+    }
+    LaunchedEffect(shown?.place?.uri, stop) {
+        val placeUri = shown?.place?.uri ?: return@LaunchedEffect
+        departureRun?.onPlaceSheetStopChanged?.invoke(placeUri, stop)
+    }
     // The directions open to the place take its sheet: at the lowest stop when they open, so the map
     // shows the route; the place's own stop is back when they close.
     val route = directions?.takeIf { it.directions.placeUri == shown?.place?.uri }
@@ -1760,6 +1811,8 @@ fun rememberPlacePage(
         }, onClosed = {}, onSheetShown = { sheetShown = it }, onDragStart = {})
     }
     SystemBack { if (sheetShown) stop = SheetStop.Hidden else shown.onClose() }
+    val activeDepartureRunUi = departureRun?.runUi
+    if (activeDepartureRunUi != null && route == null) SystemBack { activeDepartureRunUi.onBack() }
     // Composed after the place's Back: Back leaves route planning (trip run -> trip page -> trips -> place).
     if (route != null) SystemBack { route.onClose() }
     val transitFound = route?.directions?.status as? RouteStatus.TransitFound
@@ -1824,6 +1877,15 @@ fun rememberPlacePage(
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
             onOpenStreetPhoto = { photo -> onOpenStreetView(StreetViewStart.AtPhoto(photo, streetPhotos?.point)) },
             departures = departures?.takeIf { it.stop == page.departureStop },
+            onSelectDeparture = departureRun?.onSelectDeparture,
+            departureRowNotice = departureRun?.rowNotice,
+            departureRun = activeDepartureRunUi.takeIf { route == null },
+            initialPlaceScroll = departureRun?.initialPlaceScroll ?: 0,
+            onPlaceScrollChanged =
+                departureRun?.onPlaceScrollChanged?.let { report ->
+                    { offset -> report(page.place.uri, offset) }
+                },
+            onPlaceScrollRestored = departureRun?.onPlaceScrollRestored,
             typed = typedUi,
             onWebsitePreviewVisible = places.pages::loadWebsitePreview,
             offlineMode = offlineMode,
@@ -1831,13 +1893,23 @@ fun rememberPlacePage(
             nexusServers = nexusServers,
         )
     val activeDraft = composer.activeDraft()
+    val effectiveStop =
+        when {
+            route != null -> routeStop
+            activeDepartureRunUi != null -> departureRun.runSheetStop ?: SheetStop.Half
+            else -> stop
+        }
     return placePageSlot(
         page,
         context,
         actions,
-        if (route != null) routeStop else stop,
+        effectiveStop,
         onStopChange = {
-            if (route != null) routeStop = it else stop = it
+            when {
+                route != null -> routeStop = it
+                activeDepartureRunUi != null -> departureRun.onRunSheetStopChange(it)
+                else -> stop = it
+            }
             onSheetMoved()
         },
         onClosed = shown.onClose,
@@ -2328,7 +2400,7 @@ private suspend fun MapState.moveToPlace(
  * view ([routeRoom] of [rooms]: the sheet lowered from its top has come to rest). A finger that moved
  * the map meanwhile has put it where the user wants it: then the map stays.
  */
-private suspend fun MapState.moveToStep(
+internal suspend fun MapState.moveToStep(
     moves: CameraMoves,
     point: GeoPoint,
     rooms: Flow<PageRoom?>,

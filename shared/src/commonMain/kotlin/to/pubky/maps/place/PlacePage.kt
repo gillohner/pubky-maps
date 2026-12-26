@@ -126,6 +126,8 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LOADING
@@ -179,6 +181,18 @@ data class PlacePageActions(
     val onOpenStreetPhoto: (StreetPhoto) -> Unit = {},
     /** The next departures when the place is a public transport stop the timetable has; null for other places. */
     val departures: DeparturesState? = null,
+    /** Opens the vehicle run for a tapped departure on this stop's board; null in static previews. */
+    val onSelectDeparture: ((DeparturesState, Departure) -> Unit)? = null,
+    /** Inline loading or failure notice shown on the tapped departure row while the board stays visible. */
+    val departureRowNotice: DepartureRowNotice? = null,
+    /** Full vehicle run currently shown in place of this stop's sections; null when viewing the stop page. */
+    val departureRun: DepartureRunUi? = null,
+    /** Restored scroll offset when returning to this stop's page from a departure run or deeper stop. */
+    val initialPlaceScroll: Int = 0,
+    /** Reports the stop page's current scroll position so Back restores the exact scroll place. */
+    val onPlaceScrollChanged: ((Int) -> Unit)? = null,
+    /** Clears the pending restored scroll offset once applied so later board refreshes stay put. */
+    val onPlaceScrollRestored: (() -> Unit)? = null,
     /** The place's typed posts (experimental); null while Settings > Experimental's switch is off. */
     val typed: to.pubky.maps.typed.TypedPlaceUi? = null,
     /** Hides an Overture Maps place marked "Not here?" on this phone; null for other places. */
@@ -191,6 +205,15 @@ data class PlacePageActions(
     val lookUpSites: Set<LookUpSite> = LookUpSite.entries.toSet(),
     /** Ordered Nexus server base URLs for resolving and failing over cached own photo attachments when Nexus has not answered yet. */
     val nexusServers: List<String> = emptyList(),
+)
+
+/** Open departure run state and callbacks wired from the map into [PlaceSheet] / [PlacePanel]. */
+data class DepartureRunUi(
+    val run: DepartureRunState,
+    val onBack: () -> Unit,
+    val onFocusStop: (TransitStopPoint) -> Unit,
+    val onOpenStopPlace: (TransitStopPoint, TransitLegMode?) -> Unit,
+    val onOpenLink: (String) -> Unit,
 )
 
 /** "Start here" on a place page: the place as the start of directions to the places opened next. */
@@ -652,7 +675,16 @@ fun PlaceSections(
         PlaceIntro(page, context, actions)
         val card = page.card
         // What a stop's page is opened for, as Google Maps has it first.
-        actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
+        actions.departures?.let { depState ->
+            DeparturesSection(
+                state = depState,
+                placeName = card?.name ?: page.place.name,
+                context = context,
+                onOpenLink = actions.onOpenLink,
+                onSelectDeparture = actions.onSelectDeparture?.let { select -> { dep -> select(depState, dep) } },
+                rowNotice = actions.departureRowNotice,
+            )
+        }
         PlaceQuickLinksRow(page.osm, actions.onOpenLink)
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
         PhotoStrip(

@@ -79,8 +79,10 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.config.DeparturesApi
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.place.DepartureRunState
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
@@ -1833,6 +1835,157 @@ internal fun TransitTripRunView(
         }
         Spacer(Modifier.height(Space.xs))
         TransitAttributionFooter(enrichedBySwiss = found.plan.enrichedBySwiss)
+        Spacer(Modifier.height(Space.md))
+    }
+}
+
+/**
+ * Header shown when inspecting a departure's vehicle run from a stop's place page: Back to the
+ * stop, coloured line badge, line/headsign title and optional Close action for wide side panels.
+ */
+@Composable
+internal fun DepartureRunHeader(
+    run: DepartureRunState,
+    onBack: () -> Unit,
+    onClose: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val leg = run.leg
+    val direction = leg.headsign?.takeIf { it.isNotBlank() } ?: run.departure.to.takeIf { it.isNotBlank() }
+    val title = leg.lineDetailName?.takeIf { it.isNotBlank() } ?: direction?.let { "→ $it" } ?: run.departure.line
+    val sub = if (!leg.lineDetailName.isNullOrBlank()) direction else null
+    Row(
+        modifier.fillMaxWidth().padding(start = Space.xs, end = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(AppIcons.ArrowBack, contentDescription = "Back to stop")
+        }
+        Row(
+            Modifier.weight(1f).padding(vertical = Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            TransitLineBadge(leg)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!sub.isNullOrBlank()) {
+                    Text(
+                        "→ $sub",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (onClose != null) {
+            IconButton(onClick = onClose) {
+                Icon(AppIcons.Close, contentDescription = "Close")
+            }
+        }
+    }
+}
+
+/**
+ * Full vehicle run body opened by tapping a departure row: dims stops passed before the tapped
+ * stop, highlights this stop, shows cancellations in red, notes shape-free fallback runs, and lets
+ * the user tap any stop to focus the map or open that stop's place page.
+ */
+@Composable
+internal fun DepartureRunBody(
+    run: DepartureRunState,
+    now: Instant,
+    onFocusStop: (TransitStopPoint) -> Unit,
+    onOpenStopPlace: (TransitStopPoint, TransitLegMode?) -> Unit,
+    onOpenLink: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fullLeg = run.leg
+    val stops = remember(fullLeg) { fullLeg.allStops() }
+    val boardIdx = run.boardStopIndex
+    val legColor = transitLegColor(fullLeg)
+    val timeColWidth = transitTimeColWidth()
+    val focusedPoint = run.focusedStop?.point
+    val cancelledRun = fullLeg.cancelled || (stops.isNotEmpty() && stops.all { it.cancelled })
+    val summary =
+        listOfNotNull(
+            "${stops.size} stops",
+            fullLeg.agencyName?.takeIf { it.isNotBlank() },
+            if (!run.hasShape) "Stops only" else null,
+            if (run.notUpdated) "Not updated" else null,
+        ).joinToString(" · ")
+
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),
+        verticalArrangement = Arrangement.spacedBy(Space.sm),
+    ) {
+        if (cancelledRun) {
+            Text(
+                "Cancelled",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Text(
+            summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(vertical = Space.xs)) {
+                stops.forEachIndexed { idx, stop ->
+                    val passedBefore = boardIdx != null && idx < boardIdx
+                    val isThisStop = boardIdx != null && idx == boardIdx
+                    TransitTimelineStopRow(
+                        stop = stop,
+                        zone = resolveTransitZone(stop.timeZoneId ?: run.hostBoard.timeZoneId ?: fullLeg.from.timeZoneId),
+                        now = now,
+                        legColor = legColor,
+                        timeColWidth = timeColWidth,
+                        isFirst = idx == 0,
+                        isLast = idx == stops.lastIndex,
+                        isMajor = idx == 0 || idx == stops.lastIndex || isThisStop,
+                        focused = stop.point != null && stop.point == focusedPoint,
+                        onFocusStop = { onFocusStop(stop) },
+                        onOpenPlace = { onOpenStopPlace(stop, fullLeg.mode) },
+                        preferArrivalTime = idx == stops.lastIndex,
+                        muted = passedBefore,
+                        roleTag = if (isThisStop) "This stop" else null,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(Space.xs))
+        val credit =
+            if (run.tripId != null && run.hostBoard.api == DeparturesApi.TransportApi) {
+                ServerDefaults.transitous
+            } else {
+                run.hostBoard.credit ?: ServerDefaults.transitous
+            }
+        Text(
+            credit.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            textDecoration = TextDecoration.Underline,
+            modifier =
+                Modifier
+                    .clickable(role = Role.Button, onClickLabel = "Open") { onOpenLink(credit.url) }
+                    .padding(vertical = Space.xs),
+        )
         Spacer(Modifier.height(Space.md))
     }
 }

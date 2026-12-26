@@ -81,6 +81,7 @@ class HttpTransitRouting(
     private val client: HttpClient,
     private val servers: () -> List<String>,
     private val swissServers: () -> List<String> = { emptyList() },
+    private val extraTripServers: () -> List<String> = { emptyList() },
     private val clock: Clock = Clock.System,
     private val cacheTtl: Duration = 120.seconds,
     private val offlineMode: () -> Boolean = { OfflineMode.on },
@@ -144,15 +145,18 @@ class HttpTransitRouting(
         val cleanId = tripId.trim()
         if (cleanId.isEmpty()) return TransitTripRunAnswer.NotFound
         val serverList = servers()
-        if (serverList.isEmpty()) return TransitTripRunAnswer.Unreachable
-        val orderedServers =
-            if (preferredServer != null && preferredServer in serverList) {
-                listOf(preferredServer) + serverList.filter { it != preferredServer }
+        val extraList = extraTripServers()
+        val allowedPreferred = preferredServer?.takeIf { it in serverList || it in extraList }
+        val baseServers =
+            if (allowedPreferred != null) {
+                listOf(allowedPreferred) + serverList.filter { it != allowedPreferred }
             } else {
                 serverList
             }
+        val orderedServers = baseServers.distinct()
+        if (orderedServers.isEmpty()) return TransitTripRunAnswer.Unreachable
         val now = clock.now()
-        val key = TripCacheKey(cleanId, serverList)
+        val key = TripCacheKey(cleanId, orderedServers)
         if (!bypassCache) {
             cacheMutex.withLock {
                 val hit = tripCache[key]

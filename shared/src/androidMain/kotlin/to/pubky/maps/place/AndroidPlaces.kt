@@ -197,6 +197,29 @@ fun androidPlaceServices(
             main,
             viewsSource = { uris -> data.views(uris, viewer = null) },
         )
+    val transitRouting =
+        HttpTransitRouting(
+            transitHttpClient(appVersion),
+            servers = { servers(Service.PublicTransport) },
+            swissServers = {
+                (settings.settings.value ?: AppSettings())
+                    .servers[Service.Departures]
+                    .filter { it.departuresApi == DeparturesApi.TransportApi }
+                    .map { it.url }
+            },
+            extraTripServers = {
+                (settings.settings.value ?: AppSettings())
+                    .servers[Service.Departures]
+                    .filter { (it.departuresApi ?: DeparturesApi.Motis) == DeparturesApi.Motis }
+                    .map { it.url }
+            },
+        )
+    val departuresSource =
+        HttpDepartures.withExtraMotisServers(
+            departuresHttpClient(appVersion),
+            servers = { (settings.settings.value ?: AppSettings()).servers[Service.Departures] },
+            extraMotisServers = { servers(Service.PublicTransport) },
+        )
     return PlaceServices(
         pages =
             PlacePageController(
@@ -239,17 +262,7 @@ fun androidPlaceServices(
                 ),
                 main,
                 health = health,
-                transit =
-                    HttpTransitRouting(
-                        transitHttpClient(appVersion),
-                        servers = { servers(Service.PublicTransport) },
-                        swissServers = {
-                            (settings.settings.value ?: AppSettings())
-                                .servers[Service.Departures]
-                                .filter { it.departuresApi == DeparturesApi.TransportApi }
-                                .map { it.url }
-                        },
-                    ),
+                transit = transitRouting,
             ),
         notes =
             settingsNoteController(
@@ -271,13 +284,12 @@ fun androidPlaceServices(
         tileLayers = TileLayers(HttpTileProbe(client, tileUrlRewrite), main, health),
         departures =
             DeparturesController(
-                HttpDepartures(
-                    departuresHttpClient(appVersion),
-                    servers = { (settings.settings.value ?: AppSettings()).servers[Service.Departures] },
-                ),
+                departuresSource,
                 main,
                 health,
                 cacheKey = { (settings.settings.value ?: AppSettings()).servers[Service.Departures] },
+                transit = transitRouting,
+                findMotisTrip = departuresSource::findMotisTrip,
             ),
         bitcoin =
             BitcoinLayer(

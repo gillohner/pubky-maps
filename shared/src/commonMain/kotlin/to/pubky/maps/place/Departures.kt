@@ -33,10 +33,18 @@ import to.pubky.maps.config.DeparturesApi
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.ResponseSizeLimit
+import to.pubky.maps.routing.TransitItinerary
+import to.pubky.maps.routing.TransitLeg
 import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.TransitMapFocus
+import to.pubky.maps.routing.TransitRouting
+import to.pubky.maps.routing.TransitStopPoint
+import to.pubky.maps.routing.TransitTripRunAnswer
+import to.pubky.maps.routing.normalizeHexColor
 import to.pubky.maps.routing.parseMotisLegMode
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchHttpException
@@ -53,8 +61,10 @@ import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -105,6 +115,22 @@ data class Departure(
     val live: Boolean = false,
     /** Vehicle mode reported by the timetable (`TRAM`, `BUS`, `RAIL`, ...), or null when unknown. */
     val mode: TransitLegMode? = null,
+    /** MOTIS trip identifier for loading the full vehicle run (`/api/v5/trip`), when known. */
+    val tripId: String? = null,
+    /** Normalized 6-digit hex line colour from the feed, when present. */
+    val routeColorHex: String? = null,
+    /** Normalized 6-digit hex text colour for the line badge, when present. */
+    val routeTextColorHex: String? = null,
+    /** Stops along the run from Opendata.ch `passList` when no MOTIS `tripId` is present. */
+    val passList: List<TransitStopPoint> = emptyList(),
+    /** Raw headsign from MOTIS when present. */
+    val headsign: String? = null,
+    /** Timetable stop ID of this departure row at the board stop, when given. */
+    val boardStopId: String? = null,
+    /** Timetable stop name of this departure row at the board stop, when given. */
+    val boardStopName: String? = null,
+    /** Coordinates of this departure row's boarding stop, when given. */
+    val boardStopPoint: GeoPoint? = null,
 ) {
     /** When it is expected to leave: the timetable's time and the delay, in seconds since 1970. */
     val expected: Long get() = planned + (delay ?: 0).coerceAtLeast(0) * 60L
@@ -119,7 +145,27 @@ data class StopBoard(
     val timeZoneId: String? = null,
     /** Timetable source credit for the server that answered, or null for the default credit. */
     val credit: AttributionLink? = null,
+    /** Base URL of the server that answered this board. */
+    val server: String? = null,
+    /** Timetable protocol used by [server]. */
+    val api: DeparturesApi? = null,
+    /** Matched stop ID on [server]. */
+    val stopId: String? = null,
+    /** Matched stop coordinates on [server]. */
+    val stopPoint: GeoPoint? = null,
 )
+
+/** Result of looking up a Swiss Transport API departure on MOTIS (`/api/v1/stoptimes`). */
+sealed interface MotisTripMatch {
+    data class Found(
+        val tripId: String,
+        val server: String,
+    ) : MotisTripMatch
+
+    data object NotFound : MotisTripMatch
+
+    data object Unreachable : MotisTripMatch
+}
 
 /** What the timetable servers answered for one stop. */
 sealed interface DeparturesAnswer {
@@ -173,10 +219,48 @@ fun departuresHttpClient(appVersion: String): HttpClient =
  * no stop, later MOTIS servers are still asked; a second server of the same protocol is skipped once
  * that protocol found no stop. Kept stop IDs avoid repeating the stop lookup on 60 s refreshes.
  */
-class HttpDepartures(
+class HttpDepartures private constructor(
     private val client: HttpClient,
     private val servers: () -> List<ServerEntry>,
+    private val extraMotisServers: () -> List<String>,
 ) : Departures {
+    constructor(
+        client: HttpClient,
+        servers: () -> List<ServerEntry>,
+    ) : this(client, servers, { emptyList() })
+
+    companion object {
+        fun withExtraMotisServers(
+            client: HttpClient,
+            servers: () -> List<ServerEntry>,
+            extraMotisServers: () -> List<String>,
+        ): HttpDepartures = HttpDepartures(client, servers, extraMotisServers)
+
+        private const val HTTP_NOT_FOUND = 404
+        private const val MAX_MOTIS_PROBES = 5
+
+        fun defaultCreditFor(
+            entry: ServerEntry,
+            api: DeparturesApi,
+        ): AttributionLink =
+            when (api) {
+                DeparturesApi.TransportApi -> {
+                    ServerDefaults.opendataChTimetable
+                }
+
+                DeparturesApi.Motis -> {
+                    val host =
+                        to.pubky.maps.config.ServerUrl
+                            .hostOf(entry.url)
+                    if (host == "api.transitous.org" || host?.endsWith(".transitous.org") == true) {
+                        ServerDefaults.transitous
+                    } else {
+                        AttributionLink(entry.name.ifBlank { host ?: entry.url }, entry.url)
+                    }
+                }
+            }
+    }
+
     private val fallback = ServerFallback()
     private val matchedMutex = Mutex()
 
@@ -204,7 +288,7 @@ class HttpDepartures(
                     val board = attempt.value
                     if (board != null) {
                         val credit = entry.attribution.firstOrNull() ?: defaultCreditFor(entry, api)
-                        return DeparturesAnswer.Found(board.copy(credit = credit))
+                        return DeparturesAnswer.Found(board.copy(credit = credit, server = entry.url, api = api))
                     }
                     answeredEmpty += api
                 }
@@ -219,6 +303,84 @@ class HttpDepartures(
         } else {
             DeparturesAnswer.Unreachable
         }
+    }
+
+    /**
+     * Looks up a Swiss Transport API [departure] on configured MOTIS servers by stop, line,
+     * direction and planned minute, returning [MotisTripMatch.Found] only on a single unambiguous match.
+     */
+    suspend fun findMotisTrip(
+        stop: TransitStop,
+        board: StopBoard,
+        departure: Departure,
+    ): MotisTripMatch {
+        val motisUrls =
+            (
+                servers()
+                    .filter { (it.departuresApi ?: DeparturesApi.Motis) == DeparturesApi.Motis }
+                    .map { it.url } + extraMotisServers()
+            ).distinct()
+        if (motisUrls.isEmpty()) return MotisTripMatch.Unreachable
+        val lookupPoint = board.stopPoint ?: stop.point
+        val lookupName = stop.name ?: board.stop
+        val aroundTime = Instant.fromEpochSeconds(departure.planned - 60L)
+        var hadAnswer = false
+        for (server in motisUrls) {
+            when (
+                val attempt =
+                    fallback.attempt(server) {
+                        matchTripOnMotisServer(server, lookupPoint, lookupName, stop.kind, departure, aroundTime)
+                    }
+            ) {
+                is ServerAttempt.Answered -> {
+                    hadAnswer = true
+                    when (val outcome = attempt.value) {
+                        is MotisMatchOutcome.Unique -> {
+                            return MotisTripMatch.Found(outcome.tripId, server)
+                        }
+
+                        MotisMatchOutcome.Ambiguous -> {
+                            return MotisTripMatch.NotFound
+                        }
+
+                        MotisMatchOutcome.None -> {}
+                    }
+                }
+
+                ServerAttempt.Skipped, ServerAttempt.Failed -> {}
+            }
+        }
+        return if (hadAnswer) MotisTripMatch.NotFound else MotisTripMatch.Unreachable
+    }
+
+    private suspend fun matchTripOnMotisServer(
+        server: String,
+        point: GeoPoint,
+        stopName: String?,
+        kind: StopKind?,
+        departure: Departure,
+        aroundTime: Instant,
+    ): MotisMatchOutcome {
+        val stops = withContext(Dispatchers.Default) { parseMotisStops(get(motisStopsUrl(server, point)), point) }
+        val candidates = motisCandidates(stops, stopName, kind)
+        val triedStopIds = HashSet<String>()
+        for (candidate in candidates.take(MAX_MOTIS_PROBES)) {
+            for (stopId in listOfNotNull(candidate.id, candidate.parentId)) {
+                if (!triedStopIds.add(stopId)) continue
+                val answer =
+                    try {
+                        motisStoptimes(server, stopId, aroundTime)
+                    } catch (e: SearchHttpException) {
+                        if (e.status == HTTP_NOT_FOUND) continue else throw e
+                    }
+                when (val outcome = matchMotisDepartureTrip(answer.departures, departure)) {
+                    is MotisMatchOutcome.Unique -> return outcome
+                    MotisMatchOutcome.Ambiguous -> return MotisMatchOutcome.Ambiguous
+                    MotisMatchOutcome.None -> Unit
+                }
+            }
+        }
+        return MotisMatchOutcome.None
     }
 
     private suspend fun boardOf(
@@ -242,7 +404,14 @@ class HttpDepartures(
             // A failure hands over to the next server and keeps the stop: matching again would find the same.
             val departures = stationboard(server, kept.station)
             // A station the server does not know (`"station": null`) is asked for by place again.
-            if (departures.stop != null) return StopBoard(departures.stop, departures.departures)
+            if (departures.stop != null) {
+                return StopBoard(
+                    stop = departures.stop,
+                    departures = departures.departures,
+                    stopId = kept.station.id,
+                    stopPoint = departures.stopPoint ?: stop.point,
+                )
+            }
             forget(stop, key)
         }
         val stations = withContext(Dispatchers.Default) { parseTransportStations(get(transportLocationsUrl(server, stop.point))) }
@@ -250,7 +419,12 @@ class HttpDepartures(
         val departures = stationboard(server, station)
         // Kept only when its departures name it, so a refresh never asks three questions.
         if (departures.stop != null) keep(stop, key, KeptStop.Transport(station))
-        return StopBoard(departures.stop ?: station.name, departures.departures)
+        return StopBoard(
+            stop = departures.stop ?: station.name,
+            departures = departures.departures,
+            stopId = station.id,
+            stopPoint = departures.stopPoint ?: stop.point,
+        )
     }
 
     /** [stop]'s departures from a MOTIS 2 [server], skipping candidates without departures. */
@@ -267,6 +441,8 @@ class HttpDepartures(
                     stop = answer.stop ?: kept.stop.name,
                     departures = answer.departures,
                     timeZoneId = answer.timeZoneId ?: kept.stop.timeZoneId,
+                    stopId = kept.stop.id,
+                    stopPoint = kept.stop.point,
                 )
             } catch (e: SearchHttpException) {
                 // Unknown feed/stop ID on refresh (HTTP 404): forget it and match the stop again.
@@ -288,6 +464,8 @@ class HttpDepartures(
                 stop = answer.stop ?: candidate.name,
                 departures = answer.departures,
                 timeZoneId = answer.timeZoneId ?: candidate.timeZoneId,
+                stopId = candidate.id,
+                stopPoint = candidate.point,
             )
         }
         return null
@@ -301,7 +479,8 @@ class HttpDepartures(
     private suspend fun motisStoptimes(
         server: String,
         stopId: String,
-    ): MotisStoptimesAnswer = withContext(Dispatchers.Default) { parseMotisStoptimes(get(motisStoptimesUrl(server, stopId))) }
+        time: Instant? = null,
+    ): MotisStoptimesAnswer = withContext(Dispatchers.Default) { parseMotisStoptimes(get(motisStoptimesUrl(server, stopId, time))) }
 
     private suspend fun resetIfStopChanged(stop: TransitStop) =
         matchedMutex.withLock {
@@ -349,32 +528,6 @@ class HttpDepartures(
     )
 
     private suspend fun get(url: String): String = client.getSearchText(url, ResponseLimits.SMALL_API_BYTES, accept = null)
-
-    private companion object {
-        const val HTTP_NOT_FOUND = 404
-        const val MAX_MOTIS_PROBES = 5
-
-        fun defaultCreditFor(
-            entry: ServerEntry,
-            api: DeparturesApi,
-        ): AttributionLink =
-            when (api) {
-                DeparturesApi.TransportApi -> {
-                    ServerDefaults.opendataChTimetable
-                }
-
-                DeparturesApi.Motis -> {
-                    val host =
-                        to.pubky.maps.config.ServerUrl
-                            .hostOf(entry.url)
-                    if (host == "api.transitous.org" || host?.endsWith(".transitous.org") == true) {
-                        ServerDefaults.transitous
-                    } else {
-                        AttributionLink(entry.name.ifBlank { host ?: entry.url }, entry.url)
-                    }
-                }
-            }
-    }
 }
 
 /** Convenience wrapper when all servers speak Opendata.ch's Transport API. */
@@ -416,6 +569,7 @@ fun transportStationboardUrl(
             parameters.append("limit", "$DEPARTURES_ASKED")
             listOf(
                 "station/name",
+                "station/coordinate",
                 "stationboard/category",
                 "stationboard/number",
                 "stationboard/to",
@@ -423,6 +577,14 @@ fun transportStationboardUrl(
                 "stationboard/stop/delay",
                 "stationboard/stop/platform",
                 "stationboard/stop/prognosis/platform",
+                "stationboard/passList/station/id",
+                "stationboard/passList/station/name",
+                "stationboard/passList/station/coordinate",
+                "stationboard/passList/arrivalTimestamp",
+                "stationboard/passList/departureTimestamp",
+                "stationboard/passList/delay",
+                "stationboard/passList/platform",
+                "stationboard/passList/prognosis/platform",
             ).forEach { parameters.append("fields[]", it) }
         }.buildString()
 
@@ -468,10 +630,11 @@ fun stationOf(
     return near.firstOrNull()?.takeIf { it.distance!! <= NEAREST_STOP_M }
 }
 
-/** What a `/v1/stationboard` answer holds: the stop's name and its departures in the answer's order. */
+/** What a `/v1/stationboard` answer holds: the stop's name, point and its departures in the answer's order. */
 data class StationboardAnswer(
     val stop: String?,
     val departures: List<Departure>,
+    val stopPoint: GeoPoint? = null,
 )
 
 /** Reads the Transport API's `/v1/stationboard` answer, leaving out a departure without a time or a destination. */
@@ -488,6 +651,7 @@ fun parseStationboard(json: String): StationboardAnswer {
                 ((stop["prognosis"] as? JsonObject)?.string("platform") ?: stop.string("platform"))?.trim()?.takeIf { it.isNotEmpty() }
             val delay = (stop["delay"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
             val category = journey.string("category")
+            val passList = parseStationboardPassList(journey["passList"] as? JsonArray)
             Departure(
                 line = lineName(category, journey.string("number")),
                 to = to,
@@ -496,9 +660,52 @@ fun parseStationboard(json: String): StationboardAnswer {
                 platform = platform,
                 live = delay != null,
                 mode = transportApiDepartureMode(category),
+                passList = passList,
             )
         }
-    return StationboardAnswer((root["station"] as? JsonObject)?.string("name")?.trim()?.takeIf { it.isNotEmpty() }, departures)
+    val stationObj = root["station"] as? JsonObject
+    return StationboardAnswer(
+        stop = stationObj?.string("name")?.trim()?.takeIf { it.isNotEmpty() },
+        departures = departures,
+        stopPoint = parseTransportCoordinate(stationObj?.get("coordinate") as? JsonObject),
+    )
+}
+
+private fun parseStationboardPassList(passList: JsonArray?): List<TransitStopPoint> {
+    if (passList == null) return emptyList()
+    return passList.mapNotNull { element ->
+        val entry = element as? JsonObject ?: return@mapNotNull null
+        val station = entry["station"] as? JsonObject ?: return@mapNotNull null
+        val name = station.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val point = parseTransportCoordinate(station["coordinate"] as? JsonObject)
+        val schedDep = (entry["departureTimestamp"] as? JsonPrimitive)?.longOrNull?.let(Instant::fromEpochSeconds)
+        val schedArr = (entry["arrivalTimestamp"] as? JsonPrimitive)?.longOrNull?.let(Instant::fromEpochSeconds)
+        val delay = (entry["delay"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+        val expDep = schedDep?.let { if (delay != null) it + delay.minutes else it }
+        val expArr = schedArr?.let { if (delay != null) it + delay.minutes else it }
+        val schedPlatform = entry.string("platform")?.trim()?.takeIf { it.isNotEmpty() }
+        val progPlatform = (entry["prognosis"] as? JsonObject)?.string("platform")?.trim()?.takeIf { it.isNotEmpty() }
+        TransitStopPoint(
+            name = name,
+            point = point,
+            track = progPlatform ?: schedPlatform,
+            scheduledTrack = schedPlatform,
+            time = expDep ?: expArr,
+            scheduledTime = schedDep ?: schedArr,
+            delayMinutes = delay,
+            timeZoneId = "Europe/Zurich",
+            stopId = station.string("id")?.trim()?.takeIf { it.isNotEmpty() },
+            arrivalTime = expArr,
+            scheduledArrivalTime = schedArr,
+        )
+    }
+}
+
+private fun parseTransportCoordinate(coord: JsonObject?): GeoPoint? {
+    if (coord == null) return null
+    val lat = (coord["x"] as? JsonPrimitive)?.doubleOrNull ?: return null
+    val lon = (coord["y"] as? JsonPrimitive)?.doubleOrNull ?: return null
+    return if (lat in -90.0..90.0 && lon in -180.0..180.0) GeoPoint(lat, lon) else null
 }
 
 /**
@@ -552,16 +759,18 @@ fun motisStopsUrl(
         }.buildString()
 }
 
-/** Next [DEPARTURES_ASKED] departures from one MOTIS 2 stop [stopId]. */
+/** Next [DEPARTURES_ASKED] departures from one MOTIS 2 stop [stopId], optionally anchored near [time]. */
 fun motisStoptimesUrl(
     server: String,
     stopId: String,
+    time: Instant? = null,
 ): String =
     URLBuilder(server)
         .apply {
             appendPathSegments("api", "v1", "stoptimes")
             parameters.append("stopId", stopId)
             parameters.append("n", "$DEPARTURES_ASKED")
+            time?.let { parameters.append("time", it.toString()) }
         }.buildString()
 
 /** A stop from MOTIS 2's `/api/v1/map/stops`. */
@@ -951,6 +1160,14 @@ fun parseMotisStoptimes(json: String): MotisStoptimesAnswer {
                 place.string("track")?.trim()?.takeIf { it.isNotEmpty() }
                     ?: place.string("scheduledTrack")?.trim()?.takeIf { it.isNotEmpty() }
             val mode = parseMotisDepartureMode(item.string("mode"))
+            val stopLat = (place["lat"] as? JsonPrimitive)?.doubleOrNull
+            val stopLon = (place["lon"] as? JsonPrimitive)?.doubleOrNull
+            val stopPoint =
+                if (stopLat != null && stopLon != null && stopLat in -90.0..90.0 && stopLon in -180.0..180.0) {
+                    GeoPoint(stopLat, stopLon)
+                } else {
+                    null
+                }
             Departure(
                 line = line,
                 to = to,
@@ -959,6 +1176,18 @@ fun parseMotisStoptimes(json: String): MotisStoptimesAnswer {
                 platform = platform,
                 live = live,
                 mode = mode,
+                tripId = item.string("tripId")?.trim()?.takeIf { it.isNotEmpty() },
+                routeColorHex = item.string("routeColor")?.let(::normalizeHexColor),
+                routeTextColorHex = item.string("routeTextColor")?.let(::normalizeHexColor),
+                headsign = item.string("headsign")?.trim()?.takeIf { it.isNotEmpty() },
+                boardStopId = place.string("stopId")?.trim()?.takeIf { it.isNotEmpty() },
+                boardStopName =
+                    place
+                        .string("name")
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let(::formatHeadsign),
+                boardStopPoint = stopPoint,
             )
         }
     return MotisStoptimesAnswer(
@@ -1174,6 +1403,272 @@ enum class NotUpdated {
     NoStop,
 }
 
+/** Outcome of matching a Swiss departure against a MOTIS stoptimes board. */
+internal sealed interface MotisMatchOutcome {
+    data class Unique(
+        val tripId: String,
+    ) : MotisMatchOutcome
+
+    data object Ambiguous : MotisMatchOutcome
+
+    data object None : MotisMatchOutcome
+}
+
+/**
+ * Finds the unique MOTIS departure in [candidates] matching [target] by planned minute, line and
+ * compatible mode, and destination. Returns [MotisMatchOutcome.Ambiguous] when two or more
+ * distinct `tripId`s fit so the caller can fall back to the Swiss `passList` instead of guessing.
+ */
+internal fun matchMotisDepartureTrip(
+    candidates: List<Departure>,
+    target: Departure,
+): MotisMatchOutcome {
+    val targetMinute = target.planned.floorDiv(60)
+    val matchingIds = LinkedHashSet<String>()
+    for (candidate in candidates) {
+        val tripId = candidate.tripId?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+        if (candidate.planned.floorDiv(60) != targetMinute) continue
+        if (!departureLinesMatch(target.line, target.mode, candidate.line, candidate.mode)) continue
+        if (!departureDirectionsMatch(target.to, candidate.to)) continue
+        matchingIds += tripId
+    }
+    return when (matchingIds.size) {
+        0 -> MotisMatchOutcome.None
+        1 -> MotisMatchOutcome.Unique(matchingIds.single())
+        else -> MotisMatchOutcome.Ambiguous
+    }
+}
+
+private fun departureLinesMatch(
+    targetLine: String,
+    targetMode: TransitLegMode?,
+    candidateLine: String,
+    candidateMode: TransitLegMode?,
+): Boolean {
+    if (!modesCompatibleForMatch(targetMode, candidateMode)) return false
+    val tVariants = lineMatchTokens(targetLine, targetMode)
+    val cVariants = lineMatchTokens(candidateLine, candidateMode)
+    return tVariants.any { it in cVariants }
+}
+
+private fun lineMatchTokens(
+    raw: String,
+    mode: TransitLegMode?,
+): Set<String> {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return emptySet()
+    val tokens = LinkedHashSet<String>()
+
+    fun addFolded(s: String) {
+        val folded = s.lowercase().replace(" ", "").replace("-", "")
+        if (folded.isNotEmpty()) tokens += folded
+    }
+
+    addFolded(trimmed)
+    // Strip trailing train-number disambiguators such as "RE9 (4842)" when matching against "RE 9".
+    val parenIdx = trimmed.indexOf(" (")
+    if (parenIdx > 0 && trimmed.endsWith(")")) {
+        addFolded(trimmed.substring(0, parenIdx))
+    }
+    // Opendata.ch prefixes local tram/bus numbers ("Tram 3", "Bus 31") where MOTIS uses "3", "31".
+    val lower = trimmed.lowercase()
+    when {
+        lower.startsWith("tram ") && (mode == null || mode == TransitLegMode.Tram) -> addFolded(trimmed.drop(5))
+        lower.startsWith("bus ") && (mode == null || mode == TransitLegMode.Bus) -> addFolded(trimmed.drop(4))
+    }
+    return tokens
+}
+
+private fun modesCompatibleForMatch(
+    a: TransitLegMode?,
+    b: TransitLegMode?,
+): Boolean {
+    if (a == null || b == null || a == TransitLegMode.Other || b == TransitLegMode.Other) return true
+    if (a == b) return true
+    val railGroup = setOf(TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail, TransitLegMode.Subway)
+    if (a in railGroup && b in railGroup) return true
+    if ((a == TransitLegMode.Tram && b == TransitLegMode.Rail) || (a == TransitLegMode.Rail && b == TransitLegMode.Tram)) return true
+    return false
+}
+
+private fun departureDirectionsMatch(
+    targetTo: String,
+    candidateTo: String,
+): Boolean {
+    val a = stopNameVariants(targetTo)
+    val b = stopNameVariants(candidateTo)
+    if (a.isEmpty() || b.isEmpty()) return false
+    if (a.any { it in b }) return true
+    return a.any { va -> b.any { vb -> boundaryNameMatch(va, vb) } }
+}
+
+/**
+ * Finds the stop index in [stops] corresponding to this departure at [stop] / [board].
+ * Prefers stops whose scheduled/expected time is within 2 minutes of [departure.planned], so loop
+ * lines passing the same stop twice pick the exact pass being tapped.
+ */
+fun findBoardStopIndex(
+    stops: List<TransitStopPoint>,
+    stop: TransitStop,
+    board: StopBoard,
+    departure: Departure,
+): Int? {
+    if (stops.isEmpty()) return null
+    val stopIds = listOfNotNull(departure.boardStopId, board.stopId).toSet()
+    val nameVariants =
+        buildSet {
+            departure.boardStopName?.let { addAll(stopNameVariants(it)) }
+            addAll(stopNameVariants(board.stop))
+            stop.name?.let { addAll(stopNameVariants(it)) }
+        }
+    val refPoint = departure.boardStopPoint ?: board.stopPoint ?: stop.point
+
+    data class Candidate(
+        val index: Int,
+        val tier: Int,
+        val timeDeltaSec: Long,
+        val distMeters: Double,
+    )
+
+    val matches = ArrayList<Candidate>()
+    for (i in stops.indices) {
+        val sp = stops[i]
+        val tier =
+            when {
+                sp.stopId != null && sp.stopId in stopIds -> {
+                    0
+                }
+
+                nameVariants.isNotEmpty() &&
+                    stopNameVariants(sp.name).let { own ->
+                        own.any { it in nameVariants } ||
+                            own.any { o -> nameVariants.any { w -> boundaryNameMatch(o, w) } }
+                    } -> {
+                    1
+                }
+
+                else -> {
+                    val d = sp.point?.let { distanceMeters(it, refPoint) } ?: Double.POSITIVE_INFINITY
+                    if (d <= BOARD_STOP_MATCH_M) 2 else continue
+                }
+            }
+        val stopTime = (sp.plannedTime ?: sp.expectedTime ?: sp.plannedArrivalTime ?: sp.expectedArrivalTime)?.epochSeconds
+        val delta = stopTime?.let { abs(it - departure.planned) } ?: Long.MAX_VALUE
+        val dist = sp.point?.let { distanceMeters(it, refPoint) } ?: Double.POSITIVE_INFINITY
+        matches += Candidate(i, tier, delta, dist)
+    }
+    if (matches.isEmpty()) return null
+    val order =
+        compareBy<Candidate> { if (it.timeDeltaSec <= BOARD_TIME_WINDOW_SEC) 0 else 1 }
+            .thenBy { it.tier }
+            .thenBy { it.timeDeltaSec }
+            .thenBy { it.distMeters }
+    return matches.minWithOrNull(order)?.index
+}
+
+/** Builds a shape-free [TransitLeg] from a Swiss Transport API departure's [passList]. */
+fun passListToTransitLeg(departure: Departure): TransitLeg? {
+    val stops = departure.passList
+    if (stops.size < 2) return null
+    val first = stops.first()
+    val last = stops.last()
+    val firstSec = (first.expectedTime ?: first.plannedTime)?.epochSeconds ?: departure.planned
+    val lastSec = (last.expectedArrivalTime ?: last.expectedTime ?: last.plannedTime)?.epochSeconds ?: firstSec
+    return TransitLeg(
+        mode = departure.mode ?: TransitLegMode.Rail,
+        routeShortName = departure.line,
+        routeLongName = null,
+        routeColorHex = departure.routeColorHex,
+        routeTextColorHex = departure.routeTextColorHex,
+        headsign = departure.headsign ?: departure.to,
+        agencyName = null,
+        from = first,
+        to = last,
+        durationSeconds = (lastSec - firstSec).coerceAtLeast(0L),
+        distanceMeters = null,
+        points = emptyList(),
+        intermediateStops = if (stops.size > 2) stops.subList(1, stops.lastIndex) else emptyList(),
+        realTime = departure.live || stops.any { (it.delayMinutes ?: 0) != 0 },
+        cancelled = false,
+        tripId = departure.tripId,
+    )
+}
+
+/** Stable identifier for one departure row across 60 s board refreshes. */
+data class DepartureTapKey(
+    val line: String,
+    val to: String,
+    val planned: Long,
+    val tripId: String?,
+) {
+    companion object {
+        fun of(departure: Departure): DepartureTapKey =
+            DepartureTapKey(
+                line = departure.line,
+                to = departure.to,
+                planned = departure.planned,
+                tripId = departure.tripId,
+            )
+    }
+}
+
+/** Why tapping a departure could not open a vehicle run. */
+enum class DepartureRunFailure {
+    /** Offline mode is on or no network connection is available. */
+    Offline,
+
+    /** The timetable server could not be reached. */
+    Unreachable,
+
+    /** No trip or stop list is available for this departure. */
+    NotFound,
+}
+
+/** Inline feedback attached to one tapped departure row while loading or when a lookup fails. */
+data class DepartureRowNotice(
+    val stop: TransitStop,
+    val key: DepartureTapKey,
+    val loading: Boolean,
+    val failure: DepartureRunFailure? = null,
+)
+
+/** Full vehicle run opened by tapping a departure on a stop's place page. */
+data class DepartureRunState(
+    val hostStop: TransitStop,
+    val hostBoard: StopBoard,
+    val departure: Departure,
+    val key: DepartureTapKey,
+    val itinerary: TransitItinerary,
+    val leg: TransitLeg,
+    /** Index in [leg.allStops] corresponding to this stop's departure (earlier stops are dimmed). */
+    val boardStopIndex: Int?,
+    /** False when only stop dots are available without a polyline geometry (e.g. Swiss `passList` fallback). */
+    val hasShape: Boolean,
+    val tripId: String?,
+    val server: String?,
+    val focusedStop: TransitMapFocus.Stop? = null,
+    val focusedMovedForTap: Int = 0,
+    val fittedRunKey: String? = null,
+    val notUpdated: Boolean = false,
+) {
+    val mapKey: String get() = tripId ?: "passlist:${hostBoard.stopId ?: hostStop.name}:${key.line}:${key.planned}"
+}
+
+/** Snapshot of an open departure run for process-death or Back-stack restoration. */
+data class DepartureRunRestore(
+    val hostStop: TransitStop,
+    val hostBoard: StopBoard,
+    val departure: Departure,
+    val leg: TransitLeg,
+    val boardStopIndex: Int?,
+    val hasShape: Boolean,
+    val tripId: String?,
+    val server: String?,
+    val fittedRunKey: String?,
+    val focusedPoint: GeoPoint? = null,
+    val focusedName: String? = null,
+)
+
 /**
  * The departures of the open stop, for the life of the process (a rotation keeps them): [open] asks
  * [source] for a stop (or reuses a fresh cached answer within [REFRESH] for the same [cacheKey]) and
@@ -1188,18 +1683,36 @@ class DeparturesController(
     private val health: ServiceHealth? = null,
     private val clock: Clock = Clock.System,
     private val cacheKey: () -> Any? = { Unit },
+    private val transit: TransitRouting? = null,
+    private val findMotisTrip: (suspend (TransitStop, StopBoard, Departure) -> MotisTripMatch)? = null,
+    private val offlineMode: () -> Boolean = { OfflineMode.on },
 ) {
     private val mutableState = MutableStateFlow<DeparturesState?>(null)
     val state: StateFlow<DeparturesState?> = mutableState.asStateFlow()
+
+    private val mutableRunState = MutableStateFlow<DepartureRunState?>(null)
+    val runState: StateFlow<DepartureRunState?> = mutableRunState.asStateFlow()
+
+    private val mutableRowNotice = MutableStateFlow<DepartureRowNotice?>(null)
+    val rowNotice: StateFlow<DepartureRowNotice?> = mutableRowNotice.asStateFlow()
 
     private val cached = LinkedHashMap<TransitStop, CachedBoard>()
     private var lastCacheKey: Any? = null
 
     private var job: Job? = null
+    private var runFetchJob: Job? = null
+    private var runRefreshJob: Job? = null
+    private var runSelectionSeq = 0L
+    private var focusTaps = 0
 
     /** Shows the departures of [stop]; null closes them. */
     fun open(stop: TransitStop?) {
         if (stop == null) return close()
+        val existingNotice = mutableRowNotice.value
+        if (existingNotice != null && existingNotice.stop != stop) {
+            runFetchJob?.cancel()
+            mutableRowNotice.value = null
+        }
         val key = cacheKey()
         val keyChanged = lastCacheKey != key
         val current = mutableState.value
@@ -1225,6 +1738,415 @@ class DeparturesController(
         // The same stop renamed (its card came with the timetable's spelling) keeps its departures while asked again.
         mutableState.value = current?.takeIf { it.stop.point == stop.point }?.copy(stop = stop) ?: DeparturesState(stop)
         job = scope.launch { runRefreshLoop(stop, key, initialDelay = null) }
+    }
+
+    /**
+     * Opens the full vehicle run for [departure] tapped on [board] at [stop]. Shows an inline notice
+     * on that row while loading or if offline / unreachable / unavailable, leaving the board visible.
+     */
+    fun selectDeparture(
+        stop: TransitStop,
+        board: StopBoard,
+        departure: Departure,
+    ) {
+        val tapKey = DepartureTapKey.of(departure)
+        val seq = ++runSelectionSeq
+        runFetchJob?.cancel()
+        val tripId = departure.tripId?.trim()?.takeIf { it.isNotEmpty() }
+        if (tripId != null) {
+            if (offlineMode()) {
+                mutableRowNotice.value = DepartureRowNotice(stop, tapKey, loading = false, failure = DepartureRunFailure.Offline)
+                return
+            }
+            val routing = transit
+            if (routing == null) {
+                mutableRowNotice.value = DepartureRowNotice(stop, tapKey, loading = false, failure = DepartureRunFailure.Unreachable)
+                return
+            }
+            mutableRowNotice.value = DepartureRowNotice(stop, tapKey, loading = true)
+            runFetchJob =
+                scope.launch {
+                    val answer =
+                        try {
+                            routing.trip(tripId, preferredServer = board.server, bypassCache = false)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            TransitTripRunAnswer.Unreachable
+                        }
+                    if (seq != runSelectionSeq) return@launch
+                    when (answer) {
+                        is TransitTripRunAnswer.Found -> {
+                            val leg = answer.run.leg
+                            val stops = leg?.allStops().orEmpty()
+                            if (leg == null || stops.isEmpty()) {
+                                mutableRowNotice.value =
+                                    DepartureRowNotice(stop, tapKey, loading = false, failure = DepartureRunFailure.NotFound)
+                                return@launch
+                            }
+                            openLoadedRun(
+                                stop = stop,
+                                board = board,
+                                departure = departure,
+                                tapKey = tapKey,
+                                itinerary = answer.run.itinerary,
+                                leg = leg,
+                                tripId = tripId,
+                                server = answer.run.server,
+                            )
+                        }
+
+                        TransitTripRunAnswer.NotFound -> {
+                            mutableRowNotice.value =
+                                DepartureRowNotice(stop, tapKey, loading = false, failure = DepartureRunFailure.NotFound)
+                        }
+
+                        TransitTripRunAnswer.Unreachable -> {
+                            mutableRowNotice.value =
+                                DepartureRowNotice(stop, tapKey, loading = false, failure = DepartureRunFailure.Unreachable)
+                        }
+                    }
+                }
+            return
+        }
+
+        // Swiss Transport API or MOTIS row without tripId: attempt unambiguous MOTIS match, else passList stops.
+        val hasPassList = departure.passList.isNotEmpty()
+        if (offlineMode()) {
+            if (hasPassList) {
+                openPassListFallback(stop, board, departure, tapKey)
+            } else {
+                mutableRowNotice.value = DepartureRowNotice(stop, tapKey, loading = false, failure = DepartureRunFailure.Offline)
+            }
+            return
+        }
+        val matcher = findMotisTrip
+        val routing = transit
+        if (matcher != null && routing != null) {
+            mutableRowNotice.value = DepartureRowNotice(stop, tapKey, loading = true)
+            runFetchJob =
+                scope.launch {
+                    val match =
+                        try {
+                            matcher.invoke(stop, board, departure)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            MotisTripMatch.Unreachable
+                        }
+                    if (seq != runSelectionSeq) return@launch
+                    if (match is MotisTripMatch.Found) {
+                        val answer =
+                            try {
+                                routing.trip(match.tripId, preferredServer = match.server, bypassCache = false)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                TransitTripRunAnswer.Unreachable
+                            }
+                        if (seq != runSelectionSeq) return@launch
+                        if (answer is TransitTripRunAnswer.Found) {
+                            val leg = answer.run.leg
+                            val stops = leg?.allStops().orEmpty()
+                            if (leg != null && stops.isNotEmpty()) {
+                                openLoadedRun(
+                                    stop = stop,
+                                    board = board,
+                                    departure = departure,
+                                    tapKey = tapKey,
+                                    itinerary = answer.run.itinerary,
+                                    leg = leg,
+                                    tripId = match.tripId,
+                                    server = answer.run.server,
+                                )
+                                return@launch
+                            }
+                        }
+                    }
+                    if (hasPassList) {
+                        openPassListFallback(stop, board, departure, tapKey)
+                    } else {
+                        val failure =
+                            if (match is MotisTripMatch.Unreachable) {
+                                DepartureRunFailure.Unreachable
+                            } else {
+                                DepartureRunFailure.NotFound
+                            }
+                        mutableRowNotice.value = DepartureRowNotice(stop, tapKey, loading = false, failure = failure)
+                    }
+                }
+            return
+        }
+        if (hasPassList) {
+            openPassListFallback(stop, board, departure, tapKey)
+        } else {
+            mutableRowNotice.value = DepartureRowNotice(stop, tapKey, loading = false, failure = DepartureRunFailure.NotFound)
+        }
+    }
+
+    private fun passListItineraryId(
+        stop: TransitStop,
+        board: StopBoard,
+        departure: Departure,
+    ): String {
+        val stopKey = board.stopId ?: stop.name
+        return "passlist:$stopKey:${departure.line}:${departure.planned}"
+    }
+
+    private fun openPassListFallback(
+        stop: TransitStop,
+        board: StopBoard,
+        departure: Departure,
+        tapKey: DepartureTapKey,
+    ) {
+        val leg = passListToTransitLeg(departure)
+        if (leg == null) {
+            mutableRowNotice.value = DepartureRowNotice(stop, tapKey, loading = false, failure = DepartureRunFailure.NotFound)
+            return
+        }
+        val firstTime = leg.from.plannedTime ?: Instant.fromEpochSeconds(departure.planned)
+        val lastTime = leg.to.plannedArrivalTime ?: leg.to.plannedTime ?: firstTime
+        val itinerary =
+            TransitItinerary(
+                id = passListItineraryId(stop, board, departure),
+                startTime = firstTime,
+                endTime = lastTime,
+                durationSeconds = leg.durationSeconds,
+                transfers = 0,
+                legs = listOf(leg),
+            )
+        openLoadedRun(
+            stop = stop,
+            board = board,
+            departure = departure,
+            tapKey = tapKey,
+            itinerary = itinerary,
+            leg = leg,
+            tripId = null,
+            server = null,
+        )
+    }
+
+    private fun openLoadedRun(
+        stop: TransitStop,
+        board: StopBoard,
+        departure: Departure,
+        tapKey: DepartureTapKey,
+        itinerary: TransitItinerary,
+        leg: TransitLeg,
+        tripId: String?,
+        server: String?,
+    ) {
+        val stops = leg.allStops()
+        val boardIndex = findBoardStopIndex(stops, stop, board, departure)
+        mutableRowNotice.value = null
+        val run =
+            DepartureRunState(
+                hostStop = stop,
+                hostBoard = board,
+                departure = departure,
+                key = tapKey,
+                itinerary = itinerary,
+                leg = leg,
+                boardStopIndex = boardIndex,
+                hasShape = leg.points.size >= 2,
+                tripId = tripId,
+                server = server,
+            )
+        mutableRunState.value = run
+        startRunRefreshLoop(run, refreshAtOnce = false)
+    }
+
+    /** Restores an open departure run (from Back stack or after process death) and resumes 60 s refreshes. */
+    fun restoreRun(restore: DepartureRunRestore) {
+        runSelectionSeq++
+        runFetchJob?.cancel()
+        mutableRowNotice.value = null
+        val firstTime = restore.leg.from.plannedTime ?: Instant.fromEpochSeconds(restore.departure.planned)
+        val lastTime = restore.leg.to.plannedArrivalTime ?: restore.leg.to.plannedTime ?: firstTime
+        val itinerary =
+            TransitItinerary(
+                id = restore.tripId ?: passListItineraryId(restore.hostStop, restore.hostBoard, restore.departure),
+                startTime = firstTime,
+                endTime = lastTime,
+                durationSeconds = restore.leg.durationSeconds,
+                transfers = 0,
+                legs = listOf(restore.leg),
+            )
+        val tapKey = DepartureTapKey.of(restore.departure)
+        val focused =
+            restore.focusedPoint?.let { pt ->
+                focusTaps += 1
+                TransitMapFocus.Stop(pt, restore.focusedName.orEmpty(), focusTaps)
+            }
+        val restored =
+            DepartureRunState(
+                hostStop = restore.hostStop,
+                hostBoard = restore.hostBoard,
+                departure = restore.departure,
+                key = tapKey,
+                itinerary = itinerary,
+                leg = restore.leg,
+                boardStopIndex = restore.boardStopIndex,
+                hasShape = restore.hasShape,
+                tripId = restore.tripId,
+                server = restore.server,
+                focusedStop = focused,
+                focusedMovedForTap = focused?.tapCount ?: 0,
+                fittedRunKey = restore.fittedRunKey,
+            )
+        mutableRunState.value = restored
+        startRunRefreshLoop(restored, refreshAtOnce = restore.tripId != null)
+    }
+
+    private fun startRunRefreshLoop(
+        initial: DepartureRunState,
+        refreshAtOnce: Boolean,
+    ) {
+        runRefreshJob?.cancel()
+        val seq = runSelectionSeq
+        runRefreshJob =
+            scope.launch {
+                var lastFetchedAt = if (refreshAtOnce) clock.now() - REFRESH else clock.now()
+                while (true) {
+                    val elapsed = clock.now() - lastFetchedAt
+                    val remaining = (REFRESH - elapsed).coerceAtLeast(kotlin.time.Duration.ZERO)
+                    if (remaining > kotlin.time.Duration.ZERO) delay(remaining)
+                    mutableRunState.subscriptionCount.first { it > 0 }
+                    if (seq != runSelectionSeq) return@launch
+                    val current = mutableRunState.value ?: return@launch
+                    if (current.key != initial.key || current.hostStop != initial.hostStop) return@launch
+                    if (offlineMode()) {
+                        mutableRunState.value = current.copy(notUpdated = true)
+                        lastFetchedAt = clock.now()
+                        continue
+                    }
+                    val tripId = current.tripId
+                    if (tripId != null && transit != null) {
+                        val answer =
+                            try {
+                                transit.trip(tripId, preferredServer = current.server, bypassCache = true)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                TransitTripRunAnswer.Unreachable
+                            }
+                        if (seq != runSelectionSeq) return@launch
+                        val nowRun = mutableRunState.value ?: return@launch
+                        if (nowRun.key != current.key || nowRun.hostStop != current.hostStop) return@launch
+                        lastFetchedAt = clock.now()
+                        when (answer) {
+                            is TransitTripRunAnswer.Found -> {
+                                val leg = answer.run.leg
+                                val stops = leg?.allStops().orEmpty()
+                                if (leg != null && stops.isNotEmpty()) {
+                                    mutableRunState.value =
+                                        nowRun.copy(
+                                            itinerary = answer.run.itinerary,
+                                            leg = leg,
+                                            boardStopIndex =
+                                                findBoardStopIndex(stops, nowRun.hostStop, nowRun.hostBoard, nowRun.departure),
+                                            hasShape = leg.points.size >= 2,
+                                            server = answer.run.server,
+                                            notUpdated = false,
+                                        )
+                                } else {
+                                    mutableRunState.value = nowRun.copy(notUpdated = true)
+                                }
+                            }
+
+                            TransitTripRunAnswer.NotFound, TransitTripRunAnswer.Unreachable -> {
+                                mutableRunState.value = nowRun.copy(notUpdated = true)
+                            }
+                        }
+                    } else {
+                        val boardAnswer =
+                            try {
+                                source.from(current.hostStop)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                DeparturesAnswer.Unreachable
+                            }
+                        if (seq != runSelectionSeq) return@launch
+                        val nowRun = mutableRunState.value ?: return@launch
+                        if (nowRun.key != current.key || nowRun.hostStop != current.hostStop) return@launch
+                        lastFetchedAt = clock.now()
+                        val freshBoard = (boardAnswer as? DeparturesAnswer.Found)?.board
+                        val freshDep =
+                            freshBoard
+                                ?.departures
+                                ?.firstOrNull {
+                                    it.line == nowRun.departure.line &&
+                                        it.to == nowRun.departure.to &&
+                                        it.planned == nowRun.departure.planned
+                                }
+                        val freshLeg =
+                            if (freshBoard != null && freshDep != null && freshDep.passList.size >= 2) {
+                                passListToTransitLeg(freshDep)
+                            } else {
+                                null
+                            }
+                        if (freshBoard != null && freshLeg != null && freshDep != null) {
+                            val firstTime = freshLeg.from.plannedTime ?: Instant.fromEpochSeconds(freshDep.planned)
+                            val lastTime = freshLeg.to.plannedArrivalTime ?: freshLeg.to.plannedTime ?: firstTime
+                            mutableRunState.value =
+                                nowRun.copy(
+                                    hostBoard = freshBoard,
+                                    departure = freshDep,
+                                    itinerary =
+                                        nowRun.itinerary.copy(
+                                            startTime = firstTime,
+                                            endTime = lastTime,
+                                            durationSeconds = freshLeg.durationSeconds,
+                                            legs = listOf(freshLeg),
+                                        ),
+                                    leg = freshLeg,
+                                    boardStopIndex =
+                                        findBoardStopIndex(freshLeg.allStops(), nowRun.hostStop, freshBoard, freshDep),
+                                    notUpdated = false,
+                                )
+                        } else {
+                            mutableRunState.value = nowRun.copy(notUpdated = true)
+                        }
+                    }
+                }
+            }
+    }
+
+    /** Moves the map to [stop] while a departure run is open and highlights it in the list and map. */
+    fun focusRunStop(stop: TransitStopPoint) {
+        val point = stop.point ?: return
+        val current = mutableRunState.value ?: return
+        focusTaps += 1
+        mutableRunState.value = current.copy(focusedStop = TransitMapFocus.Stop(point, stop.name, focusTaps))
+    }
+
+    /** Marks that the map fitted [runKey] so rotations/re-renders do not refit over user pans. */
+    fun markRunFitted(runKey: String) {
+        val current = mutableRunState.value ?: return
+        if (current.mapKey == runKey && current.fittedRunKey != runKey) {
+            mutableRunState.value = current.copy(fittedRunKey = runKey)
+        }
+    }
+
+    /** Marks that the map handled the focus move for [tapCount]. */
+    fun markRunFocusMoved(tapCount: Int) {
+        val current = mutableRunState.value ?: return
+        if (current.focusedStop?.tapCount == tapCount && current.focusedMovedForTap != tapCount) {
+            mutableRunState.value = current.copy(focusedMovedForTap = tapCount)
+        }
+    }
+
+    /** Closes the currently open departure run without touching the open stop's departures board. */
+    fun closeRun() {
+        runSelectionSeq++
+        runFetchJob?.cancel()
+        runFetchJob = null
+        runRefreshJob?.cancel()
+        runRefreshJob = null
+        mutableRunState.value = null
+        mutableRowNotice.value = null
     }
 
     private suspend fun runRefreshLoop(
@@ -1300,6 +2222,7 @@ class DeparturesController(
         job?.cancel()
         job = null
         mutableState.value = null
+        closeRun()
     }
 
     private data class CachedBoard(
@@ -1341,5 +2264,7 @@ private const val NAMED_STOP_M = 300.0
 private const val NEAREST_STOP_M = 50.0
 
 private const val MOTIS_SEARCH_M = 350.0
+private const val BOARD_STOP_MATCH_M = 350.0
+private const val BOARD_TIME_WINDOW_SEC = 120L
 private const val METRES_PER_DEGREE = 111_132.0
 private const val MIN_COS_LAT = 0.1

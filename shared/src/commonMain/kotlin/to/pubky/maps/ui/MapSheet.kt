@@ -3,6 +3,7 @@ package to.pubky.maps.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableState
@@ -178,6 +179,8 @@ fun MapSheet(
      * falling back to [snackbarSpace] from the bottom when the sheet is tall enough to reach the top.
      */
     snackbarsAboveSheet: Boolean = false,
+    /** Scroll state for the sheet body when [bodyColumn] is true. */
+    scrollState: ScrollState = rememberScrollState(),
     onMapBottom: (Dp) -> Unit = {},
     onDragStart: () -> Unit = {},
     onRestStop: (SheetStop) -> Unit = {},
@@ -451,7 +454,7 @@ fun MapSheet(
 
         val restStop = state.targetValue
         var reportedTop by remember { mutableFloatStateOf(Float.NaN) }
-        val pageScroll = rememberScrollState()
+        val pageScroll = scrollState
         // Below its top a page whose header scrolls with it is back at its start, so the lowest stop shows the header.
         LaunchedEffect(stop, headerScrolls) {
             if (headerScrolls && stop != SheetStop.Full) pageScroll.animateScrollTo(0)

@@ -739,6 +739,87 @@ fun mergeTransitPlans(
     )
 }
 
+/**
+ * Bounding box of [leg] from the stop at [boardStopIndex] to the terminus, walking [leg.points]
+ * sequentially through earlier stops so loop lines that pass the same stop twice split at the right pass.
+ * Falls back to [leg.boundingBox] when [boardStopIndex] is null or out of range.
+ */
+fun fromStopToEndBounds(
+    leg: TransitLeg,
+    stops: List<TransitStopPoint>,
+    boardStopIndex: Int?,
+): BoundingBox? {
+    if (boardStopIndex == null || boardStopIndex !in stops.indices || boardStopIndex == 0) {
+        return leg.boundingBox()
+    }
+    val remainingStopPoints = stops.subList(boardStopIndex, stops.size).mapNotNull { it.point }
+    if (leg.points.isEmpty()) {
+        if (remainingStopPoints.isEmpty()) return null
+        return BoundingBox(
+            west = remainingStopPoints.minOf { it.lon },
+            south = remainingStopPoints.minOf { it.lat },
+            east = remainingStopPoints.maxOf { it.lon },
+            north = remainingStopPoints.maxOf { it.lat },
+        )
+    }
+    val splitIdx = findPolylineSplitIndex(leg.points, stops, boardStopIndex)
+    val pts = leg.points.subList(splitIdx, leg.points.size) + remainingStopPoints
+    if (pts.isEmpty()) return null
+    return BoundingBox(
+        west = pts.minOf { it.lon },
+        south = pts.minOf { it.lat },
+        east = pts.maxOf { it.lon },
+        north = pts.maxOf { it.lat },
+    )
+}
+
+private fun findPolylineSplitIndex(
+    points: List<GeoPoint>,
+    stops: List<TransitStopPoint>,
+    targetStopIndex: Int,
+): Int {
+    var cursor = 0
+    for (s in 0..targetStopIndex) {
+        val target = stops[s].point ?: continue
+        if (cursor >= points.lastIndex) break
+        var bestIdx = cursor
+        var bestDist = Double.POSITIVE_INFINITY
+        var enteredApproach = false
+        for (i in cursor..points.lastIndex) {
+            val d = approxSquaredDeg(points[i], target)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = i
+            }
+            if (d <= APPROACH_RADIUS_SQ_DEG) {
+                enteredApproach = true
+            } else if (enteredApproach && d > LEAVE_RADIUS_SQ_DEG) {
+                // Left the first close approach to this stop (important when a loop line returns later).
+                break
+            }
+        }
+        if (s == targetStopIndex) {
+            cursor = bestIdx
+        } else if (bestDist <= APPROACH_RADIUS_SQ_DEG) {
+            cursor = (bestIdx + 1).coerceAtMost(points.lastIndex)
+        }
+    }
+    return cursor
+}
+
+private fun approxSquaredDeg(
+    a: GeoPoint,
+    b: GeoPoint,
+): Double {
+    val dLat = a.lat - b.lat
+    val dLon = (a.lon - b.lon) * 0.65
+    return dLat * dLat + dLon * dLon
+}
+
+// ~120 m squared and ~240 m squared in rough degrees for sequential stop-to-polyline matching.
+private const val APPROACH_RADIUS_SQ_DEG = 0.0011 * 0.0011
+private const val LEAVE_RADIUS_SQ_DEG = 0.0022 * 0.0022
+
 /** Normalizes a 6-digit RGB hex string (stripping optional `#`) to lowercase 6-hex, or null if invalid. */
 fun normalizeHexColor(raw: String): String? {
     val hex = raw.trim().removePrefix("#").lowercase()

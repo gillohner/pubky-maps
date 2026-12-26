@@ -1,11 +1,13 @@
 package to.pubky.maps.place
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -20,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.SpanStyle
@@ -59,6 +62,8 @@ internal fun DeparturesSection(
     placeName: String?,
     context: PlacePageContext,
     onOpenLink: (String) -> Unit,
+    onSelectDeparture: ((Departure) -> Unit)? = null,
+    rowNotice: DepartureRowNotice? = null,
 ) {
     val board = state.board
     if (board == null && !state.loading) return
@@ -102,7 +107,20 @@ internal fun DeparturesSection(
                     } ?: 0.dp
                 }
             ).coerceIn(MinBadgeWidth, MaxBadgeWidth)
-        departures.forEach { DepartureRow(it, nowSeconds, zone, badgeStyle, badgeWidth) }
+        val activeNotice = rowNotice?.takeIf { it.stop == state.stop }
+        departures.forEach { departure ->
+            val notice = activeNotice?.takeIf { it.key == DepartureTapKey.of(departure) }
+            DepartureRow(
+                departure = departure,
+                nowSeconds = nowSeconds,
+                zone = zone,
+                badgeStyle = badgeStyle,
+                badgeWidth = badgeWidth,
+                onClick = onSelectDeparture?.let { select -> { select(departure) } },
+                loading = notice?.loading == true,
+                failureText = notice?.failure?.let(::departureFailureText),
+            )
+        }
         Column(Modifier.padding(horizontal = Space.lg)) {
             when (state.notUpdated) {
                 NotUpdated.Unreachable -> {
@@ -130,14 +148,25 @@ private fun DepartureRow(
     zone: TimeZone,
     badgeStyle: TextStyle,
     badgeWidth: Dp,
+    onClick: (() -> Unit)? = null,
+    loading: Boolean = false,
+    failureText: String? = null,
 ) {
-    val description = departureDescription(departure, nowSeconds, zone)
+    val statusText = failureText ?: if (loading) "Loading route" else null
+    val description = departureDescription(departure, nowSeconds, zone, showRoute = onClick != null, statusText = statusText)
     val late = departure.delay?.takeIf { it > 0 }
     val lateColour = MaterialTheme.colorScheme.error
     Row(
         Modifier
+            .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .padding(horizontal = Space.lg, vertical = 6.dp)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = "Show route", onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ).padding(horizontal = Space.lg, vertical = 6.dp)
             .clearAndSetSemantics { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.md),
@@ -196,6 +225,15 @@ private fun DepartureRow(
                 }
                 departure.platform?.let { SmallText(if (it.length <= 3) "Platform\u00A0$it" else "Platform $it") }
             }
+            if (loading) {
+                SmallText("Loading route…")
+            } else if (failureText != null) {
+                Text(
+                    failureText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = lateColour,
+                )
+            }
         }
         minutesUntil(departure, nowSeconds)?.let {
             Text(
@@ -207,6 +245,13 @@ private fun DepartureRow(
         }
     }
 }
+
+private fun departureFailureText(failure: DepartureRunFailure): String =
+    when (failure) {
+        DepartureRunFailure.Offline -> "Needs a connection"
+        DepartureRunFailure.Unreachable -> "Can't reach the timetable"
+        DepartureRunFailure.NotFound -> "Route not available"
+    }
 
 /** A departure row's shape while the departures are asked: its badge and two lines, static so the page does not flicker. */
 @Composable
@@ -275,11 +320,13 @@ private fun departureLineSpeech(
     return if (alreadyNamed) line else "${prefixes.first()} $line"
 }
 
-/** What TalkBack says of a departure: "S2 to Ziegelbrücke at 14:47, 2 minutes late, live, platform 32, in 5 min". */
+/** What TalkBack says of a departure: "S2 to Ziegelbrücke at 14:47, 2 minutes late, live, platform 32, in 5 min, show route". */
 internal fun departureDescription(
     departure: Departure,
     nowSeconds: Long,
     zone: TimeZone,
+    showRoute: Boolean = false,
+    statusText: String? = null,
 ): String =
     listOfNotNull(
         "${departureLineSpeech(departure.line, departure.mode)} to ${departure.to} at ${clockTime(departure.planned, zone, nowSeconds)}",
@@ -287,6 +334,8 @@ internal fun departureDescription(
         if (departure.live) "live" else null,
         departure.platform?.let { "platform $it" },
         minutesUntil(departure, nowSeconds)?.let { if (it == "Now") "leaving now" else "in $it" },
+        statusText,
+        if (showRoute) "show route" else null,
     ).joinToString(", ")
 
 /** "14:07", or "Sat 08:18" when on another calendar day than [nowSeconds] in [zone]. */
