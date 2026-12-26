@@ -582,8 +582,9 @@ private fun RemoteImage(
 /**
  * The page under the header: inline Pubky Tags, where the place is (its address, its district and
  * town, where a link came from) and the offline note, a stop's departures, quick-action links
- * (Book/Reserve, Menu, Call, Website, Instagram, Facebook), the photo strip (card photo and Pubky photos), description (About and Travel guide, else the text of the file the place
- * came from), OSM details, one Posts list (with a Share your experience prompt and each post card's
+ * (Book/Reserve, Menu, Call, Website, Instagram, Facebook), the photo strip (card photo and Pubky photos),
+ * description (About and Travel guide, else the text of the file the place came from under From the
+ * file for linked waypoints), OSM details, one Posts list (with a Share your experience prompt and each post card's
  * author, date, text and photos), "Also on", street-level photos, Report a map problem, and the data
  * credits. A part that still loads shows grey bars of its shape, which cross-fade to it. Waiting
  * writes show a clock on their chip or card without extra lines; collections stay under Bookmark.
@@ -664,14 +665,19 @@ fun PlaceSections(
         )
         val wikiUrl = page.wikipedia?.url ?: card?.alsoOn?.let { alsoOnWikipediaUrl(it, context.language) }
         val hasAbout = page.wikipedia != null || card?.description != null
+        val fileDescription = if (hasAbout) null else page.fileDescription(actions.departures)
         val wikivoyage = page.wikivoyage
         Loading(page.cardLoading, skeleton = { SkeletonBlock(listOf(1f, 0.8f, 0.6f)) }) {
             Column {
                 if (hasAbout) {
                     AboutSection(page, wikiUrl, actions)
-                } else {
-                    // A GPX waypoint's description from its file (not a Wikipedia introduction).
-                    page.place.description?.let { Description(it) }
+                } else if (fileDescription != null) {
+                    if (page.place.osm != null) {
+                        FromFileSection(fileDescription)
+                    } else {
+                        // A plain GPX waypoint's description from its file (not a Wikipedia introduction).
+                        Description(fileDescription)
+                    }
                 }
                 wikivoyage?.let { TravelGuideSection(page.place.uri, it, actions) }
                 val osm = page.osm
@@ -1095,6 +1101,18 @@ private fun CardImageContent(
 @Composable
 private fun Description(text: String) {
     Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm))
+}
+
+@Composable
+private fun FromFileSection(text: String) {
+    Column {
+        SectionTitle("From the file")
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+        )
+    }
 }
 
 @Composable

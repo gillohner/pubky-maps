@@ -999,4 +999,147 @@ class PlaceTextsTest {
             )
         assertEquals("Tram, bus, trolleybus, subway, train and ferry stop", multiPlatform.categoryText())
     }
+
+    @Test
+    fun fileDescriptionSuppressesRepeatedLinkedSummaryOnceCardAnswers() {
+        fun linkedRef(description: String?) =
+            PlaceRef(
+                uri = "https://www.openstreetmap.org/node/1234",
+                name = "Café Schober",
+                point = GeoPoint(47.37171, 8.54513),
+                osm = OsmId(OsmType.Node, 1234),
+                source = PlaceSource.Map,
+                description = description,
+            )
+
+        fun card(
+            category: String? = "amenity/cafe",
+            type: String? = null,
+            address: String? = "Napfgasse 4, 8001 Zürich",
+        ) = PlaceCardInfo(
+            id = "c1",
+            uri = "https://www.openstreetmap.org/node/1234",
+            name = "Café Schober",
+            type = type,
+            category = category,
+            address = address,
+            lat = 47.37171,
+            lon = 8.54513,
+            description = null,
+            image = null,
+            credits = emptyList(),
+            attribution = null,
+            alsoOn = emptyList(),
+            refs = emptyList(),
+            collections = 0,
+            facts = emptyMap(),
+        )
+
+        // Exact Collection summary and shorter/offline-locality summaries are suppressed once the card answers.
+        assertNull(
+            PlacePageState(linkedRef("Café · Napfgasse 4, 8001 Zürich"), card = card()).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(linkedRef("Café · Napfgasse 4"), card = card()).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(linkedRef("Café · Hottingen, Zürich"), card = card()).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(linkedRef("Café"), card = card(address = null)).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(linkedRef("Napfgasse 4, 8001 Zürich"), card = card(category = null)).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(
+                linkedRef("Café · Hottingen, Zürich"),
+                card = card(address = null),
+                locality = "Hottingen, Zürich",
+            ).fileDescription(),
+        )
+
+        // Stop summaries exported as "Bus stop · ..." are also suppressed once departures refine the stop kind.
+        val stopPoint = GeoPoint(47.3769, 8.5417)
+        val stopBoard =
+            DeparturesState(
+                TransitStop("Paradeplatz", stopPoint),
+                StopBoard(
+                    "Zürich, Paradeplatz",
+                    listOf(
+                        Departure("2", "Tiefenbrunnen", 1_795_608_060L, mode = TransitLegMode.Tram),
+                        Departure("13", "Albisgüetli", 1_795_608_120L, mode = TransitLegMode.Tram),
+                    ),
+                ),
+                loading = false,
+            )
+        assertNull(
+            PlacePageState(
+                linkedRef("Bus stop · Paradeplatz").copy(point = stopPoint),
+                card = card(category = "highway/bus_stop", address = "Paradeplatz, 8001 Zürich"),
+            ).fileDescription(stopBoard),
+        )
+
+        // Offline / missing card, missing address in card, and genuine file notes stay visible.
+        assertEquals(
+            "Café · Napfgasse 4, 8001 Zürich",
+            PlacePageState(linkedRef("Café · Napfgasse 4, 8001 Zürich"), card = null).fileDescription(),
+        )
+        assertEquals(
+            "Café · Napfgasse 4, 8001 Zürich",
+            PlacePageState(linkedRef("Café · Napfgasse 4, 8001 Zürich"), card = card(address = null)).fileDescription(),
+        )
+        assertEquals(
+            "Best espresso in town · Cash only",
+            PlacePageState(linkedRef("Best espresso in town · Cash only"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Bring cash",
+            PlacePageState(linkedRef("Bring cash"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Café · Cash only",
+            PlacePageState(linkedRef("Café · Cash only"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Meet at 18:00 · Napfgasse 4, 8001 Zürich",
+            PlacePageState(linkedRef("Meet at 18:00 · Napfgasse 4, 8001 Zürich"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Café · Napfgasse 4\nBring cash",
+            PlacePageState(linkedRef("Café · Napfgasse 4\nBring cash"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Coffee shop · Napfgasse 4, 8001 Zürich",
+            PlacePageState(
+                linkedRef("Coffee shop · Napfgasse 4, 8001 Zürich"),
+                card = card(category = null, type = "Place"),
+            ).fileDescription(),
+        )
+        assertEquals(
+            "Photo stop",
+            PlacePageState(
+                linkedRef("Photo stop").copy(point = stopPoint),
+                card = card(category = "highway/bus_stop", address = "Paradeplatz, 8001 Zürich"),
+            ).fileDescription(stopBoard),
+        )
+        assertEquals(
+            "Main",
+            PlacePageState(linkedRef("Main"), card = card(address = "Main Street 1, Zürich")).fileDescription(),
+        )
+        assertNull(PlacePageState(linkedRef("   "), card = null).fileDescription())
+
+        // Plain GPX waypoints (no OSM link) always keep their description.
+        val plain =
+            PlaceRef(
+                uri = "geo:47.3497,8.4914",
+                name = "Uto Kulm",
+                point = GeoPoint(47.3497, 8.4914),
+                osm = null,
+                source = PlaceSource.Coordinates,
+                category = "Waypoint",
+                description = "Waypoint",
+            )
+        assertEquals("Waypoint", PlacePageState(plain, card = null).fileDescription())
+    }
 }

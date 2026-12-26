@@ -112,6 +112,74 @@ internal fun formatStopVehicles(vehicles: List<StopVehicle>): String {
 val PlacePageState.title: String get() = card?.name ?: place.title
 
 /**
+ * The GPX file's description to show when neither Wikipedia nor the card brings text of its own:
+ * a plain waypoint (`osm == null`) keeps its `<desc>` / `<cmt>`; a waypoint linked to an
+ * OpenStreetMap place drops a shared Collection's repeated row summary once the loaded [card] answers
+ * and every `" · "`-separated part of the single-line summary already appears in the header.
+ */
+internal fun PlacePageState.fileDescription(departures: DeparturesState? = null): String? {
+    val raw = place.description?.trim()?.ifEmpty { null } ?: return null
+    if (place.osm == null || card == null) return raw
+    return raw.takeUnless { isRepeatedWaypointSummary(it, departures) }
+}
+
+private fun PlacePageState.isRepeatedWaypointSummary(
+    raw: String,
+    departures: DeparturesState?,
+): Boolean {
+    if ('\n' in raw || '\r' in raw) return false
+    val parts = raw.split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return true
+    val headerCategory = categoryText(departures)?.trim()?.ifEmpty { null }
+    val headerSegments =
+        address
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+    return parts.all { part ->
+        partMatchesCategory(part, headerCategory) ||
+            partMatchesAddress(part, headerSegments) ||
+            title.equals(part, ignoreCase = true)
+    }
+}
+
+private fun partMatchesCategory(
+    part: String,
+    headerCategory: String?,
+): Boolean {
+    if (headerCategory == null) return false
+    if (headerCategory.equals(part, ignoreCase = true)) return true
+    return isStopCategoryLabel(headerCategory) && isStopCategoryLabel(part)
+}
+
+private val STOP_VEHICLE_LABELS: Set<String> by lazy { StopVehicle.entries.mapTo(HashSet()) { it.label.lowercase() } }
+
+private fun isStopCategoryLabel(label: String): Boolean {
+    if (label in STOP_CATEGORY_BASES) return true
+    if (!label.endsWith(" stop")) return false
+    val vehicles = label.removeSuffix(" stop")
+    val parts = vehicles.split(", ", " and ")
+    return parts.isNotEmpty() && parts.all { it.trim().lowercase() in STOP_VEHICLE_LABELS }
+}
+
+private fun partMatchesAddress(
+    part: String,
+    headerSegments: List<String>,
+): Boolean {
+    if (headerSegments.isEmpty()) return false
+    val partSegments = part.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    if (partSegments.isEmpty()) return false
+    if (partSegments.all { seg -> headerSegments.any { it.equals(seg, ignoreCase = true) } }) return true
+    // Offline summaries carry "District, Town" (e.g. "Hottingen, Zürich"); match its town against "8001 Zürich".
+    if (partSegments.size >= 2) {
+        val town = partSegments.last()
+        return town.length >= 3 && headerSegments.any { it.equals(town, ignoreCase = true) || it.endsWith(" $town", ignoreCase = true) }
+    }
+    return false
+}
+
+/**
  * The address line: the opener's (Photon's is the most complete), else the card's, else an event's
  * venue as its page names it, else the district and town the offline map gave the place (with its
  * search result, else for its point).
