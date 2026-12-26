@@ -584,7 +584,7 @@ class PlacePageController(
         coroutineScope {
             // Its tags and posts need no card: a link nobody referenced has none, and the place's own links are asked.
             if (resolveLink != null) {
-                launch { loadResolved(place, resolveLink, keptFacts) }
+                launch { loadResolved(place, resolveLink, activeKept) }
             } else {
                 launch { loadGuides(place, card, keptFacts, checkedKept, clearIfEmpty = answer is SourceAnswer.Answered) }
             }
@@ -601,8 +601,9 @@ class PlacePageController(
     private suspend fun loadResolved(
         place: PlaceRef,
         link: String,
-        keptFacts: Map<String, String>?,
+        keptDetails: KeptDetails?,
     ) {
+        val keptFacts = keptDetails?.facts
         val resolved = data.resolve(link)
         val card = (resolved as? SourceAnswer.Answered)?.value
         val resolvedHasOsm = card.osmDetails() != null
@@ -616,14 +617,13 @@ class PlacePageController(
             state.copy(
                 card = card,
                 loading = state.loading - PlacePart.Card,
-                keptDetails = if (resolvedHasOsm) null else state.keptDetails,
+                keptDetails = if (resolvedHasOsm) null else keptDetails ?: state.keptDetails,
                 keptTransitFacts = keptTransit,
             )
         }
         place.osm?.let { osm ->
-            if (resolved is SourceAnswer.Answered) {
-                onLocalOsmEditCheck?.invoke(osm, card?.facts, null)
-            }
+            val freshCardFacts = if (resolved is SourceAnswer.Answered) card?.facts else null
+            onLocalOsmEditCheck?.invoke(osm, freshCardFacts, keptDetails.takeIf { !resolvedHasOsm })
         }
         loadGuides(place, card, keptFacts, checkedKept = true, clearIfEmpty = resolved is SourceAnswer.Answered)
     }

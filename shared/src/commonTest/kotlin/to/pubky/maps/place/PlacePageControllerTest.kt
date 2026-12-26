@@ -23,7 +23,15 @@ import to.pubky.maps.map.savedPointPlace
 import to.pubky.maps.map.toPlaceRef
 import to.pubky.maps.osm.LocalCreatedOsmPlace
 import to.pubky.maps.osm.LocalOsmEdit
+import to.pubky.maps.osm.OsmEditAnswer
+import to.pubky.maps.osm.OsmEditBatchItem
+import to.pubky.maps.osm.OsmEditController
+import to.pubky.maps.osm.OsmEditFetchResult
 import to.pubky.maps.osm.OsmEditPatch
+import to.pubky.maps.osm.OsmEditTarget
+import to.pubky.maps.osm.OsmEdits
+import to.pubky.maps.osm.OsmNearbyFetchResult
+import to.pubky.maps.osm.OsmNoteAuth
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
@@ -3107,5 +3115,251 @@ class PlacePageControllerTest {
             assertNull(page.keptDetails)
             assertEquals("Tram and bus stop", page.categoryText())
             assertEquals(TransitStop("Dam", damPoint, null), page.departureStop)
+        }
+
+    @Test
+    fun resolvedLoadHandsKeptDetailsToLocalOsmEditCheckUnlessResolvedCardBringsOsmDetails() =
+        runTest {
+            val osm = OsmId(OsmType.Node, 424242)
+            val point = GeoPoint(47.3722, 8.5446)
+            val ref = PlaceRef(uri = osm.url, name = "Corner Shop", point = point, osm = osm, source = PlaceSource.Map)
+            val kept = KeptDetails(mapOf("opening_hours" to "Mo-Fr 09:00-18:00"), fetchedAt = 5_000L)
+            val details = KeptPlaceDetails { id -> if (id == osm) kept else null }
+            val checks = mutableListOf<Pair<Map<String, String>?, KeptDetails?>>()
+
+            fun openWith(data: FakePlaceData): PlacePageState {
+                checks.clear()
+                val pages =
+                    PlacePageController(
+                        data = data,
+                        cache = null,
+                        scope = this,
+                        io = StandardTestDispatcher(testScheduler),
+                        details = details,
+                        onLocalOsmEditCheck = { _, cardFacts, checkedKept -> checks += cardFacts to checkedKept },
+                    )
+                pages.open(ref)
+                advanceUntilIdle()
+                return assertNotNull(pages.state.value)
+            }
+
+            // 1. resolve() answers null -> keptDetails is handed over so a newer offline download clears a sent edit.
+            val nullState = openWith(FakePlaceData())
+            assertEquals(kept, nullState.keptDetails)
+            assertEquals(listOf<Pair<Map<String, String>?, KeptDetails?>>(null to kept), checks)
+
+            val bareCard =
+                PlaceCardInfo(
+                    id = "card-shop",
+                    uri = osm.url,
+                    name = "Corner Shop",
+                    type = "Shop",
+                    category = "shop/convenience",
+                    address = "Main St 1",
+                    lat = point.lat,
+                    lon = point.lon,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = emptyMap(),
+                )
+
+            // 2. resolve() answers a card without OSM details -> keptDetails is still handed over.
+            val bareState = openWith(FakePlaceData().apply { resolvedCardsByUri = mapOf(osm.url to bareCard) })
+            assertEquals(kept, bareState.keptDetails)
+            assertEquals(listOf<Pair<Map<String, String>?, KeptDetails?>>(emptyMap<String, String>() to kept), checks)
+
+            // 3. resolve() answers a card with OSM details -> card details win and keptDetails is null.
+            val detailedCard = bareCard.copy(facts = mapOf("opening_hours" to "24/7"))
+            val detailedState = openWith(FakePlaceData().apply { resolvedCardsByUri = mapOf(osm.url to detailedCard) })
+            assertNull(detailedState.keptDetails)
+            assertEquals(listOf<Pair<Map<String, String>?, KeptDetails?>>(detailedCard.facts to null), checks)
+
+            // 4. resolve() is unreachable -> keptDetails is still handed over with cardFacts = null.
+            val unreachableState = openWith(FakePlaceData().apply { resolveDown = true })
+            assertEquals(kept, unreachableState.keptDetails)
+            assertEquals(listOf<Pair<Map<String, String>?, KeptDetails?>>(null to kept), checks)
+        }
+
+    @Test
+    fun resolvedLoadRestoresKeptDetailsWhenCachedCardWithOsmDetailsIsCleared() =
+        runTest {
+            val osm = OsmId(OsmType.Node, 434343)
+            val point = GeoPoint(47.3722, 8.5446)
+            val ref = PlaceRef(uri = osm.url, name = "Corner Shop", point = point, osm = osm, source = PlaceSource.Map)
+            val cachedDetailedCard =
+                PlaceCardInfo(
+                    id = "card-shop",
+                    uri = osm.url,
+                    name = "Corner Shop",
+                    type = "Shop",
+                    category = "shop/convenience",
+                    address = "Main St 1",
+                    lat = point.lat,
+                    lon = point.lon,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = mapOf("opening_hours" to "Mo-Fr 07:00-19:00"),
+                )
+            val kept = KeptDetails(mapOf("opening_hours" to "Mo-Su 08:00-18:00"), fetchedAt = 5_000L)
+            val details = KeptPlaceDetails { id -> if (id == osm) kept else null }
+            val cache = MemoryPlaceCache()
+            controller(
+                FakePlaceData().apply { cardsByUri = mapOf(osm.url to cachedDetailedCard) },
+                cache,
+                details = details,
+            ).apply {
+                open(ref)
+                advanceUntilIdle()
+            }
+
+            // Pinakes card() returns null (triggering resolve()), and resolve() returns null:
+            // cached detailed card is replaced by null, so offline keptDetails must be restored and checked.
+            val checks = mutableListOf<KeptDetails?>()
+            val pages =
+                PlacePageController(
+                    data = FakePlaceData(),
+                    cache = cache,
+                    scope = this,
+                    io = StandardTestDispatcher(testScheduler),
+                    details = details,
+                    onLocalOsmEditCheck = { _, _, checkedKept -> checks += checkedKept },
+                )
+            pages.open(ref)
+            advanceUntilIdle()
+            val state = assertNotNull(pages.state.value)
+            assertNull(state.card)
+            assertEquals(kept, state.keptDetails)
+            assertEquals("Mo-Su 08:00-18:00", state.osm?.openingHours)
+            assertEquals(listOf<KeptDetails?>(kept), checks)
+
+            // Same when resolve() returns a bare card without OSM details or is unreachable.
+            val bareCard = cachedDetailedCard.copy(facts = emptyMap())
+            checks.clear()
+            val barePages =
+                PlacePageController(
+                    data = FakePlaceData().apply { resolvedCardsByUri = mapOf(osm.url to bareCard) },
+                    cache = cache,
+                    scope = this,
+                    io = StandardTestDispatcher(testScheduler),
+                    details = details,
+                    onLocalOsmEditCheck = { _, _, checkedKept -> checks += checkedKept },
+                )
+            barePages.open(ref)
+            advanceUntilIdle()
+            val bareState = assertNotNull(barePages.state.value)
+            assertEquals(bareCard, bareState.card)
+            assertEquals(kept, bareState.keptDetails)
+            assertEquals("Mo-Su 08:00-18:00", bareState.osm?.openingHours)
+            assertEquals(listOf<KeptDetails?>(kept), checks)
+
+            checks.clear()
+            val unreachablePages =
+                PlacePageController(
+                    data = FakePlaceData().apply { resolveDown = true },
+                    cache = cache,
+                    scope = this,
+                    io = StandardTestDispatcher(testScheduler),
+                    details = details,
+                    onLocalOsmEditCheck = { _, _, checkedKept -> checks += checkedKept },
+                )
+            unreachablePages.open(ref)
+            advanceUntilIdle()
+            val unreachableState = assertNotNull(unreachablePages.state.value)
+            assertNull(unreachableState.card)
+            assertEquals(kept, unreachableState.keptDetails)
+            assertEquals("Mo-Su 08:00-18:00", unreachableState.osm?.openingHours)
+            assertEquals(listOf<KeptDetails?>(kept), checks)
+        }
+
+    @Test
+    fun sentLocalOsmEditClearsAfterResolveWhenNewerKeptDetailsExistAndStaysWhenOlder() =
+        runTest {
+            val osm = OsmId(OsmType.Node, 444444)
+            val point = GeoPoint(47.3722, 8.5446)
+            val ref = PlaceRef(uri = osm.url, name = "Corner Shop", point = point, osm = osm, source = PlaceSource.Map)
+            val clock = TestClock(10_000L)
+            val edits =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun fetchNearby(point: GeoPoint) = OsmNearbyFetchResult.Unreachable
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> =
+                        items.associate { it.id to OsmEditAnswer.Sent(2, emptyMap()) }
+                }
+            val osmEdits =
+                OsmEditController(
+                    edits = edits,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    clock = clock,
+                    currentAuth = { OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1") },
+                )
+            osmEdits.send(
+                pageId = "p1",
+                target = OsmEditTarget(osm, "Corner Shop", point),
+                patch = OsmEditPatch(setTags = mapOf("opening_hours" to "Mo-Fr 09:00-17:00")),
+                comment = "hours",
+                surveyed = true,
+            )
+            runCurrent()
+            assertNotNull(osmEdits.localEdits.value[osm])
+
+            // Older kept details (fetchedAt <= editedAt) leave the sent local override in place.
+            val olderDetails = KeptPlaceDetails { KeptDetails(mapOf("opening_hours" to "Mo-Fr 08:00-16:00"), fetchedAt = 9_000L) }
+            val olderData = FakePlaceData()
+            val olderPages =
+                PlacePageController(
+                    data = olderData,
+                    cache = null,
+                    scope = backgroundScope,
+                    clock = clock,
+                    io = StandardTestDispatcher(testScheduler),
+                    details = olderDetails,
+                    localOsmEdits = osmEdits.localEdits,
+                    onLocalOsmEditCheck = osmEdits::reconcileWithCard,
+                )
+            olderPages.open(ref)
+            advanceUntilIdle()
+            runCurrent()
+            val olderState = assertNotNull(olderPages.state.value)
+            assertFalse(PlacePart.Card in olderState.loading)
+            assertEquals(listOf(osm.url), olderData.resolved)
+            assertNotNull(osmEdits.localEdits.value[osm])
+            assertEquals("Mo-Fr 09:00-17:00", olderState.osm?.openingHours)
+
+            // Newer kept details (fetchedAt > editedAt) clear the sent local override when resolve() has no OSM details.
+            val newerDetails = KeptPlaceDetails { KeptDetails(mapOf("opening_hours" to "Mo-Su 08:00-18:00"), fetchedAt = 20_000L) }
+            val newerData = FakePlaceData()
+            val newerPages =
+                PlacePageController(
+                    data = newerData,
+                    cache = null,
+                    scope = backgroundScope,
+                    clock = clock,
+                    io = StandardTestDispatcher(testScheduler),
+                    details = newerDetails,
+                    localOsmEdits = osmEdits.localEdits,
+                    onLocalOsmEditCheck = osmEdits::reconcileWithCard,
+                )
+            newerPages.open(ref)
+            advanceUntilIdle()
+            runCurrent()
+            val newerState = assertNotNull(newerPages.state.value)
+            assertFalse(PlacePart.Card in newerState.loading)
+            assertEquals(listOf(osm.url), newerData.resolved)
+            assertNull(osmEdits.localEdits.value[osm])
+            assertNull(newerState.localOsmEdit)
+            assertEquals("Mo-Su 08:00-18:00", newerState.osm?.openingHours)
         }
 }
