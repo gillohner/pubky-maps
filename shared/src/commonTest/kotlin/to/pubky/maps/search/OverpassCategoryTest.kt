@@ -6,7 +6,9 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -20,6 +22,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 class OverpassCategoryTest {
@@ -36,23 +39,48 @@ class OverpassCategoryTest {
         )
 
     @Test
-    fun europeOnlyServerMovesBehindGlobalServersOutsideEurope() {
+    fun continentRoutingSelectsMatchingDreselEndpointAndDefersOutsideContinents() {
         val berlinBox = overpassCategoryBox(SearchArea(GeoPoint(52.52, 13.405), zoom = 14.0, halfDiagonalMeters = 1_500.0))
-        assertEquals(defaultServers, serversForBox(defaultServers, berlinBox))
+        assertEquals(defaultServers, ServerDefaults.overpassServersForBox(defaultServers, berlinBox))
 
-        val nonEuropeanCentres =
+        val expectedByCity =
             listOf(
-                GeoPoint(40.7128, -74.0060),
-                GeoPoint(35.6762, 139.6503),
-                GeoPoint(-23.5505, -46.6333),
-                GeoPoint(-33.8688, 151.2093),
+                GeoPoint(47.05, 8.31) to "https://ovp.dresel.systems/api/interpreter",
+                GeoPoint(51.5072, -0.1276) to "https://ovp.dresel.systems/api/interpreter",
+                GeoPoint(40.7128, -74.0060) to "https://ovp.dresel.systems/api-na/interpreter",
+                GeoPoint(19.4326, -99.1332) to "https://ovp.dresel.systems/api-na/interpreter",
+                GeoPoint(9.9281, -84.0907) to "https://ovp.dresel.systems/api-ca/interpreter",
+                GeoPoint(-23.5505, -46.6333) to "https://ovp.dresel.systems/api-sa/interpreter",
+                GeoPoint(-1.2864, 36.8172) to "https://ovp.dresel.systems/api-af/interpreter",
+                GeoPoint(25.2048, 55.2708) to "https://ovp.dresel.systems/api-as/interpreter",
+                GeoPoint(13.7563, 100.5018) to "https://ovp.dresel.systems/api-as/interpreter",
+                GeoPoint(35.6762, 139.6503) to "https://ovp.dresel.systems/api-as/interpreter",
+                GeoPoint(-33.8688, 151.2093) to "https://ovp.dresel.systems/api-oc/interpreter",
             )
-        for (centre in nonEuropeanCentres) {
+        for ((centre, expectedFirst) in expectedByCity) {
             val box = overpassCategoryBox(SearchArea(centre, zoom = 14.0, halfDiagonalMeters = 1_500.0))
-            val ordered = serversForBox(defaultServers, box)
-            assertEquals("https://ovp.dresel.systems/api/interpreter", ordered.last(), centre.toString())
-            assertEquals("https://overpass-api.de/api/interpreter", ordered.first(), centre.toString())
+            val ordered = ServerDefaults.overpassServersForBox(defaultServers, box)
+            assertEquals(expectedFirst, ordered.first(), centre.toString())
+            assertTrue("https://overpass-api.de/api/interpreter" in ordered, centre.toString())
         }
+
+        // Outside every Geofabrik continent extract (for example Antarctica), Europe-only dresel is deferred.
+        val antarcticaBox = overpassCategoryBox(SearchArea(GeoPoint(-77.85, 166.67), zoom = 14.0, halfDiagonalMeters = 1_500.0))
+        val antarcticaOrdered = ServerDefaults.overpassServersForBox(defaultServers, antarcticaBox)
+        assertEquals("https://overpass-api.de/api/interpreter", antarcticaOrdered.first())
+        assertEquals("https://ovp.dresel.systems/api/interpreter", antarcticaOrdered.last())
+
+        // User reordering is respected: a server placed before dresel stays first.
+        val reordered =
+            listOf(
+                "https://overpass-api.de/api/interpreter",
+                "https://ovp.dresel.systems/api/interpreter",
+            )
+        val tokyoBox = overpassCategoryBox(SearchArea(GeoPoint(35.6762, 139.6503), zoom = 14.0, halfDiagonalMeters = 1_500.0))
+        assertEquals(
+            listOf("https://overpass-api.de/api/interpreter", "https://ovp.dresel.systems/api-as/interpreter"),
+            ServerDefaults.overpassServersForBox(reordered, tokyoBox),
+        )
     }
 
     @Test
@@ -160,7 +188,7 @@ class OverpassCategoryTest {
     }
 
     @Test
-    fun searchCachesResultsPerBoxAndTagsForFiveMinutes() =
+    fun searchCachesResultsPerBoxAndTagsForOneHour() =
         runTest {
             var hits = 0
             val body =
@@ -176,20 +204,26 @@ class OverpassCategoryTest {
                         headers = headersOf(HttpHeaders.ContentType, "text/csv; charset=utf-8"),
                     )
                 }
-            val now = Instant.fromEpochSeconds(1_700_000_000)
+            var now = Instant.fromEpochSeconds(1_700_000_000)
             val clock =
                 object : Clock {
                     override fun now(): Instant = now
                 }
-            val search = OverpassCategorySearch(HttpClient(engine), ServerFallback(clock), { defaultServers }, clock)
+            val search =
+                OverpassCategorySearch(HttpClient(engine), ServerFallback(clock, backOffOnFailure = true), { defaultServers }, clock)
             val tokyo = SearchArea(GeoPoint(35.6762, 139.6503), zoom = 14.0, halfDiagonalMeters = 1_500.0)
             val pharmacy = assertNotNull(searchCategoryOf("pharmacy"))
 
             val first = assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(search.search(pharmacy, tokyo))
+            now += 45.minutes
             val second = assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(search.search(pharmacy, tokyo))
             assertEquals(1, hits)
             assertEquals(first.value, second.value)
             assertEquals("テスト薬局", first.value.single().name)
+
+            now += 20.minutes
+            search.search(pharmacy, tokyo)
+            assertEquals(2, hits)
         }
 
     @Test

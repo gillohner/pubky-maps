@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
+import to.pubky.maps.search.ServerFallback
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -59,6 +60,7 @@ fun startOfflinePlaceDetails(
     settings: StateFlow<AppSettings?>,
     appVersion: String,
     store: OfflineDetailsStore,
+    overpassFallback: ServerFallback = ServerFallback(backOffOnFailure = true),
 ) {
     val connectivity = context.getSystemService(ConnectivityManager::class.java)
     OfflinePlaceDetails(
@@ -67,6 +69,7 @@ fun startOfflinePlaceDetails(
             OverpassPlaceDetails(
                 client = overpassHttpClient(appVersion),
                 servers = { (settings.value ?: AppSettings()).servers[Service.Overpass].map { it.url } },
+                fallback = overpassFallback,
             ),
         store = store,
         scope = scope,

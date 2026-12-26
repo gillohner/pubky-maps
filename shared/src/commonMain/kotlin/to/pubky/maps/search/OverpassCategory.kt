@@ -18,7 +18,7 @@ import kotlin.math.floor
 import kotlin.math.roundToLong
 import kotlin.time.Clock
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 /**
@@ -82,9 +82,8 @@ internal class OverpassCategorySearch(
                 return SourceAnswer.Answered(entry.places, entry.server)
             }
         }
-        val orderedServers = serversForBox(list, box)
         val query = overpassCategoryQuery(category, box, area.centre)
-        return fetchAndCache(key, orderedServers, query, category, area.centre)
+        return fetchAndCache(key, list, box, query, category, area.centre)
     }
 
     /** Queries [category] in near-to-far [bands] around the route inside [box]. */
@@ -123,14 +122,14 @@ internal class OverpassCategorySearch(
                 return SourceAnswer.Answered(entry.places, entry.server)
             }
         }
-        val orderedServers = serversForBox(list, box)
         val query = overpassCorridorQuery(category, bands, box, centre)
-        return fetchAndCache(key, orderedServers, query, category, centre, maxPlaces = Int.MAX_VALUE)
+        return fetchAndCache(key, list, box, query, category, centre, maxPlaces = Int.MAX_VALUE)
     }
 
     private suspend fun fetchAndCache(
         key: CacheKey,
-        orderedServers: List<String>,
+        servers: List<String>,
+        box: GeoBox,
         query: String,
         category: SearchCategory,
         centre: GeoPoint,
@@ -141,7 +140,8 @@ internal class OverpassCategorySearch(
             fetchOverpassCell(
                 client = client,
                 fallback = fallback,
-                servers = orderedServers,
+                servers = servers,
+                box = box,
                 query = query,
                 timeoutSeconds = QUERY_TIMEOUT_S,
             ) { text ->
@@ -164,25 +164,9 @@ internal class OverpassCategorySearch(
     companion object {
         const val QUERY_TIMEOUT_S = 8
         const val MAX_PLACES = 200
-        private const val MAX_CACHE_ENTRIES = 24
-        private val DEFAULT_CACHE_TTL = 5.minutes
+        private const val MAX_CACHE_ENTRIES = 48
+        private val DEFAULT_CACHE_TTL = 1.hours
     }
-}
-
-private val EUROPE_OVERPASS_BOX = GeoBox(west = -25.0, south = 34.0, east = 45.0, north = 72.0)
-private const val DRESEL_HOST = "ovp.dresel.systems"
-
-/**
- * Reorders `ovp.dresel.systems` (which serves Europe only) after global Overpass servers when
- * [box] is outside Europe, saving an unnecessary round-trip in the Americas, Asia, Africa and Oceania.
- */
-internal fun serversForBox(
-    servers: List<String>,
-    box: GeoBox,
-): List<String> {
-    if (EUROPE_OVERPASS_BOX.overlaps(box)) return servers
-    val (europeOnly, rest) = servers.partition { DRESEL_HOST in it.lowercase() }
-    return if (rest.isNotEmpty()) rest + europeOnly else servers
 }
 
 /**

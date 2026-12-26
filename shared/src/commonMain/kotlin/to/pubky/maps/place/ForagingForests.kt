@@ -176,13 +176,13 @@ fun interface ForagingForestSource {
 class OverpassForagingForests(
     private val client: HttpClient,
     clock: Clock = Clock.System,
-    private val fallback: ServerFallback = ServerFallback(clock),
+    private val fallback: ServerFallback = ServerFallback(clock, backOffOnFailure = true),
 ) : ForagingForestSource {
     override suspend fun forestsIn(
         servers: List<String>,
         box: GeoBox,
     ): SourceAnswer<List<ForagingForest>> =
-        fetchOverpassCell(client, fallback, servers, overpassForestQuery(box), QUERY_TIMEOUT_S) { text ->
+        fetchOverpassCell(client, fallback, servers, box, overpassForestQuery(box), QUERY_TIMEOUT_S) { text ->
             parseOverpassForests(text)
         }
 }
@@ -191,20 +191,47 @@ typealias ForagingForestLayerState = CellLayerState<ForagingForest>
 
 /**
  * Runs the Foraging layer's woodland detail overlay: asks Overpass per 1/64° cell at [MIN_ZOOM] or
- * closer online (where the 0.1° heat tint has faded out) and caches up to [MAX_CELLS] cells for a
- * day in memory. Call it on the main thread.
+ * closer online (where the 0.1° heat tint has faded out) and caches up to [MAX_CELLS] cells for
+ * [maxAge] in memory and optional [diskCache]. Call it on the main thread.
  */
-class ForagingForestLayer(
+class ForagingForestLayer internal constructor(
     private val source: ForagingForestSource,
     scope: CoroutineScope,
     health: ServiceHealth? = null,
     clock: Clock = Clock.System,
-    maxAge: Duration = 1.days,
+    maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
     retryAfter: Duration = 1.minutes,
     maxCells: Int = MAX_CELLS,
+    diskCache: OverpassCellCache<ForagingForest>? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
     requestMutex: Mutex? = null,
+    onTryAgain: (suspend () -> Unit)? = null,
 ) {
+    constructor(
+        source: ForagingForestSource,
+        scope: CoroutineScope,
+        health: ServiceHealth? = null,
+        clock: Clock = Clock.System,
+        maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
+        retryAfter: Duration = 1.minutes,
+        maxCells: Int = MAX_CELLS,
+        io: CoroutineDispatcher = Dispatchers.IO,
+        requestMutex: Mutex? = null,
+        onTryAgain: (suspend () -> Unit)? = null,
+    ) : this(
+        source = source,
+        scope = scope,
+        health = health,
+        clock = clock,
+        maxAge = maxAge,
+        retryAfter = retryAfter,
+        maxCells = maxCells,
+        diskCache = null,
+        io = io,
+        requestMutex = requestMutex,
+        onTryAgain = onTryAgain,
+    )
+
     private val runner =
         OverpassCellLayer(
             servicePart = ServicePart.Foraging,
@@ -217,12 +244,15 @@ class ForagingForestLayer(
             maxCells = maxCells,
             minZoom = MIN_ZOOM,
             maxViewCells = MAX_VIEW_CELLS,
+            minFailuresForNotice = 2,
+            diskCache = diskCache,
             io = io,
             osmOf = ForagingForest::osm,
             latOf = ForagingForest::lat,
             lonOf = ForagingForest::lon,
             detailFactsOf = { mapOf("leaf_type" to it.leafType.osmValue) },
             requestMutex = requestMutex,
+            onTryAgain = onTryAgain,
         )
 
     val state: StateFlow<ForagingForestLayerState> get() = runner.state

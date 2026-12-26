@@ -36,6 +36,7 @@ fun androidSearchServices(
     offline: OfflinePlaceSearch,
     hours: KeptOpeningHours,
     pinakesShapes: PinakesCardShapes,
+    overpassFallback: ServerFallback = ServerFallback(backOffOnFailure = true),
 ): SearchServices {
     val recents =
         DataStoreRecentSearchStore(
@@ -68,6 +69,7 @@ fun androidSearchServices(
             pinakesServers = { pinakesShapes.readable(servers(Service.Pinakes)) },
             language = { Locale.getDefault().language },
             overpassServers = { servers(Service.Overpass) },
+            overpassFallback = overpassFallback,
             languagesFor = phoneLanguages,
         )
     // The controller's state lives on the main thread; requests run on Ktor's own IO threads.

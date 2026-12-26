@@ -168,6 +168,12 @@ sqldelight {
             packageName.set("to.pubky.maps.offline.db")
             srcDirs.setFrom("src/commonMain/sqldelight-offline")
         }
+        // Cached Overpass 1/64° grid cells for map layers, kept across restarts so repeated views
+        // and pans avoid overloading public Overpass servers.
+        create("OverpassCacheDatabase") {
+            packageName.set("to.pubky.maps.place.db")
+            srcDirs.setFrom("src/commonMain/sqldelight-overpass")
+        }
     }
 }
 

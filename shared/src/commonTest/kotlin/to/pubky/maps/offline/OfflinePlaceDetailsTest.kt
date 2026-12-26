@@ -18,6 +18,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.TestClock
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.Service
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.KeptDetails
@@ -27,6 +29,7 @@ import to.pubky.maps.place.wikipediaTargets
 import to.pubky.maps.place.wikivoyageTargets
 import to.pubky.maps.schedulerClock
 import to.pubky.maps.search.Fixtures
+import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -199,10 +202,16 @@ class OverpassDetailsTest {
             // The whole zoom-14 tiles the area touches (its map and place index hold them), rounded outward.
             assertTrue("[bbox:47.353710,8.503417,47.398350,8.569336]" in asked.first().second!!)
 
+            // Immediately after, both 429 (120 s) and cut-off/error (30 s) back off.
+            asked.clear()
+            overpass.detailsIn(zurich)
+            assertEquals(listOf("ok.example"), asked.map { it.first })
+            // After the 30 s error backoff passes, cut.example is retried while 429 still waits its 120 s Retry-After.
+            clock.now += 31.seconds
             asked.clear()
             overpass.detailsIn(zurich)
             assertEquals(listOf("cut.example", "ok.example"), asked.map { it.first }, "the server that said 429 waits its Retry-After")
-            clock.now += 121.seconds
+            clock.now += 90.seconds
             asked.clear()
             overpass.detailsIn(zurich)
             assertEquals("busy.example", asked.first().first)
@@ -242,6 +251,47 @@ class OverpassDetailsTest {
                 overpass("europe.example", "down.example").detailsIn(zurich),
                 "the server that may hold it failed",
             )
+        }
+
+    @Test
+    fun offlineDetailsRoutesOutsideEuropeByContinentAndBacksOffOnErrors() =
+        runTest {
+            val clock = TestClock()
+            val fallback = ServerFallback(clock, backOffOnFailure = true)
+            val hits = mutableListOf<String>()
+            val engine =
+                MockEngine { req ->
+                    hits += "${req.url.host}${req.url.encodedPath}"
+                    when {
+                        req.url.host == "ovp.dresel.systems" && req.url.encodedPath == "/api-as/interpreter" -> {
+                            respondError(HttpStatusCode.GatewayTimeout)
+                        }
+
+                        req.url.host == "overpass-api.de" -> {
+                            respond(Fixtures.read("zurich.overpass.tsv"), HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            respondError(HttpStatusCode.BadGateway)
+                        }
+                    }
+                }
+            val overpass =
+                OverpassPlaceDetails(
+                    HttpClient(engine) { expectSuccess = false },
+                    { ServerDefaults.lists[Service.Overpass].map { it.url } },
+                    clock,
+                    fallback,
+                )
+            val tokyoArea = AreaBounds(west = 139.65, south = 35.67, east = 139.75, north = 35.72)
+            assertIs<SourceAnswer.Answered<List<ElementDetails>>>(overpass.detailsIn(tokyoArea))
+            assertEquals(listOf("ovp.dresel.systems/api-as/interpreter", "overpass-api.de/api/interpreter"), hits)
+
+            // Backed-off /api-as/interpreter is skipped within 30 s.
+            clock.now += 10.seconds
+            hits.clear()
+            assertIs<SourceAnswer.Answered<List<ElementDetails>>>(overpass.detailsIn(tokyoArea))
+            assertEquals(listOf("overpass-api.de/api/interpreter"), hits)
         }
 }
 

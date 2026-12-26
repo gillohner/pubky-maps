@@ -516,12 +516,13 @@ object ServerDefaults {
                 Service.Mangrove to listOf(ServerEntry("Mangrove", MANGROVE_DEFAULT_URL)),
                 Service.Nexus to
                     listOf(ServerEntry("Nexus (development)", "https://8080--main--pubky-staging--gil.coder.riginode.xyz")),
-                // Public Overpass instances that need no key. dresel.systems' default endpoint holds
-                // Europe only (fast for the Swiss and German areas the app starts with); elsewhere its
-                // empty answer hands over to the next server. FOSSGIS and private.coffee hold the planet.
+                // Public Overpass instances that need no key. dresel.systems serves separate databases
+                // per Geofabrik continent extract (/api/, /api-na/, /api-ca/, /api-sa/, /api-af/,
+                // /api-as/, /api-oc/); [overpassServersForBox] chooses the matching continent
+                // endpoint for each query box, falling back to global FOSSGIS and private.coffee.
                 Service.Overpass to
                     listOf(
-                        ServerEntry("Overpass Europe (dresel.systems)", "https://ovp.dresel.systems/api/interpreter"),
+                        ServerEntry("Overpass (dresel.systems)", DRESEL_EUROPE_OVERPASS_URL),
                         ServerEntry("Overpass (FOSSGIS)", "https://overpass-api.de/api/interpreter"),
                         ServerEntry("Overpass (private.coffee)", "https://overpass.private.coffee/api/interpreter"),
                     ),
@@ -1482,4 +1483,100 @@ object ServerDefaults {
         )
 
     val config = ServerConfig(updateFeeds = updateFeeds)
+
+    private const val DRESEL_EUROPE_OVERPASS_URL = "https://ovp.dresel.systems/api/interpreter"
+
+    private class OverpassContinent(
+        val url: String,
+        val boxes: List<GeoBox>,
+    )
+
+    // Geofabrik continent extracts served by ovp.dresel.systems (checked against each boundary).
+    private val overpassContinents =
+        listOf(
+            OverpassContinent(
+                DRESEL_EUROPE_OVERPASS_URL,
+                listOf(
+                    GeoBox(west = -32.0, south = 37.4, east = 60.0, north = 82.0),
+                    GeoBox(west = -9.5, south = 35.9, east = -1.5, north = 37.4),
+                    GeoBox(west = 12.0, south = 35.8, east = 28.0, north = 37.4),
+                    GeoBox(west = 23.0, south = 34.5, east = 34.8, north = 36.5),
+                ),
+            ),
+            OverpassContinent(
+                "https://ovp.dresel.systems/api-na/interpreter",
+                listOf(
+                    GeoBox(west = -180.0, south = 14.5, east = -86.0, north = 84.0),
+                    GeoBox(west = -86.0, south = 24.5, east = -50.0, north = 84.0),
+                ),
+            ),
+            OverpassContinent(
+                "https://ovp.dresel.systems/api-ca/interpreter",
+                listOf(GeoBox(west = -92.5, south = 7.0, east = -59.0, north = 27.5)),
+            ),
+            OverpassContinent(
+                "https://ovp.dresel.systems/api-sa/interpreter",
+                listOf(
+                    GeoBox(west = -92.0, south = -60.0, east = -28.0, north = 8.0),
+                    GeoBox(west = -77.5, south = 8.0, east = -59.0, north = 12.6),
+                ),
+            ),
+            OverpassContinent(
+                "https://ovp.dresel.systems/api-af/interpreter",
+                listOf(
+                    GeoBox(west = -26.0, south = -36.0, east = 34.3, north = 37.5),
+                    GeoBox(west = 34.3, south = -36.0, east = 43.2, north = 22.0),
+                    GeoBox(west = 43.2, south = -36.0, east = 52.0, north = 12.0),
+                    GeoBox(west = 52.0, south = -26.0, east = 64.0, north = -5.0),
+                ),
+            ),
+            OverpassContinent(
+                "https://ovp.dresel.systems/api-as/interpreter",
+                listOf(
+                    GeoBox(west = 52.0, south = -12.0, east = 180.0, north = 82.0),
+                    GeoBox(west = 34.3, south = 12.0, east = 52.0, north = 82.0),
+                ),
+            ),
+            OverpassContinent(
+                "https://ovp.dresel.systems/api-oc/interpreter",
+                listOf(
+                    GeoBox(west = 110.0, south = -50.0, east = 180.0, north = -10.0),
+                    GeoBox(west = -180.0, south = -50.0, east = -120.0, north = 0.0),
+                ),
+            ),
+        )
+
+    /**
+     * Resolves Overpass continent endpoints for [box] in [servers]'s order. When [servers] holds the
+     * built-in dresel.systems entry (`https://ovp.dresel.systems/api/interpreter`), replaces it in
+     * place with the matching Geofabrik continent endpoint(s) for [box] (centre-containing continent
+     * first); outside all continent boxes (for example Antarctica), defers it behind global servers.
+     */
+    fun overpassServersForBox(
+        servers: List<String>,
+        box: GeoBox,
+    ): List<String> {
+        val centreLat = (box.south + box.north) / 2.0
+        val centreLon = (box.west + box.east) / 2.0
+        val continentMatches =
+            overpassContinents
+                .filter { c -> c.boxes.any { it.overlaps(box) } }
+                .sortedBy { c -> if (c.boxes.any { centreLon in it.west..it.east && centreLat in it.south..it.north }) 0 else 1 }
+                .map { it.url }
+        val resolved = ArrayList<String>(servers.size + 1)
+        val deferred = ArrayList<String>(1)
+        for (server in servers) {
+            if (server.trimEnd('/').equals(DRESEL_EUROPE_OVERPASS_URL, ignoreCase = true)) {
+                if (continentMatches.isNotEmpty()) {
+                    resolved += continentMatches
+                } else {
+                    deferred += server
+                }
+            } else {
+                resolved += server
+            }
+        }
+        if (deferred.isNotEmpty()) resolved += deferred
+        return resolved.distinct()
+    }
 }

@@ -71,6 +71,7 @@ import to.pubky.maps.place.TypedPostsInputs
 import to.pubky.maps.place.androidPlaceServices
 import to.pubky.maps.search.PinakesCardShapes
 import to.pubky.maps.search.SearchServices
+import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.androidSearchServices
 import to.pubky.maps.search.openingHours
 import to.pubky.maps.status.ServiceHealth
@@ -136,6 +137,9 @@ class PubkyMapsApplication : Application() {
      */
     private val pinakesShapes = PinakesCardShapes()
 
+    /** Shared Overpass cooldown/backoff across layers, category search and offline area details. */
+    private val overpassFallback = ServerFallback(backOffOnFailure = true)
+
     /**
      * Search and the recent searches, kept while the process lives (rotation keeps the results).
      * Pinakes ranks what the signed-in user's follows referenced higher.
@@ -151,6 +155,7 @@ class PubkyMapsApplication : Application() {
             offline = offlineSources,
             hours = offlineSources.openingHours(),
             pinakesShapes = pinakesShapes,
+            overpassFallback = overpassFallback,
         )
     }
 
@@ -188,6 +193,7 @@ class PubkyMapsApplication : Application() {
             tileUrlRewrite = benchmarkSatelliteRewrite(this),
             osmAuth = { osmAccount.controller.currentAuth() },
             onOsmUnauthorized = { token -> osmAccount.controller.onTokenRejected(token) },
+            overpassFallback = overpassFallback,
         )
     }
 
@@ -255,7 +261,15 @@ class PubkyMapsApplication : Application() {
             offlineStarted = it
             startOfflinePubkyPlaces(this, scope, it, places.data, offlinePubky)
             startOfflinePlaceIndexer(this, scope, it, offlinePlaces)
-            startOfflinePlaceDetails(this, scope, it, settingsRepository.settings, BuildConfig.VERSION_NAME, offlineDetails)
+            startOfflinePlaceDetails(
+                this,
+                scope,
+                it,
+                settingsRepository.settings,
+                BuildConfig.VERSION_NAME,
+                offlineDetails,
+                overpassFallback = overpassFallback,
+            )
         }
     }
 

@@ -16,11 +16,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.submitFormLimited
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.UnmappedRegionException
 import to.pubky.maps.search.readSearchTextOrThrow
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -114,29 +116,38 @@ internal data class OverpassCellAnswer<T>(
 )
 
 /**
- * Posts [query] to the servers of [servers] in order; one that fails (no connection, timeout,
- * error status, an answer that was cut off or is an error page) hands over to the next, and a 429
- * is skipped until its Retry-After ([fallback]). So does one that holds no map of the cell (no
- * street or path in it): a server may hold one region only. A cell is taken as empty when the
- * server has its streets and no place, or when every server of the list holds no map of it.
+ * Posts [query] to the servers of [servers] resolved for [box] via [ServerDefaults.overpassServersForBox]
+ * in order; one that fails (no connection, timeout, error status, an answer that was cut off or is
+ * an error page) hands over to the next, and a 429 or error is backed off in [fallback]. So does
+ * one that holds no map of the cell (no street or path in it) without triggering error backoff: a
+ * server may hold one region only. A cell is taken as empty when the server has its streets and no
+ * place, or when every server of the list holds no map of it.
  */
 internal suspend fun <T> fetchOverpassCell(
     client: HttpClient,
     fallback: ServerFallback,
     servers: List<String>,
+    box: GeoBox,
     query: String,
     timeoutSeconds: Int,
     parse: (String) -> OverpassCellAnswer<T>?,
 ): SourceAnswer<List<T>> {
+    val orderedServers = ServerDefaults.overpassServersForBox(servers, box)
     var unmapped = 0
     val answer =
-        fallback.first(servers) { server ->
+        fallback.first(orderedServers) { server ->
             val text =
                 client.submitFormLimited(
                     server,
                     parameters { append("data", query) },
                     ResponseLimits.SEARCH_AND_PLACE_BYTES,
-                    block = { timeout { requestTimeoutMillis = (timeoutSeconds + 5) * 1_000L } },
+                    block = {
+                        timeout {
+                            connectTimeoutMillis = CONNECT_TIMEOUT_MS
+                            socketTimeoutMillis = (timeoutSeconds + 10) * 1_000L
+                            requestTimeoutMillis = (timeoutSeconds + 5) * 1_000L
+                        }
+                    },
                 ) { response ->
                     response.readSearchTextOrThrow(ResponseLimits.SEARCH_AND_PLACE_BYTES)
                 }
@@ -147,17 +158,19 @@ internal suspend fun <T> fetchOverpassCell(
             }
             parsed.places
         }
-    if (answer == SourceAnswer.Unreachable && servers.isNotEmpty() && unmapped == servers.size) {
-        return SourceAnswer.Answered(emptyList(), servers.last())
+    if (answer == SourceAnswer.Unreachable && orderedServers.isNotEmpty() && unmapped == orderedServers.size) {
+        return SourceAnswer.Answered(emptyList(), orderedServers.last())
     }
     return answer
 }
+
+private const val CONNECT_TIMEOUT_MS = 10_000L
 
 /** An Overpass answer that ended before the query's end line. */
 private class OverpassCellCutOff : Exception("The Overpass answer was cut off")
 
 /** An Overpass answer with no street and no place in the cell: the next server may hold its map. */
-private class OverpassCellUnmapped : Exception("The Overpass server holds no map of the cell")
+private class OverpassCellUnmapped : UnmappedRegionException("The Overpass server holds no map of the cell")
 
 /** What the map draws of a cell-backed Overpass layer. */
 data class CellLayerState<P>(
@@ -171,13 +184,15 @@ data class CellLayerState<P>(
 
 /**
  * Runs a cell-backed Overpass map layer. When the camera rests at [minZoom] or closer with a
- * connection, the [GridCell]s in view ([cellsOf]) that the phone does not hold are asked one at a
- * time, nearest the centre first; each answer is drawn as it comes and kept while the app runs (up
- * to [maxCells] cells, each for [maxAge]), so panning back asks nothing. Without a connection or in
- * Offline mode, and while Overpass has not answered a cell yet, it draws the places kept on the
- * phone ([offline]), asking no server and reporting no outage. A cell no server answered online is
- * not asked again for [retryAfter] (or until Try again), and the layer names the outage in [health]
- * while a cell in view has no answer. Call it on the main thread.
+ * connection, the [GridCell]s in view ([cellsOf]) that the phone does not hold (in memory or in
+ * [diskCache]) are asked one at a time, nearest the centre first; each answer is drawn as it comes
+ * and kept while the app runs (up to [maxCells] cells, each for [maxAge]) and optionally on disk,
+ * so panning back or restarting asks nothing. Without a connection or in Offline mode, and while
+ * Overpass has not answered a cell yet, it draws the places kept on the phone ([offline]), asking
+ * no server and reporting no outage. A cell no server answered online backs off exponentially from
+ * [retryAfter] up to [maxRetryAfter] (or until Try again), and the layer names the outage in
+ * [health] once at least [minFailuresForNotice] consecutive failed cells occur while a failed cell
+ * remains in view. Call it on the main thread.
  */
 internal class OverpassCellLayer<P : Any>(
     private val servicePart: ServicePart,
@@ -185,18 +200,22 @@ internal class OverpassCellLayer<P : Any>(
     private val scope: CoroutineScope,
     private val health: ServiceHealth? = null,
     private val clock: Clock = Clock.System,
-    private val maxAge: Duration = 1.days,
+    private val maxAge: Duration = DEFAULT_MAX_AGE,
     private val retryAfter: Duration = 1.minutes,
+    private val maxRetryAfter: Duration = DEFAULT_MAX_RETRY_AFTER,
     private val maxCells: Int = DEFAULT_MAX_CELLS,
     private val minZoom: Double = DEFAULT_MIN_ZOOM,
     private val maxViewCells: Int = DEFAULT_MAX_VIEW_CELLS,
+    private val minFailuresForNotice: Int = 1,
     private val offline: (suspend (GeoBox) -> List<P>)? = null,
+    private val diskCache: OverpassCellCache<P>? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val osmOf: (P) -> OsmId,
     private val latOf: (P) -> Double,
     private val lonOf: (P) -> Double,
     private val detailFactsOf: (P) -> Map<String, String>,
     private val requestMutex: Mutex? = null,
+    private val onTryAgain: (suspend () -> Unit)? = null,
 ) : KeptPlaceDetails {
     private val mutableState = MutableStateFlow(CellLayerState<P>())
     val state: StateFlow<CellLayerState<P>> = mutableState.asStateFlow()
@@ -207,12 +226,19 @@ internal class OverpassCellLayer<P : Any>(
         val at: Instant,
     )
 
+    private class CellFailure(
+        val times: Int,
+        val at: Instant,
+    )
+
     // A flow for its value only: [detailsOf] reads it from another thread.
     private val kept = MutableStateFlow<Map<GridCell, Kept<P>>>(emptyMap())
-    private val failedAt = HashMap<GridCell, Instant>()
+    private val failedAt = HashMap<GridCell, CellFailure>()
+    private var consecutiveFailures = 0
 
     private var job: Job? = null
     private var offlineJob: Job? = null
+    private var pendingTryAgain = false
 
     /** The cells of the view the camera last rested on, nearest the centre first. */
     private var inView: List<GridCell> = emptyList()
@@ -247,7 +273,16 @@ internal class OverpassCellLayer<P : Any>(
         }
         retried.forEach(failedAt::remove)
         // Still missing until the answer: the notice stays and is told again by the answer.
-        if (job?.isActive != true) job = scope.launch { askMissing() }
+        if (job?.isActive == true) {
+            pendingTryAgain = true
+        } else {
+            pendingTryAgain = false
+            job =
+                scope.launch {
+                    onTryAgain?.invoke()
+                    loadAndAskMissing()
+                }
+        }
         return true
     }
 
@@ -261,20 +296,25 @@ internal class OverpassCellLayer<P : Any>(
         shown = true
         this.servers = servers
         this.online = online
-        if (!online) failedAt.clear()
+        if (!online) {
+            failedAt.clear()
+            consecutiveFailures = 0
+        }
         if (zoom < minZoom) {
             inView = emptyList()
             offlineInView = emptyMap()
             offlineJob?.cancel()
+            consecutiveFailures = 0
             mutableState.value = mutableState.value.copy(places = emptyList(), zoomedOut = true)
         } else {
             inView = cellsOf(view).take(maxViewCells)
             val now = clock.now()
             val missing = inView.filter { freshKept(it, now) == null }
+            if (inView.isNotEmpty() && missing.isEmpty()) consecutiveFailures = 0
             offlineInView = offlineInView.filterKeys { it in missing }
             mutableState.value = mutableState.value.copy(places = placesInView(), zoomedOut = false)
             refreshOffline(missing)
-            if (online && job?.isActive != true) job = scope.launch { askMissing() }
+            if ((online || diskCache != null) && job?.isActive != true) job = scope.launch { loadAndAskMissing() }
         }
         showFailures()
     }
@@ -287,7 +327,9 @@ internal class OverpassCellLayer<P : Any>(
      */
     fun hide() {
         shown = false
+        pendingTryAgain = false
         failedAt.clear()
+        consecutiveFailures = 0
         inView = emptyList()
         offlineInView = emptyMap()
         offlineJob?.cancel()
@@ -349,16 +391,62 @@ internal class OverpassCellLayer<P : Any>(
         now: Instant,
     ): Kept<P>? = kept.value[cell]?.takeIf { now - it.at < maxAge }
 
+    private suspend fun loadFromDisk(checked: MutableSet<GridCell>) {
+        val disk = diskCache ?: return
+        var loadedAny = false
+        for (cell in inView.toList()) {
+            val now = clock.now()
+            if (freshKept(cell, now) != null || !checked.add(cell)) continue
+            val cached =
+                withContext(io) {
+                    try {
+                        disk.read(cell)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            if (cached != null && now - cached.fetchedAt < maxAge) {
+                keep(cell, cached.places, cached.fetchedAt)
+                loadedAny = true
+            }
+        }
+        if (loadedAny) {
+            val now = clock.now()
+            if (inView.isNotEmpty() && inView.all { freshKept(it, now) != null }) {
+                consecutiveFailures = 0
+                showFailures()
+            }
+            if (shown) mutableState.value = mutableState.value.copy(places = placesInView())
+        }
+    }
+
+    private suspend fun loadAndAskMissing() {
+        val checkedDisk = HashSet<GridCell>()
+        loadFromDisk(checkedDisk)
+        if (online) askMissing(checkedDisk)
+    }
+
     /** The cells in view that need asking, one at a time, until none is left; the view may move meanwhile. */
-    private suspend fun askMissing() {
+    private suspend fun askMissing(checkedDisk: MutableSet<GridCell>) {
         while (online) {
+            if (pendingTryAgain) {
+                pendingTryAgain = false
+                onTryAgain?.invoke()
+            }
+            loadFromDisk(checkedDisk)
             val now = clock.now()
             val cell =
                 inView.firstOrNull { cell ->
                     val held = freshKept(cell, now)
                     val failed = failedAt[cell]
-                    held == null && (failed == null || now - failed >= retryAfter)
-                } ?: return
+                    held == null && (failed == null || now - failed.at >= cellBackoff(failed))
+                }
+            if (cell == null) {
+                showFailures()
+                return
+            }
             val answer =
                 if (servers.isEmpty()) {
                     SourceAnswer.Unreachable
@@ -374,22 +462,51 @@ internal class OverpassCellLayer<P : Any>(
             when (answer) {
                 is SourceAnswer.Answered -> {
                     failedAt.remove(cell)
-                    keep(cell, answer.value)
+                    consecutiveFailures = 0
+                    val fetchedAt = clock.now()
+                    keep(cell, answer.value, fetchedAt)
+                    diskCache?.let { disk ->
+                        withContext(io) {
+                            try {
+                                disk.write(cell, answer.value, fetchedAt, fetchedAt - maxAge)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
                     if (shown) mutableState.value = mutableState.value.copy(places = placesInView())
                     showFailures()
                 }
 
                 SourceAnswer.Unreachable -> {
-                    if (shown && online) failedAt[cell] = clock.now()
+                    if (shown && online) {
+                        val prev = failedAt[cell]
+                        failedAt[cell] = CellFailure(times = (prev?.times ?: 0) + 1, at = clock.now())
+                        consecutiveFailures++
+                    }
                     showFailures(justFailed = true)
-                    return
+                    loadFromDisk(checkedDisk)
+                    if (!pendingTryAgain) return
                 }
             }
         }
     }
 
+    private fun cellBackoff(failure: CellFailure): Duration {
+        val factor = 1 shl (failure.times - 1).coerceIn(0, 4)
+        return (retryAfter * factor).coerceAtMost(maxRetryAfter)
+    }
+
     private fun showFailures(justFailed: Boolean = false) {
-        val failing = online && shown && inView.any { it in failedAt }
+        val failing =
+            online &&
+                shown &&
+                inView.any { it in failedAt } &&
+                (
+                    consecutiveFailures >= minFailuresForNotice ||
+                        inView.any { (failedAt[it]?.times ?: 0) >= minFailuresForNotice }
+                )
         mutableState.value = mutableState.value.copy(unreachable = failing)
         if (!failing) {
             recoverOutage()
@@ -402,8 +519,9 @@ internal class OverpassCellLayer<P : Any>(
     private fun keep(
         cell: GridCell,
         places: List<P>,
+        at: Instant = clock.now(),
     ) {
-        val all = kept.value - cell + (cell to Kept(places, places.associateBy(osmOf), clock.now()))
+        val all = kept.value - cell + (cell to Kept(places, places.associateBy(osmOf), at))
         val over = all.size - maxCells
         kept.value =
             if (over <= 0) {
@@ -434,8 +552,10 @@ internal class OverpassCellLayer<P : Any>(
 
     companion object {
         const val DEFAULT_MIN_ZOOM = 16.0
-        const val DEFAULT_MAX_CELLS = 32
+        const val DEFAULT_MAX_CELLS = 128
         const val DEFAULT_MAX_VIEW_CELLS = 9
+        val DEFAULT_MAX_AGE = 7.days
+        val DEFAULT_MAX_RETRY_AFTER = 16.minutes
     }
 }
 

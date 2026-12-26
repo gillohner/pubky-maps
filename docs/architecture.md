@@ -88,6 +88,7 @@ in an Android backup.
 | `place-cache.db` | What each place page showed, for reopening offline | Kept (own Tags and collections shown only to the account that saw them) |
 | `maplibre.db` | MapLibre's map cache and offline maps | Kept |
 | `offline-places.db` | The offline place index and the OSM details of offline areas | Kept |
+| `overpass-cache.db` | Cached Overpass 1/64° grid cells for map layers (Wheelchair access, Vegan, Trail conditions, Foraging forests), kept up to 7 days | Kept |
 | `offline-pubky-places.db` | Pubky places of offline areas and their Tags from Nexus | Kept |
 | `note-outbox.db` | Map notes waiting to be sent | Anonymous notes kept; signed-in OSM notes deleted on OSM sign-out |
 | `bitcoin-places.json` | BTC Map's places for the [Bitcoin layer](features/map.md#bitcoin), when they were last brought up to date and BTC Map's latest change among them | Kept |

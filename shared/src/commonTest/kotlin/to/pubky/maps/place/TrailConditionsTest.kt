@@ -43,6 +43,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
@@ -218,8 +219,8 @@ class TrailConditionsTest {
             runCurrent()
             assertEquals(1, asked)
 
-            // After 25 hours, failed cell reports ServicePart.TrailConditions and recovers on Try again.
-            advanceTimeBy(25.hours)
+            // After 7 days, failed cell reports ServicePart.TrailConditions and recovers on Try again.
+            advanceTimeBy(7.days + 1.hours)
             failNext = true
             layer.onCameraIdle(uetlibergView, 14.5, listOf("https://overpass.example"), online = true)
             runCurrent()

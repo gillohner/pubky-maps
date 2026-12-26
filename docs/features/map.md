@@ -391,15 +391,8 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
 - Marked: named places (shops, cafés, stations, stops, museums, buildings), and public toilets
   with or without a name (unnamed public toilets come from Overpass online). Streets, paths and platforms mapped as a line or an area (a train's
   platform) are not, nor a stop's position on the road, nor train and bus routes.
-- When the map rests with a connection and Offline mode off, the app asks the first server of the Overpass list for each 1/64° cell of the
-  grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone), the cell at the centre
-  first, one at a time; each cell's badges show as its answer comes. Zürich's busiest cell has some
-  1,850 places (about 100 kB, 1 to 7 s). Cells are kept while the app runs (up to 32, each for a
-  day), so going back asks nothing. While Overpass has not answered a cell yet, or when no server
-  answers, the layer draws the wheelchair places kept in your downloaded [regions](offline.md) and
-  custom offline areas there, newest fetch winning per element.
-- A server that holds no map of the cell (no street in it: ovp.dresel.systems holds Europe only)
-  hands over to the next.
+- When the map rests with a connection and Offline mode off, the app asks the Overpass list (using `dresel.systems`'s matching continent endpoint for the cell's location) for each 1/64° cell of the grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone), the cell at the centre first, one at a time; each cell's badges show as its answer comes. Zürich's busiest cell has some 1,850 places (about 100 kB, 1 to 7 s). Cells are kept in memory (up to 128) and on the phone (`overpass-cache.db`, up to 256 cells across Overpass layers) for 7 days, so going back or restarting asks nothing. While Overpass has not answered a cell yet, or when no server answers, the layer draws the wheelchair places kept in your downloaded [regions](offline.md) and custom offline areas there, newest fetch winning per element.
+- A server that holds no map of the cell (no street in it) hands over to the next without cooling down; servers that fail or rate-limit back off exponentially (30 s up to 10 min).
 - In Offline mode and without a connection, the layer draws from the downloaded regions' search
   files and custom areas' kept details without asking Overpass or reporting an outage.
 - Where they crowd, the badges give way to each other: accessible places first, then partly, then
@@ -412,11 +405,7 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
 - A tap on a badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
   details, the page still says "Wheelchair accessible", "Partly wheelchair accessible" or "Not
   wheelchair accessible" from your regions and areas or from the layer's answer.
-- When no server answers for a cell in view online, the map's notice says "Can't reach wheelchair access"
-  and the panel "Can't reach the wheelchair access layer", each with **Try again**, until the cells
-  in view have answers (zoomed out below 16, nothing is missing, and switching to Offline mode or
-  losing the connection clears the outage). A failed cell is asked again when
-  the map rests there a minute later, at Try again, or when you turn the layer off and on.
+- After two failed cell fetches in a row while a failed cell remains in view online, the map's notice says "Can't reach wheelchair access" and the panel "Can't reach the wheelchair access layer", each with **Try again** (a single isolated cell failure keeps no map notice up), until the cells in view have answers (zoomed out below 16, nothing is missing, and switching to Offline mode or losing the connection clears the outage). A failed cell backs off exponentially (1 min up to 16 min) and is asked again when the map rests there after its wait, at Try again, or when you turn the layer off and on.
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map, as the Pubky places layer: those points never leave the phone.
 
@@ -427,18 +416,19 @@ it (`diet:vegan=only`, `yes` or `limited`): a badge with a leaf sign, dark green
 green for vegan options, and yellow for limited options.
 
 - Online with Offline mode off, the layer asks Overpass per 1/64° grid cell in view the same way
-  [Wheelchair access](#wheelchair-access) does, keeping up to 32 cells for a day, and falls back
-  to the `diet:vegan` tags kept in your downloaded [regions](offline.md) and custom offline areas
-  while cells load or fail (newest fetch winning per element). In Offline mode and without a
-  connection it draws only those kept details without asking Overpass or reporting an outage.
+  [Wheelchair access](#wheelchair-access) does, keeping up to 128 cells in memory (and 256 across
+  Overpass layers on the phone) for 7 days, and falls back to the `diet:vegan` tags kept in your
+  downloaded [regions](offline.md) and custom offline areas while cells load or fail (newest fetch
+  winning per element). In Offline mode and without a connection it draws only those kept details
+  without asking Overpass or reporting an outage.
 - Where they crowd, vegan-only places win over vegan options, and those over limited options.
   Street and place names and the Pubky places' highlights stay above them.
 - **Map data** credits OpenStreetMap while the badges are drawn.
 - A tap on a badge opens the place's page, which says "Vegan only", "Vegan options" or "Limited
   vegan options" under Details from the card, from your regions and areas, or from the layer's
   answer.
-- When no server answers for a cell in view online, the map's notice says "Can't reach the vegan
-  layer" and the panel says the same with **Try again**.
+- After two failed cell fetches in a row while a failed cell remains in view online, the map's notice
+  says "Can't reach the vegan layer" and the panel says the same with **Try again**.
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map.
 
@@ -450,9 +440,10 @@ T2–T3 mountain trails, and blue for T4–T6 alpine routes, drawn above base-ma
 under labels, routes and pins.
 
 - Online with Offline mode off, the layer asks Overpass (`Place details and map layers`) per 1/64°
-  grid cell in view (nearest the centre first, up to 9 cells, kept 1 day in memory up to 32 cells),
-  serialized through one shared Overpass queue so concurrent Overpass layers never send duplicate
-  simultaneous queries. In Offline mode or without a connection it is greyed out and asks nothing.
+  grid cell in view (nearest the centre first, up to 9 cells, kept 7 days in up to 128 memory cells
+  and 256 shared disk cells), serialized through one shared Overpass queue so concurrent Overpass
+  layers never send duplicate simultaneous queries. In Offline mode or without a connection it is
+  greyed out and asks nothing.
 - **Map data** credits OpenStreetMap while the trail lines are drawn.
 - Tapping a trail opens its OpenStreetMap page at that point, showing its difficulty grade,
   trail visibility and surface under Details when tagged.
@@ -477,7 +468,8 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
 - In Offline mode or without a connection the toggle is greyed out and asks nothing.
 - From zoom 14, once the 0.1° heat tint has faded out, the app also asks the [Place details and
   map layers](settings-and-servers.md#server-lists) server list (Overpass) per 1/64° grid cell in
-  view (nearest the centre first, up to 9 cells, kept 1 day in memory up to 32 cells) for tagged
+  view (nearest the centre first, up to 9 cells, kept 7 days in up to 128 memory cells and 256
+  shared disk cells) for tagged
   woodlands (`landuse=forest` or `natural=wood` with `leaf_type=broadleaved`, `needleleaved`, or
   `mixed`). Every forest touching a cell stays (including large forests whose centre lies outside
   the cell), drawn once per element across cells as a 20 dp badge under street names (broadleaf
@@ -525,9 +517,9 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   today" (or "at night") with a **Change** link to Settings → Local rules → **Mushroom picking
   bans**, without marking the sheet closed or disabling **Share here**.
   When Photon cannot be reached or the app has no rule for that region, the general reminder stays.
-- When no Open-Meteo server answers for a cell in view, or no Overpass server answers for a
-  forest cell at zoom 14 or closer, the map's notice says "Can't reach the foraging forecast" and
-  the panel says the same with **Try again**.
+- When no Open-Meteo server answers for a cell in view, or two Overpass forest cell fetches fail in
+  a row at zoom 14 or closer, the map's notice says "Can't reach the foraging forecast" and the panel
+  says the same with **Try again**.
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map.
 
