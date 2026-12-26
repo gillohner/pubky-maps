@@ -1,17 +1,9 @@
 package to.pubky.maps.android
 
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -26,10 +18,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.place.CellRegionLookup
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingForecast
@@ -66,17 +56,7 @@ class ForagingForestScreenshotTest {
     private fun show() {
         compose.setContent {
             PubkyMapsTheme {
-                val dark = isSystemInDarkTheme()
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = false)
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     foragingCell = foragingCell,
                     foragingForest = foragingForest,
                     foragingForestSummary = foragingForestSummary,
@@ -88,11 +68,7 @@ class ForagingForestScreenshotTest {
                         foragingCell = null
                         foragingForest = null
                     },
-                ) {
-                    Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-                        Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-                    }
-                }
+                )
             }
         }
         compose.waitForIdle()

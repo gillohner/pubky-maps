@@ -1,14 +1,7 @@
 package to.pubky.maps.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.DpRect
 import kotlinx.datetime.LocalDate
@@ -21,7 +14,6 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapLayersUi
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.map.StartSearch
@@ -51,6 +43,7 @@ import to.pubky.maps.search.SearchState
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.isAppDark
 
 /** What the route planning tests share: FOSSGIS' route by car from Zürich HB to the Kunsthaus, and the screen around it. */
 internal object RouteFixtures {
@@ -220,19 +213,14 @@ internal fun RouteScreen(
     onUncoveredMap: (DpRect?) -> Unit = {},
     onAddStopToRoute: (() -> Unit)? = null,
 ) {
-    val dark = isSystemInDarkTheme()
     val actions = RouteFixtures.placeActions(route, onAddStop = onAddStopToRoute)
     val credits =
         ServerDefaults.lists
-            .mapStyles(darkTheme = dark)
+            .mapStyles(darkTheme = isAppDark)
             .first()
             .attribution
-    MapScreen(
+    PlaceholderMap(
         attribution = credits,
-        mapUnavailable = false,
-        onRetryMap = {},
-        onMyLocation = {},
-        onOpenYou = {},
         onUncoveredMap = onUncoveredMap,
         missing = missing,
         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
@@ -249,9 +237,5 @@ internal fun RouteScreen(
                 panel = { modifier -> PlacePanel(page, RouteFixtures.context, actions, modifier) },
                 bar = route?.let { ui -> { modifier -> RoutePanel(ui, page.title, modifier) } },
             ),
-    ) {
-        Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-            Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-        }
-    }
+    )
 }

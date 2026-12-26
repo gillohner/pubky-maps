@@ -2,8 +2,6 @@ package to.pubky.maps.android
 
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
@@ -60,9 +58,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlacePageActions
@@ -223,7 +219,6 @@ class PlaceComposerTest {
         compose.setContent {
             val density = LocalDensity.current
             val scaledDensity = fontScale?.let { Density(density.density, fontScale = it) } ?: density
-            val dark = isSystemInDarkTheme()
             val host = remember { SnackbarHostState() }
             if (snackbarText != null) {
                 LaunchedEffect(snackbarText) { host.showSnackbar(snackbarText) }
@@ -250,16 +245,7 @@ class PlaceComposerTest {
                 )
             CompositionLocalProvider(LocalDensity provides scaledDensity) {
                 PubkyMapsTheme {
-                    MapScreen(
-                        attribution =
-                            ServerDefaults.lists
-                                .mapStyles(darkTheme = dark)
-                                .first()
-                                .attribution,
-                        mapUnavailable = false,
-                        onRetryMap = {},
-                        onMyLocation = {},
-                        onOpenYou = {},
+                    PlaceholderMap(
                         snackbarHostState = host,
                         placePage =
                             PlacePageSlot(
@@ -298,9 +284,8 @@ class PlaceComposerTest {
                                     )
                                 },
                             ),
-                    ) {
-                        Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)))
-                    }
+                        showMapLabel = false,
+                    )
                 }
             }
         }
