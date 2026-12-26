@@ -655,7 +655,10 @@ the core or CI changed, frame timing then or when `baselineprofile/` changed, an
 when the updater or the release changed.
 
 Every workflow and composite action pins external actions to 40-character commit SHAs, enforced by
-`scripts/ci/action-pins-check.py` in the build job.
+`scripts/ci/action-pins-check.py` in the build job. Markdown links, `#anchors`, and duplicate
+decisions or section headings in `docs/decisions/*.md` are checked by
+`.agents/skills/verify/check-links.py` in the build job (self-checked by
+`scripts/ci/check-links-check.py`).
 
 ### Libraries and Maven Central
 
