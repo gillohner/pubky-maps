@@ -89,6 +89,7 @@ class MapPlacesLayer(
     val state: StateFlow<MapPlacesState> = _state.asStateFlow()
 
     private var job: Job? = null
+    private var askToken = 0L
     private var asked: Asked? = null
     private var shownFollowed: List<MapPlace> = emptyList()
 
@@ -150,7 +151,8 @@ class MapPlacesLayer(
             _state.value = _state.value.copy(hidden = true, loading = false, unreachable = false)
             return
         }
-        _state.value = _state.value.copy(hidden = false)
+        val inFlight = job?.isActive == true
+        _state.value = _state.value.copy(hidden = false, loading = inFlight)
         val last = asked
         val fresh =
             !forceFollowed &&
@@ -161,16 +163,19 @@ class MapPlacesLayer(
         if (fresh) return
         val area = view.expandedBy(0.5).snappedOutward(GRID_DEGREES)
         asked = Asked(area, zoom, clock.now(), truncated = false)
+        val token = ++askToken
         job?.cancel()
         _state.value = _state.value.copy(loading = true, unreachable = false)
         job =
             scope.launch {
                 val fetched = data.areaPlaces(area, MAX_PAGES)
+                if (askToken != token) return@launch
                 if (fetched == null) {
                     // Asked again on the next stop of the camera.
                     asked = null
                     health?.failed(ServicePart.Pinakes)
                     val kept = keptIn(area)
+                    if (askToken != token) return@launch
                     val carriedFollowed = shownFollowed.filter { area.contains(GeoPoint(it.lat, it.lon)) }
                     if (kept != null || carriedFollowed.isNotEmpty()) {
                         val initial = (kept.orEmpty() + carriedFollowed).distinctBy { it.uri }
@@ -199,6 +204,7 @@ class MapPlacesLayer(
                         } else {
                             emptyList()
                         }
+                    if (askToken != token) return@launch
                     shownFollowed = followedPlaces
                     if (kept == null && followedPlaces.isEmpty()) {
                         if (carriedFollowed.isNotEmpty()) {

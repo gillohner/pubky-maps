@@ -292,9 +292,11 @@ sheet:
 - When an active layer draws nothing in the current view, its tile in the panel shows why ("Zoom in",
   "Loading…", "None here", "Needs connection", or "Can't reach"), and TalkBack announces the full
   reason. On the map, at most one chip for the layer switched on last says why ("Zoom in to see
-  …", where a tap zooms to that level; "Loading …"; "No … here", where a tap goes to the nearest
-  place the phone knows; "… needs a connection once"; or "Can't reach …"), and goes away as soon as
-  anything of that layer draws.
+  …", where a tap zooms to that level; "Loading …" once a check takes more than half a second; "No
+  … here", where a tap goes to the nearest place the phone knows; "… needs a connection once"; or
+  "Can't reach …"), and goes away for good once anything of that layer draws, when you swipe it
+  away, or when the app starts again. While the map settles, the panel tile and chip keep what
+  they showed instead of flashing "Loading".
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
   servers](settings-and-servers.md)); Terrain, Transit, Cycling, Hiking, Trail conditions and
   Street view all draw above every fill, building, road and bridge of the base map (and Transit,
@@ -577,8 +579,8 @@ the update chip ends with **Install** and an unreachable layer chip with **Try a
 | 1 | In Offline mode or without a connection the phone has no map of the view, and the download chip does not apply. This includes a map whose styles failed without a connection | "No map of this area on this phone" | Opens Offline maps. Without a connection the map also comes back by itself once the connection does |
 | 2 | In Offline mode or without a connection, the region of the view is not on the phone | The download chip ([Offline maps](offline.md#on-the-map)) | Downloads, or opens Offline maps |
 | 3 | Results are open and you moved the map | "Search this area" | Searches the view ([Search](search.md#search-this-area)) |
-| 4 | The layer switched on last is on and draws nothing | "Zoom in to see …", "Loading …", "No … here", "… needs a connection once", or "Can't reach …" | Zooms to its minimum zoom, moves to the nearest known place, or retries |
-| 4 | A service is missing | One part: its own text. More than one: "Some services can't be reached" | Opens the list of missing parts |
+| 4 (first) | The layer switched on last is on and draws nothing (until it draws, is dismissed, or the app restarts) | "Zoom in to see …", "Loading …", "No … here", "… needs a connection once", or "Can't reach …" | Zooms to its minimum zoom, moves to the nearest known place, or retries |
+| 4 (else) | A service is missing, or the active layer's outage is the only missing service (or was dismissed there) | One part: its own text. More than one: "Some services can't be reached" | Opens the list of missing parts |
 | 5 | An update is ready | "Update ready" | Installs it ([Updates](updates.md#where-a-found-update-shows)) |
 
 - A chip waits while one of a higher priority shows, and shows when that one leaves. "Search this

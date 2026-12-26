@@ -363,6 +363,7 @@ fun bitcoinNeedsList(
 internal val MapDetail.reachName: String
     get() =
         when (this) {
+            MapDetail.PubkyPlaces -> "Pubky places"
             MapDetail.StreetPhotos -> "street-level photos"
             MapDetail.Bitcoin -> "the Bitcoin layer"
             MapDetail.TrailConditions -> "trail conditions"

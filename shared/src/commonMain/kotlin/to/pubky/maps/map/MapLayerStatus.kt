@@ -99,9 +99,11 @@ data class MapDetailStatusSignals(
     val foragingForests: ForagingForestLayerState? = null,
     val foragingFinds: ForagingFindsState? = null,
     val foragingUnreachable: Boolean = false,
-    val cameraSettling: Boolean = false,
     val held: Boolean = false,
-)
+    val heldDetails: Set<MapDetail> = emptySet(),
+) {
+    fun isHeld(detail: MapDetail): Boolean = held || detail in heldDetails
+}
 
 /** Evaluates [MapDetailStatus] for every detail currently switched on in [signals]. */
 fun detailStatusesOf(signals: MapDetailStatusSignals): Map<MapDetail, MapDetailStatus> =
@@ -123,8 +125,7 @@ fun detailStatus(
                 view = view,
                 usable = signals.choice.usable,
                 state = signals.pubkyPlaces,
-                cameraSettling = signals.cameraSettling,
-                held = signals.held,
+                held = signals.isHeld(detail),
             )
         }
 
@@ -145,8 +146,7 @@ fun detailStatus(
                 zoom = zoom,
                 view = view,
                 state = signals.trailConditions,
-                cameraSettling = signals.cameraSettling,
-                held = signals.held,
+                held = signals.isHeld(detail),
             )
         }
 
@@ -165,8 +165,7 @@ fun detailStatus(
                 minZoom = WheelchairLayer.MIN_ZOOM,
                 usable = signals.choice.usable,
                 state = signals.wheelchair,
-                cameraSettling = signals.cameraSettling,
-                held = signals.held,
+                held = signals.isHeld(detail),
             ) { GeoPoint(it.lat, it.lon) }
         }
 
@@ -177,8 +176,7 @@ fun detailStatus(
                 minZoom = VeganLayer.MIN_ZOOM,
                 usable = signals.choice.usable,
                 state = signals.vegan,
-                cameraSettling = signals.cameraSettling,
-                held = signals.held,
+                held = signals.isHeld(detail),
             ) { GeoPoint(it.lat, it.lon) }
         }
 
@@ -189,8 +187,7 @@ fun detailStatus(
                 forests = signals.foragingForests,
                 finds = signals.foragingFinds,
                 foragingUnreachable = signals.foragingUnreachable,
-                cameraSettling = signals.cameraSettling,
-                held = signals.held,
+                held = signals.isHeld(detail),
             )
         }
     }
@@ -201,7 +198,6 @@ private fun pubkyPlacesStatus(
     view: GeoBox?,
     usable: Boolean,
     state: MapPlacesState?,
-    cameraSettling: Boolean = false,
     held: Boolean = false,
 ): MapDetailStatus? {
     if (zoom < MapPlacesLayer.MIN_ZOOM) return MapDetailStatus.TooFarOut(MapPlacesLayer.MIN_ZOOM)
@@ -212,7 +208,6 @@ private fun pubkyPlacesStatus(
     if (held && (state == null || state.hidden)) return null
     if (state == null || state.hidden) return MapDetailStatus.Loading
     if (usable && state.unreachable) return MapDetailStatus.Unreachable
-    if (cameraSettling && !held) return MapDetailStatus.Loading
     return MapDetailStatus.Empty(nearestGeoPoint(view, state.places) { GeoPoint(it.lat, it.lon) })
 }
 
@@ -287,7 +282,6 @@ private fun trailConditionsStatus(
     zoom: Double,
     view: GeoBox?,
     state: TrailConditionsLayerState?,
-    cameraSettling: Boolean = false,
     held: Boolean = false,
 ): MapDetailStatus? {
     if (zoom < TrailConditionsLayer.MIN_ZOOM) return MapDetailStatus.TooFarOut(TrailConditionsLayer.MIN_ZOOM)
@@ -298,7 +292,6 @@ private fun trailConditionsStatus(
     if (held && (state == null || state.zoomedOut)) return null
     if (state == null || state.zoomedOut) return MapDetailStatus.Loading
     if (state.unreachable || state.hasFailedCellInView) return MapDetailStatus.Unreachable
-    if (cameraSettling && !held) return MapDetailStatus.Loading
     return MapDetailStatus.Empty(nearestGeoPoint(view, places) { it.center })
 }
 
@@ -360,7 +353,6 @@ private inline fun <P> cellLayerStatus(
     minZoom: Double,
     usable: Boolean,
     state: CellLayerState<P>?,
-    cameraSettling: Boolean = false,
     held: Boolean = false,
     pointOf: (P) -> GeoPoint,
 ): MapDetailStatus? {
@@ -372,7 +364,6 @@ private inline fun <P> cellLayerStatus(
     if (held && (state == null || state.zoomedOut)) return null
     if (state == null || state.zoomedOut) return MapDetailStatus.Loading
     if (usable && (state.unreachable || state.hasFailedCellInView)) return MapDetailStatus.Unreachable
-    if (cameraSettling && !held) return MapDetailStatus.Loading
     return MapDetailStatus.Empty(nearestGeoPoint(view, state.places, pointOf))
 }
 
@@ -382,7 +373,6 @@ private fun foragingStatus(
     forests: ForagingForestLayerState?,
     finds: ForagingFindsState?,
     foragingUnreachable: Boolean,
-    cameraSettling: Boolean = false,
     held: Boolean = false,
 ): MapDetailStatus? {
     if (zoom < ForagingLayer.MIN_ZOOM) return MapDetailStatus.TooFarOut(ForagingLayer.MIN_ZOOM)
@@ -396,7 +386,6 @@ private fun foragingStatus(
     if (foraging == null || foraging.zoomedOut) return MapDetailStatus.Loading
     val forestUnreachable = forests?.unreachable == true || forests?.hasFailedCellInView == true
     if (foraging.unreachable || forestUnreachable || foragingUnreachable) return MapDetailStatus.Unreachable
-    if (cameraSettling && !held) return MapDetailStatus.Loading
     return MapDetailStatus.Empty()
 }
 

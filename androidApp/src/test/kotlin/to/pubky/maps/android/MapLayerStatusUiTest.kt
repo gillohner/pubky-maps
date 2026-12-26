@@ -119,10 +119,23 @@ class MapLayerStatusUiTest {
             .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, zoom in to see wheelchair access"))
-        compose.onNodeWithText("Zoom in").assertIsDisplayed()
-        compose.onNodeWithText("Loading…").assertIsDisplayed()
-        compose.onNodeWithText("None here").assertIsDisplayed()
-        compose.onNodeWithText("Can't reach").assertIsDisplayed()
+            .assert(
+                SemanticsMatcher("does not duplicate status in merged text") { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.map { it.text } == listOf("Wheelchair access")
+                },
+            )
+        compose
+            .onNode(isToggleable() and hasText("Vegan"))
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, loading vegan places"))
+        compose
+            .onNode(isToggleable() and hasText("Bitcoin"))
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, no bitcoin places here"))
+        compose
+            .onNode(isToggleable() and hasText("Trail conditions"))
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, can't reach trail conditions"))
         captureScreenRoboImage("screenshots/map-layers-status-phone-light.png")
     }
 
@@ -139,7 +152,7 @@ class MapLayerStatusUiTest {
         show(dark = true)
         compose.onNodeWithContentDescription("Map layers").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Zoom in").performScrollTo().assertIsDisplayed()
+        compose.onNode(isToggleable() and hasText("Wheelchair access")).performScrollTo().assertIsDisplayed()
         captureScreenRoboImage("screenshots/map-layers-status-phone-dark.png")
     }
 
@@ -155,7 +168,7 @@ class MapLayerStatusUiTest {
         show(fontScale = 2f)
         compose.onNodeWithContentDescription("Map layers").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Zoom in").performScrollTo().assertIsDisplayed()
+        compose.onNode(isToggleable() and hasText("Wheelchair access")).performScrollTo().assertIsDisplayed()
         val texts =
             compose
                 .onAllNodes(inPanel and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
@@ -186,19 +199,27 @@ class MapLayerStatusUiTest {
             statuses = mapOf(detail to MapDetailStatus.TooFarOut(16.0))
             compose.waitForIdle()
             compose.onNode(isToggleable() and hasText(detail.title)).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Zoom in").assertIsDisplayed()
+            compose
+                .onNode(isToggleable() and hasText(detail.title))
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
 
             statuses = mapOf(detail to MapDetailStatus.Loading)
             compose.waitForIdle()
-            compose.onNodeWithText("Loading…").assertIsDisplayed()
+            compose
+                .onNode(isToggleable() and hasText(detail.title))
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
 
             statuses = mapOf(detail to MapDetailStatus.Empty())
             compose.waitForIdle()
-            compose.onNodeWithText("None here").assertIsDisplayed()
+            compose
+                .onNode(isToggleable() and hasText(detail.title))
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
 
             statuses = mapOf(detail to MapDetailStatus.Unreachable)
             compose.waitForIdle()
-            compose.onNodeWithText("Can't reach").assertIsDisplayed()
+            compose
+                .onNode(isToggleable() and hasText(detail.title))
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
 
             usable = false
             statuses = mapOf(detail to if (detail.needsConnection) MapDetailStatus.Offline else MapDetailStatus.NeedsConnection)
@@ -206,7 +227,20 @@ class MapLayerStatusUiTest {
             if (detail.needsConnection) {
                 compose.onNode(isToggleable() and hasText(detail.title)).assertIsNotEnabled()
             } else {
-                compose.onNodeWithText("Needs connection").assertIsDisplayed()
+                val spokenTitle =
+                    if (detail == MapDetail.Bitcoin || detail == MapDetail.PubkyPlaces) {
+                        detail.title
+                    } else {
+                        detail.title.replaceFirstChar(Char::lowercaseChar)
+                    }
+                compose
+                    .onNode(isToggleable() and hasText(detail.title))
+                    .assert(
+                        SemanticsMatcher.expectValue(
+                            SemanticsProperties.StateDescription,
+                            "On, $spokenTitle needs a connection once",
+                        ),
+                    )
             }
         }
     }
@@ -285,10 +319,10 @@ class MapLayerStatusUiTest {
         show()
         compose.onNodeWithContentDescription("Map layers").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Zoom in").assertIsDisplayed()
-        compose.onNodeWithText("Loading…").assertIsDisplayed()
-        compose.onNodeWithText("None here").assertIsDisplayed()
-        compose.onNodeWithText("Can't reach").assertIsDisplayed()
+        compose
+            .onNode(isToggleable() and hasText("Wheelchair access"))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, zoom in to see wheelchair access"))
         captureScreenRoboImage("screenshots/map-layers-status-tablet-light.png")
     }
 
@@ -305,10 +339,10 @@ class MapLayerStatusUiTest {
         show(dark = true)
         compose.onNodeWithContentDescription("Map layers").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Zoom in").assertIsDisplayed()
-        compose.onNodeWithText("Loading…").assertIsDisplayed()
-        compose.onNodeWithText("None here").assertIsDisplayed()
-        compose.onNodeWithText("Can't reach").assertIsDisplayed()
+        compose
+            .onNode(isToggleable() and hasText("Wheelchair access"))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, zoom in to see wheelchair access"))
         captureScreenRoboImage("screenshots/map-layers-status-tablet-dark.png")
     }
 

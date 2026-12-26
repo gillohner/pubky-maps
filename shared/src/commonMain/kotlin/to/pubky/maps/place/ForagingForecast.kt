@@ -441,6 +441,7 @@ class ForagingLayer(
     private var shown = false
     private var reportedOutage = false
     private var job: Job? = null
+    private var askToken = 0L
     private var asking = false
     private val regionJobs = HashMap<ForagingCell, Job>()
 
@@ -478,6 +479,7 @@ class ForagingLayer(
         }
         this.online = online
         if (!online || zoom < minZoom) {
+            askToken++
             job?.cancel()
             job = null
             asking = false
@@ -562,6 +564,7 @@ class ForagingLayer(
     /** Stops drawing and asking; keeps cached cells for when the user turns the layer back on. */
     fun hide() {
         shown = false
+        askToken++
         job?.cancel()
         job = null
         asking = false
@@ -593,6 +596,7 @@ class ForagingLayer(
     }
 
     private fun askMissing() {
+        val token = ++askToken
         job?.cancel()
         asking = false
         if (!shown || !online || inView.isEmpty()) {
@@ -621,7 +625,7 @@ class ForagingLayer(
                         } catch (_: Exception) {
                             SourceAnswer.Unreachable
                         }
-                    if (!shown || !online) return@launch
+                    if (!shown || !online || askToken != token) return@launch
                     val now = clock.now()
                     when (answer) {
                         is SourceAnswer.Answered -> {
@@ -639,8 +643,10 @@ class ForagingLayer(
                     val stillFailed = viewSet.any { fresh(it) == null && it in failedAt }
                     updateOutage(stillFailed)
                 } finally {
-                    asking = false
-                    if (shown && online && inView.isNotEmpty()) emitState()
+                    if (askToken == token) {
+                        asking = false
+                        if (shown && online && inView.isNotEmpty()) emitState()
+                    }
                 }
             }
     }

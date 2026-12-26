@@ -245,6 +245,7 @@ internal class OverpassCellLayer<P : Any>(
 
     private var job: Job? = null
     private var offlineJob: Job? = null
+    private var offlineToken = 0L
     private var asking = false
     private var readingOffline = false
     private var pendingTryAgain = false
@@ -318,6 +319,7 @@ internal class OverpassCellLayer<P : Any>(
         if (zoom < minZoom) {
             inView = emptyList()
             offlineInView = emptyMap()
+            offlineToken++
             offlineJob?.cancel()
             readingOffline = false
             consecutiveFailures = 0
@@ -361,6 +363,7 @@ internal class OverpassCellLayer<P : Any>(
         consecutiveFailures = 0
         inView = emptyList()
         offlineInView = emptyMap()
+        offlineToken++
         offlineJob?.cancel()
         mutableState.value = CellLayerState()
         recoverOutage()
@@ -389,6 +392,7 @@ internal class OverpassCellLayer<P : Any>(
     }
 
     private fun refreshOffline(missing: List<GridCell>) {
+        val token = ++offlineToken
         offlineJob?.cancel()
         val keptOffline = offline
         if (keptOffline == null || missing.isEmpty()) {
@@ -412,11 +416,13 @@ internal class OverpassCellLayer<P : Any>(
                                 emptyList()
                             }
                         }
-                    if (!shown) return@launch
+                    if (!shown || offlineToken != token) return@launch
                     offlineInView = loaded.groupBy { gridCellOf(latOf(it), lonOf(it)) }.filterKeys { it in cells }
                 } finally {
-                    readingOffline = false
-                    if (shown && inView.isNotEmpty()) emitCurrentState()
+                    if (offlineToken == token) {
+                        readingOffline = false
+                        if (shown && inView.isNotEmpty()) emitCurrentState()
+                    }
                 }
             }
     }

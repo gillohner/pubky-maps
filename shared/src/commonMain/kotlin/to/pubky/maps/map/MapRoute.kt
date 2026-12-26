@@ -768,31 +768,24 @@ fun MapRoute(
     // The Pubky places layer asks Pinakes when the camera rests.
     // Held while the page of typed coordinates or a dropped pin is open and the user has not moved the map (see layerMayAsk).
     val layerHeld = remember { mutableStateOf(false) }
-    var wasPubkyOff by remember { mutableStateOf(!pubkyPlacesOn) }
-    if (!pubkyPlacesOn) wasPubkyOff = true
+    val heldDetailsPendingMove = remember { mutableStateOf<Set<MapDetail>>(emptySet()) }
     if (places != null && pubkyPlacesOn) {
-        LaunchedEffect(mapState, places, layerHeld.value) {
-            var instant = wasPubkyOff && !mapState.isCameraMoving
-            wasPubkyOff = false
-            snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
-                .filterNotNull()
-                .collectLatest { viewport ->
-                    if (instant) {
-                        instant = false
-                    } else {
-                        delay(CAMERA_REST_MS)
-                    }
-                    if (layerHeld.value) return@collectLatest
-                    val view =
-                        viewBox(
-                            viewport.visibleBounds.west,
-                            viewport.visibleBounds.south,
-                            viewport.visibleBounds.east,
-                            viewport.visibleBounds.north,
-                        )
-                    // A view across the antimeridian is left out (no box can say it to Pinakes).
-                    if (view != null) places.layer.onCameraIdle(view, viewport.cameraPosition.zoom)
-                }
+        LaunchedEffect(mapState, places) {
+            collectRestingViews(
+                isCameraMoving = { mapState.isCameraMoving },
+                currentView = { mapState.viewport },
+                layerHeld = { layerHeld.value },
+            ) { viewport ->
+                val view =
+                    viewBox(
+                        viewport.visibleBounds.west,
+                        viewport.visibleBounds.south,
+                        viewport.visibleBounds.east,
+                        viewport.visibleBounds.north,
+                    )
+                // A view across the antimeridian is left out (no box can say it to Pinakes).
+                if (view != null) places.layer.onCameraIdle(view, viewport.cameraPosition.zoom)
+            }
         }
     }
 
@@ -848,6 +841,7 @@ fun MapRoute(
             foraging = foraging,
             detailLayers = detailLayers,
             layerHeld = layerHeld,
+            heldDetailsPendingMove = heldDetailsPendingMove,
             poiTiles = poiTiles,
             satelliteWindow = satelliteWindow,
         )
@@ -1031,6 +1025,22 @@ private fun MapRouteSessionAndOverlays(
     }
     val held = !layerMayAsk(shown?.place?.source, movedSinceShown)
     SideEffect { map.layerHeld.value = held }
+    LaunchedEffect(held, map.layerChoice.details) {
+        if (held) {
+            map.heldDetailsPendingMove.value = map.layerChoice.details
+        } else {
+            val remaining = map.heldDetailsPendingMove.value intersect map.layerChoice.details
+            if (remaining != map.heldDetailsPendingMove.value) {
+                map.heldDetailsPendingMove.value = remaining
+            }
+        }
+    }
+    LaunchedEffect(held, mapState) {
+        if (!held && map.heldDetailsPendingMove.value.isNotEmpty()) {
+            snapshotFlow { mapState.isCameraMoving }.first { it }
+            map.heldDetailsPendingMove.value = emptySet()
+        }
+    }
 
     // Directions belong to their host place while open: keep them alive while browsing another
     // place (for Add stop), close them if the host closed or another place opened while guiding.
@@ -2657,24 +2667,49 @@ private fun OverpassLayerIdle(
     key: Any,
     onIdle: (view: GeoBox, zoom: Double, servers: List<String>, online: Boolean) -> Unit,
 ) {
-    LaunchedEffect(mapState, key, servers, online, layerHeld.value) {
-        var instant = !mapState.isCameraMoving
-        snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
-            .filterNotNull()
-            .collectLatest { viewport ->
-                if (instant) {
-                    instant = false
-                } else {
-                    delay(CAMERA_REST_MS)
-                }
-                // Typed coordinates and a dropped pin never leave the phone (layerMayAsk), not even as a cell.
-                if (layerHeld.value) return@collectLatest
-                val bounds = viewport.visibleBounds
-                // A view across the antimeridian is left out (no box can say it to Overpass).
-                val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
-                onIdle(view, viewport.cameraPosition.zoom, servers, online)
-            }
+    LaunchedEffect(mapState, key, servers, online) {
+        collectRestingViews(
+            isCameraMoving = { mapState.isCameraMoving },
+            currentView = { mapState.viewport },
+            // Typed coordinates and a dropped pin never leave the phone (layerMayAsk), not even as a cell.
+            layerHeld = { layerHeld.value },
+        ) { viewport ->
+            val bounds = viewport.visibleBounds
+            // A view across the antimeridian is left out (no box can say it to Overpass).
+            val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectRestingViews
+            onIdle(view, viewport.cameraPosition.zoom, servers, online)
+        }
     }
+}
+
+/**
+ * Emits resting [currentView] values after [restDelayMs] (skipping the delay on initial stationary
+ * composition), while skipping emission if [layerHeld] is true without restarting or re-emitting when
+ * [layerHeld] later clears.
+ */
+suspend fun <V : Any> collectRestingViews(
+    isCameraMoving: () -> Boolean,
+    currentView: () -> V?,
+    layerHeld: () -> Boolean,
+    restDelayMs: Long = CAMERA_REST_MS,
+    onRest: (V) -> Unit,
+) {
+    var instant = !isCameraMoving()
+    snapshotFlow { if (isCameraMoving()) null else currentView() }
+        .filterNotNull()
+        .collectLatest { view ->
+            if (layerHeld()) {
+                instant = false
+                return@collectLatest
+            }
+            if (instant) {
+                instant = false
+            } else {
+                delay(restDelayMs)
+            }
+            if (layerHeld()) return@collectLatest
+            onRest(view)
+        }
 }
 
 @Composable
@@ -2722,29 +2757,24 @@ private fun ForagingFindIdle(
     LaunchedEffect(layer, typedFinds, typedPoints) {
         layer.updateTypedFinds(typedFinds, typedPoints, latestNormalize)
     }
-    LaunchedEffect(mapState, layer, serverUrls, online, layerHeld.value) {
-        var instant = !mapState.isCameraMoving
-        snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
-            .filterNotNull()
-            .collectLatest { viewport ->
-                if (instant) {
-                    instant = false
-                } else {
-                    delay(CAMERA_REST_MS)
-                }
-                if (layerHeld.value) return@collectLatest
-                val bounds = viewport.visibleBounds
-                val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
-                layer.onCameraIdle(
-                    view = view,
-                    zoom = viewport.cameraPosition.zoom,
-                    online = online,
-                    servers = serverUrls,
-                    typedFinds = latestFinds,
-                    typedPoints = latestPoints,
-                    normalize = latestNormalize,
-                )
-            }
+    LaunchedEffect(mapState, layer, serverUrls, online) {
+        collectRestingViews(
+            isCameraMoving = { mapState.isCameraMoving },
+            currentView = { mapState.viewport },
+            layerHeld = { layerHeld.value },
+        ) { viewport ->
+            val bounds = viewport.visibleBounds
+            val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectRestingViews
+            layer.onCameraIdle(
+                view = view,
+                zoom = viewport.cameraPosition.zoom,
+                online = online,
+                servers = serverUrls,
+                typedFinds = latestFinds,
+                typedPoints = latestPoints,
+                normalize = latestNormalize,
+            )
+        }
     }
 }
 
@@ -3298,6 +3328,9 @@ private fun rememberMapDetailLayers(
                         foragingUnreachable = foraging.on && foraging.anyLayerUnreachable,
                     ),
                 onRetry = {
+                    if (MapDetail.PubkyPlaces in shownDetails && places.layer.state.value.unreachable) {
+                        places.layer.retry()
+                    }
                     if (photoLayerState == StreetPhotoLayerState.Unreachable) photoLayer.show(panoramaxServers)
                     if (bitcoinUnreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
                     wheelchairLayer?.tryAgain()
@@ -3393,19 +3426,15 @@ private fun DetailLayersIdleEffects(
     val bitcoinLayer = places?.bitcoin
     if (bitcoinLayer != null && MapDetail.Bitcoin in shownDetails) {
         LaunchedEffect(mapState, bitcoinLayer) {
-            var instant = !mapState.isCameraMoving
-            snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
-                .filterNotNull()
-                .collectLatest { viewport ->
-                    if (instant) {
-                        instant = false
-                    } else {
-                        delay(CAMERA_REST_MS)
-                    }
-                    val bounds = viewport.visibleBounds
-                    val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
-                    bitcoinLayer.onCameraIdle(view, viewport.cameraPosition.zoom)
-                }
+            collectRestingViews(
+                isCameraMoving = { mapState.isCameraMoving },
+                currentView = { mapState.viewport },
+                layerHeld = { false },
+            ) { viewport ->
+                val bounds = viewport.visibleBounds
+                val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectRestingViews
+                bitcoinLayer.onCameraIdle(view, viewport.cameraPosition.zoom)
+            }
         }
     }
     // The wheelchair access and vegan layers ask Overpass for the view when the camera rests, or draw

@@ -4,8 +4,13 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.config.MapDetail
@@ -36,6 +41,7 @@ import to.pubky.maps.place.ForagingRating
 import to.pubky.maps.place.ForagingWeather
 import to.pubky.maps.place.ForagingWeatherSource
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.KeptVeganPlaces
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.MapPlacesPage
 import to.pubky.maps.place.PlaceCardInfo
@@ -61,6 +67,7 @@ import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -462,16 +469,248 @@ class MapLayerStatusTest {
             runCurrent()
             assertFalse(layer.state.value.loading)
 
-            // Settling after camera move shows Loading instead of flashing Empty; held on dropped pin avoids Loading.
-            val emptySignals = emptySignalsFor(MapDetail.Vegan)
-            assertEquals(MapDetailStatus.Loading, detailStatus(MapDetail.Vegan, emptySignals.copy(cameraSettling = true)))
+            // Held on dropped pin avoids Loading, per-detail heldDetails keeps unasked layers quiet even when another toggles.
             assertNull(
                 detailStatus(
                     MapDetail.Vegan,
                     loadingSignalsFor(MapDetail.Vegan).copy(vegan = CellLayerState(zoomedOut = true), held = true),
                 ),
             )
+            val perDetailSignals =
+                loadingSignalsFor(MapDetail.Vegan).copy(
+                    choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Vegan, MapDetail.Bookmarks), usable = true),
+                    vegan = CellLayerState(zoomedOut = true),
+                    ownLoaded = true,
+                    heldDetails = setOf(MapDetail.Vegan),
+                )
+            assertNull(detailStatus(MapDetail.Vegan, perDetailSignals))
+            assertEquals(MapDetailStatus.Empty(), detailStatus(MapDetail.Bookmarks, perDetailSignals))
         }
+
+    @Test
+    fun foragingAndOverpassCancelledJobsDoNotClearNewLoadingFlagAndMapPlacesKeepsLoadingAfterZoomBack() =
+        runTest {
+            val foragingGate1 = CompletableDeferred<SourceAnswer<Map<ForagingCell, ForagingWeather>>>()
+            val foragingGate2 = CompletableDeferred<SourceAnswer<Map<ForagingCell, ForagingWeather>>>()
+            var foragingCall = 0
+            val foragingLayer =
+                ForagingLayer(
+                    source =
+                        ForagingWeatherSource { _, _ ->
+                            if (++foragingCall == 1) foragingGate1.await() else foragingGate2.await()
+                        },
+                    scope = backgroundScope,
+                )
+            foragingLayer.onCameraIdle(lucerneView, zoom = 11.0, servers = listOf("https://open-meteo.example"), online = true)
+            assertTrue(foragingLayer.state.value.loading)
+            runCurrent()
+            foragingLayer.onCameraIdle(tokyoView, zoom = 11.0, servers = listOf("https://open-meteo.example"), online = true)
+            runCurrent()
+            assertTrue(foragingLayer.state.value.loading, "old cancelled foraging job must not clear new loading flag")
+            foragingGate2.complete(SourceAnswer.Answered(emptyMap(), "https://open-meteo.example"))
+            runCurrent()
+            assertFalse(foragingLayer.state.value.loading)
+
+            val queuedIo =
+                object : CoroutineDispatcher() {
+                    private val queue = ArrayDeque<Runnable>()
+
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        queue += block
+                    }
+
+                    fun runAll() {
+                        while (queue.isNotEmpty()) queue.removeFirst().run()
+                    }
+                }
+            val veganLayer =
+                VeganLayer(
+                    source = VeganSource { _, _ -> SourceAnswer.Answered(emptyList(), "https://ovp.example") },
+                    scope = backgroundScope,
+                    offline = KeptVeganPlaces { emptyList() },
+                    io = queuedIo,
+                )
+            veganLayer.onCameraIdle(lucerneView, zoom = 16.5, servers = listOf("https://ovp.example"), online = false)
+            assertTrue(veganLayer.state.value.loading)
+            // Start offlineJob1 on queuedIo, then pan to cancel offlineJob1 and start offlineJob2.
+            runCurrent()
+            veganLayer.onCameraIdle(tokyoView, zoom = 16.5, servers = listOf("https://ovp.example"), online = false)
+            runCurrent()
+            assertTrue(veganLayer.state.value.loading, "old cancelled offline job must not clear new readingOffline flag")
+            queuedIo.runAll()
+            runCurrent()
+            assertFalse(veganLayer.state.value.loading)
+
+            val placeGate = CompletableDeferred<SourceAnswer<MapPlacesPage>>()
+            val placesLayer =
+                MapPlacesLayer(
+                    data =
+                        object : PlaceData {
+                            override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                            override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> = error("not used")
+
+                            override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                            override suspend fun placesIn(
+                                bbox: GeoBox,
+                                cursor: String?,
+                            ): SourceAnswer<MapPlacesPage> = placeGate.await()
+
+                            override suspend fun views(
+                                uris: List<String>,
+                                viewer: String?,
+                            ): SourceAnswer<List<ResourceView>> = error("not used")
+
+                            override suspend fun posts(
+                                resourceId: String,
+                                embeds: Boolean,
+                                skip: Int,
+                                limit: Int,
+                            ): SourceAnswer<List<PlacePost>> = error("not used")
+
+                            override suspend fun people(
+                                ids: List<String>,
+                                viewer: String?,
+                            ): SourceAnswer<List<PlacePerson>> = error("not used")
+                        },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            placesLayer.onCameraIdle(lucerneView, zoom = 13.0)
+            assertTrue(placesLayer.state.value.loading)
+            placesLayer.onCameraIdle(lucerneView, zoom = 11.0)
+            assertTrue(placesLayer.state.value.hidden)
+            assertFalse(placesLayer.state.value.loading)
+            placesLayer.onCameraIdle(lucerneView, zoom = 13.0)
+            assertFalse(placesLayer.state.value.hidden)
+            assertTrue(placesLayer.state.value.loading, "in-flight request must keep loading=true after zooming back above 12")
+            assertEquals(
+                MapDetailStatus.Loading,
+                detailStatus(
+                    MapDetail.PubkyPlaces,
+                    MapDetailStatusSignals(
+                        choice = MapLayerChoice(MapType.Default, setOf(MapDetail.PubkyPlaces), usable = true),
+                        zoom = 13.0,
+                        view = lucerneView,
+                        pubkyPlaces = placesLayer.state.value,
+                    ),
+                ),
+            )
+            placeGate.complete(SourceAnswer.Answered(MapPlacesPage(emptyList(), null), "p"))
+            runCurrent()
+            assertFalse(placesLayer.state.value.loading)
+        }
+
+    @Test
+    fun observeRenderedLayerDrawnStopsAfterDrawnOrIdleAndResolvesViaFallbackWhenIdleMissed() =
+        runTest {
+            val events = MutableSharedFlow<RenderedWatchEvent>(extraBufferCapacity = 16)
+            val drawnState = androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+            var stylePresent = true
+            var currentDrawn: Boolean? = false
+            var queryCalls = 0
+            val watchJob =
+                backgroundScope.launch {
+                    observeRenderedLayerDrawn(
+                        events = events,
+                        active = true,
+                        cameraState = { RenderedWatchCamera.Rest(16.0, "box1") },
+                        hasStyleLayer = { stylePresent },
+                        queryDrawn = {
+                            queryCalls++
+                            currentDrawn
+                        },
+                        targetState = drawnState,
+                        idleFallbackMs = 600L,
+                    )
+                }
+            runCurrent()
+            assertNull(drawnState.value)
+            val initialQueries = queryCalls
+
+            // First Frame draws features -> resolves true and stops querying on later frames.
+            currentDrawn = true
+            events.emit(RenderedWatchEvent.Frame)
+            runCurrent()
+            assertEquals(true, drawnState.value)
+            val queriesAfterDrawn = queryCalls
+            repeat(20) {
+                events.emit(RenderedWatchEvent.Frame)
+            }
+            runCurrent()
+            assertEquals(queriesAfterDrawn, queryCalls, "must stop querying Frame once drawn")
+            watchJob.cancel()
+
+            // Empty area: Idle resolves false and stops querying on later Frame events.
+            val emptyState = androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+            currentDrawn = false
+            queryCalls = 0
+            val emptyJob =
+                backgroundScope.launch {
+                    observeRenderedLayerDrawn(
+                        events = events,
+                        active = true,
+                        cameraState = { RenderedWatchCamera.Rest(16.0, "box2") },
+                        hasStyleLayer = { true },
+                        queryDrawn = {
+                            queryCalls++
+                            currentDrawn
+                        },
+                        targetState = emptyState,
+                        idleFallbackMs = 600L,
+                    )
+                }
+            runCurrent()
+            events.emit(RenderedWatchEvent.Idle)
+            runCurrent()
+            assertEquals(false, emptyState.value)
+            val queriesAfterIdle = queryCalls
+            repeat(20) {
+                events.emit(RenderedWatchEvent.Frame)
+            }
+            runCurrent()
+            assertEquals(queriesAfterIdle, queryCalls, "must stop querying Frame after Idle")
+            emptyJob.cancel()
+
+            // Idle missed before collector started: style arrives, fallback resolves false instead of hanging on Loading.
+            val missedState = androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+            stylePresent = false
+            val missedJob =
+                backgroundScope.launch {
+                    observeRenderedLayerDrawn(
+                        events = events,
+                        active = true,
+                        cameraState = { RenderedWatchCamera.Rest(16.0, "box3") },
+                        hasStyleLayer = { stylePresent },
+                        queryDrawn = { false },
+                        targetState = missedState,
+                        idleFallbackMs = 600L,
+                    )
+                }
+            runCurrent()
+            advanceTimeBy(700L)
+            runCurrent()
+            assertNull(missedState.value, "fallback timer must not fire before style layer exists")
+
+            stylePresent = true
+            events.emit(RenderedWatchEvent.Frame)
+            runCurrent()
+            assertNull(missedState.value)
+            advanceTimeBy(600L)
+            runCurrent()
+            assertEquals(false, missedState.value, "bounded fallback must resolve empty view when Idle was missed")
+            missedJob.cancel()
+            assertTrue(initialQueries >= 1)
+        }
+
+    @Test
+    fun pubkyPlacesReachNameUsesExpectedCasing() {
+        assertEquals("Pubky places", MapDetail.PubkyPlaces.reachName)
+    }
 
     @Test
     fun bitcoinLayerEmptyViewPublishesHasInViewFalseAndForagingTracksForestLoading() =
