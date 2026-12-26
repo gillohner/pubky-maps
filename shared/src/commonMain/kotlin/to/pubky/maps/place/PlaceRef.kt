@@ -89,7 +89,68 @@ data class PlaceRef(
 
     /** What the place is called on screen: its name, else the search text, else its coordinates. */
     val title: String
-        get() = name ?: query ?: point?.let { "${formatCoordinate(it.lat)}, ${formatCoordinate(it.lon)}" } ?: uri
+        get() {
+            val named = resolveStreetPlaceName(name, address)
+            return named ?: query ?: point?.let { "${formatCoordinate(it.lat)}, ${formatCoordinate(it.lon)}" } ?: uri
+        }
+}
+
+private val BARE_HOUSE_NUMBER = Regex("""^\d{1,5}(?:\s?[a-zA-Z]|[-/]\d{1,5}[a-zA-Z]?)?$""")
+
+/** True when [name] is only a house number such as `"22"`, `"22a"`, `"22/1"` or `"22-24"`. */
+internal fun isBareHouseNumber(name: String?): Boolean {
+    val trimmed = name?.trim()?.ifEmpty { null } ?: return false
+    return BARE_HOUSE_NUMBER.matches(trimmed)
+}
+
+/**
+ * Replaces a bare house number [name] (such as `"22"`) with `"Street 22"` using OSM [facts]
+ * (`addr:street` / `addr:housenumber`) or [address] when available.
+ */
+internal fun resolveStreetPlaceName(
+    name: String?,
+    address: String?,
+    facts: Map<String, String> = emptyMap(),
+): String? {
+    val raw = name?.trim()?.ifEmpty { null } ?: return null
+    if (!isBareHouseNumber(raw)) return name
+    val street = facts["addr:street"]?.trim()?.ifEmpty { null }
+    if (street != null) {
+        val number = facts["addr:housenumber"]?.trim()?.ifEmpty { null } ?: raw
+        return "$street $number"
+    }
+    return streetFromAddress(address, raw) ?: name
+}
+
+/**
+ * Extracts `"Street 22"` (or `"22 Street"`) from a comma-separated [address] when [bareNumber] is a
+ * bare house number and the first address segment contains [bareNumber] alongside a street name.
+ */
+internal fun streetFromAddress(
+    address: String?,
+    bareNumber: String?,
+): String? {
+    val bare = bareNumber?.trim()?.ifEmpty { null } ?: return null
+    val first = address?.substringBefore(',')?.trim()?.ifEmpty { null } ?: return null
+    if (first.equals(bare, ignoreCase = true) || isBareHouseNumber(first)) return null
+    return first.takeIf { containsTokenIgnoreCase(it, bare) }
+}
+
+private fun containsTokenIgnoreCase(
+    text: String,
+    token: String,
+): Boolean {
+    var start = 0
+    while (start <= text.length) {
+        val idx = text.indexOf(token, startIndex = start, ignoreCase = true)
+        if (idx < 0) return false
+        val beforeOk = idx == 0 || text[idx - 1].isWhitespace()
+        val end = idx + token.length
+        val afterOk = end == text.length || text[end].isWhitespace()
+        if (beforeOk && afterOk) return true
+        start = idx + 1
+    }
+    return false
 }
 
 fun OpenedLink.toPlaceRef(): PlaceRef =

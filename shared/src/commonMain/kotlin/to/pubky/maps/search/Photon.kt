@@ -9,6 +9,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.isBareHouseNumber
 
 /** A place or address Photon found. [rank] is its position in Photon's answer, 0 first. */
 data class PhotonPlace(
@@ -31,11 +32,17 @@ data class PhotonPlace(
 ) {
     /** "Bahnhofstrasse 21", or null without a street. */
     val streetLine: String?
-        get() = street?.let { listOfNotNull(it, houseNumber).joinToString(" ") }
+        get() = street?.let { listOfNotNull(it, houseNumber ?: name?.takeIf(::isBareHouseNumber)).joinToString(" ") }
 
-    /** What the place is called on screen: its name, else its street address, else its town. */
+    /** What the place is called on screen: its name (never a bare house number when a street is known), else its street address, else its town. */
     val title: String
-        get() = name ?: streetLine ?: city ?: state ?: country ?: "${formatCoordinate(point.lat)}, ${formatCoordinate(point.lon)}"
+        get() =
+            name?.takeUnless { isBareHouseNumber(it) && streetLine != null }
+                ?: streetLine
+                ?: city
+                ?: state
+                ?: country
+                ?: "${formatCoordinate(point.lat)}, ${formatCoordinate(point.lon)}"
 
     /**
      * The address line under the title: street and town for places in a town ("Heimplatz 1, 8001

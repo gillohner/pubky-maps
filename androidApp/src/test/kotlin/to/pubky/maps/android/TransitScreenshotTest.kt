@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziComposeOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -478,6 +480,14 @@ class TransitScreenshotTest {
     fun tripDetailLargeFontPhoneLight() =
         capture("transit-trip", Device.Phone, dark = false, largeFont = true) {
             RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full)
+        }
+
+    @Test
+    fun tripDetailRtlPhoneLight() =
+        capture("transit-trip-rtl", Device.Phone, dark = false) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full)
+            }
         }
 
     @Test

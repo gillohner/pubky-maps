@@ -54,9 +54,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -91,8 +94,10 @@ import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -109,7 +114,7 @@ internal val TransitLegMode.icon: ImageVector
             TransitLegMode.CableCar, TransitLegMode.Other -> AppIcons.Train
         }
 
-/** Summary label for the active [TransitTimeChoice] (e.g. `"Depart now"`, `"Arrive 14:30"`). */
+/** Summary label for the active [TransitTimeChoice] (e.g. `"Depart now"`, `"Arrive Today 16:51"`). */
 internal fun transitTimeLabel(
     choice: TransitTimeChoice,
     now: Instant,
@@ -118,7 +123,7 @@ internal fun transitTimeLabel(
     val at = choice.at
     val prefix = if (choice.mode == TransitTimeMode.ArriveBy) "Arrive" else "Depart"
     if (at == null) return "$prefix now"
-    return "$prefix ${formatTransitClock(at, zone, now)}"
+    return "$prefix ${formatTransitTimeChoiceClock(at, zone, now)}"
 }
 
 /** Human-readable change count (`"Direct"`, `"1 change"`, `"2 changes"`). */
@@ -128,6 +133,23 @@ internal fun transitChangesText(transfers: Int): String =
         transfers == 1 -> "1 change"
         else -> "$transfers changes"
     }
+
+/** Spoken occupancy label for TalkBack on a train leg when occupancy is medium or high. */
+internal fun occupancySpokenText(occupancy: TransitOccupancy): String {
+    fun word(v: Int?): String? =
+        when (v) {
+            1 -> "low"
+            2 -> "medium"
+            3 -> "high"
+            else -> null
+        }
+    val parts =
+        listOfNotNull(
+            word(occupancy.firstClass)?.let { "1st class $it" },
+            word(occupancy.secondClass)?.let { "2nd class $it" },
+        )
+    return if (parts.isEmpty()) "Occupancy" else "Occupancy: ${parts.joinToString(", ")}"
+}
 
 /** Human-readable occupancy label (`"1st Low · 2nd Med"`), or null when unknown. */
 internal fun occupancyText(occupancy: TransitOccupancy?): String? {
@@ -186,6 +208,7 @@ internal fun TransitPreviewPager(
     }
     var showTimeDialog by remember { mutableStateOf(false) }
     val zone = resolveTransitZone(trips.getOrNull(found.selectedIndex)?.timeZoneId)
+    val explicitTime = ui.directions.transitTime.at != null
 
     Column(modifier.fillMaxWidth()) {
         HorizontalPager(
@@ -193,7 +216,7 @@ internal fun TransitPreviewPager(
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
             val trip = trips[page]
-            val spoken = transitCardDescription(trip, now)
+            val spoken = transitCardDescription(trip, now, explicitTime)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -206,6 +229,7 @@ internal fun TransitPreviewPager(
                     itinerary = trip,
                     now = now,
                     compact = true,
+                    explicitTime = explicitTime,
                 )
             }
         }
@@ -436,6 +460,7 @@ internal fun TransitTripList(
     onLater: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenTrip: (Int) -> Unit = {},
+    explicitTime: Boolean = false,
 ) {
     Column(
         modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),
@@ -461,6 +486,7 @@ internal fun TransitTripList(
                     onSelectTrip(index)
                     onOpenTrip(index)
                 },
+                explicitTime = explicitTime,
             )
         }
         if (found.pagingError) {
@@ -526,6 +552,7 @@ internal fun TransitTripCard(
     now: Instant,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    explicitTime: Boolean = false,
 ) {
     val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
     val borderWidth = if (selected) 2.dp else 1.dp
@@ -535,7 +562,7 @@ internal fun TransitTripCard(
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         }
-    val spoken = transitCardDescription(itinerary, now)
+    val spoken = transitCardDescription(itinerary, now, explicitTime)
     Surface(
         onClick = onClick,
         modifier =
@@ -550,7 +577,7 @@ internal fun TransitTripCard(
         border = BorderStroke(borderWidth, borderColor),
     ) {
         Box(Modifier.padding(horizontal = Space.lg, vertical = Space.md)) {
-            TransitTripCardContent(itinerary = itinerary, now = now, compact = false)
+            TransitTripCardContent(itinerary = itinerary, now = now, compact = false, explicitTime = explicitTime)
         }
     }
 }
@@ -561,6 +588,7 @@ private fun TransitTripCardContent(
     itinerary: TransitItinerary,
     now: Instant,
     compact: Boolean,
+    explicitTime: Boolean = false,
 ) {
     val zone = resolveTransitZone(itinerary.timeZoneId)
     val firstTransit = itinerary.firstTransitLeg
@@ -568,13 +596,21 @@ private fun TransitTripCardContent(
     val (depInstant, arrInstant) = itinerary.displayEndpoints()
     val depDelay = firstTransit?.from?.computedDelayMinutes?.takeIf { it > 0 }
     val arrDelay = lastTransit?.to?.computedDelayMinutes?.takeIf { it > 0 }
-    val depText = formatTransitClock(depInstant, zone, now)
-    val arrText = formatTransitClock(arrInstant, zone, now)
+    val dayLabel = transitCardDayLabel(depInstant, zone, now, explicitTime)
+    val depText = formatTransitClock(depInstant, zone, reference = null)
+    val arrText = formatTransitClock(arrInstant, zone, reference = depInstant)
     val errorColor = MaterialTheme.colorScheme.error
     val summaryText = "${durationText(itinerary.durationSeconds.toDouble())} · ${transitChangesText(itinerary.transfers)}"
     val largeFont = LocalDensity.current.fontScale >= 1.3f
 
     Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+        if (dayLabel != null) {
+            Text(
+                dayLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (largeFont) {
             Column(
                 Modifier.fillMaxWidth(),
@@ -648,18 +684,25 @@ private fun TransitTripCardContent(
             }
         }
 
-        // Boarding stop, platform, walk to stop, occupancy, cancellation.
+        // Boarding stop, platform, walk to stop, occupancy, cancellation, tight change.
         val platform = firstTransit?.from?.shownTrack
         val walk = itinerary.initialWalk?.takeIf { it.durationSeconds >= 60 || (it.distanceMeters ?: 0.0) >= 50 }
         val occupancy = occupancyText(itinerary.occupancy)
         val boardingName = firstTransit?.from?.name?.takeIf { it.isNotBlank() && it != "START" }
+        val tightTransfer =
+            if (!itinerary.hasCancelledLeg && !itinerary.hasMissedConnection) {
+                itineraryTransfers(itinerary).firstOrNull { it.tightConnection }
+            } else {
+                null
+            }
         val hasMeta =
             boardingName != null ||
                 platform != null ||
                 walk != null ||
                 occupancy != null ||
                 itinerary.hasCancelledLeg ||
-                itinerary.hasMissedConnection
+                itinerary.hasMissedConnection ||
+                tightTransfer != null
         if (hasMeta) {
             FlowRow(
                 Modifier.fillMaxWidth(),
@@ -680,11 +723,18 @@ private fun TransitTripCardContent(
                         fontWeight = FontWeight.Bold,
                         color = errorColor,
                     )
+                } else if (tightTransfer != null) {
+                    Text(
+                        tightChangeText(tightTransfer),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = errorColor,
+                    )
                 }
                 if (boardingName != null) {
                     val text =
                         if (platform != null) {
-                            "From $boardingName · Pl.\u00A0$platform"
+                            "From $boardingName · ${formatPlatformLabel(platform, firstTransit.mode)}"
                         } else {
                             "From $boardingName"
                         }
@@ -697,7 +747,7 @@ private fun TransitTripCardContent(
                     )
                 } else if (platform != null) {
                     Text(
-                        "Pl.\u00A0$platform",
+                        formatPlatformLabel(platform, firstTransit.mode),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -773,7 +823,7 @@ private fun TransitLineBadge(
     leg: TransitLeg,
     modifier: Modifier = Modifier,
 ) {
-    val (bg, fg) = transitBadgeColors(leg)
+    val (bg, fg) = transitBadgeColors(leg, dark = isAppDark)
     Row(
         modifier
             .background(bg, MaterialTheme.shapes.small)
@@ -831,13 +881,15 @@ private fun TransitWalkBadge(
 internal fun transitCardDescription(
     itinerary: TransitItinerary,
     now: Instant,
+    explicitTime: Boolean = false,
 ): String {
     val zone = resolveTransitZone(itinerary.timeZoneId)
     val first = itinerary.firstTransitLeg
     val last = itinerary.transitLegs.lastOrNull()
     val (depInstant, arrInstant) = itinerary.displayEndpoints()
-    val dep = formatTransitClock(depInstant, zone, now)
-    val arr = formatTransitClock(arrInstant, zone, now)
+    val day = transitCardDayLabel(depInstant, zone, now, explicitTime)
+    val dep = formatTransitClock(depInstant, zone, if (day != null) null else now)
+    val arr = formatTransitClock(arrInstant, zone, depInstant)
     val depDelay =
         first
             ?.from
@@ -851,9 +903,19 @@ internal fun transitCardDescription(
             ?.takeIf { it > 0 }
             ?.let { "+$it minutes" }
     val lines = itinerary.transitLegs.joinToString(", ") { it.badgeLabel }
-    val platform = first?.from?.shownTrack?.let { "platform $it" }
+    val platform =
+        first?.from?.shownTrack?.let { track ->
+            spokenPlatformLabel(track, first.mode)
+        }
     val occ = occupancyText(itinerary.occupancy)
+    val tight =
+        if (!itinerary.hasCancelledLeg && !itinerary.hasMissedConnection) {
+            itineraryTransfers(itinerary).firstOrNull { it.tightConnection }?.let(::tightChangeText)
+        } else {
+            null
+        }
     return listOfNotNull(
+        day,
         "Depart $dep",
         depDelay,
         "arrive $arr",
@@ -865,12 +927,13 @@ internal fun transitCardDescription(
         occ,
         "Cancelled".takeIf { itinerary.hasCancelledLeg },
         "Missed connection".takeIf { !itinerary.hasCancelledLeg && itinerary.hasMissedConnection },
+        tight,
     ).joinToString(", ")
 }
 
 /**
- * Header shown above the trip page: Back to the trip list, departure → arrival times, duration,
- * change count (and occupancy when known), and More.
+ * Header shown above the trip page: Back to the trip list, departure → arrival times (with
+ * `"Today"` / `"Tomorrow"` when later or on another day), duration, change count, Start, and More.
  */
 @Composable
 internal fun TransitTripPageHeader(
@@ -882,14 +945,18 @@ internal fun TransitTripPageHeader(
     val itinerary = found.selectedTrip ?: return
     val zone = resolveTransitZone(itinerary.timeZoneId)
     val (depInstant, arrInstant) = itinerary.displayEndpoints()
-    val depText = formatTransitClock(depInstant, zone, now)
-    val arrText = formatTransitClock(arrInstant, zone, now)
-    val occ = occupancyText(itinerary.occupancy)
+    val headerTimes =
+        formatTransitHeaderTimes(
+            departure = depInstant,
+            arrival = arrInstant,
+            zone = zone,
+            now = now,
+            explicitTime = ui.directions.transitTime.at != null,
+        )
     val summary =
-        listOfNotNull(
+        listOf(
             durationText(itinerary.durationSeconds.toDouble()),
             transitChangesText(itinerary.transfers),
-            occ,
         ).joinToString(" · ")
     val start = ui.onStart?.takeIf { ui.directions.canFollowTransit }
     val hasMore = ui.onOpenMapData != null || ui.onReportMapError != null
@@ -904,7 +971,7 @@ internal fun TransitTripPageHeader(
                 },
                 {
                     Text(
-                        "$depText → $arrText",
+                        headerTimes,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -1036,10 +1103,33 @@ internal fun TransitRunHeader(
     }
 }
 
+private sealed interface TrackSegment {
+    data class Solid(
+        val color: Color,
+    ) : TrackSegment
+
+    data class Dotted(
+        val color: Color,
+    ) : TrackSegment
+}
+
+private val RAIL_MODES = setOf(TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail)
+
+private fun tightChangeText(transfer: TransitTransferInfo): String {
+    val mins = transfer.changeMinutes?.coerceAtLeast(0)
+    val walkMins = transfer.walkMinutes
+    return when {
+        mins != null && walkMins != null -> "Tight: $mins min to change, $walkMins min walk"
+        mins != null -> "Tight: $mins min to change"
+        else -> "Tight connection"
+    }
+}
+
 /**
- * Detailed trip page: cancellation / missed-connection notice with one-tap next option, each walk
- * and transit leg with platform, direction, foldable intermediate stops, transfer wait and walk,
- * map focus on leg/stop tap, opening a stop's place page, and opening the full run of a line.
+ * Detailed trip page: cancellation / missed / tight-connection notice with one-tap next option, and
+ * one continuous box-free timeline (walks as dotted lines, solid coloured transit lines, tap
+ * time/dot to focus stop on map, tap stop name to open the stop, tap line row for the full run,
+ * plain-text foldable intermediate stops).
  */
 @Composable
 internal fun TransitTripDetailView(
@@ -1053,11 +1143,27 @@ internal fun TransitTripDetailView(
         remember(itinerary) {
             itineraryTransfers(itinerary).associateBy { it.toLegIndex }
         }
+    val transfersByFromLeg =
+        remember(transfersByToLeg) {
+            transfersByToLeg.values.associateBy { it.fromLegIndex }
+        }
     val focusedPoint = ui.directions.focusedTransitStop
+    val dark = isAppDark
+    val walkColor = transitWalkColor(dark)
+    val errorColor = MaterialTheme.colorScheme.error
+    val timeColWidth = transitTimeColWidth()
+    val onlyWalkLegs = itinerary.legs.none { it.isTransit }
+    val firstTransitIndex = itinerary.legs.indexOfFirst { it.isTransit }
+    val lastTransitIndex = itinerary.legs.indexOfLast { it.isTransit }
+    val firstRailIndex = itinerary.legs.indexOfFirst { it.mode in RAIL_MODES }
+    val hasInitialWalk =
+        itinerary.legs.firstOrNull()?.let { !it.isTransit && (isMeaningfulWalk(it) || onlyWalkLegs) } == true
+    val hasTrailingWalk =
+        itinerary.legs.size > 1 && itinerary.legs.lastOrNull()?.let { !it.isTransit && isMeaningfulWalk(it) } == true
 
     Column(
         modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),
-        verticalArrangement = Arrangement.spacedBy(Space.sm),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         if (itinerary.hasCancelledLeg || itinerary.hasMissedConnection) {
             TransitDisruptionBanner(
@@ -1067,9 +1173,17 @@ internal fun TransitTripDetailView(
                 onSelectTrip = ui.onSelectTransitTrip,
                 onLoadLater = ui.onLaterTransit,
             )
+            Spacer(Modifier.height(Space.sm))
+        } else if (itinerary.hasTightConnection) {
+            TransitTightBanner(
+                found = found,
+                now = now,
+                onSelectTrip = ui.onSelectTransitTrip,
+                onLoadLater = ui.onLaterTransit,
+            )
+            Spacer(Modifier.height(Space.sm))
         }
 
-        val onlyWalkLegs = itinerary.legs.none { it.isTransit }
         itinerary.legs.forEachIndexed { index, leg ->
             if (!leg.isTransit) {
                 val isFirst = index == 0
@@ -1077,6 +1191,7 @@ internal fun TransitTripDetailView(
                 // Intermediate walk legs are rendered as part of the transfer row before the next transit leg.
                 if ((isFirst || isLast) && (isMeaningfulWalk(leg) || onlyWalkLegs)) {
                     val unit = currentDistanceUnit
+                    val zone = resolveTransitZone(leg.from.timeZoneId ?: leg.to.timeZoneId)
                     val toName = leg.to.name.takeIf { it.isNotBlank() && it != "START" && it != "END" }
                     val label =
                         when {
@@ -1084,19 +1199,39 @@ internal fun TransitTripDetailView(
                             isLast -> "Walk ${walkText(leg, unit)} to destination"
                             else -> "Walk ${walkText(leg, unit)}"
                         }
-                    TransitWalkLegRow(
+                    val timeStamp =
+                        if (isFirst) {
+                            leg.from.plannedTime
+                                ?.let { formatTransitClock(it, zone, now) }
+                                .orEmpty()
+                        } else {
+                            leg.to.plannedArrivalTime
+                                ?.let { formatTransitClock(it, zone, now) }
+                                .orEmpty()
+                        }
+                    TransitTimelineWalkRow(
+                        timeText = timeStamp,
                         label = label,
+                        walkColor = walkColor,
+                        timeColWidth = timeColWidth,
+                        topSegment = if (isLast && !isFirst) TrackSegment.Dotted(walkColor) else null,
+                        bottomSegment = if (isFirst && (!onlyWalkLegs || itinerary.legs.size > 1)) TrackSegment.Dotted(walkColor) else null,
+                        trackTag = if (isFirst) "transit-track-0-walk" else "transit-track-end-walk",
                         onClick = if (leg.boundingBox() != null) ({ ui.onFocusTransitLeg(leg) }) else null,
                     )
                 }
             } else {
                 val transfer = transfersByToLeg[index]
                 if (transfer != null) {
-                    TransitTransferRow(
+                    val transferColor = if (transfer.missedConnection) errorColor else walkColor
+                    TransitTimelineTransferRow(
                         transfer = transfer,
                         nextLeg = leg,
                         prevLeg = itinerary.legs[transfer.fromLegIndex],
                         now = now,
+                        trackColor = transferColor,
+                        timeColWidth = timeColWidth,
+                        trackTag = "transit-track-$index-transfer",
                         onFocus = {
                             val walk = transfer.walkLeg
                             if (walk != null && walk.points.size >= 2) {
@@ -1107,10 +1242,39 @@ internal fun TransitTripDetailView(
                         },
                     )
                 }
-                TransitLegBlock(
+                val topAtBoarding =
+                    when {
+                        transfer != null -> TrackSegment.Dotted(if (transfer.missedConnection) errorColor else walkColor)
+                        index == firstTransitIndex && hasInitialWalk -> TrackSegment.Dotted(walkColor)
+                        else -> null
+                    }
+                val outgoingTransfer = transfersByFromLeg[index]
+                val bottomAtAlighting =
+                    when {
+                        outgoingTransfer != null -> {
+                            TrackSegment.Dotted(if (outgoingTransfer.missedConnection) errorColor else walkColor)
+                        }
+
+                        index == lastTransitIndex && hasTrailingWalk -> {
+                            TrackSegment.Dotted(walkColor)
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
+                val legOcc =
+                    leg.occupancy
+                        ?: itinerary.occupancy?.takeIf { index == firstRailIndex }
+                TransitLegTimeline(
                     itineraryId = itinerary.id,
                     legIndex = index,
                     leg = leg,
+                    legColor = transitLegColor(leg, dark),
+                    legOccupancy = legOcc,
+                    timeColWidth = timeColWidth,
+                    topAtBoarding = topAtBoarding,
+                    bottomAtAlighting = bottomAtAlighting,
                     now = now,
                     focusedPoint = focusedPoint,
                     onOpenRun = if (!leg.tripId.isNullOrBlank()) ({ ui.onOpenTransitLegRun(leg) }) else null,
@@ -1121,7 +1285,7 @@ internal fun TransitTripDetailView(
             }
         }
 
-        Spacer(Modifier.height(Space.xs))
+        Spacer(Modifier.height(Space.sm))
         TransitAttributionFooter(enrichedBySwiss = found.plan.enrichedBySwiss)
         Spacer(Modifier.height(Space.md))
     }
@@ -1199,28 +1363,122 @@ private fun TransitDisruptionBanner(
 }
 
 @Composable
-private fun TransitWalkLegRow(
-    label: String,
-    onClick: (() -> Unit)?,
+private fun TransitTightBanner(
+    found: RouteStatus.TransitFound,
+    now: Instant,
+    onSelectTrip: (Int) -> Unit,
+    onLoadLater: () -> Unit,
 ) {
+    val nextIndex = found.plan.nextSaferOptionIndex(found.selectedIndex)
+    val nextTrip = nextIndex?.let { found.plan.itineraries[it] }
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = TouchTarget)
-                .then(
-                    if (onClick != null) {
-                        Modifier.clickable(role = Role.Button, onClickLabel = "Show walk on map", onClick = onClick)
-                    } else {
-                        Modifier
-                    },
-                ),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
     ) {
+        Column(
+            Modifier.padding(Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                Icon(
+                    AppIcons.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    "Tight connection",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Text(
+                "Less than 2 min to spare at the change.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (nextIndex != null && nextTrip != null) {
+                val zone = resolveTransitZone(nextTrip.timeZoneId)
+                val nextDep = formatTransitClock(nextTrip.firstTransitLeg?.from?.plannedTime ?: nextTrip.startTime, zone, now)
+                OutlinedButton(
+                    onClick = { onSelectTrip(nextIndex) },
+                    modifier = Modifier.heightIn(min = TouchTarget),
+                ) {
+                    Text("Next safer option · $nextDep")
+                }
+            } else if (found.plan.nextCursor != null) {
+                OutlinedButton(
+                    onClick = onLoadLater,
+                    enabled = !found.loadingLater,
+                    modifier = Modifier.heightIn(min = TouchTarget),
+                ) {
+                    Text(if (found.loadingLater) "Loading later…" else "Load later trips")
+                }
+                if (found.pagingError) {
+                    Text(
+                        "Couldn't load more trips",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransitTimelineWalkRow(
+    timeText: String,
+    label: String,
+    walkColor: Color,
+    timeColWidth: Dp,
+    topSegment: TrackSegment?,
+    bottomSegment: TrackSegment?,
+    trackTag: String,
+    onClick: (() -> Unit)?,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = "Show walk on map", onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.width(timeColWidth).padding(vertical = Space.sm),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (timeText.isNotEmpty()) {
+                Text(
+                    timeText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.width(Space.xs))
+        TransitTimelineTrack(
+            topSegment = topSegment,
+            bottomSegment = bottomSegment,
+            dotColor = walkColor,
+            dotRadiusDp = 3f,
+            modifier = Modifier.testTag(trackTag),
+        )
+        Spacer(Modifier.width(Space.sm))
         Row(
-            Modifier.padding(horizontal = Space.md, vertical = Space.sm),
+            Modifier.weight(1f).heightIn(min = TouchTarget).padding(vertical = Space.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
@@ -1228,7 +1486,7 @@ private fun TransitWalkLegRow(
                 AppIcons.Walk,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
             Text(
                 label,
@@ -1241,67 +1499,90 @@ private fun TransitWalkLegRow(
 }
 
 @Composable
-private fun TransitTransferRow(
+private fun TransitTimelineTransferRow(
     transfer: TransitTransferInfo,
     nextLeg: TransitLeg,
     prevLeg: TransitLeg,
     now: Instant,
+    trackColor: Color,
+    timeColWidth: Dp,
+    trackTag: String,
     onFocus: () -> Unit,
 ) {
     val walk = transfer.walkLeg?.takeIf(::isMeaningfulWalk)
     val mins = transfer.changeMinutes
+    val unit = currentDistanceUnit
     val text =
-        if (transfer.missedConnection) {
-            val zone = resolveTransitZone(prevLeg.to.timeZoneId ?: nextLeg.from.timeZoneId)
-            val arrTime = prevLeg.to.expectedArrivalTime?.let { formatTransitClock(it, zone, now) }
-            val depTime = nextLeg.from.expectedTime?.let { formatTransitClock(it, zone, now) }
-            val detail =
-                if (arrTime != null && depTime != null) {
-                    "Missed connection · arrives $arrTime, next leaves $depTime"
-                } else {
-                    "Missed connection"
-                }
-            if (walk != null) "$detail · Walk ${walkText(walk, currentDistanceUnit)}" else detail
-        } else {
-            val changePart = if (mins != null) "${mins.coerceAtLeast(0)} min change" else "Change"
-            val walkPart =
-                if (walk != null) {
-                    val dest = walk.to.name.takeIf { it.isNotBlank() && it != walk.from.name }
-                    val w = walkText(walk, currentDistanceUnit)
-                    if (dest != null) " · Walk $w to $dest" else " · Walk $w"
-                } else {
-                    ""
-                }
-            "$changePart$walkPart"
+        when {
+            transfer.missedConnection -> {
+                val zone = resolveTransitZone(prevLeg.to.timeZoneId ?: nextLeg.from.timeZoneId)
+                val arrTime = prevLeg.to.expectedArrivalTime?.let { formatTransitClock(it, zone, now) }
+                val depTime = nextLeg.from.expectedTime?.let { formatTransitClock(it, zone, now) }
+                val detail =
+                    if (arrTime != null && depTime != null) {
+                        "Missed connection · arrives $arrTime, next leaves $depTime"
+                    } else {
+                        "Missed connection"
+                    }
+                if (walk != null) "$detail · Walk ${walkText(walk, unit)}" else detail
+            }
+
+            transfer.tightConnection -> {
+                tightChangeText(transfer)
+            }
+
+            walk != null && mins != null -> {
+                val dist =
+                    walk.distanceMeters
+                        ?.takeIf { it >= 10.0 }
+                        ?.let { " (${formatDistance(it, unit)})" }
+                        .orEmpty()
+                val walkMins = transfer.walkMinutes ?: (walk.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
+                "${mins.coerceAtLeast(0)} min change · $walkMins min walk$dist"
+            }
+
+            walk != null -> {
+                "Walk ${walkText(walk, unit)}"
+            }
+
+            mins != null -> {
+                "${mins.coerceAtLeast(0)} min change"
+            }
+
+            else -> {
+                "Change"
+            }
         }
-    val container =
-        if (transfer.missedConnection) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
-        }
-    val contentColor =
-        if (transfer.missedConnection) {
-            MaterialTheme.colorScheme.onErrorContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        }
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = container,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = TouchTarget)
-                .clickable(role = Role.Button, onClickLabel = "Show transfer on map", onClick = onFocus),
+    val warn = transfer.missedConnection || transfer.tightConnection
+    val contentColor = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clickable(role = Role.Button, onClickLabel = "Show transfer on map", onClick = onFocus),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Spacer(Modifier.width(timeColWidth + Space.xs))
+        TransitTimelineTrack(
+            topSegment = TrackSegment.Dotted(trackColor),
+            bottomSegment = TrackSegment.Dotted(trackColor),
+            dotColor = null,
+            dotRadiusDp = 0f,
+            modifier = Modifier.testTag(trackTag),
+        )
+        Spacer(Modifier.width(Space.sm))
         Row(
-            Modifier.padding(horizontal = Space.md, vertical = Space.sm),
+            Modifier.weight(1f).heightIn(min = TouchTarget).padding(vertical = Space.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             Icon(
-                if (walk != null) AppIcons.Walk else AppIcons.Schedule,
+                when {
+                    warn -> AppIcons.Warning
+                    walk != null -> AppIcons.Walk
+                    else -> AppIcons.Schedule
+                },
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier.size(16.dp),
@@ -1309,7 +1590,7 @@ private fun TransitTransferRow(
             Text(
                 text,
                 style = MaterialTheme.typography.bodySmall,
-                fontWeight = if (transfer.missedConnection) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (warn) FontWeight.SemiBold else FontWeight.Medium,
                 color = contentColor,
                 modifier = Modifier.weight(1f),
             )
@@ -1319,10 +1600,15 @@ private fun TransitTransferRow(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TransitLegBlock(
+private fun TransitLegTimeline(
     itineraryId: String,
     legIndex: Int,
     leg: TransitLeg,
+    legColor: Color,
+    legOccupancy: TransitOccupancy?,
+    timeColWidth: Dp,
+    topAtBoarding: TrackSegment?,
+    bottomAtAlighting: TrackSegment?,
     now: Instant,
     focusedPoint: to.pubky.maps.links.GeoPoint?,
     onOpenRun: (() -> Unit)?,
@@ -1330,114 +1616,104 @@ private fun TransitLegBlock(
     onFocusStop: (TransitStopPoint) -> Unit,
     onOpenStopPlace: (TransitStopPoint) -> Unit,
 ) {
-    val legColor = transitLegColor(leg)
     val zone = resolveTransitZone(leg.from.timeZoneId ?: leg.to.timeZoneId)
     var stopsExpanded by rememberSaveable(itineraryId, legIndex) { mutableStateOf(false) }
     val errorColor = MaterialTheme.colorScheme.error
-    val timeColWidth = transitTimeColWidth()
+    val solid = TrackSegment.Solid(legColor)
 
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, if (leg.cancelled) errorColor else MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(vertical = Space.sm)) {
-            // Line badge + train/line name + direction (opens full vehicle run when tripId is present).
-            val headerModifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = TouchTarget)
-                    .then(
-                        if (onOpenRun != null) {
-                            Modifier.clickable(
-                                role = Role.Button,
-                                onClickLabel = "Show full run of ${leg.badgeLabel}",
-                                onClick = onOpenRun,
+    // Boarding stop
+    TransitTimelineStopRow(
+        stop = leg.from,
+        mode = leg.mode,
+        zone = zone,
+        now = now,
+        legColor = legColor,
+        timeColWidth = timeColWidth,
+        topSegment = topAtBoarding,
+        bottomSegment = solid,
+        isMajor = true,
+        focused = leg.from.point != null && leg.from.point == focusedPoint,
+        trackTag = "transit-track-$legIndex-from",
+        onFocusStop = { onFocusStop(leg.from) },
+        onOpenPlace = { onOpenStopPlace(leg.from) },
+    )
+
+    // Line badge + direction + ride duration + plain-text stops fold on the solid vertical line
+    val durLabel = durationText(leg.durationSeconds.toDouble())
+    val rideText = if (leg.intermediateStops.isEmpty()) "$durLabel · Non-stop" else durLabel
+    val showOccupancy = leg.mode in RAIL_MODES && legOccupancy?.hasMediumOrHigh == true
+    val highOccupancy = legOccupancy?.firstClass == 3 || legOccupancy?.secondClass == 3
+    val canFocusLeg = leg.boundingBox() != null
+    val largeFont = LocalDensity.current.fontScale >= 1.3f
+
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Spacer(Modifier.width(timeColWidth + Space.xs + 16.dp + Space.sm))
+            Column(Modifier.weight(1f).padding(vertical = Space.xs)) {
+                val runMod =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = TouchTarget)
+                        .clip(MaterialTheme.shapes.small)
+                        .then(
+                            if (onOpenRun != null) {
+                                Modifier.clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Show full run of ${leg.badgeLabel}",
+                                    onClick = onOpenRun,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ).padding(vertical = Space.xs)
+                Box(runMod, contentAlignment = Alignment.CenterStart) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs),
+                    ) {
+                        TransitLineBadge(leg, Modifier.align(Alignment.CenterVertically))
+                        leg.lineDetailName?.let { detail ->
+                            Text(
+                                detail,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (onOpenRun != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.align(Alignment.CenterVertically),
                             )
-                        } else {
-                            Modifier
-                        },
-                    ).padding(horizontal = Space.md, vertical = Space.xs)
-            Row(headerModifier, verticalAlignment = Alignment.CenterVertically) {
-                FlowRow(
-                    Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                    verticalArrangement = Arrangement.spacedBy(Space.xs),
-                ) {
-                    TransitLineBadge(leg, Modifier.align(Alignment.CenterVertically))
-                    leg.lineDetailName?.let { detail ->
-                        Text(
-                            detail,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (onOpenRun != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.align(Alignment.CenterVertically),
-                        )
-                    }
-                    leg.headsign?.let { dir ->
-                        Text(
-                            "→ $dir",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.align(Alignment.CenterVertically),
-                        )
-                    }
-                    if (leg.cancelled) {
-                        Text(
-                            "Cancelled",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = errorColor,
-                            modifier = Modifier.align(Alignment.CenterVertically),
-                        )
+                        }
+                        leg.headsign?.let { dir ->
+                            Text(
+                                "→ $dir",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
+                        }
+                        if (showOccupancy) {
+                            Icon(
+                                AppIcons.Group,
+                                contentDescription = occupancySpokenText(legOccupancy),
+                                tint = if (highOccupancy) errorColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp).align(Alignment.CenterVertically),
+                            )
+                        }
+                        if (leg.cancelled) {
+                            Text(
+                                "Cancelled",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = errorColor,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
+                        }
                     }
                 }
-                if (onOpenRun != null) {
-                    Icon(
-                        AppIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
 
-            // Departure stop
-            TransitTimelineStopRow(
-                stop = leg.from,
-                zone = zone,
-                now = now,
-                legColor = legColor,
-                timeColWidth = timeColWidth,
-                isFirst = true,
-                isLast = false,
-                isMajor = true,
-                focused = leg.from.point != null && leg.from.point == focusedPoint,
-                onFocusStop = { onFocusStop(leg.from) },
-                onOpenPlace = { onOpenStopPlace(leg.from) },
-            )
-
-            // Ride duration (tap to fit leg on map) + foldable intermediate stops button
-            val durLabel = durationText(leg.durationSeconds.toDouble())
-            val rideText =
-                listOfNotNull(
-                    durLabel,
-                    "Non-stop".takeIf { leg.intermediateStops.isEmpty() },
-                    leg.agencyName?.takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
-            Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Time spacer + coloured bar aligned with TransitTimelineStopRow
-                Spacer(Modifier.width(Space.md + timeColWidth + Space.xs))
-                TransitTimelineTrack(color = legColor, drawTop = true, drawBottom = true, dotRadiusDp = 0f)
-                Spacer(Modifier.width(Space.sm))
-                val largeFont = LocalDensity.current.fontScale >= 1.3f
-                val canFocusLeg = leg.boundingBox() != null
-                val rideClickBox: @Composable (Modifier) -> Unit = { boxMod ->
+                val rideBox: @Composable (Modifier) -> Unit = { boxMod ->
                     Box(
                         boxMod
                             .heightIn(min = TouchTarget)
@@ -1448,7 +1724,7 @@ private fun TransitLegBlock(
                                 } else {
                                     Modifier
                                 },
-                            ).padding(horizontal = Space.xs, vertical = Space.xs),
+                            ).padding(vertical = Space.xs),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         Text(
@@ -1458,96 +1734,109 @@ private fun TransitLegBlock(
                         )
                     }
                 }
-                val stopsButton: (@Composable () -> Unit)? =
+                val stopsToggle: (@Composable () -> Unit)? =
                     if (leg.intermediateStops.isNotEmpty()) {
                         {
                             val stopCount = leg.intermediateStops.size
                             val stopsLabel = if (stopCount == 1) "1 stop" else "$stopCount stops"
-                            Surface(
-                                onClick = { stopsExpanded = !stopsExpanded },
-                                shape = pillShape(36.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.heightIn(min = TouchTarget),
+                            Row(
+                                Modifier
+                                    .heightIn(min = TouchTarget)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = if (stopsExpanded) "Hide stops" else "Show stops",
+                                        onClick = { stopsExpanded = !stopsExpanded },
+                                    ).padding(horizontal = Space.xs, vertical = Space.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Row(
-                                    Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        stopsLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                    Icon(
-                                        if (stopsExpanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
-                                        contentDescription = if (stopsExpanded) "Hide stops" else "Show stops",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
+                                Text(
+                                    stopsLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                Icon(
+                                    if (stopsExpanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
                     } else {
                         null
                     }
                 if (largeFont) {
-                    Column(
-                        Modifier.weight(1f).padding(end = Space.sm, top = Space.xs, bottom = Space.xs),
-                        verticalArrangement = Arrangement.spacedBy(Space.xs),
-                    ) {
-                        rideClickBox(Modifier)
-                        stopsButton?.invoke()
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        rideBox(Modifier)
+                        stopsToggle?.invoke()
                     }
                 } else {
                     Row(
-                        Modifier.weight(1f).padding(end = Space.sm),
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Space.sm),
                     ) {
-                        rideClickBox(Modifier.weight(1f))
-                        stopsButton?.invoke()
+                        rideBox(Modifier.weight(1f))
+                        stopsToggle?.invoke()
                     }
                 }
             }
-
-            if (stopsExpanded) {
-                leg.intermediateStops.forEach { stop ->
-                    TransitTimelineStopRow(
-                        stop = stop,
-                        zone = resolveTransitZone(stop.timeZoneId ?: leg.from.timeZoneId),
-                        now = now,
-                        legColor = legColor,
-                        timeColWidth = timeColWidth,
-                        isFirst = false,
-                        isLast = false,
-                        isMajor = false,
-                        focused = stop.point != null && stop.point == focusedPoint,
-                        onFocusStop = { onFocusStop(stop) },
-                        onOpenPlace = { onOpenStopPlace(stop) },
-                    )
-                }
-            }
-
-            // Arrival stop
-            TransitTimelineStopRow(
-                stop = leg.to,
-                zone = resolveTransitZone(leg.to.timeZoneId ?: leg.from.timeZoneId),
-                now = now,
-                legColor = legColor,
-                timeColWidth = timeColWidth,
-                isFirst = false,
-                isLast = true,
-                isMajor = true,
-                focused = leg.to.point != null && leg.to.point == focusedPoint,
-                onFocusStop = { onFocusStop(leg.to) },
-                onOpenPlace = { onOpenStopPlace(leg.to) },
-                preferArrivalTime = true,
+        }
+        Box(
+            Modifier.matchParentSize().padding(start = timeColWidth + Space.xs),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            TransitTimelineTrack(
+                topSegment = solid,
+                bottomSegment = solid,
+                dotColor = null,
+                dotRadiusDp = 0f,
+                modifier = Modifier.width(16.dp).fillMaxHeight().testTag("transit-track-$legIndex-ride"),
             )
         }
     }
+
+    if (stopsExpanded) {
+        leg.intermediateStops.forEachIndexed { stopIdx, stop ->
+            TransitTimelineStopRow(
+                stop = stop,
+                mode = leg.mode,
+                zone = resolveTransitZone(stop.timeZoneId ?: leg.from.timeZoneId),
+                now = now,
+                legColor = legColor,
+                timeColWidth = timeColWidth,
+                topSegment = solid,
+                bottomSegment = solid,
+                isMajor = false,
+                focused = stop.point != null && stop.point == focusedPoint,
+                trackTag = "transit-track-$legIndex-mid-$stopIdx",
+                onFocusStop = { onFocusStop(stop) },
+                onOpenPlace = { onOpenStopPlace(stop) },
+            )
+        }
+    }
+
+    // Alighting stop
+    TransitTimelineStopRow(
+        stop = leg.to,
+        mode = leg.mode,
+        zone = resolveTransitZone(leg.to.timeZoneId ?: leg.from.timeZoneId),
+        now = now,
+        legColor = legColor,
+        timeColWidth = timeColWidth,
+        topSegment = solid,
+        bottomSegment = bottomAtAlighting,
+        isMajor = true,
+        focused = leg.to.point != null && leg.to.point == focusedPoint,
+        trackTag = "transit-track-$legIndex-to",
+        onFocusStop = { onFocusStop(leg.to) },
+        onOpenPlace = { onOpenStopPlace(leg.to) },
+        preferArrivalTime = true,
+    )
 }
 
 @Composable
@@ -1559,14 +1848,16 @@ private fun transitTimeColWidth(): Dp {
 @Composable
 private fun TransitTimelineStopRow(
     stop: TransitStopPoint,
+    mode: TransitLegMode,
     zone: TimeZone,
     now: Instant,
     legColor: Color,
     timeColWidth: Dp,
-    isFirst: Boolean,
-    isLast: Boolean,
+    topSegment: TrackSegment?,
+    bottomSegment: TrackSegment?,
     isMajor: Boolean,
     focused: Boolean,
+    trackTag: String? = null,
     onFocusStop: () -> Unit,
     onOpenPlace: () -> Unit,
     preferArrivalTime: Boolean = false,
@@ -1587,7 +1878,7 @@ private fun TransitTimelineStopRow(
     val delay = stop.computedDelayMinutes?.takeIf { it > 0 }
     val track = stop.shownTrack
     val hasPoint = stop.point != null
-    val trackColor = if (muted) legColor.copy(alpha = 0.35f) else legColor
+    val dotColor = if (muted) legColor.copy(alpha = 0.35f) else legColor
     val nameColor =
         when {
             stop.cancelled -> errorColor
@@ -1601,29 +1892,34 @@ private fun TransitTimelineStopRow(
             Color.Transparent
         }
 
+    // Never put vertical padding on the row/container holding TransitTimelineTrack, so its Canvas
+    // spans 100% of the row height and meets neighbouring rows without breaking the vertical line.
     Row(
         Modifier
             .fillMaxWidth()
             .background(rowBg)
-            .height(IntrinsicSize.Min)
-            .padding(start = Space.md, end = Space.xs),
+            .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Clickable main area: time + timeline dot + stop name/platform -> moves map to stop
         Row(
             Modifier
-                .weight(1f)
-                .heightIn(min = TouchTarget)
+                .fillMaxHeight()
                 .then(
                     if (hasPoint) {
-                        Modifier.clickable(role = Role.Button, onClickLabel = "Show ${stop.name} on map", onClick = onFocusStop)
+                        Modifier
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(role = Role.Button, onClickLabel = "Show ${stop.name} on map", onClick = onFocusStop)
+                            .semantics(mergeDescendants = true) {}
                     } else {
                         Modifier
                     },
-                ).padding(vertical = Space.xs),
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.width(timeColWidth), horizontalAlignment = Alignment.Start) {
+            Column(
+                Modifier.width(timeColWidth).padding(vertical = Space.xs),
+                horizontalAlignment = Alignment.Start,
+            ) {
                 Text(
                     dwellText,
                     style = if (isMajor) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
@@ -1641,51 +1937,59 @@ private fun TransitTimelineStopRow(
             }
             Spacer(Modifier.width(Space.xs))
             TransitTimelineTrack(
-                color = trackColor,
-                drawTop = !isFirst,
-                drawBottom = !isLast,
+                topSegment = topSegment,
+                bottomSegment = bottomSegment,
+                dotColor = dotColor,
                 dotRadiusDp = if (isMajor) 5f else 3.2f,
+                modifier = if (trackTag != null) Modifier.testTag(trackTag) else Modifier,
             )
-            Spacer(Modifier.width(Space.sm))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    stop.name,
-                    style = if (isMajor) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-                    fontWeight = if (isMajor) FontWeight.SemiBold else FontWeight.Normal,
-                    color = nameColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val subParts =
-                    buildList {
-                        roleTag?.let(::add)
-                        if (stop.cancelled) {
-                            add("Cancelled")
-                        } else if (track != null) {
-                            val plat =
-                                if (stop.platformChanged && stop.scheduledTrack != null) {
-                                    "Pl.\u00A0$track (was ${stop.scheduledTrack})"
-                                } else {
-                                    "Pl.\u00A0$track"
-                                }
-                            add(plat)
-                        }
-                    }
-                if (subParts.isNotEmpty()) {
-                    Text(
-                        subParts.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (stop.cancelled || stop.platformChanged) errorColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
         }
-        if (hasPoint) {
-            IconButton(onClick = onOpenPlace) {
-                Icon(
-                    AppIcons.ChevronRight,
-                    contentDescription = "Open ${stop.name}",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        Spacer(Modifier.width(Space.sm))
+        Column(
+            Modifier
+                .weight(1f)
+                .heightIn(min = TouchTarget)
+                .then(
+                    if (hasPoint) {
+                        Modifier
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(role = Role.Button, onClickLabel = "Open ${stop.name}", onClick = onOpenPlace)
+                            .semantics(mergeDescendants = true) {}
+                    } else {
+                        Modifier
+                    },
+                ).padding(vertical = Space.xs),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                stop.name,
+                style = if (isMajor) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                fontWeight = if (isMajor) FontWeight.SemiBold else FontWeight.Normal,
+                color = nameColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subParts =
+                buildList {
+                    roleTag?.let(::add)
+                    if (stop.cancelled) {
+                        add("Cancelled")
+                    } else if (track != null) {
+                        val label = formatPlatformLabel(track, mode)
+                        val plat =
+                            if (stop.platformChanged && stop.scheduledTrack != null) {
+                                "$label (was ${stop.scheduledTrack})"
+                            } else {
+                                label
+                            }
+                        add(plat)
+                    }
+                }
+            if (subParts.isNotEmpty()) {
+                Text(
+                    subParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (stop.cancelled || stop.platformChanged) errorColor else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -1694,25 +1998,57 @@ private fun TransitTimelineStopRow(
 
 @Composable
 private fun TransitTimelineTrack(
-    color: Color,
-    drawTop: Boolean,
-    drawBottom: Boolean,
+    topSegment: TrackSegment?,
+    bottomSegment: TrackSegment?,
+    dotColor: Color?,
     dotRadiusDp: Float,
+    modifier: Modifier = Modifier,
 ) {
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
-    Canvas(Modifier.width(16.dp).fillMaxHeight()) {
+    Canvas(modifier.width(16.dp).fillMaxHeight()) {
         val cx = size.width / 2f
         val cy = size.height / 2f
         val stroke = 3.dp.toPx()
-        if (drawTop) {
-            drawLine(color = color, start = Offset(cx, 0f), end = Offset(cx, cy), strokeWidth = stroke)
+        val dotEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 6.dp.toPx()), phase = 0f)
+        when (topSegment) {
+            is TrackSegment.Solid -> {
+                drawLine(color = topSegment.color, start = Offset(cx, 0f), end = Offset(cx, cy), strokeWidth = stroke)
+            }
+
+            is TrackSegment.Dotted -> {
+                drawLine(
+                    color = topSegment.color,
+                    start = Offset(cx, 0f),
+                    end = Offset(cx, cy),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
+                    pathEffect = dotEffect,
+                )
+            }
+
+            null -> {}
         }
-        if (drawBottom) {
-            drawLine(color = color, start = Offset(cx, cy), end = Offset(cx, size.height), strokeWidth = stroke)
+        when (bottomSegment) {
+            is TrackSegment.Solid -> {
+                drawLine(color = bottomSegment.color, start = Offset(cx, cy), end = Offset(cx, size.height), strokeWidth = stroke)
+            }
+
+            is TrackSegment.Dotted -> {
+                drawLine(
+                    color = bottomSegment.color,
+                    start = Offset(cx, cy),
+                    end = Offset(cx, size.height),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
+                    pathEffect = dotEffect,
+                )
+            }
+
+            null -> {}
         }
-        if (dotRadiusDp > 0f) {
+        if (dotRadiusDp > 0f && dotColor != null) {
             val r = dotRadiusDp.dp.toPx()
-            drawCircle(color = color, radius = r + 1.5.dp.toPx(), center = Offset(cx, cy))
+            drawCircle(color = dotColor, radius = r + 1.5.dp.toPx(), center = Offset(cx, cy))
             drawCircle(color = surfaceColor, radius = r * 0.65f, center = Offset(cx, cy))
         }
     }
@@ -1730,6 +2066,7 @@ internal fun TransitTripRunView(
     now: Instant,
     modifier: Modifier = Modifier,
 ) {
+    val dark = isAppDark
     Column(
         modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),
         verticalArrangement = Arrangement.spacedBy(Space.sm),
@@ -1784,7 +2121,7 @@ internal fun TransitTripRunView(
                 val fullLeg = run.run.leg ?: run.leg
                 val stops = remember(fullLeg) { fullLeg.allStops() }
                 val rideRange = remember(stops, run.leg) { findRideRangeInTripRun(stops, run.leg.from, run.leg.to) }
-                val legColor = transitLegColor(fullLeg)
+                val legColor = transitLegColor(fullLeg, dark)
                 val timeColWidth = transitTimeColWidth()
                 val focusedPoint = ui.directions.focusedTransitStop
                 val summary =
@@ -1798,38 +2135,50 @@ internal fun TransitTripRunView(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    Column(Modifier.padding(vertical = Space.xs)) {
-                        stops.forEachIndexed { idx, stop ->
-                            val inRide = rideRange == null || idx in rideRange
-                            val roleTag =
-                                when {
-                                    rideRange != null && idx == rideRange.first -> "Board"
-                                    rideRange != null && idx == rideRange.last -> "Get off"
-                                    else -> null
-                                }
-                            TransitTimelineStopRow(
-                                stop = stop,
-                                zone = resolveTransitZone(stop.timeZoneId ?: fullLeg.from.timeZoneId),
-                                now = now,
-                                legColor = legColor,
-                                timeColWidth = timeColWidth,
-                                isFirst = idx == 0,
-                                isLast = idx == stops.lastIndex,
-                                isMajor = idx == 0 || idx == stops.lastIndex || roleTag != null,
-                                focused = stop.point != null && stop.point == focusedPoint,
-                                onFocusStop = { ui.onFocusTransitStop(stop) },
-                                onOpenPlace = { ui.onOpenTransitStopPlace(stop, fullLeg.mode) },
-                                preferArrivalTime = idx == stops.lastIndex || (rideRange != null && idx == rideRange.last),
-                                muted = !inRide,
-                                roleTag = roleTag,
-                            )
-                        }
+                    stops.forEachIndexed { idx, stop ->
+                        val inRide = rideRange == null || idx in rideRange
+                        val roleTag =
+                            when {
+                                rideRange != null && idx == rideRange.first -> "Board"
+                                rideRange != null && idx == rideRange.last -> "Get off"
+                                else -> null
+                            }
+                        val topSegment =
+                            if (idx == 0) {
+                                null
+                            } else {
+                                val prevInRide = rideRange == null || (idx - 1) in rideRange
+                                TrackSegment.Solid(if (inRide && prevInRide) legColor else legColor.copy(alpha = 0.35f))
+                            }
+                        val bottomSegment =
+                            if (idx == stops.lastIndex) {
+                                null
+                            } else {
+                                val nextInRide = rideRange == null || (idx + 1) in rideRange
+                                TrackSegment.Solid(if (inRide && nextInRide) legColor else legColor.copy(alpha = 0.35f))
+                            }
+                        TransitTimelineStopRow(
+                            stop = stop,
+                            mode = fullLeg.mode,
+                            zone = resolveTransitZone(stop.timeZoneId ?: fullLeg.from.timeZoneId),
+                            now = now,
+                            legColor = legColor,
+                            timeColWidth = timeColWidth,
+                            topSegment = topSegment,
+                            bottomSegment = bottomSegment,
+                            isMajor = idx == 0 || idx == stops.lastIndex || roleTag != null,
+                            focused = stop.point != null && stop.point == focusedPoint,
+                            trackTag = "transit-run-track-$idx",
+                            onFocusStop = { ui.onFocusTransitStop(stop) },
+                            onOpenPlace = { ui.onOpenTransitStopPlace(stop, fullLeg.mode) },
+                            preferArrivalTime = idx == stops.lastIndex || (rideRange != null && idx == rideRange.last),
+                            muted = !inRide,
+                            roleTag = roleTag,
+                        )
                     }
                 }
             }

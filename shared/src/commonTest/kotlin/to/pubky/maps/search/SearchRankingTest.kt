@@ -616,6 +616,41 @@ class SearchRankingTest {
         if (hits * 10 < spec.queries.size * 9) fail("only $hits of ${spec.queries.size} right:\n" + failures.joinToString("\n"))
     }
 
+    @Test
+    fun mergedOfflinePlaceKeepsStreetNameWhenPinakesCardHasBareHouseNumber() {
+        val point = GeoPoint(47.065, 8.408)
+        val osm = OsmId(OsmType.Way, 196957343)
+        val offline =
+            to.pubky.maps.offline.OfflinePlace(
+                name = "Gotthardstrasse 22",
+                osm = osm,
+                key = "building",
+                value = "house",
+                category = "Building",
+                point = point,
+                address = "Gotthardstrasse 22, 6415 Arth",
+            )
+        val bareCard =
+            PinakesPlace(
+                uri = osm.url,
+                name = "22",
+                point = point,
+                type = "Place",
+                osm = osm,
+                collections = 1,
+                rank = 0,
+            )
+        val ranked =
+            SearchRanking.rank(
+                query = "Gotthardstrasse 22",
+                area = Fixtures.oldTownArea,
+                photon = emptyList(),
+                pinakes = listOf(bareCard),
+                offline = listOf(offline),
+            )
+        assertEquals("Gotthardstrasse 22", ranked.single().place.title)
+    }
+
     @Serializable
     private data class QuerySet(
         val lat: Double,

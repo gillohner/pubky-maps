@@ -1,8 +1,11 @@
 package to.pubky.maps.routing
 
 import androidx.compose.ui.graphics.Color
+import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -168,6 +171,7 @@ data class TransitLeg(
     val cancelled: Boolean,
     val tripId: String? = null,
     val tripShortName: String? = null,
+    val occupancy: TransitOccupancy? = null,
 ) {
     val isTransit: Boolean get() = mode.isTransit
 
@@ -210,6 +214,8 @@ data class TransitOccupancy(
     val secondClass: Int? = null,
 ) {
     val isKnown: Boolean get() = firstClass in 1..3 || secondClass in 1..3
+
+    val hasMediumOrHigh: Boolean get() = (firstClass ?: 0) >= 2 || (secondClass ?: 0) >= 2
 }
 
 /** One public transport trip option returned by the planner. */
@@ -227,6 +233,7 @@ data class TransitItinerary(
     val initialWalk: TransitLeg? get() = legs.firstOrNull()?.takeIf { !it.isTransit }
     val hasCancelledLeg: Boolean get() = legs.any { it.isTransit && (it.cancelled || it.from.cancelled || it.to.cancelled) }
     val hasMissedConnection: Boolean get() = itineraryTransfers(this).any { it.missedConnection }
+    val hasTightConnection: Boolean get() = itineraryTransfers(this).any { it.tightConnection }
     val isDisrupted: Boolean get() = hasCancelledLeg || hasMissedConnection
 
     val timeZoneId: String?
@@ -299,8 +306,25 @@ data class TransitPlan(
     val server: String,
     val enrichedBySwiss: Boolean = false,
 ) {
-    /** Index of the earliest non-disrupted itinerary departing at or after [fromIndex], else any viable one. */
+    /** Index of the earliest non-disrupted, non-tight itinerary departing at or after [fromIndex], else any non-tight one. */
+    fun nextSaferOptionIndex(fromIndex: Int): Int? {
+        val current = itineraries.getOrNull(fromIndex) ?: return null
+        val after =
+            itineraries.indices.firstOrNull { idx ->
+                idx != fromIndex &&
+                    !itineraries[idx].isDisrupted &&
+                    !itineraries[idx].hasTightConnection &&
+                    itineraries[idx].startTime >= current.startTime
+            }
+        if (after != null) return after
+        return itineraries.indices.firstOrNull { idx ->
+            idx != fromIndex && !itineraries[idx].isDisrupted && !itineraries[idx].hasTightConnection
+        }
+    }
+
+    /** Index of the earliest non-disrupted itinerary departing at or after [fromIndex] (preferring non-tight), else any viable one. */
     fun nextViableOptionIndex(fromIndex: Int): Int? {
+        nextSaferOptionIndex(fromIndex)?.let { return it }
         val current = itineraries.getOrNull(fromIndex) ?: return null
         val after =
             itineraries.indices.firstOrNull { idx ->
@@ -311,6 +335,9 @@ data class TransitPlan(
     }
 }
 
+/** Spare seconds below which a connection is flagged as tight (`< 2 min`). */
+internal const val TIGHT_TRANSFER_SPARE_SECONDS = 120L
+
 /** Change/transfer details between two consecutive transit legs ([fromLeg] -> [toLeg]). */
 data class TransitTransferInfo(
     val fromLegIndex: Int,
@@ -318,9 +345,11 @@ data class TransitTransferInfo(
     val walkLeg: TransitLeg?,
     val changeMinutes: Int?,
     val missedConnection: Boolean,
+    val tightConnection: Boolean = false,
+    val walkMinutes: Int? = null,
 )
 
-/** Computes transfer wait times and missed connections between consecutive transit legs in [itinerary]. */
+/** Computes transfer wait times, missed connections, and tight connections (< 2 min spare) in [itinerary]. */
 fun itineraryTransfers(itinerary: TransitItinerary): List<TransitTransferInfo> {
     val legs = itinerary.legs
     val transitIndices = legs.indices.filter { legs[it].isTransit }
@@ -341,6 +370,13 @@ fun itineraryTransfers(itinerary: TransitItinerary): List<TransitTransferInfo> {
                 !anyCancelled &&
                     diffSec != null &&
                     (diffSec < 0L || (walk != null && walk.durationSeconds >= 60L && diffSec < walk.durationSeconds))
+            val walkSec = walk?.durationSeconds?.coerceAtLeast(0L) ?: 0L
+            val walkMinutes =
+                walk
+                    ?.takeIf { it.durationSeconds >= 60L || (it.distanceMeters ?: 0.0) >= 50.0 }
+                    ?.let { (it.durationSeconds / 60.0).roundToInt().coerceAtLeast(1) }
+            val spareSec = diffSec?.minus(walkSec)
+            val tight = !anyCancelled && !missed && spareSec != null && spareSec < TIGHT_TRANSFER_SPARE_SECONDS
             add(
                 TransitTransferInfo(
                     fromLegIndex = fromIdx,
@@ -348,6 +384,8 @@ fun itineraryTransfers(itinerary: TransitItinerary): List<TransitTransferInfo> {
                     walkLeg = walk,
                     changeMinutes = changeMinutes,
                     missedConnection = missed,
+                    tightConnection = tight,
+                    walkMinutes = walkMinutes,
                 ),
             )
         }
@@ -705,6 +743,11 @@ fun enrichWithSwissConnections(
                             if (sec != null &&
                                 abs(sec.departureEpoch - (leg.from.plannedTime?.epochSeconds ?: sec.departureEpoch)) <= 180L
                             ) {
+                                val legOcc =
+                                    TransitOccupancy(
+                                        sec.capacity1st?.takeIf { it in 1..3 },
+                                        sec.capacity2nd?.takeIf { it in 1..3 },
+                                    ).takeIf { it.isKnown }
                                 leg.copy(
                                     from =
                                         leg.from.copy(
@@ -713,6 +756,7 @@ fun enrichWithSwissConnections(
                                         ),
                                     to = leg.to.copy(track = leg.to.track ?: sec.arrivalPlatform),
                                     realTime = leg.realTime || sec.delayMinutes != null,
+                                    occupancy = legOcc ?: leg.occupancy,
                                 )
                             } else {
                                 leg
@@ -857,6 +901,22 @@ fun TransitLegMode.fallbackColor(): Color =
 /** Line colour for [leg] on the map and in badges (GTFS `routeColor` when valid, else mode fallback). */
 fun transitLegColor(leg: TransitLeg): Color = leg.routeColorHex?.let(::parseRgbHexColor) ?: leg.mode.fallbackColor()
 
+/**
+ * Line colour for [leg] on [dark] surfaces: lifts dark colours (such as bus purple or dark GTFS
+ * route colours) toward white so they meet at least a `3.5:1` contrast against [MapColors.TransitDarkSurface].
+ */
+fun transitLegColor(
+    leg: TransitLeg,
+    dark: Boolean,
+): Color {
+    val base = transitLegColor(leg)
+    return if (dark) lightenForDarkSurface(base, minRatio = 3.5) else base
+}
+
+/** Walking timeline colour on [dark] surfaces (`>= 3.5:1` on [MapColors.TransitDarkSurface]). */
+fun transitWalkColor(dark: Boolean): Color =
+    if (dark) lightenForDarkSurface(MapColors.TransitWalk, minRatio = 3.5) else MapColors.TransitWalk
+
 /** Canonical `#rrggbb` key for grouping map layers by distinct line colour. */
 fun transitLegColorKey(leg: TransitLeg): String {
     leg.routeColorHex?.let(::normalizeHexColor)?.let { return "#$it" }
@@ -883,8 +943,12 @@ fun transitLegColorKey(leg: TransitLeg): String {
 }
 
 /** Background and high-contrast foreground colour pair for a transit line badge. */
-fun transitBadgeColors(leg: TransitLeg): Pair<Color, Color> {
-    val bg = transitLegColor(leg)
+fun transitBadgeColors(
+    leg: TransitLeg,
+    dark: Boolean = false,
+): Pair<Color, Color> {
+    val raw = transitLegColor(leg)
+    val bg = if (dark) lightenForDarkSurface(raw, minRatio = 3.0) else raw
     val bgLum = relativeLuminance(bg)
     val lightLum = relativeLuminance(MapColors.TransitBadgeLightText)
     val darkLum = relativeLuminance(MapColors.TransitBadgeDarkText)
@@ -894,9 +958,84 @@ fun transitBadgeColors(leg: TransitLeg): Pair<Color, Color> {
     return bg to fg
 }
 
+internal fun transitContrastRatio(
+    a: Color,
+    b: Color,
+): Double {
+    val la = relativeLuminance(a)
+    val lb = relativeLuminance(b)
+    return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+}
+
+internal fun lightenForDarkSurface(
+    color: Color,
+    minRatio: Double,
+    surface: Color = MapColors.TransitDarkSurface,
+): Color {
+    if (transitContrastRatio(color, surface) >= minRatio) return color
+    var lo = 0f
+    var hi = 1f
+    repeat(18) {
+        val mid = (lo + hi) * 0.5f
+        val candidate =
+            Color(
+                red = color.red + (1f - color.red) * mid,
+                green = color.green + (1f - color.green) * mid,
+                blue = color.blue + (1f - color.blue) * mid,
+                alpha = color.alpha,
+            )
+        if (transitContrastRatio(candidate, surface) >= minRatio) hi = mid else lo = mid
+    }
+    return Color(
+        red = color.red + (1f - color.red) * hi,
+        green = color.green + (1f - color.green) * hi,
+        blue = color.blue + (1f - color.blue) * hi,
+        alpha = color.alpha,
+    )
+}
+
 private fun relativeLuminance(color: Color): Double {
     fun lin(c: Float): Double = if (c <= 0.03928f) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
     return 0.2126 * lin(color.red) + 0.7152 * lin(color.green) + 0.0722 * lin(color.blue)
+}
+
+/**
+ * Formats a stop or platform [track] for [mode]: `"Stop C"` for bus, tram, ferry and cable car;
+ * `"Pl. 11"` for trains and subways. Leaves labels that already carry `"Stop"` or `"Pl."` as is.
+ */
+fun formatPlatformLabel(
+    track: String,
+    mode: TransitLegMode,
+): String {
+    val trimmed = track.trim()
+    val streetStop =
+        mode == TransitLegMode.Bus ||
+            mode == TransitLegMode.Tram ||
+            mode == TransitLegMode.Ferry ||
+            mode == TransitLegMode.CableCar
+    return if (streetStop) {
+        if (trimmed.startsWith("Stop ", ignoreCase = true)) trimmed else "Stop\u00A0$trimmed"
+    } else {
+        if (trimmed.startsWith("Pl.", ignoreCase = true) || trimmed.startsWith("Platform ", ignoreCase = true)) {
+            trimmed
+        } else {
+            "Pl.\u00A0$trimmed"
+        }
+    }
+}
+
+/** Spoken platform/stop description for TalkBack (`"stop C"` vs `"platform 11"`). */
+fun spokenPlatformLabel(
+    track: String,
+    mode: TransitLegMode,
+): String {
+    val trimmed = track.trim()
+    val streetStop =
+        mode == TransitLegMode.Bus ||
+            mode == TransitLegMode.Tram ||
+            mode == TransitLegMode.Ferry ||
+            mode == TransitLegMode.CableCar
+    return if (streetStop) "stop $trimmed" else "platform $trimmed"
 }
 
 /** Time zone for [timeZoneId], falling back to the phone's default zone. */
@@ -915,6 +1054,79 @@ fun formatTransitClock(
     val refDate = reference.toLocalDateTime(zone).date
     return if (dt.date == refDate) hhmm else "${shortWeekday(dt.dayOfWeek)} $hhmm"
 }
+
+/**
+ * Formats a chosen departure/arrival time (`"Today 16:51"`, `"Tomorrow 08:18"`, or `"Mon 08:18"`).
+ */
+fun formatTransitTimeChoiceClock(
+    instant: Instant,
+    zone: TimeZone,
+    now: Instant,
+): String {
+    val dt = instant.toLocalDateTime(zone)
+    val hhmm = "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
+    val prefix = transitDayPrefix(dt.date, now.toLocalDateTime(zone).date, includeToday = true)
+    return if (prefix != null) "$prefix $hhmm" else hhmm
+}
+
+/**
+ * Formats trip header times (`"14:05 → 14:50"`, `"Today 16:51 → 17:45"`, `"Tomorrow 08:18 → 09:12"`).
+ * Includes `"Today"` when the trip departs at least 1 hour after [now] (or when an explicit future
+ * time was chosen), and `"Tomorrow"` / weekday when on another calendar day.
+ */
+fun formatTransitHeaderTimes(
+    departure: Instant,
+    arrival: Instant,
+    zone: TimeZone,
+    now: Instant,
+    explicitTime: Boolean = false,
+): String {
+    val refDate = now.toLocalDateTime(zone).date
+    val depDt = departure.toLocalDateTime(zone)
+    val arrDt = arrival.toLocalDateTime(zone)
+    val depHhmm = "${depDt.hour.toString().padStart(2, '0')}:${depDt.minute.toString().padStart(2, '0')}"
+    val arrHhmm = "${arrDt.hour.toString().padStart(2, '0')}:${arrDt.minute.toString().padStart(2, '0')}"
+    val minsAhead = (departure - now).inWholeMinutes
+    val sayToday = depDt.date == refDate && (minsAhead >= 60L || (explicitTime && minsAhead >= 15L))
+    val depPrefix = transitDayPrefix(depDt.date, refDate, includeToday = sayToday)
+    val arrPrefix =
+        if (arrDt.date == depDt.date) {
+            null
+        } else {
+            transitDayPrefix(arrDt.date, refDate, includeToday = true)
+        }
+    val depPart = if (depPrefix != null) "$depPrefix $depHhmm" else depHhmm
+    val arrPart = if (arrPrefix != null) "$arrPrefix $arrHhmm" else arrHhmm
+    return "$depPart → $arrPart"
+}
+
+/**
+ * Relative day label for a trip card when departing on another day or noticeably later than [now]
+ * (`"Today"`, `"Tomorrow"`, `"Mon"`, etc.), or null when leaving soon today.
+ */
+fun transitCardDayLabel(
+    departure: Instant,
+    zone: TimeZone,
+    now: Instant,
+    explicitTime: Boolean = false,
+): String? {
+    val refDate = now.toLocalDateTime(zone).date
+    val depDate = departure.toLocalDateTime(zone).date
+    val minsAhead = (departure - now).inWholeMinutes
+    val sayToday = depDate == refDate && (minsAhead >= 60L || (explicitTime && minsAhead >= 15L))
+    return transitDayPrefix(depDate, refDate, includeToday = sayToday)
+}
+
+private fun transitDayPrefix(
+    date: LocalDate,
+    refDate: LocalDate,
+    includeToday: Boolean,
+): String? =
+    when (date) {
+        refDate -> if (includeToday) "Today" else null
+        refDate.plus(DatePeriod(days = 1)) -> "Tomorrow"
+        else -> shortWeekday(date.dayOfWeek)
+    }
 
 private fun shortWeekday(day: DayOfWeek): String =
     when (day) {

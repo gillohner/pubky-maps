@@ -108,8 +108,16 @@ internal fun formatStopVehicles(vehicles: List<StopVehicle>): String {
     }
 }
 
-/** The page's title: the card's name, else what the place was opened as. */
-val PlacePageState.title: String get() = card?.name ?: place.title
+/** The page's title: the card's name, else what the place was opened as, replacing a bare house number with `"Street <number>"` when known. */
+val PlacePageState.title: String
+    get() {
+        val raw = card?.name ?: place.title
+        if (!isBareHouseNumber(raw)) return raw
+        val resolved = resolveStreetPlaceName(raw, streetAddress, transitFacts())
+        if (resolved != null && !isBareHouseNumber(resolved)) return resolved
+        return place.title.takeUnless { isBareHouseNumber(it) || (place.name == null && place.query == null) }
+            ?: raw
+    }
 
 /**
  * The GPX file's description to show when neither Wikipedia nor the card brings text of its own:

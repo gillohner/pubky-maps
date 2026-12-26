@@ -1001,6 +1001,7 @@ class PlaceTextsTest {
     }
 
     @Test
+<<<<<<< HEAD
     fun fileDescriptionSuppressesRepeatedLinkedSummaryOnceCardAnswers() {
         fun linkedRef(description: String?) =
             PlaceRef(
@@ -1141,5 +1142,87 @@ class PlaceTextsTest {
                 description = "Waypoint",
             )
         assertEquals("Waypoint", PlacePageState(plain, card = null).fileDescription())
+    }
+
+    @Test
+    fun bareHouseNumberResolvesToStreetAndNumberEverywhere() {
+        val point = GeoPoint(47.065, 8.408)
+        val bareRefWithAddress =
+            PlaceRef(
+                uri = "https://www.openstreetmap.org/way/196957343",
+                name = "22",
+                point = point,
+                osm = OsmId(OsmType.Way, 196957343),
+                source = PlaceSource.Map,
+                address = "Gotthardstrasse 22, 6415 Arth",
+            )
+        assertEquals("Gotthardstrasse 22", bareRefWithAddress.title)
+
+        val bareCardWithFacts =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/way/196957343",
+                        name = "22",
+                        point = point,
+                        osm = OsmId(OsmType.Way, 196957343),
+                        source = PlaceSource.Map,
+                    ),
+                card =
+                    PlaceCardInfo(
+                        id = "c22",
+                        uri = "https://www.openstreetmap.org/way/196957343",
+                        name = "22",
+                        type = "Place",
+                        category = "building/house",
+                        address = null,
+                        lat = point.lat,
+                        lon = point.lon,
+                        description = null,
+                        image = null,
+                        credits = emptyList(),
+                        attribution = null,
+                        alsoOn = emptyList(),
+                        refs = emptyList(),
+                        collections = 0,
+                        facts = mapOf("addr:street" to "Luzernerstrasse", "addr:housenumber" to "22"),
+                    ),
+            )
+        assertEquals("Luzernerstrasse 22", bareCardWithFacts.title)
+
+        val bareCardWithAddressOnly =
+            bareCardWithFacts.copy(
+                card = bareCardWithFacts.card!!.copy(address = "Seestrasse 22, 6402 Merlischachen", facts = emptyMap()),
+            )
+        assertEquals("Seestrasse 22", bareCardWithAddressOnly.title)
+
+        val photonStreetWithBareCard =
+            PlacePageState(
+                place = bareRefWithAddress.copy(name = "Dorfstrasse 22", address = null),
+                card = bareCardWithFacts.card!!.copy(facts = emptyMap()),
+            )
+        assertEquals("Dorfstrasse 22", photonStreetWithBareCard.title)
+
+        val realNamedNumber =
+            bareCardWithFacts.copy(
+                card = bareCardWithFacts.card!!.copy(name = "Café 1842"),
+            )
+        assertEquals("Café 1842", realNamedNumber.title)
+
+        val offlineKeptFactsWithoutCard =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/way/196957343",
+                        name = "22",
+                        point = point,
+                        osm = OsmId(OsmType.Way, 196957343),
+                        source = PlaceSource.Map,
+                    ),
+                card = null,
+                keptDetails = KeptDetails(mapOf("addr:street" to "Rigistrasse", "addr:housenumber" to "22"), 1_000L),
+            )
+        assertEquals("Rigistrasse 22", offlineKeptFactsWithoutCard.title)
+>>>>>>> b2885dd6 (feat(transit): calm box-free trip timeline, tight changes, and street-numbered names)
     }
 }

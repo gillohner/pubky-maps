@@ -973,4 +973,160 @@ class TransitTest {
         assertEquals(179.95, tripBox.west, 1e-6)
         assertEquals(180.05, tripBox.east, 1e-6)
     }
+
+    @Test
+    fun tightTransferDetectedWhenLessThanTwoMinutesSpareAndSaferOptionPreferred() {
+        val p = GeoPoint(47.05, 8.31)
+        val bus =
+            TransitLeg(
+                mode = TransitLegMode.Bus,
+                routeShortName = "1",
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = "Luzern",
+                agencyName = "vbl",
+                from = TransitStopPoint("Kriens", p, time = Instant.parse("2026-12-26T16:50:00Z")),
+                to = TransitStopPoint("Luzern", p, arrivalTime = Instant.parse("2026-12-26T17:02:00Z")),
+                durationSeconds = 720,
+                distanceMeters = null,
+                points = listOf(p, p),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val walk4 =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Luzern", p),
+                to = TransitStopPoint("Luzern Bahnhof", p),
+                durationSeconds = 240,
+                distanceMeters = 330.0,
+                points = listOf(p, p),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val trainAt06 =
+            bus.copy(
+                mode = TransitLegMode.Rail,
+                routeShortName = "S3",
+                from = TransitStopPoint("Luzern Bahnhof", p, time = Instant.parse("2026-12-26T17:06:00Z")),
+                to = TransitStopPoint("Merlischachen", p, arrivalTime = Instant.parse("2026-12-26T17:20:00Z")),
+            )
+        val tightTrip =
+            TransitItinerary(
+                id = "tight-0",
+                startTime = Instant.parse("2026-12-26T16:50:00Z"),
+                endTime = Instant.parse("2026-12-26T17:20:00Z"),
+                durationSeconds = 1800,
+                transfers = 1,
+                legs = listOf(bus, walk4, trainAt06),
+            )
+        val info0 = itineraryTransfers(tightTrip).single()
+        assertFalse(info0.missedConnection)
+        assertTrue(info0.tightConnection)
+        assertEquals(4, info0.changeMinutes)
+        assertEquals(4, info0.walkMinutes)
+        assertTrue(tightTrip.hasTightConnection)
+
+        // 1 min spare (5 min change, 4 min walk) -> still tight
+        val trainAt07 = trainAt06.copy(from = trainAt06.from.copy(time = Instant.parse("2026-12-26T17:07:00Z")))
+        assertTrue(tightTrip.copy(id = "tight-1", legs = listOf(bus, walk4, trainAt07)).hasTightConnection)
+
+        // 2 min spare (6 min change, 4 min walk) -> safe
+        val trainAt08 = trainAt06.copy(from = trainAt06.from.copy(time = Instant.parse("2026-12-26T17:08:00Z")))
+        val safeTrip =
+            tightTrip.copy(
+                id = "safe",
+                startTime = Instant.parse("2026-12-26T17:00:00Z"),
+                legs = listOf(bus, walk4, trainAt08),
+            )
+        assertFalse(safeTrip.hasTightConnection)
+
+        val plan = TransitPlan(listOf(tightTrip, tightTrip.copy(id = "tight-2"), safeTrip), server = "https://api.transitous.org")
+        assertEquals(2, plan.nextSaferOptionIndex(0))
+        assertEquals(2, plan.nextViableOptionIndex(0))
+    }
+
+    @Test
+    fun darkModeLineAndBadgeColorsMeetContrastRequirements() {
+        for (mode in TransitLegMode.entries) {
+            val leg =
+                TransitLeg(
+                    mode = mode,
+                    routeShortName = "1",
+                    routeLongName = null,
+                    routeColorHex = null,
+                    routeTextColorHex = null,
+                    headsign = null,
+                    agencyName = null,
+                    from = TransitStopPoint("A", null),
+                    to = TransitStopPoint("B", null),
+                    durationSeconds = 60,
+                    distanceMeters = null,
+                    points = emptyList(),
+                    intermediateStops = emptyList(),
+                    realTime = false,
+                    cancelled = false,
+                )
+            val lineRatio = transitContrastRatio(transitLegColor(leg, dark = true), to.pubky.maps.ui.MapColors.TransitDarkSurface)
+            assertTrue(lineRatio >= 3.0, "$mode dark line ratio was $lineRatio")
+            val (bg, fg) = transitBadgeColors(leg, dark = true)
+            val bgRatio = transitContrastRatio(bg, to.pubky.maps.ui.MapColors.TransitDarkSurface)
+            val textRatio = transitContrastRatio(bg, fg)
+            assertTrue(bgRatio >= 3.0, "$mode dark badge surface ratio was $bgRatio")
+            assertTrue(textRatio >= 4.5, "$mode dark badge text ratio was $textRatio")
+        }
+        val darkHexLeg =
+            TransitLeg(
+                mode = TransitLegMode.Bus,
+                routeShortName = "71",
+                routeLongName = null,
+                routeColorHex = "4a148c",
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("A", null),
+                to = TransitStopPoint("B", null),
+                durationSeconds = 60,
+                distanceMeters = null,
+                points = emptyList(),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        assertTrue(transitContrastRatio(transitLegColor(darkHexLeg, dark = true), to.pubky.maps.ui.MapColors.TransitDarkSurface) >= 3.5)
+        assertTrue(transitContrastRatio(transitWalkColor(dark = true), to.pubky.maps.ui.MapColors.TransitDarkSurface) >= 3.5)
+    }
+
+    @Test
+    fun platformLabelsAndHeaderDayFormattingMatchUserExpectations() {
+        assertEquals("Stop\u00A0C", formatPlatformLabel("C", TransitLegMode.Bus))
+        assertEquals("Stop\u00A0Bahnhofquai", formatPlatformLabel("Bahnhofquai", TransitLegMode.Tram))
+        assertEquals("Pl.\u00A011", formatPlatformLabel("11", TransitLegMode.Rail))
+        assertEquals("Pl.\u00A03", formatPlatformLabel("3", TransitLegMode.RegionalRail))
+
+        val zurich = TimeZone.of("Europe/Zurich")
+        val now = Instant.parse("2026-12-26T12:00:00Z") // 13:00 CET
+        val soonDep = Instant.parse("2026-12-26T12:15:00Z") // 13:15 CET
+        val soonArr = Instant.parse("2026-12-26T12:45:00Z") // 13:45 CET
+        assertEquals("13:15 → 13:45", formatTransitHeaderTimes(soonDep, soonArr, zurich, now))
+
+        val laterDep = Instant.parse("2026-12-26T15:51:00Z") // 16:51 CET
+        val laterArr = Instant.parse("2026-12-26T16:30:00Z") // 17:30 CET
+        assertEquals("Today 16:51 → 17:30", formatTransitHeaderTimes(laterDep, laterArr, zurich, now))
+        assertEquals("Today 16:51", formatTransitTimeChoiceClock(laterDep, zurich, now))
+
+        val tomorrowDep = Instant.parse("2026-12-27T07:18:00Z") // 08:18 CET
+        val tomorrowArr = Instant.parse("2026-12-27T08:12:00Z") // 09:12 CET
+        assertEquals("Tomorrow 08:18 → 09:12", formatTransitHeaderTimes(tomorrowDep, tomorrowArr, zurich, now))
+        assertEquals("Tomorrow 08:18", formatTransitTimeChoiceClock(tomorrowDep, zurich, now))
+    }
 }

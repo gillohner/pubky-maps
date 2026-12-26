@@ -596,6 +596,7 @@ private fun TransitRouteBody(
                 onOpenTrip = ui.onOpenTransitTrip,
                 onEarlier = ui.onEarlierTransit,
                 onLater = ui.onLaterTransit,
+                explicitTime = ui.directions.transitTime.at != null,
             )
         }
     }

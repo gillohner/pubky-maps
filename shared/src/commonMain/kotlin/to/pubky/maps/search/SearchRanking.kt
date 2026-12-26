@@ -6,6 +6,7 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.geoUri
+import to.pubky.maps.place.isBareHouseNumber
 import kotlin.math.min
 
 /**
@@ -533,6 +534,7 @@ object SearchRanking {
         return row.copy(
             place =
                 row.place.copy(
+                    name = card.name?.takeUnless { isBareHouseNumber(it) && !isBareHouseNumber(place.name) } ?: place.name,
                     zoom = zoomFor(place.photonType),
                     address = row.place.address ?: place.address,
                     locality = place.locality,
@@ -553,7 +555,7 @@ object SearchRanking {
             PlaceRef(
                 // The OSM link: a place picked on our map is tagged on its OSM link.
                 uri = card.osm?.url ?: card.uri,
-                name = card.name ?: place.title,
+                name = card.name?.takeUnless { isBareHouseNumber(it) && !isBareHouseNumber(place.title) } ?: place.title,
                 point = card.point,
                 osm = card.osm,
                 source = PlaceSource.Pinakes,

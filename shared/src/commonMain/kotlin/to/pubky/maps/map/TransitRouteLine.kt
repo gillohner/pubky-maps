@@ -67,9 +67,9 @@ internal fun TransitRouteLine(
     val walkFeatures = remember(itinerary) { transitWalkFeatures(itinerary) }
     val transitFeatures = remember(itinerary) { transitLegFeatures(itinerary) }
     val colorGroups =
-        remember(itinerary) {
+        remember(itinerary, dark) {
             itinerary.transitLegs
-                .map { transitLegColorKey(it) to transitLegColor(it) }
+                .map { transitLegColorKey(it) to transitLegColor(it, dark) }
                 .distinctBy { it.first }
         }
     val runLeg =

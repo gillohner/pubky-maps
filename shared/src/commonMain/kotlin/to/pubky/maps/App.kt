@@ -1248,12 +1248,16 @@ fun AppNavigation(
                                     }
                                 val resolved =
                                     overture ?: card?.point?.let { pt ->
+                                        val rawName = card.name ?: own.names[place]
                                         PlaceRef(
                                             uri = place,
-                                            name = card.name ?: own.names[place],
+                                            name =
+                                                to.pubky.maps.place
+                                                    .resolveStreetPlaceName(rawName, card.address, card.facts),
                                             point = pt,
                                             osm = osmIdFromUrl(place),
                                             source = PlaceSource.Pinakes,
+                                            address = card.address,
                                         )
                                     }
                                 if (resolved != null) {

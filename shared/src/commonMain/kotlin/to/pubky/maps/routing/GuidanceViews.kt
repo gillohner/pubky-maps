@@ -389,7 +389,7 @@ private fun transitBoardHint(
     val clock = transitDepartureClock(leg, now)
     val plat =
         leg.from.shownTrack
-            ?.let { " · Pl.\u00A0$it" }
+            ?.let { " · ${formatPlatformLabel(it, leg.mode)}" }
             .orEmpty()
     return if (clock.isNotEmpty()) "${leg.badgeLabel} at $clock$plat" else "${leg.badgeLabel}$plat"
 }
@@ -399,7 +399,7 @@ private fun transitBoardDetail(
     now: Instant,
 ): String {
     val clock = transitDepartureClock(leg, now)
-    val plat = leg.from.shownTrack?.let { "Pl.\u00A0$it" }
+    val plat = leg.from.shownTrack?.let { formatPlatformLabel(it, leg.mode) }
     val dir = leg.headsign?.let { "→ $it" }
     return listOfNotNull(
         leg.from.name.takeIf { it.isNotBlank() },
@@ -425,7 +425,7 @@ private fun transitAlightDetail(
                     .orEmpty()
             "$clock$delay"
         }
-    val plat = leg.to.shownTrack?.let { "Pl.\u00A0$it" }
+    val plat = leg.to.shownTrack?.let { formatPlatformLabel(it, leg.mode) }
     val thenNext = nextTransitLeg?.let { "Then ${it.badgeLabel}" }
     return listOfNotNull(leg.to.name, arr, plat, thenNext).joinToString(" · ")
 }
