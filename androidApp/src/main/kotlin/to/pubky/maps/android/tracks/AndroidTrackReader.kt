@@ -75,9 +75,10 @@ class AndroidTrackReader(
 
 /**
  * Decodes GPX [bytes] into text for display and UTF-8 storage/sharing, checking UTF-8/UTF-16 BOMs,
- * BOM-less UTF-16 XML starts, the XML `encoding` declaration, and strict UTF-8 with a Windows-1252
- * fallback. Rewrites any non-UTF-8 `encoding` attribute in the leading `<?xml ...?>` declaration to
- * `UTF-8`.
+ * BOM-less UTF-16 XML starts, ASCII-compatible XML `encoding` declarations, and strict UTF-8 with
+ * a Windows-1252 fallback (or UTF-8 replacement when a file declared as UTF-8 has nearly all
+ * non-ASCII bytes valid). Rewrites any non-UTF-8 `encoding` attribute in the leading `<?xml ...?>`
+ * declaration to `UTF-8`.
  */
 internal fun decodeGpxBytes(bytes: ByteArray): String {
     if (bytes.isEmpty()) return ""
@@ -86,7 +87,7 @@ internal fun decodeGpxBytes(bytes: ByteArray): String {
         val (offset, charset) = bom
         val decoded =
             if (charset == Charsets.UTF_8) {
-                decodeUtf8OrLegacy(bytes, offset)
+                decodeUtf8OrLegacy(bytes, offset, preferUtf8 = true)
             } else {
                 decodeWith(bytes, offset, charset)
             }
@@ -104,16 +105,19 @@ internal fun decodeGpxBytes(bytes: ByteArray): String {
             ?.groupValues
             ?.get(2)
             ?.trim()
-    if (declared == null || isUtf8Label(declared)) {
-        return decodeUtf8OrLegacy(bytes, 0)
+    if (declared == null) {
+        return decodeUtf8OrLegacy(bytes, 0, preferUtf8 = false)
+    }
+    if (isUtf8Label(declared)) {
+        return decodeUtf8OrLegacy(bytes, 0, preferUtf8 = true)
     }
 
     val charset = resolveDeclaredCharset(declared)
     val decoded =
-        if (charset == null || charset == Charsets.UTF_8) {
-            decodeUtf8OrLegacy(bytes, 0)
-        } else {
-            decodeWith(bytes, 0, charset)
+        when {
+            charset == Charsets.UTF_8 -> decodeUtf8OrLegacy(bytes, 0, preferUtf8 = true)
+            charset == null -> decodeUtf8OrLegacy(bytes, 0, preferUtf8 = false)
+            else -> decodeWith(bytes, 0, charset)
         }
     return rewriteNonUtf8XmlEncoding(decoded)
 }
@@ -122,6 +126,9 @@ private val XML_ENCODING =
     Regex("""^(\s*<\?xml(?=\s)[^?]*?\bencoding\s*=\s*["'])([^"']+)(["'][^?]*\?>)""", RegexOption.IGNORE_CASE)
 private val LATIN1_NAMES =
     setOf("iso-8859-1", "iso8859-1", "iso_8859-1", "latin1", "latin-1", "l1", "8859_1", "cp819", "ibm819")
+private val ASCII_HEADER_STRING =
+    "\t\n\r" + (' '..'}').filter { it != '\\' }.joinToString("")
+private val ASCII_HEADER_BYTES = ASCII_HEADER_STRING.encodeToByteArray()
 private const val PROLOG_SCAN_BYTES = 512
 
 private fun isUtf8Label(name: String): Boolean {
@@ -169,17 +176,108 @@ private fun legacySingleByteCharset(): Charset =
 
 private fun resolveDeclaredCharset(name: String): Charset? {
     if (name.lowercase() in LATIN1_NAMES) return legacySingleByteCharset()
-    return try {
-        Charset.forName(name)
-    } catch (_: IllegalArgumentException) {
-        null
-    }
+    val charset =
+        try {
+            Charset.forName(name)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+    // The encoding attribute was read byte-for-byte, so non-ASCII-compatible charsets (e.g. UTF-16)
+    // cannot describe this file's bytes and must be ignored.
+    return charset.takeIf(::mapsAsciiToSelf)
 }
+
+private fun mapsAsciiToSelf(charset: Charset): Boolean =
+    try {
+        charset
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(ASCII_HEADER_BYTES))
+            .toString() == ASCII_HEADER_STRING
+    } catch (_: CharacterCodingException) {
+        false
+    }
 
 private fun decodeUtf8OrLegacy(
     bytes: ByteArray,
     offset: Int,
-): String = decodeStrictUtf8(bytes, offset) ?: decodeWith(bytes, offset, legacySingleByteCharset())
+    preferUtf8: Boolean,
+): String {
+    decodeStrictUtf8(bytes, offset)?.let { return it }
+    if (preferUtf8 && isMostlyValidUtf8(bytes, offset)) {
+        return decodeWith(bytes, offset, Charsets.UTF_8)
+    }
+    return decodeWith(bytes, offset, legacySingleByteCharset())
+}
+
+private fun isMostlyValidUtf8(
+    bytes: ByteArray,
+    offset: Int,
+): Boolean {
+    var valid = 0
+    var total = 0
+    var i = offset
+    while (i < bytes.size) {
+        val b0 = bytes[i].toInt() and 0xFF
+        if (b0 < 0x80) {
+            i++
+            continue
+        }
+        val len = utf8SequenceLength(bytes, i)
+        if (len > 0) {
+            valid += len
+            total += len
+            i += len
+        } else {
+            total++
+            i++
+        }
+    }
+    return valid > 0 && valid.toLong() * 4 >= total.toLong() * 3
+}
+
+private fun utf8SequenceLength(
+    bytes: ByteArray,
+    index: Int,
+): Int {
+    val b0 = bytes[index].toInt() and 0xFF
+    return when {
+        b0 in 0xC2..0xDF && index + 1 < bytes.size -> {
+            val b1 = bytes[index + 1].toInt() and 0xFF
+            if (b1 in 0x80..0xBF) 2 else 0
+        }
+
+        b0 in 0xE0..0xEF && index + 2 < bytes.size -> {
+            val b1 = bytes[index + 1].toInt() and 0xFF
+            val b2 = bytes[index + 2].toInt() and 0xFF
+            val b1Valid =
+                when (b0) {
+                    0xE0 -> b1 in 0xA0..0xBF
+                    0xED -> b1 in 0x80..0x9F
+                    else -> b1 in 0x80..0xBF
+                }
+            if (b1Valid && b2 in 0x80..0xBF) 3 else 0
+        }
+
+        b0 in 0xF0..0xF4 && index + 3 < bytes.size -> {
+            val b1 = bytes[index + 1].toInt() and 0xFF
+            val b2 = bytes[index + 2].toInt() and 0xFF
+            val b3 = bytes[index + 3].toInt() and 0xFF
+            val b1Valid =
+                when (b0) {
+                    0xF0 -> b1 in 0x90..0xBF
+                    0xF4 -> b1 in 0x80..0x8F
+                    else -> b1 in 0x80..0xBF
+                }
+            if (b1Valid && b2 in 0x80..0xBF && b3 in 0x80..0xBF) 4 else 0
+        }
+
+        else -> {
+            0
+        }
+    }
+}
 
 private fun decodeStrictUtf8(
     bytes: ByteArray,

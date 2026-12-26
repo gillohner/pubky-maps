@@ -110,9 +110,12 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   extensions, waypoints past the first 1,000). It is named after the sheet's title (`Uetliberg.gpx`;
   characters file systems refuse become "-") and goes through the phone's share sheet, as a route's
   GPX does.
-- The file is decoded from its BOM or XML encoding declaration (including Latin-1 / Windows-1252
-  and UTF-16 exports, falling back from invalid UTF-8 to Windows-1252) and kept and shared as
-  UTF-8, with any non-UTF-8 XML encoding header updated to UTF-8. Points and times are not touched.
+- The file is decoded from its BOM or XML encoding declaration (including Latin-1 / Windows-1252,
+  UTF-16 and Japanese exports; a header naming `utf-16` on a plain UTF-8 file is ignored). When
+  none is given, or the encoding is unknown, it reads as UTF-8 and falls back to Windows-1252; a
+  file declared as UTF-8 (by header or BOM) whose non-ASCII bytes are nearly all valid UTF-8 keeps
+  UTF-8 and replaces only broken bytes. It is kept and shared as UTF-8, with any non-UTF-8 XML
+  encoding header updated to UTF-8. Points and times are not touched.
 - The file is the copy kept on the phone, so a track shown again after the app was closed shares too.
   When the phone could not keep the copy (its storage full), Share says "This track could not be
   shared: the phone could not keep its file." A track closed, or another file opened, while its file

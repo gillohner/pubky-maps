@@ -237,4 +237,87 @@ class AndroidTrackReaderTest {
         assertEquals("Zürich – Café", parsed?.name)
         assertEquals(listOf("Bäckerei ’s"), parsed?.waypoints?.map { it.name })
     }
+
+    @Test
+    fun utf8BytesWithUtf16OrNonAsciiCompatibleXmlEncodingHeaderStayReadable() {
+        val utf8WithUtf16Header =
+            "<?xml version=\"1.0\" encoding=\"utf-16\"?>\n" +
+                "<gpx version=\"1.1\"><metadata><name>Zürich – Café</name></metadata>" +
+                "<trk><name>Üetliberg</name><trkseg>" +
+                "<trkpt lat=\"47.350\" lon=\"8.490\"/><trkpt lat=\"47.351\" lon=\"8.491\"/>" +
+                "</trkseg></trk></gpx>"
+        val expected =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<gpx version=\"1.1\"><metadata><name>Zürich – Café</name></metadata>" +
+                "<trk><name>Üetliberg</name><trkseg>" +
+                "<trkpt lat=\"47.350\" lon=\"8.490\"/><trkpt lat=\"47.351\" lon=\"8.491\"/>" +
+                "</trkseg></trk></gpx>"
+
+        val decoded = decodeGpxBytes(utf8WithUtf16Header.encodeToByteArray())
+        assertEquals(expected, decoded)
+
+        val parsed = Gpx.read(decoded)
+        assertNotNull(parsed)
+        assertEquals("Zürich – Café", parsed?.name)
+        assertEquals(2, parsed?.lines?.single()?.size)
+
+        // Other non-ASCII-compatible charsets declared in a byte-readable header are ignored too.
+        for (bogus in listOf("UTF-16BE", "UTF-16LE", "UTF-32", "IBM037")) {
+            val raw = "<?xml version=\"1.0\" encoding=\"$bogus\"?><gpx><trk><name>Zürich</name></trk></gpx>"
+            assertEquals(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx><trk><name>Zürich</name></trk></gpx>",
+                decodeGpxBytes(raw.encodeToByteArray()),
+            )
+        }
+
+        // UTF-8 BOM + utf-16 header also keeps UTF-8 and rewrites the header.
+        val bomWithUtf16Header =
+            byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+                utf8WithUtf16Header.encodeToByteArray()
+        assertEquals(expected, decodeGpxBytes(bomWithUtf16Header))
+
+        // ASCII-compatible non-Latin encodings like Shift_JIS keep their declared charset.
+        val shiftJis = Charset.forName("Shift_JIS")
+        val sjisRaw = "<?xml version=\"1.0\" encoding=\"Shift_JIS\"?><gpx><trk><name>東京・渋谷</name></trk></gpx>"
+        assertEquals(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx><trk><name>東京・渋谷</name></trk></gpx>",
+            decodeGpxBytes(sjisRaw.toByteArray(shiftJis)),
+        )
+    }
+
+    @Test
+    fun utf8WithHeaderOrBomAndOneBrokenByteReplacesOnlyBrokenBytes() {
+        val cp1252 = Charset.forName("windows-1252")
+
+        // Header declares UTF-8, nearly all non-ASCII bytes are valid UTF-8, one byte is invalid/truncated.
+        val prefix = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx><trk><name>Zürich – Café Bäckerei </name></trk>"
+        val suffix = "<wpt lat=\"47.37\" lon=\"8.54\"><name>End</name></wpt></gpx>"
+        val oneBadByte = prefix.encodeToByteArray() + byteArrayOf(0xC3.toByte()) + suffix.encodeToByteArray()
+        assertEquals("$prefix\uFFFD$suffix", decodeGpxBytes(oneBadByte))
+
+        // UTF-8 BOM with truncated trailing multi-byte sequence keeps earlier UTF-8 letters intact.
+        val bomBody = "<gpx><trk><name>Zürich – Café Bäckerei</name></trk><desc>Ü"
+        val bomTruncated =
+            byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+                bomBody.dropLast(1).encodeToByteArray() +
+                byteArrayOf(0xC3.toByte())
+        assertEquals(
+            "<gpx><trk><name>Zürich – Café Bäckerei</name></trk><desc>\uFFFD",
+            decodeGpxBytes(bomTruncated),
+        )
+
+        // Truncated 2-byte prefix of a 3-byte sequence before '<' replaces cleanly and preserves tags.
+        val truncatedThreeByte =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx><name>Zürich – Café </name><desc>".encodeToByteArray() +
+                byteArrayOf(0xE2.toByte(), 0x80.toByte()) +
+                "</desc></gpx>".encodeToByteArray()
+        assertEquals(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx><name>Zürich – Café </name><desc>\uFFFD</desc></gpx>",
+            decodeGpxBytes(truncatedThreeByte),
+        )
+
+        // A Windows-1252 file mislabelled UTF-8 has almost no valid UTF-8 sequences and still falls back.
+        val mislabelledCp1252 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx><name>Zürich – Café Bäckerei</name></gpx>"
+        assertEquals(mislabelledCp1252, decodeGpxBytes(mislabelledCp1252.toByteArray(cp1252)))
+    }
 }
