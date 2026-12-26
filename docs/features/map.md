@@ -229,14 +229,15 @@ sheet:
    zoom 14, Lombardy, Gothenburg, ACT Canberra, New South Wales, Queensland, Melbourne, Toronto,
    São Paulo, Rio de Janeiro and Curitiba to zoom 20; IGN France, basemap.at, all 16 German
    states—with Hesse from zoom 16 and the other 15 from zoom 12—PDOK Netherlands, PNOA Spain,
-   Poland GUGiK, Italy Geoportale Nazionale, South Tyrol, Stockholm and Tasmania to zoom 19; Japan
+   Poland GUGiK, South Tyrol, Stockholm and Tasmania to zoom 19; Japan
    GSI and Finland MML to zoom 18; USGS to zoom 16; each bounded to stepped region boxes declared
    only where they overlap a buffered view area from zoom 10.5 and drawn from its `minZoom`; IGN
-   France, Flanders, NRW, Bavaria, Berlin, Hamburg, Bremen, basemap.at, ACT Canberra, New South
-   Wales and the Italian regional sources sit above broader neighbouring or national layers so
+   France, Flanders, NRW, Bavaria, Berlin, Hamburg, Bremen, basemap.at, ACT Canberra and New South
+   Wales sit above broader neighbouring layers so
    transparent or filtered border tiles let adjacent sharp photos through, while New South Wales
    sits above Queensland so border towns keep NSW imagery) over Sentinel-2 cloudless imagery of
-   2016 (zooms 0–15 globally, falling through on failed or blank/partly-blank border tiles whose
+   2016 (zooms 0–15 globally, falling through on failed, missing—including Queensland HTTP 400
+   outback tiles cached as empty for 12 hours—or blank/partly-blank border tiles whose
    solid opaque edge-connected border colour—plus a 2 px fringe around that cleared border to strip
    JPEG ringing dots, including USGS zoom-12, Finland MML, Stockholm, Melbourne, São Paulo and
    Rio de Janeiro white borders, and Poland ORTO, Veneto and ACT Canberra black borders, traversing
@@ -246,7 +247,8 @@ sheet:
    imagery here" note follow the actual drawn tile zoom, which is one zoom deeper than map zoom
    at 256 dp tiles and two zooms deeper at 128 dp tiles on 2x+ phones from map zoom 10.5, so the
    note shows past zoom 14 only where only Sentinel-2 is drawn, such as in London and the UK,
-   Denmark, mainland Norway, Nairobi, Bangkok, Dubai, Perth, Adelaide, Montreal, Ottawa, Vancouver
+   most of Italy, Denmark, mainland Norway, Nairobi, Bangkok, Dubai, Perth, Adelaide, Montreal,
+   Ottawa, Vancouver
    and most of Brazil; because coverage uses bounding rectangles rather than exact borders, each
    source except New South Wales is also asked for a strip beyond its border so every town of its
    region sits inside; adjacent border strips and cross-border corner towns fall through on
@@ -271,7 +273,7 @@ sheet:
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
 | Terrain | Hillshade from elevation tiles, to zoom 12 worldwide and up to zoom 17 in some countries (Mapterhorn), or zoom 15 worldwide (AWS fallback), drawn larger beyond | Terrain map: Mapterhorn, then AWS Terrain Tiles |
-| Satellite | National and regional aerial orthophotos inside their coverage boxes (from zoom 12, or 14 in Veneto and 16 in Hesse; to zoom 20 in Switzerland, Flanders, Veneto, Lombardy, Gothenburg, ACT Canberra, New South Wales, Queensland, Melbourne, Toronto, São Paulo, Rio de Janeiro and Curitiba; 19 in France, all 16 German states, Austria, the Netherlands, Spain, Poland, Italy Geoportale Nazionale, South Tyrol, Stockholm and Tasmania; 18 in Japan and Finland; 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, Flanders, all 16 German states, Veneto, South Tyrol, Lombardy, Italy (PCN), Finland (MML), Stockholm, Gothenburg, basemap.at, swisstopo, PDOK, PNOA, Poland (GUGiK), Japan (GSI), ACT Canberra, New South Wales, Queensland, Melbourne, Tasmania, Toronto, São Paulo, Rio de Janeiro, Curitiba, USGS, then Sentinel-2 cloudless 2016 by EOX |
+| Satellite | National and regional aerial orthophotos inside their coverage boxes (from zoom 12, or 14 in Veneto and 16 in Hesse; to zoom 20 in Switzerland, Flanders, Veneto, Lombardy, Gothenburg, ACT Canberra, New South Wales, Queensland, Melbourne, Toronto, São Paulo, Rio de Janeiro and Curitiba; 19 in France, all 16 German states, Austria, the Netherlands, Spain, Poland, South Tyrol, Stockholm and Tasmania; 18 in Japan and Finland; 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, Flanders, all 16 German states, Veneto, South Tyrol, Lombardy, Finland (MML), Stockholm, Gothenburg, basemap.at, swisstopo, PDOK, PNOA, Poland (GUGiK), Japan (GSI), ACT Canberra, New South Wales, Queensland, Melbourne, Tasmania, Toronto, São Paulo, Rio de Janeiro, Curitiba, USGS, then Sentinel-2 cloudless 2016 by EOX |
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 19 | Transit layer: OpenRailwayMap |

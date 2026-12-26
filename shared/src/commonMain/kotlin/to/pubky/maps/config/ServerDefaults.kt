@@ -168,12 +168,6 @@ object ServerDefaults {
             "https://www.geoportale.regione.lombardia.it/",
             chipLabel = "© Lombardia",
         )
-    private val italyPcnAerial =
-        AttributionLink(
-            "© Ministero dell'Ambiente (Geoportale Nazionale)",
-            "https://www.mase.gov.it/",
-            chipLabel = "© PCN Italia",
-        )
     private val finlandAerial =
         AttributionLink(
             "© Maanmittauslaitos (CC BY 4.0)",
@@ -383,11 +377,6 @@ object ServerDefaults {
     const val LOMBARDY_URL =
         "https://www.cartografia.servizirl.it/arcgis2/rest/services/BaseMap/Ortofoto2021/ImageServer/exportImage?" +
             "f=image&format=png32&transparent=true&bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256"
-    const val ITALY_PCN_URL =
-        "https://wms.pcn.minambiente.it/ogc?MAP=/ms_ogc/WMS_v1.3/raster/ortofoto_colore_12.map&" +
-            "LAYERS=OI.ORTOIMMAGINI.2012.32,OI.ORTOIMMAGINI.2012.33&STYLES=,&FORMAT=image/png&" +
-            "TRANSPARENT=TRUE&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}&" +
-            "VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
     const val FINLAND_MML_URL =
         "https://jounin-kartat.kapsi.fi/wmts/ortokuva/{z}/{x}/{y}.png"
     const val STOCKHOLM_URL =
@@ -1050,8 +1039,7 @@ object ServerDefaults {
                                     minZoom = 14,
                                     maxZoom = 20,
                                     // Veneto (Venice, Verona, Padua, Belluno; solid black outside Veneto
-                                    // stripped to transparent; sits above Italy PCN so Veneto gets 2024
-                                    // imagery from zoom 14).
+                                    // stripped to transparent; 2024 imagery from zoom 14).
                                     boxes =
                                         listOf(
                                             GeoBox(west = 10.62, south = 44.78, east = 13.10, north = 46.68),
@@ -1068,7 +1056,7 @@ object ServerDefaults {
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
                                     // Autonomous Province of Bolzano (Bolzano, Merano, Brixen; transparent
-                                    // outside South Tyrol; sits above Italy PCN).
+                                    // outside South Tyrol).
                                     boxes =
                                         listOf(
                                             GeoBox(west = 10.37, south = 46.21, east = 12.50, north = 47.10),
@@ -1085,44 +1073,10 @@ object ServerDefaults {
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 20,
                                     // Lombardy (Milan, Bergamo, Brescia, Como; transparent outside Lombardy
-                                    // via png32; sits above Italy PCN).
+                                    // via png32).
                                     boxes =
                                         listOf(
                                             GeoBox(west = 8.49, south = 44.67, east = 11.43, north = 46.64),
-                                        ),
-                                ),
-                        ),
-                        ServerEntry(
-                            "Italy (PCN)",
-                            ITALY_PCN_URL,
-                            listOf(italyPcnAerial),
-                            tile =
-                                RasterTileSpec(
-                                    imageSizePx = 256,
-                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
-                                    maxZoom = 19,
-                                    // Mainland Italy, Sicily, Sardinia and minor islands stepped along the Alps,
-                                    // Adriatic coast, France, Switzerland, Austria, Slovenia and Tunisia (includes
-                                    // Ventimiglia, Turin, Domodossola, Luino, Aosta, Milan, Venice, Gorizia,
-                                    // Monfalcone, Trieste, Rome, Naples, Barletta, Bari, Palermo, Cagliari,
-                                    // Pantelleria and Lampedusa; excludes Nice, Chur, Lugano, Innsbruck,
-                                    // Ljubljana, Split, Mostar, Dubrovnik, Ajaccio and Tunis).
-                                    boxes =
-                                        listOf(
-                                            GeoBox(west = 9.20, south = 43.77, east = 10.40, north = 46.60),
-                                            GeoBox(west = 10.40, south = 43.77, east = 13.50, north = 46.85),
-                                            GeoBox(west = 6.62, south = 43.77, east = 7.95, north = 45.95),
-                                            GeoBox(west = 7.95, south = 43.77, east = 8.82, north = 46.46),
-                                            GeoBox(west = 8.82, south = 43.77, east = 9.20, north = 45.99),
-                                            GeoBox(west = 9.04, south = 45.99, east = 9.22, north = 46.10),
-                                            GeoBox(west = 11.10, south = 46.85, east = 12.40, north = 47.09),
-                                            GeoBox(west = 13.50, south = 45.40, east = 13.90, north = 46.60),
-                                            GeoBox(west = 9.70, south = 42.30, east = 14.80, north = 43.77),
-                                            GeoBox(west = 9.70, south = 41.30, east = 16.35, north = 42.30),
-                                            GeoBox(west = 9.70, south = 40.50, east = 18.10, north = 41.30),
-                                            GeoBox(west = 12.30, south = 36.60, east = 18.60, north = 40.50),
-                                            GeoBox(west = 11.80, south = 35.45, east = 13.00, north = 36.90),
-                                            GeoBox(west = 8.10, south = 38.85, east = 9.85, north = 41.35),
                                         ),
                                 ),
                         ),

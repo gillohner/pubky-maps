@@ -27,6 +27,7 @@ import org.maplibre.compose.resource.MapResourceRequest
 import to.pubky.maps.config.AerialBorderColor
 import to.pubky.maps.config.aerialBorderColorOf
 import to.pubky.maps.config.isBlankAerialTileCandidate
+import to.pubky.maps.config.isMissingAs400AerialTileCandidate
 import to.pubky.maps.config.isRasterTileUrl
 import to.pubky.maps.config.isWmsTileUrl
 import to.pubky.maps.map.isRasterTileContentType
@@ -38,6 +39,7 @@ import to.pubky.maps.net.readLimitedBytes
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -49,10 +51,13 @@ import kotlin.time.Instant
  * every http(s) resource, the map's own without a limit. Otherwise it loads only the map's styles
  * (so an offline area's style can keep its cached copy, below), tiles from regional aerial WMTS
  * sources ([isBlankAerialTileCandidate]) so solid edge-connected border areas are turned into
- * transparent PNGs or `NoContent` off the main thread, and WMS tile requests ([isWmsTileUrl]) so
+ * transparent PNGs or `NoContent` off the main thread, WMS tile requests ([isWmsTileUrl]) so
  * HTTP 200 non-image responses (such as XML `ServiceExceptionReport` errors) fail as
- * [MapResourceError.Server] instead of being cached as tiles; MapLibre loads the rest itself. A
- * download's request that gets new data from the map server is told to [fetchedNewData].
+ * [MapResourceError.Server] instead of being cached as tiles, and regional aerial sources
+ * ([isMissingAs400AerialTileCandidate]) whose HTTP 400 missing-tile responses become cached
+ * `NoContent` so they fall through to Sentinel-2 without being asked again; MapLibre loads the
+ * rest itself. A download's request that gets new data from the map server is told to
+ * [fetchedNewData].
  *
  * The style of an offline area ([keepsCopy]) whose server cannot be reached (no connection to it, a
  * timeout, a 5xx or 429 answer) keeps the copy MapLibre has cached: an expired copy MapLibre gave the
@@ -128,7 +133,12 @@ class OfflineMapResources(
                             offlineMode() ||
                             (
                                 kind == MapResourceKind.Tile &&
-                                    (isBlankAerialTileCandidate(url) || isWmsTileUrl(url) || rewriteUrl?.invoke(url) != null)
+                                    (
+                                        isBlankAerialTileCandidate(url) ||
+                                            isWmsTileUrl(url) ||
+                                            isMissingAs400AerialTileCandidate(url) ||
+                                            rewriteUrl?.invoke(url) != null
+                                    )
                             )
                     )
             )
@@ -322,6 +332,14 @@ class OfflineMapResources(
                             MapResourceLoad.NotModified(modified, expires)
                         }
 
+                        400 if tile && isMissingAs400AerialTileCandidate(url) -> {
+                            val now = clock.now()
+                            MapResourceLoad.NoContent(
+                                modified = modified,
+                                expires = expires?.takeIf { it > now } ?: (now + MISSING_AERIAL_TILE_CACHE_AGE),
+                            )
+                        }
+
                         404 -> {
                             MapResourceLoad.Failed(MapResourceError.NotFound, "Not found", modified = modified, expires = expires)
                         }
@@ -400,6 +418,12 @@ class OfflineMapResources(
 
         /** Failures that say nothing about the cached copy: the server did not answer for it. */
         val UNREACHABLE = setOf(MapResourceError.Connection, MapResourceError.Server, MapResourceError.RateLimit)
+
+        /**
+         * Cache duration when a regional aerial source answers HTTP 400 without caching headers for
+         * a missing outback tile, matching Queensland's 12-hour `max-age=43200`.
+         */
+        val MISSING_AERIAL_TILE_CACHE_AGE = 12.hours
     }
 }
 

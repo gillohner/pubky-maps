@@ -735,8 +735,9 @@ class OfflineMapResourcesTest {
             assertTrue(provider.accepts(ServerDefaults.RIO_URL, MapResourceKind.Tile))
             // WMS endpoints without blank-border filtering are still accepted so HTTP 200 XML errors fail cleanly.
             assertTrue(provider.accepts(ServerDefaults.BERLIN_URL, MapResourceKind.Tile))
-            assertTrue(provider.accepts(ServerDefaults.ITALY_PCN_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.BAVARIA_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.SAXONY_ANHALT_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.QUEENSLAND_URL, MapResourceKind.Tile))
             assertFalse(provider.accepts(ServerDefaults.LOMBARDY_URL, MapResourceKind.Tile))
             assertFalse(provider.accepts(ServerDefaults.TORONTO_URL, MapResourceKind.Tile))
             assertFalse(provider.accepts(ServerDefaults.JAPAN_GSI_URL, MapResourceKind.Tile))
@@ -752,9 +753,9 @@ class OfflineMapResourcesTest {
     @Test
     fun wmsRasterTileReturningHttp200XmlErrorFailsAsServerInsteadOfCaching() =
         runTest {
-            val italyTile =
-                "https://wms.pcn.minambiente.it/ogc?MAP=/ms_ogc/WMS_v1.3/raster/ortofoto_colore_12.map&" +
-                    "LAYERS=OI.ORTOIMMAGINI.2012.32&SERVICE=WMS&REQUEST=GetMap&FORMAT=image/png&BBOX=0,0,1,1"
+            val saxonyTile =
+                "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_Kachel/guest?" +
+                    "LAYERS=DOP20&SERVICE=WMS&REQUEST=GetMap&FORMAT=image/png&BBOX=0,0,1,1"
             val customWms = "https://wms.example.org/ows?SERVICE=WMS&REQUEST=GetMap&LAYERS=ortho&BBOX=0,0,1,1"
             val xmlError =
                 """
@@ -766,7 +767,7 @@ class OfflineMapResourcesTest {
             val engine =
                 MockEngine { request ->
                     when (request.url.toString()) {
-                        italyTile -> {
+                        saxonyTile -> {
                             respond(
                                 xmlError,
                                 HttpStatusCode.OK,
@@ -798,11 +799,11 @@ class OfflineMapResourcesTest {
                     clock = clock,
                     offlineMode = { false },
                 )
-            assertTrue(provider.accepts(italyTile, MapResourceKind.Tile))
+            assertTrue(provider.accepts(saxonyTile, MapResourceKind.Tile))
             assertTrue(provider.accepts(customWms, MapResourceKind.Tile))
 
-            val italyFailed = assertIs<MapResourceLoad.Failed>(provider.load(offline = false, url = italyTile, style = false))
-            assertEquals(MapResourceError.Server, italyFailed.reason)
+            val saxonyFailed = assertIs<MapResourceLoad.Failed>(provider.load(offline = false, url = saxonyTile, style = false))
+            assertEquals(MapResourceError.Server, saxonyFailed.reason)
             val customFailed = assertIs<MapResourceLoad.Failed>(provider.load(offline = false, url = customWms, style = false))
             assertEquals(MapResourceError.Server, customFailed.reason)
             val octetStreamOk =
@@ -904,5 +905,90 @@ class OfflineMapResourcesTest {
             val loaded = assertIs<MapResourceLoad.Bytes>(withRewrite.load(offline = false, url = sentinelUrl, style = false))
             assertContentEquals(byteArrayOf(7, 8, 9), loaded.bytes)
             assertEquals(listOf(fixtureUrl), requested)
+        }
+
+    @Test
+    fun queenslandHttp400CachesAsNoContentToFallThroughToSentinel2() =
+        runTest {
+            val outbackMissing =
+                "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/" +
+                    "ImageServer/WMTS/tile/1.0.0/Basemaps_LatestStateProgram_AllUsers/default/GoogleMapsCompatible/16/37552/57980"
+            val outbackZeroCache =
+                "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/" +
+                    "ImageServer/WMTS/tile/1.0.0/Basemaps_LatestStateProgram_AllUsers/default/GoogleMapsCompatible/16/37552/57981"
+            val qldOk =
+                "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/" +
+                    "ImageServer/WMTS/tile/1.0.0/Basemaps_LatestStateProgram_AllUsers/default/GoogleMapsCompatible/16/37948/60634"
+            val otherTile = "https://wms.example.org/ows?SERVICE=WMS&REQUEST=GetMap&LAYERS=ortho&BBOX=0,0,1,1"
+            val requested = ArrayList<String>()
+            val okBytes = byteArrayOf(1, 2, 3, 4)
+            val engine =
+                MockEngine { request ->
+                    requested += request.url.toString()
+                    when (request.url.toString()) {
+                        outbackMissing -> {
+                            respond(
+                                "<html lang=\"en\"><title>Error: Invalid URL</title></html>",
+                                HttpStatusCode.BadRequest,
+                                headersOf(HttpHeaders.ContentType to listOf("text/html;charset=utf-8")),
+                            )
+                        }
+
+                        outbackZeroCache -> {
+                            respond(
+                                "<html lang=\"en\"><title>Error: Invalid URL</title></html>",
+                                HttpStatusCode.BadRequest,
+                                headersOf(
+                                    HttpHeaders.ContentType to listOf("text/html;charset=utf-8"),
+                                    HttpHeaders.CacheControl to listOf("max-age=0"),
+                                ),
+                            )
+                        }
+
+                        qldOk -> {
+                            respond(
+                                okBytes,
+                                HttpStatusCode.OK,
+                                headersOf(
+                                    HttpHeaders.ContentType to listOf("image/jpeg"),
+                                    HttpHeaders.CacheControl to listOf("max-age=43200"),
+                                ),
+                            )
+                        }
+
+                        else -> {
+                            respond(
+                                "Bad request",
+                                HttpStatusCode.BadRequest,
+                                headersOf(HttpHeaders.ContentType to listOf("text/plain")),
+                            )
+                        }
+                    }
+                }
+            val provider =
+                OfflineMapResources(
+                    { HttpClient(engine) { expectSuccess = false } },
+                    downloading = { false },
+                    clock = clock,
+                    offlineMode = { false },
+                )
+            assertTrue(provider.accepts(outbackMissing, MapResourceKind.Tile))
+
+            // HTTP 400 on a Queensland tile becomes NoContent with a 12 h expiry so Sentinel-2 shows and the cache stops repeats.
+            val empty = assertIs<MapResourceLoad.NoContent>(provider.load(offline = false, url = outbackMissing, style = false))
+            assertEquals(now + 12.hours, empty.expires)
+            assertIs<MapResourceLoad.NotModified>(
+                provider.load(offline = false, url = outbackMissing, priorExpires = empty.expires, style = false),
+            )
+            assertEquals(1, requested.count { it == outbackMissing })
+
+            val zeroCacheEmpty = assertIs<MapResourceLoad.NoContent>(provider.load(offline = false, url = outbackZeroCache, style = false))
+            assertEquals(now + 12.hours, zeroCacheEmpty.expires)
+
+            val loaded = assertIs<MapResourceLoad.Bytes>(provider.load(offline = false, url = qldOk, style = false))
+            assertContentEquals(okBytes, loaded.bytes)
+
+            val otherFailed = assertIs<MapResourceLoad.Failed>(provider.load(offline = false, url = otherTile, style = false))
+            assertEquals(MapResourceError.Other, otherFailed.reason)
         }
 }

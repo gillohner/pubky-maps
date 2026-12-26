@@ -109,6 +109,13 @@ fun aerialBorderColorOf(url: String): AerialBorderColor? =
 /** Whether [url] belongs to a regional aerial WMTS whose border tiles may need blank-border filtering. */
 fun isBlankAerialTileCandidate(url: String): Boolean = aerialBorderColorOf(url) != null
 
+/**
+ * Whether [url] is a regional aerial tile source (Queensland's ArcGIS WMTS) that answers
+ * HTTP 400 without caching headers for missing tiles in sparse outback areas rather than 404/204.
+ */
+internal fun isMissingAs400AerialTileCandidate(url: String): Boolean =
+    url.startsWith("https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/")
+
 /** Whether [url] is a WMS `GetMap` tile request. */
 internal fun isWmsTileUrl(url: String): Boolean {
     val lower = url.lowercase()

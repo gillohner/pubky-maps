@@ -131,11 +131,10 @@ class MapLayerKindsTest {
         assertTrue(ServerDefaults.BERLIN_URL in satelliteUrls)
         assertTrue(ServerDefaults.JAPAN_GSI_URL in satelliteUrls)
         assertTrue(ServerDefaults.NSW_URL in satelliteUrls)
-        assertTrue(ServerDefaults.ITALY_PCN_URL in satelliteUrls)
         assertTrue(ServerDefaults.FINLAND_MML_URL in satelliteUrls)
         assertTrue(ServerDefaults.SAO_PAULO_URL in satelliteUrls)
         assertEquals(ServerDefaults.SENTINEL2_URL, satelliteUrls.last())
-        assertEquals(42, satelliteUrls.size)
+        assertEquals(41, satelliteUrls.size)
         // Each layer that needs a server names its list; Bitcoin and Wheelchair access name theirs but draw from the phone too.
         for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
         for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan) {

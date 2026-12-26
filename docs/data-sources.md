@@ -59,7 +59,6 @@ The app uses only public sources that need no key. Each one is credited where it
   [Regione del Veneto](https://idt2.regione.veneto.it/) (IODL 2.0),
   [Autonome Provinz Bozen](https://geoservices.buergernetz.bz.it/geokatalog) (CC BY 4.0),
   [Regione Lombardia](https://www.geoportale.regione.lombardia.it/) (CC BY 4.0),
-  [Ministero dell'Ambiente / Geoportale Nazionale](https://www.mase.gov.it/),
   [Maanmittauslaitos](https://www.maanmittauslaitos.fi/en) (CC BY 4.0),
   [Stockholms stad](https://dataportalen.stockholm.se/) (CC0),
   [Göteborgs Stad](https://catalog.goteborg.se/catalog/6/datasets/892) (CC0),
