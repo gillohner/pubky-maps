@@ -79,6 +79,7 @@ import org.maplibre.compose.overlay.ScaleBarMeasures
 import org.maplibre.compose.sources.VectorTileSourceHandle
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.compose.util.DpPadding
+import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
@@ -1497,24 +1498,19 @@ private fun rememberMapSearch(
     LaunchedEffect(searching) { if (searching) onCloseLinkedPlace() }
     // The results of a search: the map shows those near the area searched, once per search
     // (SearchState.resultsToFit: not again when a slower source adds results, back from a place or
-    // from Settings, after the user moved the map). Keyed on the shown results, not on resultsToFit,
-    // so marking the fit done does not cancel its animation.
-    val shownResults = state.results.takeIf { state.mode == SearchMode.Results && state.resultsAreCurrent }
-    LaunchedEffect(shownResults) {
-        val results = state.resultsToFit ?: return@LaunchedEffect
-        controller.resultsFitted(state.resultsQuery)
-        val near = pointsToFit(results, mapState.searchArea())
-        if (near.isEmpty()) return@LaunchedEffect
-        // A lone result gets a small box around it, so it too lands clear of the sheet or the panel (the
-        // fit padding is for this move only; camera padding would stay for every later move).
-        val margin = if (near.size == 1) LONE_RESULT_MARGIN_DEGREES else 0.0
-        fitBoundingBox(near, marginDegrees = margin)?.let { bounds ->
+    // from Settings, after the user moved the map).
+    SearchResultsFitEffect(
+        state = state,
+        onFitted = controller::resultsFitted,
+        searchArea = { mapState.searchArea() },
+        viewportSize = { mapState.viewport?.size },
+        fitBounds = { box, size ->
             moves.toFit(
-                bounds,
-                CameraFit(fitPadding = resultsFitPadding(mapState.viewport?.size)),
+                BoundingBox(west = box.west, south = box.south, east = box.east, north = box.north),
+                CameraFit(fitPadding = resultsFitPadding(size)),
             )
-        }
-    }
+        },
+    )
 
     // A pan or zoom by the user while search is open: the results then offer "Search this area".
     // Each step of the gesture's move counts, so a fling still gliding after a tap on the offer
@@ -1559,6 +1555,48 @@ private fun rememberMapSearch(
             null
         }
     return MapSearch(state = state, recents = recents, userLocation = userLocation, actions = actions, now = now)
+}
+
+/**
+ * Fits the map to a search's results once per search ([SearchState.resultsToFit]), cancelling a
+ * running fit only when the user leaves the results or a new search produces results to fit —
+ * never when a slower search source adds results to the current search after the fit has started.
+ */
+@Composable
+fun SearchResultsFitEffect(
+    state: SearchState,
+    onFitted: (String) -> Unit,
+    searchArea: () -> SearchArea,
+    viewportSize: () -> DpSize?,
+    fitBounds: suspend (GeoBox, DpSize?) -> Unit,
+) {
+    val currentState by rememberUpdatedState(state)
+    val currentOnFitted by rememberUpdatedState(onFitted)
+    val currentSearchArea by rememberUpdatedState(searchArea)
+    val currentViewportSize by rememberUpdatedState(viewportSize)
+    val currentFitBounds by rememberUpdatedState(fitBounds)
+    val inResults = state.mode == SearchMode.Results && state.resultsAreCurrent
+    LaunchedEffect(inResults) {
+        if (!inResults) return@LaunchedEffect
+        snapshotFlow { currentState.resultsQuery.trim().takeIf { currentState.resultsToFit != null } }
+            .filterNotNull()
+            .collectLatest {
+                val now = currentState
+                val results = now.resultsToFit ?: return@collectLatest
+                currentOnFitted(now.resultsQuery)
+                val near = pointsToFit(results, currentSearchArea())
+                if (near.isEmpty()) return@collectLatest
+                // A lone result gets a small box around it, so it too lands clear of the sheet or the panel (the
+                // fit padding is for this move only; camera padding would stay for every later move).
+                val margin = if (near.size == 1) LONE_RESULT_MARGIN_DEGREES else 0.0
+                fitBoundingBox(near, marginDegrees = margin)?.let { bounds ->
+                    currentFitBounds(
+                        GeoBox(west = bounds.west, south = bounds.south, east = bounds.east, north = bounds.north),
+                        currentViewportSize(),
+                    )
+                }
+            }
+    }
 }
 
 /** Under the search bar, plus a pin's height: pins stand above their points. */

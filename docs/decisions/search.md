@@ -47,6 +47,7 @@ Format and how to add one: [README](README.md).
 - 2026-12-15 **What is missing is said in one line under the results, in plain words without the servers' names ("Search is not answering", "Pubky places are not answering"); a running search with nothing listed shows four grey rows in place of the progress bar.** Up to five rows stood before the first result, and Photon and Pinakes are names for Settings; grey rows have the results' shape, so the list does not jump when they come.
 - 2026-12-15 **With no search server answering, the line says to check the connection only when the phone has none; with a connection it points at the server lists in Settings, and in Offline mode it says that Offline mode is on.** "Check your connection" blamed a working connection when every server of both lists failed, where the lists are what the user can change.
 - 2026-11-30 **The one-time fit of new results frames the in-view ones when there are any.** Zooming out to far results would leave the area you searched.
+- 2026-12-26 **Search result framing observes `resultsToFit` while current results are open instead of keying its effect on `shownResults`.** Keying on `shownResults` cancelled the camera fit animation mid-flight whenever a slower source added results (while `resultsFitted` had already marked the search fitted), and skipped framing when a deferred source (`overpass`) finished without changing `results`.
 
 ## This area, Everywhere and Search this area
 
