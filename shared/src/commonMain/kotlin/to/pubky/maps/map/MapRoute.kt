@@ -315,6 +315,7 @@ data class MapWriteConfig(
     val onOpenSaved: (() -> Unit)? = null,
     val typedPosts: Boolean = false,
     val typedPostsGrant: TypedPostsGrant = TypedPostsGrant.Unknown,
+    val collectionMap: CollectionMapConfig? = null,
 )
 
 /** One MapLibre render frame measurement and the number of raster layers in the live style. */
@@ -467,15 +468,22 @@ fun MapRoute(
             ?.value
     val pubkyPlacesOn = MapDetail.PubkyPlaces in shownDetails
     val pubkyPlaces by rememberUpdatedState(layerState?.takeUnless { it.hidden || !pubkyPlacesOn }?.places.orEmpty())
-    val saved =
+    val own =
         writes.controller
             ?.own
             ?.collectAsStateWithLifecycle()
             ?.value
-            ?.saved
-            .orEmpty()
+    val saved = own?.saved.orEmpty()
     val bookmarksOn = MapDetail.Bookmarks in shownDetails
     val savedPins by rememberUpdatedState(remember(saved, bookmarksOn) { if (bookmarksOn) savedPins(saved) else emptyList() })
+    val collectionData by rememberUpdatedState(
+        shownCollectionOf(
+            writes.collectionMap?.shownUri,
+            own ?: to.pubky.maps.write
+                .OwnData(),
+        ),
+    )
+    val onCollectionPinSelect = remember { mutableStateOf<(CollectionMapPlace) -> Unit>({}) }
     var clusterTarget by remember { mutableStateOf<Position?>(null) }
     val poiTiles = remember { PoiTiles() }
     val scope = rememberCoroutineScope()
@@ -726,7 +734,11 @@ fun MapRoute(
                 }
             }
             // Above the Pubky places, under the opened place's pin (drawn on a saved place when it is opened).
-            if (savedPins.isNotEmpty()) {
+            val shownCollection = collectionData
+            if (shownCollection != null) {
+                CollectionPins(shownCollection.places, onSelect = { onCollectionPinSelect.value(it) })
+            }
+            if (savedPins.isNotEmpty() && shownCollection == null) {
                 SavedPins(
                     savedPins,
                     onSelect = select@{ entry ->
@@ -1401,6 +1413,29 @@ fun MapRoute(
         // `trackFittedAt` is marked before the fit effect above sees `mapTaken = false`.
         trackFittedAt = fittedAtAfterOpening(tracks.track?.openedAt, trackFittedAt, mapTaken)
     }
+    val collectionSlot =
+        rememberCollectionMapUi(
+            config = writes.collectionMap,
+            own = own,
+            shown = collectionData,
+            findOverturePlace = places?.findOverturePlace,
+            searchOpen = searchOpen,
+            linkedPlaceOpening = linkedPlace.opening || (place != null && !place.viewOnly),
+            linkedPlaceGeneration = { currentLinkedPlace.generation },
+            trackOpenedAt = tracks.track?.openedAt,
+            mapTaken = mapTaken,
+            hasPlacePage = placePage != null || selected != null || linkedPlace.opening || (place != null && !place.viewOnly),
+            onPrepareFit = {
+                links.onClosePlace()
+                tapped = null
+                foraging.closeSheets()
+            },
+            openTapped = ::openTapped,
+            onPinSelect = { handler -> onCollectionPinSelect.value = handler },
+            mapState = mapState,
+            moves = moves,
+            computeFitPadding = ::resultsFitPadding,
+        )
     val trackSlot =
         rememberOpenTrackUi(
             track = tracks.track,
@@ -1533,6 +1568,7 @@ fun MapRoute(
         controls = mapControlsUi(connected, snackbarHostState, scope, zoomButtons, moves, mapState),
         layers = detailLayers.layersUi,
         track = trackSlot,
+        collection = collectionSlot,
     ) {
         MaplibreMap(
             state = mapState,

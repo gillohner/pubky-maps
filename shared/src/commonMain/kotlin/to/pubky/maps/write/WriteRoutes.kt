@@ -150,6 +150,7 @@ fun SavedRoute(
     onMissingCollection: () -> Unit = onBack,
     settings: AppSettings? = null,
     allowCollectionEdits: Boolean = true,
+    onShowCollectionOnMap: ((OwnList) -> Unit)? = null,
 ) {
     val own by writes.own.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -209,6 +210,7 @@ fun SavedRoute(
                 null
             },
         onDeleteList = if (allowCollectionEdits) writes::deleteList else null,
+        onShowOnMap = if (allowCollectionEdits) onShowCollectionOnMap else null,
         initialBookmarks = initialBookmarks,
         initialCollection = initialCollection,
         onMissingCollection = onMissingCollection,

@@ -236,7 +236,7 @@ internal fun RouteStopPins(
                 )
             val painter =
                 remember(number, textMeasurer, textStyle) {
-                    NumberedStopPinPainter(
+                    NumberedPinPainter(
                         label = "$number",
                         textMeasurer = textMeasurer,
                         textStyle = textStyle,
@@ -263,7 +263,8 @@ internal fun RouteStopPins(
     }
 }
 
-private class NumberedStopPinPainter(
+/** Circle-and-border pin painter with a centred bold number, shared by route stops and collection pins. */
+internal class NumberedPinPainter(
     private val label: String,
     private val textMeasurer: TextMeasurer,
     private val textStyle: TextStyle,

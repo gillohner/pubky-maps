@@ -1,0 +1,191 @@
+package to.pubky.maps.map
+
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.ui.unit.IntSize
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.OwnList
+import to.pubky.maps.write.SavedEntry
+import to.pubky.maps.write.collectionPointOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CollectionMapTest {
+    private val schober = "https://www.openstreetmap.org/node/270803095"
+    private val lindenhof = "https://www.openstreetmap.org/way/4"
+    private val geoPlace = "geo:47.37689,8.54169"
+    private val unplaced = "https://www.openstreetmap.org/node/999"
+
+    @Test
+    fun firstCollectionRowEndIgnoresScrolledStateAndTargetsFirstPlace() {
+        val descItem = FakeItem(key = "desc", index = 0, offset = 0, size = 40)
+        val firstPlaceItem = FakeItem(key = "item:0", index = 1, offset = 40, size = 72)
+        assertEquals(112, firstCollectionRowEnd(FakeLayout(listOf(descItem, firstPlaceItem)), "item:0"))
+        assertNull(firstCollectionRowEnd(FakeLayout(listOf(descItem.copy(offset = -10), firstPlaceItem)), "item:0"))
+        assertNull(firstCollectionRowEnd(FakeLayout(listOf(firstPlaceItem)), "item:0"))
+    }
+
+    private data class FakeItem(
+        override val key: Any,
+        override val index: Int,
+        override val offset: Int,
+        override val size: Int,
+    ) : LazyListItemInfo {
+        override val contentType: Any? = null
+    }
+
+    private class FakeLayout(
+        override val visibleItemsInfo: List<LazyListItemInfo>,
+    ) : LazyListLayoutInfo {
+        override val viewportStartOffset: Int = 0
+        override val viewportEndOffset: Int = 500
+        override val totalItemsCount: Int = visibleItemsInfo.size
+        override val viewportSize: IntSize = IntSize(400, 500)
+        override val afterContentPadding: Int = 8
+    }
+
+    @Test
+    fun shownCollectionReturnsNullForNullOrMissingUri() {
+        val own = OwnData(lists = listOf(OwnList("phone:1", Kept.Phone, "Walks", listOf(schober))))
+        assertNull(shownCollectionOf(null, own))
+        assertNull(shownCollectionOf("phone:missing", own))
+    }
+
+    @Test
+    fun collectionPointOfPrefersListThenAccountThenSavedThenGeo() {
+        val listPoint = GeoPoint(1.0, 1.0)
+        val accountPoint = GeoPoint(2.0, 2.0)
+        val savedPoint = GeoPoint(3.0, 3.0)
+        val list = OwnList("phone:1", Kept.Phone, "Walks", listOf(geoPlace), points = mapOf(geoPlace to listPoint))
+        assertEquals(listPoint, collectionPointOf(geoPlace, list, mapOf(geoPlace to accountPoint)) { savedPoint })
+        val noListPoint = list.copy(points = emptyMap())
+        assertEquals(accountPoint, collectionPointOf(geoPlace, noListPoint, mapOf(geoPlace to accountPoint)) { savedPoint })
+        assertEquals(savedPoint, collectionPointOf(geoPlace, noListPoint, emptyMap()) { savedPoint })
+        assertEquals(GeoPoint(47.37689, 8.54169), collectionPointOf(geoPlace, noListPoint, emptyMap()) { null })
+        assertNull(collectionPointOf(schober, noListPoint, emptyMap()) { null })
+    }
+
+    @Test
+    fun shownCollectionNumbersPlacedItemsAndNotesMissingLocations() {
+        val list =
+            OwnList(
+                uri = "phone:1",
+                kept = Kept.Phone,
+                name = "Zürich walk",
+                items = listOf(schober, unplaced, geoPlace),
+                names = mapOf(schober to "Conditorei Schober"),
+                points = mapOf(schober to GeoPoint(47.3722, 8.5446)),
+            )
+        val own =
+            OwnData(
+                lists = listOf(list),
+                names = mapOf(unplaced to "Hidden bench"),
+                summaries = mapOf(schober to "Café · Napfgasse 4"),
+                pointPlaces = setOf(geoPlace),
+            )
+        val shown = assertNotNull(shownCollectionOf("phone:1", own))
+        assertEquals(2, shown.placedCount)
+        assertEquals("2\u00A0of\u00A03 places on map", collectionMapCountText(shown))
+        assertEquals(listOf(1, null, 2), shown.places.map { it.number })
+        assertEquals("Conditorei Schober", shown.places[0].name)
+        assertEquals("Café · Napfgasse 4", shown.places[0].line)
+        assertEquals("Hidden bench", shown.places[1].name)
+        assertEquals(NO_COLLECTION_LOCATION_TEXT, shown.places[1].line)
+        assertEquals(GeoPoint(47.37689, 8.54169), shown.places[2].point)
+        assertTrue(shown.places[2].pointPage)
+    }
+
+    @Test
+    fun shownCollectionTellsSameNamedPlacesApartByPoint() {
+        val coop1 = "https://www.openstreetmap.org/node/1"
+        val coop2 = "https://www.openstreetmap.org/node/2"
+        val list =
+            OwnList(
+                uri = "pubky://me/pub/social/v1/posts/L1",
+                kept = Kept.Public,
+                name = "Shops",
+                items = listOf(coop1, coop2),
+            )
+        val own =
+            OwnData(
+                lists = listOf(list),
+                names = mapOf(coop1 to "Coop", coop2 to "Coop"),
+                points = mapOf(coop1 to GeoPoint(47.37, 8.54), coop2 to GeoPoint(47.38, 8.55)),
+            )
+        val shown = assertNotNull(shownCollectionOf(list.uri, own))
+        assertEquals("2 places", collectionMapCountText(shown))
+        assertEquals("47.37, 8.54", shown.places[0].line)
+        assertEquals("47.38, 8.55", shown.places[1].line)
+    }
+
+    @Test
+    fun shownCollectionUsesSavedBookmarkPointFallback() {
+        val list = OwnList("pubky://me/pub/social/v1/posts/L1", Kept.Private, "Spots", listOf(lindenhof))
+        val own =
+            OwnData(
+                lists = listOf(list),
+                saved = listOf(SavedEntry(lindenhof, Kept.Private, "Lindenhof", point = GeoPoint(47.373, 8.541))),
+            )
+        val shown = assertNotNull(shownCollectionOf(list.uri, own))
+        assertEquals(GeoPoint(47.373, 8.541), shown.places.single().point)
+        assertEquals(1, shown.places.single().number)
+    }
+
+    @Test
+    fun pinFeaturesAndTapLookupMatchByNumberAndIgnoreUnplacedOrStale() {
+        val places =
+            listOf(
+                CollectionMapPlace(schober, "Schober", null, GeoPoint(47.3722, 8.5446), number = 1, pointPage = false),
+                CollectionMapPlace(unplaced, "No point", NO_COLLECTION_LOCATION_TEXT, null, number = null, pointPage = false),
+                CollectionMapPlace(schober, "Schober again", null, GeoPoint(47.3722, 8.5446), number = 2, pointPage = false),
+            )
+        val features = collectionPinFeatures(places)
+        assertEquals(2, features.features.size)
+        val stale = JsonObject(mapOf(tapKeyProperty("99")))
+        val hitTwo = features.features[1].properties
+        assertEquals(2, collectionPlaceOfPin(listOf(stale, hitTwo), places)?.number)
+        assertNull(collectionPlaceOfPin(listOf(stale), places))
+        assertEquals(JsonPrimitive("1"), features.features[0].properties?.get("n"))
+    }
+
+    @Test
+    fun collectionFitBoundsFramesOneOrMorePointsAndClampsEdges() {
+        assertNull(collectionFitBounds(emptyList()))
+        val single =
+            listOf(CollectionMapPlace(schober, "Schober", null, GeoPoint(47.3722, 8.5446), number = 1, pointPage = false))
+        val oneBox = assertNotNull(collectionFitBounds(single))
+        assertEquals(47.3722 - 0.001, oneBox.south, 1e-6)
+        assertEquals(47.3722 + 0.001, oneBox.north, 1e-6)
+        assertEquals(8.5446 - 0.001, oneBox.west, 1e-6)
+        assertEquals(8.5446 + 0.001, oneBox.east, 1e-6)
+
+        val poles =
+            listOf(
+                CollectionMapPlace(schober, "Edge", null, GeoPoint(-85.0, -180.0), number = 1, pointPage = false),
+                CollectionMapPlace(lindenhof, "Other", null, GeoPoint(85.0, 180.0), number = 2, pointPage = false),
+            )
+        val clamped = assertNotNull(collectionFitBounds(poles))
+        assertEquals(-85.0, clamped.south, 1e-6)
+        assertEquals(85.0, clamped.north, 1e-6)
+        assertEquals(-180.0, clamped.west, 1e-6)
+        assertEquals(180.0, clamped.east, 1e-6)
+    }
+
+    @Test
+    fun collectionPlaceRefUsesCoordinatesForPointPageAndMapForOsm() {
+        val pointItem = CollectionMapPlace(geoPlace, "Dropped", null, GeoPoint(47.37689, 8.54169), number = 1, pointPage = true)
+        val osmItem = CollectionMapPlace(schober, "Schober", null, GeoPoint(47.3722, 8.5446), number = 2, pointPage = false)
+        assertEquals(PlaceSource.Coordinates, collectionPlaceRef(pointItem).source)
+        val osmRef = collectionPlaceRef(osmItem)
+        assertEquals(PlaceSource.Map, osmRef.source)
+        assertEquals(270803095L, osmRef.osm?.id)
+    }
+}

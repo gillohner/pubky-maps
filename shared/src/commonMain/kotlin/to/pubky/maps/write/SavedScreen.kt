@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,6 +53,7 @@ import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.rememberShareCooldown
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageBarTitle
@@ -125,6 +128,7 @@ fun SavedScreen(
     onCreateList: ((name: String, description: String, kept: Kept) -> Unit)? = null,
     onRemoveFromList: ((place: String, name: String?, list: OwnList) -> Unit)? = null,
     onDeleteList: ((list: OwnList) -> Unit)? = null,
+    onShowOnMap: ((list: OwnList) -> Unit)? = null,
     initialBookmarks: Boolean = false,
     initialCollection: String? = null,
     onMissingCollection: () -> Unit = onBack,
@@ -316,6 +320,7 @@ fun SavedScreen(
                         padding,
                         onOpen,
                         onRemoveFromList = onRemoveFromList,
+                        onShowOnMap = onShowOnMap,
                     )
                 }
 
@@ -387,7 +392,7 @@ internal const val ROW_LINES = 2
  * At 200 % font it breaks after the kind, and on two lines the street that tells two Coops apart
  * was the part cut off.
  */
-private const val SUMMARY_LINES = 3
+internal const val SUMMARY_LINES = 3
 
 /**
  * The Bookmarks page: one row for the bookmarks (how many, how many still wait to be sent), then the
@@ -519,10 +524,12 @@ private fun CollectionPage(
     padding: PaddingValues,
     onOpen: (place: String, name: String?) -> Unit,
     onRemoveFromList: ((place: String, name: String?, list: OwnList) -> Unit)? = null,
+    onShowOnMap: ((list: OwnList) -> Unit)? = null,
 ) {
     val names = list.items.associateWith { list.names[it] ?: state.names[it] }
     val entriesToTellApart = rowsToTellApart(list.items.map { RowText(it, names[it], state.summaries[it]) })
     val canRemove = onRemoveFromList != null && (list.kept == Kept.Phone || state.signedIn)
+    val canShowOnMap = onShowOnMap != null && list.items.any { collectionPoint(it, list, state) != null }
     LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "about") {
@@ -532,6 +539,16 @@ private fun CollectionPage(
             ) {
                 list.description?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                 CollectionFacts(list)
+                if (canShowOnMap) {
+                    FilledTonalButton(
+                        onClick = { onShowOnMap(list) },
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    ) {
+                        LabelIcon(AppIcons.Place)
+                        Spacer(Modifier.width(Space.sm))
+                        Text("Show on map")
+                    }
+                }
             }
         }
         if (list.items.isEmpty()) {

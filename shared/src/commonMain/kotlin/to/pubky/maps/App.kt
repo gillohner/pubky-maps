@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -59,6 +60,7 @@ import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.MapLinks
 import to.pubky.maps.links.OpenIn
+import to.pubky.maps.map.CollectionMapConfig
 import to.pubky.maps.map.LastMapViewStore
 import to.pubky.maps.map.MapLayerConfig
 import to.pubky.maps.map.MapLinkConfig
@@ -453,6 +455,8 @@ private fun AppNavigation(
         }
     }
 
+    var shownCollectionUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var shownCollectionRequestId by rememberSaveable { mutableLongStateOf(0L) }
     if (writes != null) {
         val controller = writes.controller
         val signInFirst by controller.signInFirst.collectAsStateWithLifecycle()
@@ -463,6 +467,7 @@ private fun AppNavigation(
         LaunchedEffect(signedIn) {
             if (!signedIn) return@LaunchedEffect
             val waiting = controller.takeSignInFirst() ?: return@LaunchedEffect
+            shownCollectionUri = null
             navController.popBackStack(MapDestination, inclusive = false)
             when (waiting.intent) {
                 WriteIntent.Save -> {
@@ -501,6 +506,7 @@ private fun AppNavigation(
             OwnPlaceOpener(appScope, links?.linkedPlaces, links?.mapLinks, places?.findOverturePlace)
         }
     val openOwnPlace: (place: String, point: PlaceRef?) -> Unit = { place, point ->
+        shownCollectionUri = null
         navController.popBackStack(MapDestination, inclusive = false)
         search?.controller?.close()
         ownOpener.open(place, point, writes?.controller?.own?.value, settings.servers[Service.Pinakes].map { it.url })
@@ -511,6 +517,7 @@ private fun AppNavigation(
         val pinakes by rememberUpdatedState(settings.servers[Service.Pinakes].map { it.url })
         LaunchedEffect(links) {
             links.incoming.collect { text ->
+                shownCollectionUri = null
                 ownOpener.cancel()
                 navController.popBackStack(MapDestination, inclusive = false)
                 search?.controller?.close()
@@ -525,6 +532,7 @@ private fun AppNavigation(
     if (tracks != null) {
         LaunchedEffect(tracks) {
             tracks.incoming.collect { uri ->
+                shownCollectionUri = null
                 ownOpener.cancel()
                 navController.popBackStack(MapDestination, inclusive = false)
                 tracks.files.open(uri)
@@ -553,6 +561,7 @@ private fun AppNavigation(
                             it.downloads.state.value
                                 .installed(id)
                         if (pack != null) {
+                            shownCollectionUri = null
                             offline.show(pack.bounds)
                             search?.controller?.close()
                             navController.popBackStack(MapDestination, inclusive = false)
@@ -625,7 +634,15 @@ private fun AppNavigation(
             val photoLocationsPublic = settings.storage(DataKind.PhotoLocations) == StorageChoice.Public
             val grant = typedPostsGrant(accountState)
             val mapWrites =
-                remember(writes, photoLocationsPublic, settings.typedPosts, grant, navController) {
+                remember(
+                    writes,
+                    photoLocationsPublic,
+                    settings.typedPosts,
+                    grant,
+                    navController,
+                    shownCollectionUri,
+                    shownCollectionRequestId,
+                ) {
                     MapWriteConfig(
                         controller = writes?.controller,
                         photos = writes?.photos,
@@ -640,6 +657,14 @@ private fun AppNavigation(
                         onOpenSaved = writes?.let { { navController.open(SavedDestination()) } },
                         typedPosts = settings.typedPosts,
                         typedPostsGrant = grant,
+                        collectionMap =
+                            writes?.let {
+                                CollectionMapConfig(
+                                    shownUri = shownCollectionUri,
+                                    requestId = shownCollectionRequestId,
+                                    onClose = { shownCollectionUri = null },
+                                )
+                            },
                     )
                 }
             val mapLayers =
@@ -893,6 +918,7 @@ private fun AppNavigation(
                 OfflineMapsScreen(
                     state = state,
                     onDownloadArea = {
+                        shownCollectionUri = null
                         offline.startPicking()
                         navController.popBackStack(MapDestination, inclusive = false)
                     },
@@ -903,6 +929,7 @@ private fun AppNavigation(
                     problem = problem,
                     // The map frames the area (MapRoute); search closes, as for a place opened from Bookmarks.
                     onShow = { id ->
+                        shownCollectionUri = null
                         offline.show(id)
                         search?.controller?.close()
                         navController.popBackStack(MapDestination, inclusive = false)
@@ -1064,6 +1091,15 @@ private fun AppNavigation(
                     },
                     settings = settings,
                     allowCollectionEdits = !pickForRoute,
+                    onShowCollectionOnMap = { list ->
+                        ownOpener.cancel()
+                        search?.controller?.close()
+                        links?.linkedPlaces?.close()
+                        tracks?.files?.close()
+                        shownCollectionUri = list.uri
+                        shownCollectionRequestId += 1L
+                        navController.popBackStack(MapDestination, inclusive = false)
+                    },
                 )
             }
         }

@@ -58,9 +58,27 @@ internal fun collectionPoint(
     list: OwnList,
     state: SavedScreenState,
 ): GeoPoint? =
+    collectionPointOf(
+        place = place,
+        list = list,
+        accountPoints = state.points,
+        savedPoint = { p -> state.places.firstNotNullOfOrNull { row -> row.point.takeIf { row.place == p } } },
+    )
+
+/**
+ * Where [place] in the collection [list] is, as far as this phone knows: the point the collection
+ * kept for it (one on this phone), the account's ([accountPoints]), a bookmark's of the same
+ * place ([savedPoint]), else the point its `geo:` link names. Null when none says.
+ */
+internal fun collectionPointOf(
+    place: String,
+    list: OwnList,
+    accountPoints: Map<String, GeoPoint>,
+    savedPoint: (String) -> GeoPoint?,
+): GeoPoint? =
     list.points[place]
-        ?: state.points[place]
-        ?: state.places.firstNotNullOfOrNull { row -> row.point.takeIf { row.place == place } }
+        ?: accountPoints[place]
+        ?: savedPoint(place)
         ?: geoLinkPoint(place)
 
 /** The file named [title] (with its [description]) of [places] that have a point; null when none has one. */

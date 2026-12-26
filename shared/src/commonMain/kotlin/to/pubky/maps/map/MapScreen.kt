@@ -215,7 +215,7 @@ data class RoutePickPrompt(
  * The map screen: [map] fills the screen, the controls sit on top of it inside the safe area. The
  * search bar top start with Settings beside it (with a dot while [updateReady]), my location bottom
  * end with the data credits under it in the bottom start corner, and the sheet of [placePage], else
- * of [track], at the bottom of a phone with Layers, my location and the credits riding on it (a panel
+ * of [collection], else of [track], at the bottom of a phone with Layers, my location and the credits riding on it (a panel
  * on a wide screen). A soft scrim under the status bar
  * keeps its icons readable. [missing] parts of the app (a service whose every server failed) show
  * in the notice chip under the bar. Search: typing opens a full-screen page on
@@ -241,8 +241,10 @@ fun MapScreen(
     updateReady: Boolean = false,
     missing: Set<ServicePart> = emptySet(),
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
-    /** An open track's sheet or panel, shown while no place page is. */
+    /** An open track's sheet or panel, shown while no place page or collection is. */
     track: PlacePageSlot? = null,
+    /** An open collection's sheet or panel, shown while no place page is. */
+    collection: PlacePageSlot? = null,
     search: MapSearch? = null,
     placePage: PlacePageSlot? = null,
     areaPicker: AreaPickerUi? = null,
@@ -350,8 +352,8 @@ fun MapScreen(
         val wide = maxWidth >= SidePanelMinWidth
         val panelWidth = sidePanelWidth(maxWidth)
         val mode = search?.state?.mode ?: SearchMode.Idle
-        // A place's page, else an open track's: one sheet or panel at a time.
-        val page = if (routePickPrompt != null) null else (placePage ?: track)
+        // A place's page, else a collection's, else an open track's: one sheet or panel at a time.
+        val page = if (routePickPrompt != null) null else (placePage ?: collection ?: track)
         val sheetShown = routePickPrompt == null && search != null && !wide && mode == SearchMode.Results && page == null
         val pageSheet = page != null && !wide
         val pagePanel = page != null && wide
@@ -459,7 +461,7 @@ fun MapScreen(
         // The card with the controls over it shows in the bottom column below (its height is reported
         // once my location is placed over it); elsewhere nothing covers the map as a card does.
         val reportCover by rememberUpdatedState(onCardCover)
-        val trackSheet = placePage == null && track != null && pageSheet && !pickingMode && guidance == null
+        val trackSheet = placePage == null && collection == null && track != null && pageSheet && !pickingMode && guidance == null
         if (!trackSheet) SideEffect { reportCover(null) }
         map()
         val buttons =

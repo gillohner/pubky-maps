@@ -237,11 +237,16 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   one on the phone), each row keeps its badge. A collection's own page shows its badge, its count
   and the plain sentence explaining where it is kept (`Public`, `Private` or `On this phone`) under
   its description.
-- A collection opens as its own page with all of its description and its places. Each place row
-  has a remove button (**×**) that removes the place from the collection with **Undo** in a
-  snackbar. **Delete collection** in the top bar asks for confirmation first (noting any other
-  Pubky apps' objects in it) before deleting the collection from this phone or your homeserver;
-  bookmarked places stay bookmarked. Back returns to Bookmarks (or **You** when opened from **You**).
+- A collection opens as its own page with all of its description and its places. When at least
+  one place has a known point on this phone, **Show on map** opens the collection on the map with
+  numbered purple pins (`1`, `2`, ...) in collection order and a sheet (side panel on a wide screen)
+  listing its places; tapping a pin or row opens that place's page, and closing it returns to the
+  collection on the map. Places without a cached point show unnumbered as "No location on this
+  phone" and stay tappable to open and load their location. Each place row has a remove button (**×**)
+  that removes the place from the collection with **Undo** in a snackbar. **Delete collection** in
+  the top bar asks for confirmation first (noting any other Pubky apps' objects in it) before
+  deleting the collection from this phone or your homeserver; bookmarked places stay bookmarked. Back
+  returns to Bookmarks (or **You** when opened from **You**).
 - The screen shows each place's summary under its name, also for the places in collections. Two
   same-named places with the same summary (or none) are told apart by their points.
 - A place's or collection's name takes up to two lines and a summary up to three before they end in
