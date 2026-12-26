@@ -573,7 +573,9 @@ part's artifact (`frame-timing-baselined-api35`, `frame-timing-reported-api35`).
   `cfbd3b1e`, `315ab504`, `76f49871` and `98dea019`, when the path dropped from ~520 to ~126
   frames), each divided by its runner's speed against the other paths' present baseline. To record it again after a slice that changed a path, run
   the job on one commit five times ("Re-run" on the `frame-timing` job of main's run, or of
-  a branch's run whose app code is main's), download each run's `benchmarkData.json` and run
+  a branch's run whose app code is main's), download each run's `benchmarkData.json` (artifact
+  `frame-timing-baselined-api35`; a path that gets its first baseline moves into `baselined_paths` of
+  `scripts/ci/frame-timing.sh` first, so it is recorded on one runner with the others) and run
   `python3 -I scripts/ci/frame_timing.py --baseline <run 1> ... <run 5>`; for one path, copy
   its entry into the baseline file.
 - **Gate.** A path's P99 is at most 32 ms (two frames of a 60 Hz screen) plus its baseline's P99
