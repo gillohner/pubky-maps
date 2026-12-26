@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.place.OpeningSchedule
+import to.pubky.maps.place.chargerFuelSummaryText
 import to.pubky.maps.place.openingLine
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteTile
@@ -279,6 +280,13 @@ private fun AlongRouteResultRow(
     val detailText =
         listOfNotNull(
             place.category?.takeIf { it.isNotBlank() && it != place.title },
+            chargerFuelSummaryText(
+                place.title,
+                item.result.isChargingStation,
+                item.result.isFuelStation,
+                item.result.osmDetails,
+                includeMissingPlug = item.result.osmDetails != null || place.facts.isNotEmpty(),
+            ),
             place.address?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
     Row(

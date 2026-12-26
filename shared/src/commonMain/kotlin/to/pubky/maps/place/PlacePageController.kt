@@ -110,7 +110,7 @@ data class PlacePageState(
             listOfNotNull(
                 savedAt,
                 socialAt,
-                keptDetails?.takeIf { cardOsm == null && osm != null }?.fetchedAt,
+                keptDetails?.takeIf { cardOsm == null && it.facts.let(OsmDetails::from) != null }?.fetchedAt,
                 wikipedia?.let { wikipediaAt },
                 wikivoyage?.let { wikivoyageAt },
                 mangroveReviews.takeIf { it.isNotEmpty() }?.let { mangroveAt },
@@ -126,22 +126,32 @@ data class PlacePageState(
                 social != null && social.tags.isEmpty() && posts.isEmpty() && photos.isEmpty()
 
     /**
-     * The OSM details of the card, else those kept for the offline areas, with any optimistic
-     * [localOsmEdit] applied on top; null when none has any. A card with details wins as a whole
-     * before any local edit, so the page never mixes two sources' fields.
+     * The OSM tags active for this page: the card's facts first, else those kept for offline areas,
+     * else tags carried from search ([PlaceRef.facts]), with any optimistic [localOsmEdit] applied
+     * on top.
+     */
+    internal val osmFacts: Map<String, String>?
+        get() {
+            val baseFacts =
+                card?.facts?.takeIf { it.isNotEmpty() }
+                    ?: keptDetails?.facts?.takeIf { it.isNotEmpty() }
+                    ?: place.facts.takeIf { it.isNotEmpty() }
+            val local = localOsmEdit
+            return when {
+                local != null -> local.patch.applyTo(baseFacts.orEmpty())
+                baseFacts != null -> baseFacts
+                else -> null
+            }
+        }
+
+    /**
+     * The OSM details of the card, else those kept for the offline areas, else tags carried from
+     * search, with any optimistic [localOsmEdit] applied on top; null when none has any. A card
+     * with details wins as a whole before any local edit, so the page never mixes two sources'
+     * fields.
      */
     val osm: OsmDetails?
-        get() {
-            val baseFacts = card?.facts?.takeIf { it.isNotEmpty() } ?: keptDetails?.facts
-            val local = localOsmEdit
-            val merged =
-                when {
-                    local != null -> local.patch.applyTo(baseFacts.orEmpty())
-                    baseFacts != null -> baseFacts
-                    else -> return null
-                }
-            return OsmDetails.from(merged)
-        }
+        get() = osmFacts?.let(OsmDetails::from)
 
     private val cardOsm: OsmDetails? get() = card.osmDetails()
 

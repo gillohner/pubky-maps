@@ -9,35 +9,71 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OsmDetails
 
-/** The opening hours the offline areas keep for places, which search shows on its result rows. */
+/** The opening hours and OSM details the offline areas keep for places, which search shows on its result rows. */
 fun interface KeptOpeningHours {
     /** The OSM `opening_hours` kept for those of [elements] that have any; empty when none can be read. */
     suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String>
+
+    /** The kept OSM tag maps for those of [elements] that have any; empty by default. */
+    suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> = emptyMap()
 }
 
 /**
- * The opening hours of these kept details, read on [io], as the place page reads them
- * ([OsmDetails.openingHours]); an element whose details cannot be read has none.
+ * The opening hours and OSM tags of these kept details, read on [io], as the place page reads them
+ * ([OsmDetails]); an element whose details cannot be read has none.
  */
 fun KeptPlaceDetails.openingHours(io: CoroutineDispatcher = Dispatchers.IO): KeptOpeningHours =
-    KeptOpeningHours { elements ->
-        withContext(io) {
-            elements
-                .distinct()
-                .mapNotNull { osm ->
-                    val kept =
-                        try {
-                            detailsOf(osm)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            null
-                        }
-                    kept
-                        ?.facts
-                        ?.let(OsmDetails::from)
-                        ?.openingHours
-                        ?.let { osm to it }
-                }.toMap()
-        }
+    object : KeptOpeningHours {
+        override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> =
+            factsOf(elements)
+                .mapNotNull { (osm, facts) -> OsmDetails.from(facts)?.openingHours?.let { osm to it } }
+                .toMap()
+
+        override suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> =
+            withContext(io) {
+                elements
+                    .distinct()
+                    .mapNotNull { osm ->
+                        val kept =
+                            try {
+                                detailsOf(osm)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                null
+                            }
+                        kept?.facts?.takeIf { it.isNotEmpty() }?.let { osm to it }
+                    }.toMap()
+            }
     }
+
+/** Kept opening hours and full OSM detail maps resolved for a batch of elements. */
+internal data class KeptData(
+    val hours: Map<OsmId, String> = emptyMap(),
+    val facts: Map<OsmId, Map<String, String>> = emptyMap(),
+)
+
+/**
+ * Reads kept OSM details (and opening hours) for non-null [elements], returning empty on error and
+ * propagating cancellation. Falls back to [KeptOpeningHours.hoursOf] when [factsOf] returns none.
+ */
+internal suspend fun KeptOpeningHours?.readDetails(elements: Collection<OsmId?>): KeptData {
+    val ids = elements.filterNotNull()
+    if (this == null || ids.isEmpty()) return KeptData()
+    return try {
+        val facts = factsOf(ids)
+        if (facts.isNotEmpty()) {
+            val parsedHours =
+                facts
+                    .mapNotNull { (osm, tags) -> tags["opening_hours"]?.trim()?.ifEmpty { null }?.let { osm to it } }
+                    .toMap()
+            KeptData(hours = parsedHours, facts = facts)
+        } else {
+            KeptData(hours = hoursOf(ids))
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        KeptData()
+    }
+}

@@ -161,7 +161,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
      read again the next time its page opens; a card kept from an earlier visit stays on the page
      while it is.
 8. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
-   cuisine, vegan options, and trail difficulty (`sac_scale`), trail visibility and surface when the
+   cuisine, vegan options, operator, fee, payment methods (contactless, cards, cash, app, RFID,
+   DKV, UTA, Bitcoin/Lightning), EV charging sockets with plug counts and output power in kW
+   (showing **"Plug not known"** on a charging station when socket tags are missing), fuel types
+   (diesel, petrol grades, LPG, CNG, AdBlue, E85), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
    `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
    reads it on demand (`GET /v1/resources/by-uri`, else `POST /v1/resolve` on servers listing

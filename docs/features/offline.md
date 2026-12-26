@@ -386,7 +386,8 @@ named places are indexed on the phone. See
 ## Place details without a connection
 
 A place page shows the OpenStreetMap details of its place without a connection: opening hours,
-phone, website, email, wheelchair access, cuisine, vegan options, operator, floor and bitcoin
+phone, website, email, wheelchair access, cuisine, vegan options, operator, floor, fee/payment tags,
+EV charging socket counts and power outputs, fuel types (including LPG and AdBlue), and bitcoin
 payments (the tags a place page shows).
 
 ### Of a region

@@ -78,7 +78,9 @@ With an empty field the page shows, in this order:
   many. A list wholly on screen, or wholly elsewhere (the map goes to those), has no title.
 - A row is the icon of the place's kind in a 40 dp tonal circle, its name, one line of facts
   ("Café · 790 m · Open · Closes 18:00": its kind, how far it is from you in the active
-  [Distance](settings-and-servers.md#map) unit, and whether it is open),
+  [Distance](settings-and-servers.md#map) unit, and whether it is open), optional EV charging or
+  fuel facts ("2× CCS 300 kW · Fastned · Paid · Contactless", **"Plug not known"**, or "Diesel,
+  Petrol 95, LPG, AdBlue"),
   and its address. A place people referenced on Pubky has a small teal mark at the row's end, the
   badge such a place has on the map; TalkBack says "On Pubky". A name and an address take up to two
   lines each, so at Android's largest font a row still names the place and its town.
@@ -196,6 +198,15 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   follow, while far matches (beyond the local
   radius) appear only under **Everywhere** (except a Photon settlement such as a city or town whose
   whole name equals the typed word, which stays in the list).
+- For EV charging (`charging_station`) and petrol station (`fuel`) category searches, Overpass and
+  kept offline details also carry plug counts and output power (`socket:*`, `socket:*:output`),
+  fuel types (`fuel:*` including `lpg` and `adblue`), `operator`, `fee`/`charge`, and `payment:*`
+  tags into the search list (and along-route search) and onto the opened place page while the card
+  loads or when Pinakes has no card. Charging station searches also offer **Plug** (`Any plug`,
+  `CCS`, `Type 2`, `Type 2 cable`, `CHAdeMO`, `Tesla Supercharger`, `Schuko`, `CEE blue`, `Type 1`,
+  `CCS1`, `NACS`) and **Min kW** (`Any power`, `11+`, `22+`, `50+`, `100+`, `150+`, `300+ kW`)
+  dropdown chips that filter results
+  and the visible list locally without re-asking Overpass.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `shelter`,
   `picnic_site`, `information`, `viewpoint`) include unnamed nodes, ways and relations, naming them

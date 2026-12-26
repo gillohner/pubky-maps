@@ -12,6 +12,8 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.KeptDetails
+import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteProgress
@@ -457,5 +459,93 @@ class AlongRouteSearchTest {
             controller.pickTile(AlongRouteTile.Coffee, dirs)
             advanceUntilIdle()
             assertEquals(1, resetCalls)
+        }
+
+    @Test
+    fun alongRouteMergesKeptChargerAndFuelFactsFromOfflineDetails() =
+        runTest {
+            val osm = OsmId(OsmType.Node, 4444)
+            val kept =
+                KeptPlaceDetails { id ->
+                    if (id == osm) {
+                        KeptDetails(
+                            mapOf(
+                                "amenity" to "fuel",
+                                "fuel:diesel" to "yes",
+                                "fuel:lpg" to "yes",
+                                "fuel:adblue" to "yes",
+                                "payment:dkv" to "yes",
+                            ),
+                            fetchedAt = 1_000L,
+                        )
+                    } else {
+                        null
+                    }
+                }
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Answered(emptyList(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(emptyList(), "overpass")
+                }
+            val offline =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ) = emptyList<OfflinePlace>()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                    ) = listOf(
+                        OfflinePlace(
+                            name = "Autohof Fuel",
+                            osm = osm,
+                            key = "amenity",
+                            value = "fuel",
+                            category = "Petrol station",
+                            point = mid,
+                        ),
+                    )
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            offline = offline,
+                            hours = kept.openingHours(StandardTestDispatcher(testScheduler)),
+                        ),
+                    detourSeconds = { emptyList() },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Fuel, directions)
+            advanceUntilIdle()
+            val details =
+                controller.state.value.results
+                    .single()
+                    .result.osmDetails
+            assertNotNull(details)
+            assertEquals(listOf("Diesel", "LPG", "AdBlue"), details.fuels)
+            assertEquals(listOf("DKV"), details.payments)
         }
 }

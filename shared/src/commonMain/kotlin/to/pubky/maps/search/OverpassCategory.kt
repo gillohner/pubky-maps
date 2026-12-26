@@ -8,7 +8,9 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.overpassRecords
+import to.pubky.maps.place.ChargerPlug
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.OverpassCellAnswer
 import to.pubky.maps.place.fetchOverpassCell
 import kotlin.concurrent.Volatile
@@ -251,6 +253,27 @@ internal fun overpassCorridorQuery(
     return buildOverpassCsvQuery(category, box, centre, filters)
 }
 
+internal fun extraDetailKeysFor(category: SearchCategory): List<String> {
+    val hasCharger = category.tags.any { it.key == "amenity" && it.value == "charging_station" }
+    val hasFuel = category.tags.any { it.key == "amenity" && it.value == "fuel" }
+    if (!hasCharger && !hasFuel) return emptyList()
+    return buildList {
+        add("fee")
+        add("charge")
+        addAll(OsmDetails.PAYMENT_TAG_LABELS.map { it.first })
+        if (hasCharger) {
+            for (plug in ChargerPlug.entries) {
+                add("socket:${plug.osmKey}")
+                add("socket:${plug.osmKey}:output")
+            }
+        }
+        if (hasFuel) {
+            addAll(OsmDetails.FUEL_TAG_LABELS.map { it.first })
+            add("fuel:hgv_diesel")
+        }
+    }.distinct()
+}
+
 private fun buildOverpassCsvQuery(
     category: SearchCategory,
     box: GeoBox,
@@ -258,6 +281,7 @@ private fun buildOverpassCsvQuery(
     filters: String,
 ): String {
     val tagKeys = category.tags.map { it.key }.distinct()
+    val extraKeys = extraDetailKeysFor(category)
     val cols =
         listOf(
             "::type",
@@ -272,7 +296,7 @@ private fun buildOverpassCsvQuery(
             "\"addr:postcode\"",
             "\"addr:city\"",
             "\"opening_hours\"",
-        ) + tagKeys.map { "\"$it\"" }
+        ) + tagKeys.map { "\"$it\"" } + extraKeys.map { "\"$it\"" }
     val bbox = listOf(box.south, box.west, box.north, box.east).joinToString(",") { formatCoord(it) }
     val probeHalf = 0.015
     val probeBox =
@@ -312,7 +336,8 @@ internal fun parseOverpassCategoryResult(
     maxPlaces: Int = OverpassCategorySearch.MAX_PLACES,
 ): OverpassCategoryParseResult? {
     val tagKeys = category.tags.map { it.key }.distinct()
-    val expectedCols = BASE_COLS + tagKeys.size
+    val extraKeys = extraDetailKeysFor(category)
+    val expectedCols = BASE_COLS + tagKeys.size + extraKeys.size
     val places = ArrayList<OfflinePlace>()
     val seen = HashSet<OsmId>()
     val pending = ArrayList<OfflinePlace>()
@@ -395,6 +420,20 @@ internal fun parseOverpassCategoryResult(
                 .joinToString(", ")
                 .ifEmpty { null }
 
+        val facts =
+            if (extraKeys.isEmpty()) {
+                emptyMap()
+            } else {
+                buildMap {
+                    if (matchedTag.key == "amenity") put("amenity", matchedTag.value)
+                    if (operator.isNotEmpty()) put("operator", operator)
+                    if (openingHours != null) put("opening_hours", openingHours)
+                    extraKeys.forEachIndexed { index, key ->
+                        cells[BASE_COLS + tagKeys.size + index].trim().takeIf { it.isNotEmpty() }?.let { put(key, it) }
+                    }
+                }
+            }
+
         pendingSeen.add(osm)
         pending +=
             OfflinePlace(
@@ -406,6 +445,7 @@ internal fun parseOverpassCategoryResult(
                 point = point,
                 address = address,
                 openingHours = openingHours,
+                facts = facts,
             )
     }
     val probed = roads ?: return null

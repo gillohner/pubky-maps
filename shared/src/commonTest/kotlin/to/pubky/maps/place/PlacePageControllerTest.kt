@@ -2619,4 +2619,35 @@ class PlacePageControllerTest {
             assertEquals(listOf("geo:47.37,8.54?q=B%C3%A4ckerei%20Muster&u=50"), askedSubjects)
             assertEquals(parsed, pagesWithUri.state.value!!.mangroveReviews)
         }
+
+    @Test
+    fun placeRefFactsFromSearchPopulateOsmDetailsUntilCardBringsItsOwn() =
+        runTest {
+            val data = FakePlaceData()
+            val pages = controller(data)
+            pages.open(
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/8801",
+                    name = "Fastned Berlin",
+                    point = GeoPoint(52.52, 13.405),
+                    osm = OsmId(OsmType.Node, 8801),
+                    source = PlaceSource.Map,
+                    category = "Charging station",
+                    facts =
+                        mapOf(
+                            "amenity" to "charging_station",
+                            "operator" to "Fastned",
+                            "socket:type2_combo" to "2",
+                            "socket:type2_combo:output" to "300 kW",
+                            "fee" to "yes",
+                        ),
+                ),
+            )
+            advanceUntilIdle()
+            val osm = pages.state.value?.osm
+            assertNotNull(osm)
+            assertEquals(listOf("2× CCS 300 kW"), osm.sockets.map { it.displayText() })
+            assertEquals("Fastned", osm.operator)
+            assertEquals("Paid", osm.fee)
+        }
 }

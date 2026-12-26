@@ -15,6 +15,8 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.KeptDetails
+import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.status.ServiceHealth
@@ -3799,5 +3801,238 @@ class SearchControllerTest {
             advanceUntilIdle()
 
             assertEquals(emptyList(), offlineQueries)
+        }
+
+    @Test
+    fun chargerSearchMergesKeptDetailsAndFiltersClientSideByPlugAndMinKw() =
+        runTest {
+            val fastOsm = OsmId(OsmType.Node, 901)
+            val slowOsm = OsmId(OsmType.Node, 902)
+            val unknownOsm = OsmId(OsmType.Node, 903)
+            val view = GeoBox(west = 8.53, south = 47.365, east = 8.55, north = 47.38)
+            val zurich = SearchArea(GeoPoint(47.372, 8.54), zoom = 14.0, halfDiagonalMeters = 1_500.0, view = view)
+            var overpassAsks = 0
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(
+                        listOf(photonPlace(unknownOsm.id, "Town Charger", 47.3725, 8.541, rank = 0, value = "charging_station")),
+                        "https://photon.example",
+                    )
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "https://pinakes.example")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        overpassAsks++
+                        return SourceAnswer.Answered(
+                            listOf(
+                                OfflinePlace(
+                                    name = "Fastned Zürich",
+                                    osm = fastOsm,
+                                    key = "amenity",
+                                    value = "charging_station",
+                                    category = "Charging station",
+                                    point = GeoPoint(47.371, 8.54),
+                                    facts =
+                                        mapOf(
+                                            "amenity" to "charging_station",
+                                            "operator" to "Fastned",
+                                            "socket:type2_combo" to "2",
+                                            "socket:type2_combo:output" to "300 kW",
+                                            "fee" to "yes",
+                                        ),
+                                ),
+                                OfflinePlace(
+                                    name = "ewz Slow",
+                                    osm = slowOsm,
+                                    key = "amenity",
+                                    value = "charging_station",
+                                    category = "Charging station",
+                                    point = GeoPoint(47.373, 8.542),
+                                ),
+                            ),
+                            "https://ovp.example",
+                        )
+                    }
+                }
+            val kept =
+                KeptPlaceDetails { osm ->
+                    if (osm == slowOsm) {
+                        KeptDetails(
+                            mapOf(
+                                "amenity" to "charging_station",
+                                "socket:type2" to "2",
+                                "socket:type2:output" to "22 kW",
+                                "fee" to "no",
+                                "payment:rfid" to "yes",
+                            ),
+                            fetchedAt = 1_000L,
+                        )
+                    } else {
+                        null
+                    }
+                }
+            val controller =
+                SearchController(
+                    search = search,
+                    recents = recents,
+                    scope = this,
+                    hours = kept.openingHours(UnconfinedTestDispatcher(testScheduler)),
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+            controller.startEditing()
+            controller.onQueryChange("charging", zurich)
+            controller.submit(zurich)
+            advanceUntilIdle()
+
+            assertEquals(1, overpassAsks)
+            assertTrue(controller.state.value.offersChargerFilter)
+            assertNotNull(controller.state.value.categoryOnMap)
+            assertEquals(
+                listOf("Town Charger", "Fastned Zürich", "ewz Slow"),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(
+                "2× Type 2 22 kW",
+                controller.state.value.listed
+                    .single { it.place.osm == slowOsm }
+                    .osmDetails
+                    ?.sockets
+                    ?.single()
+                    ?.displayText(),
+            )
+
+            // Filtering by CCS + 150+ kW keeps only Fastned without re-asking Overpass.
+            controller.setChargerPlug("type2_combo")
+            controller.setMinPowerKw(150)
+            assertEquals(1, overpassAsks)
+            assertNull(controller.state.value.categoryOnMap)
+            assertTrue(controller.state.value.offersChargerFilter)
+            assertEquals(
+                listOf("Fastned Zürich"),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Filtering to 300+ kW on Type 2 leaves none, keeping chips visible so the user can clear.
+            controller.setChargerPlug("type2")
+            controller.setMinPowerKw(300)
+            assertTrue(
+                controller.state.value.listed
+                    .isEmpty(),
+            )
+            assertTrue(controller.state.value.offersChargerFilter)
+
+            // Clearing restores all three stations.
+            controller.setChargerPlug(null)
+            controller.setMinPowerKw(null)
+            assertEquals(3, controller.state.value.listed.size)
+            assertNotNull(controller.state.value.categoryOnMap)
+        }
+
+    @Test
+    fun chargerFilterFallsBackOutsideViewDespiteMarkedTileBadgesAndHidesChipsForBarePhotonSearch() =
+        runTest {
+            val view = GeoBox(west = 8.53, south = 47.365, east = 8.55, north = 47.38)
+            val area = SearchArea(GeoPoint(47.372, 8.54), zoom = 14.0, halfDiagonalMeters = 1_500.0, view = view)
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> =
+                        if (query == "Fastned") {
+                            SourceAnswer.Answered(
+                                listOf(photonPlace(990L, "Fastned Station", 47.372, 8.54, rank = 0, value = "charging_station")),
+                                "https://photon.example",
+                            )
+                        } else {
+                            SourceAnswer.Answered(emptyList(), "https://photon.example")
+                        }
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "https://pinakes.example")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(
+                        listOf(
+                            OfflinePlace(
+                                name = "Farther Fastned",
+                                osm = OsmId(OsmType.Node, 991),
+                                key = "amenity",
+                                value = "charging_station",
+                                category = "Charging station",
+                                point = GeoPoint(47.39, 8.54),
+                                facts =
+                                    mapOf(
+                                        "amenity" to "charging_station",
+                                        "socket:type2_combo" to "2",
+                                        "socket:type2_combo:output" to "300 kW",
+                                    ),
+                            ),
+                        ),
+                        "https://ovp.example",
+                    )
+                }
+            val controller = SearchController(search, recents, this, io = UnconfinedTestDispatcher(testScheduler))
+
+            // Bare Photon name search without socket facts should not expose unusable charger filter chips.
+            controller.startEditing()
+            controller.onQueryChange("Fastned", area)
+            controller.submit(area)
+            advanceUntilIdle()
+            assertFalse(controller.state.value.offersChargerFilter)
+
+            // Category search with view-marked tile badge inside view still falls back to outside-view Fastned when filtered.
+            controller.onQueryChange("charging", area)
+            controller.submit(area)
+            advanceUntilIdle()
+            controller.mapMarked(
+                "charging",
+                listOf(
+                    SearchResult(
+                        PlaceRef(
+                            uri = "https://www.openstreetmap.org/node/992",
+                            name = "Slow Tile Charger",
+                            point = GeoPoint(47.3721, 8.5401),
+                            osm = OsmId(OsmType.Node, 992),
+                            source = PlaceSource.Map,
+                            category = "Charging station",
+                        ),
+                        kind = placeKindOf("amenity", "charging_station", photonType = null),
+                    ),
+                ),
+            )
+            assertEquals(SearchScope.ThisArea, controller.state.value.listedScope)
+
+            controller.setChargerPlug("type2_combo")
+            controller.setMinPowerKw(150)
+            assertEquals(SearchScope.AreaFirst, controller.state.value.listedScope)
+            assertEquals(
+                listOf("Farther Fastned"),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
         }
 }

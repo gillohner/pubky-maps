@@ -80,10 +80,13 @@ import kotlinx.coroutines.flow.filterNotNull
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.ChargerPlug
 import to.pubky.maps.place.OpeningLine
 import to.pubky.maps.place.OpeningSchedule
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.chargerFuelSummaryText
+import to.pubky.maps.place.chargerPlugLabel
 import to.pubky.maps.place.openingLine
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
@@ -129,6 +132,10 @@ data class SearchActions(
     val onScopeChange: (SearchScope) -> Unit = {},
     /** The user picked or unpicked a resource type filter chip (Places / Events). */
     val onTypeFilterChange: (SearchTypeFilter?) -> Unit = {},
+    /** The user picked or cleared an EV charger plug filter (`socket:<key>`). */
+    val onChargerPlugChange: (String?) -> Unit = {},
+    /** The user picked or cleared an EV charger minimum kW filter. */
+    val onMinPowerKwChange: (Int?) -> Unit = {},
     /** The user tapped a Pubky tag filter chip over the results. */
     val onToggleTagFilter: (String) -> Unit = {},
     /** Opens the user's bookmarks and collections; null where there are none. */
@@ -308,6 +315,7 @@ fun SearchList(
             if (showsSkeleton(state)) {
                 items(SKELETON_ROWS, key = { "skeleton:$it" }) { index -> SkeletonRow(spoken = index == 0, Modifier.rowMotion(this)) }
             }
+            val hasChargerFactsSource = state.overpass == SourceState.Answered || state.offlineMaps == SourceState.Answered
             for (group in resultGroups(state.listed, state.listedScope)) {
                 group.title?.let { title -> item(key = "group:$title") { SectionHeader(title, Modifier.rowMotion(this)) } }
                 items(group.results, key = ::resultKey) { result ->
@@ -317,6 +325,7 @@ fun SearchList(
                         now,
                         selected = result == state.selected,
                         grows = rowsGrow,
+                        includeMissingPlug = hasChargerFactsSource || result.osmDetails != null || result.place.facts.isNotEmpty(),
                         modifier = Modifier.rowMotion(this),
                     ) { actions.onSelect(result) }
                 }
@@ -395,10 +404,14 @@ internal const val THIS_AREA = "This area"
 internal const val EVERYWHERE = "Everywhere"
 internal const val PLACES_FILTER = "Places"
 internal const val EVENTS_FILTER = "Events"
+internal const val PLUG_FILTER = "Plug"
+internal const val ANY_PLUG = "Any plug"
+internal const val MIN_POWER_FILTER = "Min kW"
+internal const val ANY_POWER = "Any power"
 
 /**
  * The filter chips over the results, in one horizontal row: scope ("This area", "Everywhere"),
- * resource type ("Places", "Events") and Pubky tags (`#tag`).
+ * resource type ("Places", "Events"), EV charger filters ("Plug", "Min kW") and Pubky tags (`#tag`).
  */
 @Composable
 private fun FilterChips(
@@ -408,6 +421,8 @@ private fun FilterChips(
 ) {
     val scope = state.listedScope
     val tags = state.offeredTags
+    var plugMenuOpen by remember { mutableStateOf(false) }
+    var powerMenuOpen by remember { mutableStateOf(false) }
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = Space.lg),
@@ -436,6 +451,76 @@ private fun FilterChips(
                         label = { Text(label) },
                         leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
                     )
+                }
+            }
+        }
+        if (state.offersChargerFilter) {
+            item(key = "charger:plug") {
+                val pickedPlug = state.filters.chargerPlug
+                Box {
+                    FilterChip(
+                        selected = pickedPlug != null,
+                        onClick = { plugMenuOpen = true },
+                        label = { Text(pickedPlug?.let(::chargerPlugLabel) ?: PLUG_FILTER) },
+                        leadingIcon = if (pickedPlug != null) ({ LabelIcon(AppIcons.Check) }) else null,
+                        trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                    )
+                    AppDropdownMenu(expanded = plugMenuOpen, onDismissRequest = { plugMenuOpen = false }) {
+                        if (pickedPlug != null) {
+                            DropdownMenuItem(
+                                text = { Text(ANY_PLUG) },
+                                onClick = {
+                                    plugMenuOpen = false
+                                    actions.onChargerPlugChange(null)
+                                },
+                            )
+                        }
+                        for (plug in ChargerPlug.entries.filter { it.inFilter }) {
+                            val selected = plug.osmKey == pickedPlug
+                            DropdownMenuItem(
+                                text = { Text(plug.label) },
+                                leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
+                                onClick = {
+                                    plugMenuOpen = false
+                                    actions.onChargerPlugChange(if (selected) null else plug.osmKey)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            item(key = "charger:power") {
+                val pickedKw = state.filters.minPowerKw
+                Box {
+                    FilterChip(
+                        selected = pickedKw != null,
+                        onClick = { powerMenuOpen = true },
+                        label = { Text(pickedKw?.let { "$it+ kW" } ?: MIN_POWER_FILTER) },
+                        leadingIcon = if (pickedKw != null) ({ LabelIcon(AppIcons.Check) }) else null,
+                        trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                    )
+                    AppDropdownMenu(expanded = powerMenuOpen, onDismissRequest = { powerMenuOpen = false }) {
+                        if (pickedKw != null) {
+                            DropdownMenuItem(
+                                text = { Text(ANY_POWER) },
+                                onClick = {
+                                    powerMenuOpen = false
+                                    actions.onMinPowerKwChange(null)
+                                },
+                            )
+                        }
+                        for (kw in CHARGER_POWER_OPTIONS) {
+                            val selected = kw == pickedKw
+                            DropdownMenuItem(
+                                text = { Text("$kw+ kW") },
+                                leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
+                                onClick = {
+                                    powerMenuOpen = false
+                                    actions.onMinPowerKwChange(if (selected) null else kw)
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -593,7 +678,13 @@ internal fun statusLine(
             state.listed.isEmpty() &&
             (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered || state.overpass == SourceState.Answered) -> {
             // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
-            if (state.categoryOnMap != null) {
+            if (state.filters.hasChargerFilter) {
+                if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
+                    "No matching charging stations in this area"
+                } else {
+                    "No charging stations match your plug or power filter"
+                }
+            } else if (state.categoryOnMap != null) {
                 "Nothing to list for “$text”: the map marks any in view"
             } else if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
                 "Nothing in this area matches “$text”"
@@ -821,6 +912,7 @@ private fun ResultRow(
     now: PlaceClock?,
     selected: Boolean,
     grows: Boolean,
+    includeMissingPlug: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -835,6 +927,10 @@ private fun ResultRow(
             result.event?.let { event -> now?.let { eventTimeText(event, it.now, event.zoneOf(place.point, it.phoneZone)) } }
         }
     val facts = resultFacts(result, distanceText(userLocation, place.point, currentDistanceUnit), eventLine)
+    val detailSummary =
+        remember(place.title, result.isChargingStation, result.isFuelStation, result.osmDetails, includeMissingPlug) {
+            chargerFuelSummaryText(place.title, result.isChargingStation, result.isFuelStation, result.osmDetails, includeMissingPlug)
+        }
     ListRow(
         icon = result.kind.icon,
         title = place.title,
@@ -843,6 +939,7 @@ private fun ResultRow(
         end = if (result.onPubky) ({ PubkyMark() }) else null,
     ) {
         if (facts.isNotEmpty() || opening != null) FactsLine(facts, opening)
+        detailSummary?.let { RowLine(it) }
         resultAddress(result)?.let { RowLine(it) }
     }
 }

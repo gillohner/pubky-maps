@@ -158,7 +158,7 @@ data class SearchState(
                         searchCategoryOf(resultsQuery)
                     },
                 ) &&
-                (results.any { it.inView == true } || marked.any { it.liesIn(markedArea) })
+                (results.any { it.inView == true } || (!filters.hasChargerFilter && marked.any { it.liesIn(markedArea) }))
             ) {
                 SearchScope.ThisArea
             } else {
@@ -167,15 +167,15 @@ data class SearchState(
 
     /**
      * The rows of the list: the [results] ([listedScope]: those in view for This area), then the
-     * places the map [marked] beyond them. Not for [SearchScope.Everywhere], the best matches
-     * wherever they are: the marks are only those near.
+     * places the map [marked] beyond them. Not for [SearchScope.Everywhere] or while an EV charger
+     * filter is active (untagged base-tile badges lack plug/kW info).
      */
     val listed: List<SearchResult>
         get() {
             val scope = listedScope
             // This area only once the marks came: the results were ranked for both, all elsewhere.
             val shown = if (scope == SearchScope.ThisArea) results.filter { it.inView != false } else results
-            return if (marked.isEmpty() || scope == SearchScope.Everywhere) {
+            return if (marked.isEmpty() || scope == SearchScope.Everywhere || filters.hasChargerFilter) {
                 shown
             } else {
                 shown + marked.filter { m -> shown.none { it.place.uri == m.place.uri } }
@@ -200,7 +200,7 @@ data class SearchState(
                     resultsAreCurrent &&
                     resultsQuery.trim() != fittedQuery &&
                     r.any { it.place.point != null } &&
-                    !(categoryOnMap != null && r.none { it.inView == true } && overpass == SourceState.Loading)
+                    !(resolvedCategory() != null && r.none { it.inView == true } && overpass == SourceState.Loading)
             }
 
     val searching: Boolean get() = photon == SourceState.Loading || pinakes == SourceState.Loading || overpass == SourceState.Loading
@@ -277,8 +277,17 @@ data class SearchState(
             return picked + suggestions
         }
 
-    /** True when any chip row (scope, type or tag filter) is shown over the results. */
-    val offersChips: Boolean get() = offersScope || offersTypeFilter || offeredTags.isNotEmpty()
+    /** True when the EV plug and minimum kW filter chips should show over the current results. */
+    val offersChargerFilter: Boolean
+        get() {
+            if (filters.hasChargerFilter) return true
+            if (!resultsAreCurrent) return false
+            if (resolvedCategory()?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true) return true
+            return listed.any { it.isChargingStation && it.osmDetails?.sockets?.isNotEmpty() == true }
+        }
+
+    /** True when any chip row (scope, type, EV charger or tag filter) is shown over the results. */
+    val offersChips: Boolean get() = offersScope || offersTypeFilter || offersChargerFilter || offeredTags.isNotEmpty()
 
     /** Neither source could be reached: search is offline. */
     val offline: Boolean
@@ -637,8 +646,8 @@ class SearchController(
             return
         }
         val listedBefore = s.marked.map { it.place.uri }.toSet()
-        val kept = keptHours(rows.filter { it.place.uri !in listedBefore }.map { it.place.osm })
-        val found = places.map { it.withHours(kept) }
+        val kept = keptDetails(rows.filter { it.place.uri !in listedBefore }.map { it.place.osm })
+        val found = places.map { it.withFacts(kept.facts, kept.hours) }
         var listed = false
         _state.update { now ->
             // Another search, or its results changed meanwhile: these rows are of the state now.
@@ -684,32 +693,62 @@ class SearchController(
     fun setScope(scope: SearchScope) {
         // This area listed by default is no pick yet: picked, it holds for the texts searched next.
         if (state.value.scope == scope && state.value.listedScope == scope) return
+        updateLocalView(nextScope = scope, nextFilters = state.value.filters, pickedScope = true)
+    }
+
+    /** Filters the current EV charging results by plug key (e.g. `"type2_combo"`) without re-asking servers. */
+    fun setChargerPlug(plug: String?) {
+        val current = state.value
+        val next = current.filters.copy(chargerPlug = plug)
+        if (next == current.filters) return
+        updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false)
+    }
+
+    /** Filters the current EV charging results by minimum output in kW (e.g. `50`) without re-asking servers. */
+    fun setMinPowerKw(kw: Int?) {
+        val current = state.value
+        val next = current.filters.copy(minPowerKw = kw)
+        if (next == current.filters) return
+        updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false)
+    }
+
+    private fun updateLocalView(
+        nextScope: SearchScope,
+        nextFilters: SearchFilters,
+        pickedScope: Boolean,
+    ) {
         var listed: Shown? = null
         _state.update { s ->
             val from = shown?.takeIf { it.results === s.results }
             if (from == null) {
-                s.copy(scope = scope)
+                s.copy(scope = nextScope, filters = nextFilters)
             } else {
-                val ranked = ranked(from.text, from.area, from.answers, scope, s.filters, from.category)
-                val again = from.copy(results = ranked.results)
+                val candidate = s.copy(scope = nextScope, filters = nextFilters)
+                val (newResults, elsewhereLeftOut, farLeftOut) =
+                    if (pickedScope) {
+                        val r = ranked(from.text, from.area, from.answers, nextScope, nextFilters, from.category)
+                        Triple(r.results, false, r.farLeftOut)
+                    } else {
+                        rankedFor(candidate, s.resultsQuery, from.text, from.area, from.answers, s.marked, from.category)
+                    }
+                val again = from.copy(results = newResults)
                 listed = again
                 // The bar's text, as fitting and the chips compare it (a source may be asked a text parsed from it).
                 val text = s.resultsQuery.trim().takeIf { s.resultsAreCurrent }
                 val waitingOnCategory =
-                    s.categoryOnMap != null && s.results.none { it.inView == true } && s.overpass == SourceState.Loading
+                    s.resolvedCategory() != null && s.results.none { it.inView == true } && s.overpass == SourceState.Loading
                 val settledOrHasPoint =
                     (!s.searching && s.offlineMaps != SourceState.Loading) ||
                         (!waitingOnCategory && s.results.any { it.place.point != null })
                 val next =
-                    s.copy(
-                        scope = scope,
+                    candidate.copy(
                         results = again.results,
-                        elsewhereLeftOut = false,
-                        farLeftOut = ranked.farLeftOut,
+                        elsewhereLeftOut = elsewhereLeftOut,
+                        farLeftOut = farLeftOut,
                         // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
                         fittedQuery = text?.takeIf { s.mode == SearchMode.Results && settledOrHasPoint } ?: s.fittedQuery,
                         // Also for a tap while typing: these answers list the scope tapped, not This area by default.
-                        scopePickedFor = s.resultsQuery.trim(),
+                        scopePickedFor = if (pickedScope) s.resultsQuery.trim() else s.scopePickedFor,
                     )
                 next.copy(
                     tagFacets = activeFacets(from.answers, next.listedScope),
@@ -809,14 +848,14 @@ class SearchController(
         if (hours != null && osm != null) {
             searchJob =
                 scope.launch {
-                    val found = keptHours(listOf(osm))
-                    if (found.isEmpty()) return@launch
+                    val found = keptDetails(listOf(osm))
+                    if (found.hours.isEmpty() && found.facts.isEmpty()) return@launch
                     _state.update { s ->
                         if (s.mode != SearchMode.Idle && s.results.size == 1 && s.results.single().place == place) {
-                            val updated = s.results.single().withHours(found)
+                            val updated = s.results.single().withFacts(found.facts, found.hours)
                             s.copy(
                                 results = listOf(updated),
-                                selected = s.selected?.takeIf { it.place == place }?.withHours(found),
+                                selected = s.selected?.takeIf { it.place == place }?.withFacts(found.facts, found.hours),
                             )
                         } else {
                             s
@@ -1091,21 +1130,20 @@ class SearchController(
         scope: SearchScope,
         filters: SearchFilters,
         category: SearchCategory?,
-    ): SearchRanking.RankedResults {
-        val ranked =
-            SearchRanking.rankWithMeta(
-                text,
-                area,
-                mergePhotonAnswers(a.photon.inView, a.photon.near),
-                mergePinakesAnswers(a.pinakes.inView, a.pinakes.near),
-                a.offline,
-                scope,
-                filters,
-                category = category,
-                overpass = a.overpass,
-            )
-        return ranked.copy(results = ranked.results.map { r -> r.withHours(a.hours) })
-    }
+    ): SearchRanking.RankedResults =
+        SearchRanking.rankWithMeta(
+            text,
+            area,
+            mergePhotonAnswers(a.photon.inView, a.photon.near),
+            mergePinakesAnswers(a.pinakes.inView, a.pinakes.near),
+            a.offline,
+            scope,
+            filters,
+            category = category,
+            overpass = a.overpass,
+            keptFacts = a.facts,
+            keptHours = a.hours,
+        )
 
     /**
      * The results [a] give for [text] (in the bar as [query]) searched in [area], listed as [s] lists
@@ -1131,8 +1169,9 @@ class SearchController(
         }
         val both = ranked(text, area, a, SearchScope.AreaFirst, s.filters, category)
         val inArea = ranked(text, area, a, SearchScope.ThisArea, s.filters, category)
-        // The rows "Search this area" keeps of the area before are no place in this one.
-        if (inArea.results.isEmpty() && marked.none { it.liesIn(area) }) {
+        // The rows "Search this area" keeps of the area before are no place in this one; ignore
+        // untagged tile badges once an EV plug/power filter is active.
+        if (inArea.results.isEmpty() && (s.filters.hasChargerFilter || marked.none { it.liesIn(area) })) {
             return Triple(both.results, false, both.farLeftOut)
         }
         return Triple(inArea.results, both.results.any { it.inView == false }, inArea.farLeftOut || both.farLeftOut)
@@ -1326,13 +1365,14 @@ class SearchController(
                     launch {
                         val places = searchOfflineCategory(category.tags, area)
                         if (!places.isNullOrEmpty()) {
-                            val kept = keptHours(places.map { it.osm })
+                            val kept = keptDetails(places.map { it.osm })
                             publish(
                                 answers.updateAndGet {
                                     it.copy(
                                         offline = mergeOfflinePlaces(it.offline, places),
                                         offlineState = SourceState.Answered,
-                                        hours = it.hours + kept,
+                                        hours = it.hours + kept.hours,
+                                        facts = it.facts + kept.facts,
                                     )
                                 },
                             )
@@ -1354,7 +1394,7 @@ class SearchController(
                             null
                         }
                     // Read before the rows show, so a row does not grow a line under the finger.
-                    val kept = keptHours(answer.valueOrEmpty().map { it.osm } + places.orEmpty().map { it.osm })
+                    val kept = keptDetails(answer.valueOrEmpty().map { it.osm } + places.orEmpty().map { it.osm })
                     publish(
                         answers.updateAndGet {
                             val mergedOffline =
@@ -1367,7 +1407,8 @@ class SearchController(
                                 photon = it.photon.copy(near = answer.valueOrEmpty(), nearState = answer.state()),
                                 offline = mergedOffline,
                                 offlineState = if (places != null) SourceState.Answered else it.offlineState,
-                                hours = it.hours + kept,
+                                hours = it.hours + kept.hours,
+                                facts = it.facts + kept.facts,
                             )
                         },
                     )
@@ -1377,13 +1418,14 @@ class SearchController(
                 launch {
                     val answer = search.overpassCategory(category, area)
                     val places = answer.valueOrEmpty()
-                    val kept = keptHours(places.map { it.osm })
+                    val kept = keptDetails(places.map { it.osm })
                     publish(
                         answers.updateAndGet {
                             it.copy(
                                 overpass = places,
                                 overpassState = answer.state(),
-                                hours = it.hours + kept,
+                                hours = it.hours + kept.hours,
+                                facts = it.facts + kept.facts,
                             )
                         },
                     )
@@ -1393,12 +1435,13 @@ class SearchController(
                 val answer = search.pinakes(text, area, viewer(), filters = filters)
                 val items = answer.pinakesItems()
                 val facets = answer.pinakesFacets()
-                val kept = keptHours(items.map { it.osm })
+                val kept = keptDetails(items.map { it.osm })
                 publish(
                     answers.updateAndGet {
                         it.copy(
                             pinakes = it.pinakes.copy(near = items, nearFacets = facets, nearState = answer.state()),
-                            hours = it.hours + kept,
+                            hours = it.hours + kept.hours,
+                            facts = it.facts + kept.facts,
                         )
                     },
                 )
@@ -1409,13 +1452,13 @@ class SearchController(
             if (askPhoton) {
                 launch {
                     val answer = search.photon(text, area, within = view)
-                    val kept = keptHours(answer.valueOrEmpty().map { it.osm })
+                    val kept = keptDetails(answer.valueOrEmpty().map { it.osm })
                     publish(
                         answers.updateAndGet {
                             it.copy(
                                 photon = it.photon.copy(inView = answer.valueOrEmpty(), inViewState = answer.state()),
-                                hours =
-                                    it.hours + kept,
+                                hours = it.hours + kept.hours,
+                                facts = it.facts + kept.facts,
                             )
                         },
                     )
@@ -1425,12 +1468,13 @@ class SearchController(
                 val answer = search.pinakes(text, area, viewer(), within = view, filters = filters)
                 val items = answer.pinakesItems()
                 val facets = answer.pinakesFacets()
-                val kept = keptHours(items.map { it.osm })
+                val kept = keptDetails(items.map { it.osm })
                 publish(
                     answers.updateAndGet {
                         it.copy(
                             pinakes = it.pinakes.copy(inView = items, inViewFacets = facets, inViewState = answer.state()),
-                            hours = it.hours + kept,
+                            hours = it.hours + kept.hours,
+                            facts = it.facts + kept.facts,
                         )
                     },
                 )
@@ -1464,18 +1508,8 @@ class SearchController(
             null
         }
 
-    /** The opening hours the offline areas keep for [elements]; none when they cannot be read. */
-    private suspend fun keptHours(elements: List<OsmId?>): Map<OsmId, String> {
-        val ids = elements.filterNotNull()
-        if (ids.isEmpty()) return emptyMap()
-        return try {
-            hours?.hoursOf(ids).orEmpty()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            emptyMap()
-        }
-    }
+    /** The opening hours and OSM tags the offline areas keep for [elements]; empty when they cannot be read. */
+    private suspend fun keptDetails(elements: List<OsmId?>): KeptData = hours.readDetails(elements)
 
     /** Results shown, and what they were ranked from. */
     private data class Shown(
@@ -1501,6 +1535,8 @@ class SearchController(
         val offlineState: SourceState = SourceState.Idle,
         /** The opening hours kept for the answers' elements. */
         val hours: Map<OsmId, String> = emptyMap(),
+        /** The full OSM tags kept for the answers' elements. */
+        val facts: Map<OsmId, Map<String, String>> = emptyMap(),
     )
 
     private fun activeFacets(
@@ -1592,6 +1628,12 @@ private fun mergeOfflinePlaces(
                         category = prev.category ?: place.category,
                         otherWords = prev.otherWords ?: place.otherWords,
                         openingHours = prev.openingHours ?: place.openingHours,
+                        facts =
+                            when {
+                                prev.facts.isEmpty() -> place.facts
+                                place.facts.isEmpty() -> prev.facts
+                                else -> place.facts + prev.facts
+                            },
                     )
             }
         } else if (nonOsm.add(place)) {
@@ -1610,9 +1652,6 @@ private fun <T> MutableStateFlow<T>.updateAndGet(transform: (T) -> T): T {
         if (compareAndSet(prev, next)) return next
     }
 }
-
-private fun SearchResult.withHours(hours: Map<OsmId, String>): SearchResult =
-    place.osm?.let(hours::get)?.let { copy(openingHours = it) } ?: this
 
 private fun <T> SourceAnswer<List<T>>.valueOrEmpty(): List<T> = (this as? SourceAnswer.Answered)?.value.orEmpty()
 

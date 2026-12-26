@@ -82,7 +82,7 @@ internal val WIKI_DETAIL_KEYS: List<String> = listOf("wikipedia", "wikidata", "w
 internal val TRANSIT_MODE_KEYS: List<String> = listOf("tram", "bus", "trolleybus", "subway", "train", "ferry")
 
 /** Every OpenStreetMap tag [OverpassPlaceDetails] asks Overpass for and keeps per named element. */
-internal val OVERPASS_DETAIL_KEYS: List<String> = OsmDetails.KEYS + WIKI_DETAIL_KEYS + TRANSIT_MODE_KEYS
+internal val OVERPASS_DETAIL_KEYS: List<String> = OsmDetails.KEYS + WIKI_DETAIL_KEYS + TRANSIT_MODE_KEYS + OsmDetails.CHARGER_OUTPUT_KEYS
 
 /** The OpenStreetMap details of the element [osm]: its tags of [OVERPASS_DETAIL_KEYS] that have a value. */
 data class ElementDetails(
