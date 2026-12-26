@@ -97,7 +97,7 @@ internal fun TrackProfileMark(point: GeoPoint) {
 }
 
 /** A point marked on the profile of the track opened as [openedAt]: [fraction] of the way along it (0 to 1). */
-internal data class TrackMarkAt(
+data class TrackMarkAt(
     val openedAt: Long,
     val fraction: Double,
 )
@@ -238,7 +238,7 @@ internal fun showsTrackCard(
 ): Boolean = !placeOpen && !searchOpen && !mapTaken
 
 /** The place card last laid out: the opening of the track it is the card of ([placedFor]), and the [cover] the map screen measured with it. */
-internal data class CardLaidOut(
+data class CardLaidOut(
     val placedFor: Long,
     val cover: Dp?,
 )

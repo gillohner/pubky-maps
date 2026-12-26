@@ -140,76 +140,76 @@ import to.pubky.maps.write.writesWaiting
 import to.pubky.maps.you.YouRoute
 
 @Serializable
-private data object MapDestination
+internal data object MapDestination
 
 @Serializable
-private data object YouDestination
+internal data object YouDestination
 
 @Serializable
-private data object SettingsDestination
+internal data object SettingsDestination
 
 @Serializable
-private data object ServersDestination
+internal data object ServersDestination
 
 @Serializable
-private data class ServerListDestination(
+internal data class ServerListDestination(
     val serviceKey: String,
 )
 
 @Serializable
-private data class AddServerDestination(
+internal data class AddServerDestination(
     val serviceKey: String,
 )
 
 @Serializable
-private data object StoredOnlineDestination
+internal data object StoredOnlineDestination
 
 @Serializable
-private data object MushroomPickingBansDestination
+internal data object MushroomPickingBansDestination
 
 @Serializable
-private data object OpenInAppsDestination
+internal data object OpenInAppsDestination
 
 @Serializable
-private data object LicencesDestination
+internal data object LicencesDestination
 
 @Serializable
-private data object OfflineMapsDestination
+internal data object OfflineMapsDestination
 
 /** The page of the parts of a continent or a country ([id], a region of the list). */
 @Serializable
-private data class RegionPageDestination(
+internal data class RegionPageDestination(
     val id: String,
 )
 
 @Serializable
-private data object AccountDestination
+internal data object AccountDestination
 
 @Serializable
-private data object OsmAccountDestination
+internal data object OsmAccountDestination
 
 @Serializable
-private data class SavedDestination(
+internal data class SavedDestination(
     val pickForRoute: Boolean = false,
     val bookmarks: Boolean = false,
     val collection: String? = null,
 )
 
 @Serializable
-private data object SavedRoutesDestination
+internal data object SavedRoutesDestination
 
 @Serializable
-private data object NotesWaitingDestination
+internal data object NotesWaitingDestination
 
 @Serializable
-private data object ExperimentalDestination
+internal data object ExperimentalDestination
 
 /**
  * A write page about the place [uri] (named [name]): which page is [intent]'s name. [pointPage]: the
  * place is a point of its own ([WriteTarget.pointPage]).
  */
 @Serializable
-private data class WriteDestination(
+internal data class WriteDestination(
     val intent: String,
     val uri: String,
     val name: String? = null,
@@ -226,7 +226,7 @@ private fun WriteDestination(
  * is one. Every argument goes as text, a type every version of the navigation library carries.
  */
 @Serializable
-private data class NoteDestination(
+internal data class NoteDestination(
     val lat: String,
     val lon: String,
     val name: String? = null,
@@ -244,7 +244,7 @@ private data class NoteDestination(
  * opens before the page does; the page opens it again only when the app was closed meanwhile.
  */
 @Serializable
-private data class StreetViewDestination(
+internal data class StreetViewDestination(
     val photo: String? = null,
     val lat: String? = null,
     val lon: String? = null,
@@ -415,8 +415,17 @@ private fun regionsUi(
     )
 }
 
+/** Map-route inputs exposed to [AppNavigation]'s optional test slot so navigation wiring can be tested without MapLibre. */
+data class AppMapScreenUi(
+    val onOpenYou: () -> Unit,
+    val links: MapLinkConfig,
+    val writes: MapWriteConfig,
+    val tracks: MapTrackConfig,
+    val search: SearchServices?,
+)
+
 @Composable
-private fun AppNavigation(
+fun AppNavigation(
     appInfo: AppInfo,
     settings: AppSettings,
     settingsRepository: SettingsRepository,
@@ -437,6 +446,7 @@ private fun AppNavigation(
     onMapRenderStats: ((MapRenderStats) -> Unit)?,
     voiceQueryInput: VoiceQueryInput? = null,
     osmAccount: OsmAccountUi? = null,
+    mapContent: (@Composable (AppMapScreenUi) -> Unit)? = null,
 ) {
     val update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } }
     // Outlives SettingsDestination so an in-flight reset finishes its post-write update even if the user leaves.
@@ -550,6 +560,18 @@ private fun AppNavigation(
         navController.popBackStack(MapDestination, inclusive = false)
         search?.controller?.close()
         ownOpener.open(place, point, writes?.controller?.own?.value, settings.servers[Service.Pinakes].map { it.url })
+    }
+    val openSavedRoute: (id: String) -> Unit = { id ->
+        val callerEntry = navController.currentBackStackEntry
+        tracks?.saved?.open(id) { name, gpxText ->
+            if (navController.currentBackStackEntry == callerEntry) {
+                clearShownMapList()
+                ownOpener.cancel()
+                navController.popBackStack(MapDestination, inclusive = false)
+                search?.controller?.close()
+                tracks.files.openText(name, gpxText, preferName = true)
+            }
+        }
     }
 
     // A link from another app opens on the map, whichever page is showing.
@@ -772,72 +794,84 @@ private fun AppNavigation(
                         wifiOnly = settings.regionsWifiOnly,
                     )
                 }
-            MapRoute(
-                servers = settings.servers,
-                onOpenYou = { navController.open(YouDestination) },
-                you = (accountState as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user,
-                updates = updateConfig,
-                health = missingServices,
-                links = mapLinks,
-                search = search,
-                places = places,
-                openIn =
-                    links?.let { l ->
-                        OpenInApps(
-                            actions = { place ->
-                                place.point
-                                    ?.let {
-                                        OpenIn.actions(
-                                            LinkTarget(it, place.name, place.osm, place.zoom),
-                                            settings,
-                                            l.installedApps,
-                                            l.mapLinks,
-                                        )
-                                    }.orEmpty()
-                            },
-                            open = l.openApp,
-                            lookUpSites = LookUpSite.entries.filterTo(mutableSetOf()) { settings.isLookUpEnabled(it) },
-                            routeActions = { origin, waypoints, destination, mode ->
-                                OpenIn.routeActions(origin, waypoints, destination, mode, settings, l.installedApps, l.mapLinks)
-                            },
-                        )
-                    },
-                writes = mapWrites,
-                onReportProblem = places?.notes?.let { { target -> navController.open(NoteDestination(target)) } },
-                onOpenStreetView = { start ->
-                    places?.streetWalk?.let { walk ->
-                        walk.start(start)
-                        navController.open(StreetViewDestination.of(start))
-                    }
-                },
-                offline = offline,
-                onDownloadStarted = { navController.open(OfflineMapsDestination) },
-                onMapDrawn = onMapDrawn,
-                startView = opensAt.view,
-                onViewRested = {
-                    lastMapCenter = GeoPoint(it.lat, it.lon)
-                    lastMapView?.save(it)
-                },
-                voiceGuidance = settings.voiceGuidance,
-                onVoiceGuidanceChange = { on -> update { it.copy(voiceGuidance = on) } },
-                layers = mapLayers,
-                tracks = mapTracks,
-                zoomButtons = settings.zoomButtons,
-                regions = mapRegions,
-                mushroomPickingBans = settings.mushroomPickingBans,
-                onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
-                onPickRouteBookmark =
-                    writes?.let {
-                        { choice ->
-                            pendingRouteBookmarkChoice = choice
-                            navController.open(SavedDestination(pickForRoute = true))
+            if (mapContent != null) {
+                mapContent(
+                    AppMapScreenUi(
+                        onOpenYou = { navController.open(YouDestination) },
+                        links = mapLinks,
+                        writes = mapWrites,
+                        tracks = mapTracks,
+                        search = search,
+                    ),
+                )
+            } else {
+                MapRoute(
+                    servers = settings.servers,
+                    onOpenYou = { navController.open(YouDestination) },
+                    you = (accountState as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user,
+                    updates = updateConfig,
+                    health = missingServices,
+                    links = mapLinks,
+                    search = search,
+                    places = places,
+                    openIn =
+                        links?.let { l ->
+                            OpenInApps(
+                                actions = { place ->
+                                    place.point
+                                        ?.let {
+                                            OpenIn.actions(
+                                                LinkTarget(it, place.name, place.osm, place.zoom),
+                                                settings,
+                                                l.installedApps,
+                                                l.mapLinks,
+                                            )
+                                        }.orEmpty()
+                                },
+                                open = l.openApp,
+                                lookUpSites = LookUpSite.entries.filterTo(mutableSetOf()) { settings.isLookUpEnabled(it) },
+                                routeActions = { origin, waypoints, destination, mode ->
+                                    OpenIn.routeActions(origin, waypoints, destination, mode, settings, l.installedApps, l.mapLinks)
+                                },
+                            )
+                        },
+                    writes = mapWrites,
+                    onReportProblem = places?.notes?.let { { target -> navController.open(NoteDestination(target)) } },
+                    onOpenStreetView = { start ->
+                        places?.streetWalk?.let { walk ->
+                            walk.start(start)
+                            navController.open(StreetViewDestination.of(start))
                         }
                     },
-                pickedRouteBookmark = pickedRouteBookmark,
-                onConsumeRouteBookmark = { pickedRouteBookmark = null },
-                voiceQueryInput = voiceQueryInput,
-                lastRoute = lastRoute,
-            )
+                    offline = offline,
+                    onDownloadStarted = { navController.open(OfflineMapsDestination) },
+                    onMapDrawn = onMapDrawn,
+                    startView = opensAt.view,
+                    onViewRested = {
+                        lastMapCenter = GeoPoint(it.lat, it.lon)
+                        lastMapView?.save(it)
+                    },
+                    voiceGuidance = settings.voiceGuidance,
+                    onVoiceGuidanceChange = { on -> update { it.copy(voiceGuidance = on) } },
+                    layers = mapLayers,
+                    tracks = mapTracks,
+                    zoomButtons = settings.zoomButtons,
+                    regions = mapRegions,
+                    mushroomPickingBans = settings.mushroomPickingBans,
+                    onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
+                    onPickRouteBookmark =
+                        writes?.let {
+                            { choice ->
+                                pendingRouteBookmarkChoice = choice
+                                navController.open(SavedDestination(pickForRoute = true))
+                            }
+                        },
+                    pickedRouteBookmark = pickedRouteBookmark,
+                    onConsumeRouteBookmark = { pickedRouteBookmark = null },
+                    voiceQueryInput = voiceQueryInput,
+                    lastRoute = lastRoute,
+                )
+            }
         }
         composable<YouDestination> {
             val controller = writes?.controller
@@ -860,20 +894,7 @@ private fun AppNavigation(
                 onOpenCollection = writes?.let { { uri -> navController.open(SavedDestination(collection = uri)) } },
                 onOpenAllCollections = writes?.let { { navController.open(SavedDestination()) } },
                 savedRoutes = savedController,
-                onOpenRoute =
-                    savedController?.let { ctrl ->
-                        { id ->
-                            val callerEntry = navController.currentBackStackEntry
-                            ctrl.open(id) { name, gpxText ->
-                                if (navController.currentBackStackEntry == callerEntry) {
-                                    ownOpener.cancel()
-                                    navController.popBackStack(MapDestination, inclusive = false)
-                                    search?.controller?.close()
-                                    tracks.files.openText(name, gpxText, preferName = true)
-                                }
-                            }
-                        }
-                    },
+                onOpenRoute = savedController?.let { { id -> openSavedRoute(id) } },
                 onOpenAllRoutes = savedController?.let { { navController.open(SavedRoutesDestination) } },
                 settings = settings,
                 updateReady = updatesState?.readyToInstall != null,
@@ -890,17 +911,7 @@ private fun AppNavigation(
             SavedRoutesScreen(
                 routes = routesState.routes,
                 onBack = back,
-                onOpen = { id ->
-                    val callerEntry = navController.currentBackStackEntry
-                    savedController?.open(id) { name, gpxText ->
-                        if (navController.currentBackStackEntry == callerEntry) {
-                            ownOpener.cancel()
-                            navController.popBackStack(MapDestination, inclusive = false)
-                            search?.controller?.close()
-                            tracks.files.openText(name, gpxText, preferName = true)
-                        }
-                    }
-                },
+                onOpen = openSavedRoute,
                 onRename = { id, newName -> savedController?.rename(id, newName) },
                 onShare =
                     links?.shareFile?.let { share ->

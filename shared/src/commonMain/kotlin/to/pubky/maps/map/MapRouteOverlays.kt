@@ -862,46 +862,21 @@ internal fun MapRouteOverlaysAndScreen(
         )
     // Guidance follows the user and a picker has the map: neither leaves the map to a track.
     val mapTaken = guidance != null || areaPicker != null || foraging.pickingFind
-    // A track opened from a file: the map fits it once per opening, above its card, and search and the
-    // open place (tapped, picked or a link's) close so the card shows. Saved, as for a link's place, so
-    // returning from Settings or recreating the activity keeps where the user has moved the map since.
-    // The fit waits (a frame or two) for this opening's card to be laid out, so it fits above the card
-    // as tall as it is at the phone's font size; a card that does not show in time gets the fit for one
-    // at the usual size. While guidance or the area picker has the map, all of it waits for the map to
-    // be free (trackFit): closing the place guidance leads to would end the guidance.
-    var trackFittedAt by rememberSaveable { mutableLongStateOf(0L) }
-    LaunchedEffect(context.tracks.track?.openedAt, mapTaken) {
-        val fit = trackFit(context.tracks.track?.openedAt, trackFittedAt, mapTaken)
-        trackFittedAt = fit.fittedAt
-        val opened = context.tracks.track?.takeIf { fit.now } ?: return@LaunchedEffect
-        search?.controller?.close()
-        links.onClosePlace()
-        ui.tappedState.value = null
-        // Counted as fitted already: a rotation in these frames leaves the map where it is, as a pick's
-        // move cut short does.
-        val cover =
-            trackCardCover(
-                opened.openedAt,
-                snapshotFlow { CardLaidOut(ui.trackCardPlacedForState.longValue, ui.cardCoverState.value) },
+    TrackFitEffect(
+        track = context.tracks.track,
+        mapTaken = mapTaken,
+        linkedPlaceGeneration = linkedPlace.generation,
+        closeSearch = { search?.controller?.close() },
+        closeLinkedPlace = links.onClosePlace,
+        clearTapped = { ui.tappedState.value = null },
+        cardLaidOut = { CardLaidOut(ui.trackCardPlacedForState.longValue, ui.cardCoverState.value) },
+        fitTrack = { opened, cover ->
+            map.moves.toFit(
+                trackBounds(opened.track),
+                CameraFit(fitPadding = trackFitPadding(map.mapState.viewport?.size, cover)),
             )
-        map.moves.toFit(
-            trackBounds(opened.track),
-            CameraFit(fitPadding = trackFitPadding(map.mapState.viewport?.size, cover)),
-        )
-    }
-    // A link from another app opened while the fit waits takes the map instead (fittedAtAfterOpening):
-    // it would end guidance, and the waiting fit would then close it again. Each open, show or close of
-    // a link's place grows the generation.
-    val openings = linkedPlace.generation
-    var openingsSeen by remember { mutableStateOf(openings) }
-    LaunchedEffect(openings) {
-        if (openings == openingsSeen) return@LaunchedEffect
-        openingsSeen = openings
-        // Runs in the same composition where `shown` changes, while `mapTaken` is still true in this
-        // frame: `directions.close()` (above) updates `directionsState` for the next composition, so
-        // `trackFittedAt` is marked before the fit effect above sees `mapTaken = false`.
-        trackFittedAt = fittedAtAfterOpening(context.tracks.track?.openedAt, trackFittedAt, mapTaken)
-    }
+        },
+    )
     val hasPlacePage = placePage != null || selected != null || session.linkOpening || session.linkedShownPlace != null
     val collectionSlot =
         rememberCollectionMapUi(
@@ -996,6 +971,56 @@ internal fun MapRouteOverlaysAndScreen(
             regionsUi = regionsUi,
         )
     MapRouteScreen(context = context, ui = ui, map = map, session = session, slots = slots)
+}
+
+/**
+ * Fits each newly opened GPX track once above its laid-out card, closing search, any linked place,
+ * and any tapped place. Defers while guidance or a picker takes the map ([mapTaken]), and drops the
+ * deferred fit if an external link opens ([linkedPlaceGeneration] advances) before the map is free.
+ */
+@Composable
+fun TrackFitEffect(
+    track: OpenTrack?,
+    mapTaken: Boolean,
+    linkedPlaceGeneration: Int,
+    closeSearch: () -> Unit,
+    closeLinkedPlace: () -> Unit,
+    clearTapped: () -> Unit,
+    cardLaidOut: () -> CardLaidOut,
+    fitTrack: suspend (OpenTrack, Dp?) -> Unit,
+) {
+    // A track opened from a file: the map fits it once per opening, above its card, and search and the
+    // open place (tapped, picked or a link's) close so the card shows. Saved, as for a link's place, so
+    // returning from Settings or recreating the activity keeps where the user has moved the map since.
+    // The fit waits (a frame or two) for this opening's card to be laid out, so it fits above the card
+    // as tall as it is at the phone's font size; a card that does not show in time gets the fit for one
+    // at the usual size. While guidance or the area picker has the map, all of it waits for the map to
+    // be free (trackFit): closing the place guidance leads to would end the guidance.
+    var trackFittedAt by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(track?.openedAt, mapTaken) {
+        val fit = trackFit(track?.openedAt, trackFittedAt, mapTaken)
+        trackFittedAt = fit.fittedAt
+        val opened = track?.takeIf { fit.now } ?: return@LaunchedEffect
+        closeSearch()
+        closeLinkedPlace()
+        clearTapped()
+        // Counted as fitted already: a rotation in these frames leaves the map where it is, as a pick's
+        // move cut short does.
+        val cover = trackCardCover(opened.openedAt, snapshotFlow(cardLaidOut))
+        fitTrack(opened, cover)
+    }
+    // A link from another app opened while the fit waits takes the map instead (fittedAtAfterOpening):
+    // it would end guidance, and the waiting fit would then close it again. Each open, show or close of
+    // a link's place grows the generation.
+    var openingsSeen by remember { mutableStateOf(linkedPlaceGeneration) }
+    LaunchedEffect(linkedPlaceGeneration) {
+        if (linkedPlaceGeneration == openingsSeen) return@LaunchedEffect
+        openingsSeen = linkedPlaceGeneration
+        // Runs in the same composition where `shown` changes, while `mapTaken` is still true in this
+        // frame: `directions.close()` (above) updates `directionsState` for the next composition, so
+        // `trackFittedAt` is marked before the fit effect above sees `mapTaken = false`.
+        trackFittedAt = fittedAtAfterOpening(track?.openedAt, trackFittedAt, mapTaken)
+    }
 }
 
 /** Draws [MapScreen] and the live [MaplibreMap] canvas with tap and long-click callbacks. */

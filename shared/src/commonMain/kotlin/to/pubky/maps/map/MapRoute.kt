@@ -3588,6 +3588,51 @@ internal fun rememberOpenTrackUi(
     mapState: MapState,
     moves: CameraMoves,
 ): PlacePageSlot? {
+    // A mark the profile moves out of the map left in view pans the map to it, as OsmAnd's track chart does.
+    val openTrack by rememberUpdatedState(track)
+    val currentTrackMark by rememberUpdatedState(trackMark)
+    LaunchedEffect(mapState) {
+        keepTrackMarkInView(snapshotFlow { trackMarkPoint(openTrack, currentTrackMark) }, mapState.keepInViewMap(moves), cardCover)
+    }
+    return rememberOpenTrackSlot(
+        track = track,
+        onCloseTrack = onCloseTrack,
+        onShareTrack = onShareTrack,
+        trackSaved = trackSaved,
+        onSaveTrack = onSaveTrack,
+        placeOpen = placeOpen,
+        searchOpen = searchOpen,
+        mapTaken = mapTaken,
+        hasPlacePage = hasPlacePage,
+        trackMark = trackMark,
+        onTrackMarkChange = onTrackMarkChange,
+        onCardPlacedFor = onCardPlacedFor,
+        startDirections = startDirections,
+        openTapped = openTapped,
+    )
+}
+
+/**
+ * The open track's sheet/panel slot and Back/mark effects without MapLibre dependencies, so
+ * Robolectric tests can verify card visibility, Back closing, mark clearing and Directions to start.
+ */
+@Composable
+fun rememberOpenTrackSlot(
+    track: OpenTrack?,
+    onCloseTrack: () -> Unit,
+    onShareTrack: (() -> Unit)?,
+    trackSaved: Boolean,
+    onSaveTrack: (() -> Unit)?,
+    placeOpen: Boolean,
+    searchOpen: Boolean,
+    mapTaken: Boolean,
+    hasPlacePage: Boolean,
+    trackMark: TrackMarkAt?,
+    onTrackMarkChange: (TrackMarkAt?) -> Unit,
+    onCardPlacedFor: (Long) -> Unit,
+    startDirections: StartDirections?,
+    openTapped: (PlaceRef) -> Unit,
+): PlacePageSlot? {
     // The track's card shows on a map with no place, search, guidance or area picker open on it.
     val trackCard =
         track?.takeIf {
@@ -3605,12 +3650,6 @@ internal fun rememberOpenTrackUi(
     // A place, a search or directions over the track take its mark away with its card.
     val trackCardShown = trackCard != null
     LaunchedEffect(trackCardShown) { onTrackMarkChange(keptTrackMark(trackMark, trackCardShown)) }
-    // A mark the profile moves out of the map left in view pans the map to it, as OsmAnd's track chart does.
-    val openTrack by rememberUpdatedState(track)
-    val currentTrackMark by rememberUpdatedState(trackMark)
-    LaunchedEffect(mapState) {
-        keepTrackMarkInView(snapshotFlow { trackMarkPoint(openTrack, currentTrackMark) }, mapState.keepInViewMap(moves), cardCover)
-    }
     return trackCard?.takeIf { !hasPlacePage }?.let { open ->
         val toStart = trackStartDirections(open, startDirections, openTapped)
         val mark = trackMark?.takeIf { it.openedAt == open.openedAt }?.fraction

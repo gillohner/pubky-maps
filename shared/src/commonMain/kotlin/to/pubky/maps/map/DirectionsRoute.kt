@@ -198,7 +198,7 @@ internal fun directionsLocationStep(
  * its OpenStreetMap element, which tells it from a chosen start beside it ([RouteStart.isPlace]).
  * `mayAsk` is false for a route nobody tapped (restored at start): no permission dialog then.
  */
-internal fun interface StartDirections {
+fun interface StartDirections {
     operator fun invoke(
         uri: String,
         to: GeoPoint,
