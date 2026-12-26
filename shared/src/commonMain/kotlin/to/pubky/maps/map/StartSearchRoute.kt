@@ -215,6 +215,9 @@ internal fun rememberStartSearch(
                 onSearchThisArea = { controller.searchThisArea(mapState.searchArea()) },
                 onScopeChange = controller::setScope,
                 onTypeFilterChange = controller::setTypeFilter,
+                onChargerPlugChange = controller::setChargerPlug,
+                onMinPowerKwChange = controller::setMinPowerKw,
+                onShowUnknownChargers = controller::showUnknownChargers,
                 onToggleTagFilter = controller::toggleTagFilter,
                 onOpenSaved = onOpenBookmarks?.let { openBookmarks -> { openBookmarks(choosing) } },
             )

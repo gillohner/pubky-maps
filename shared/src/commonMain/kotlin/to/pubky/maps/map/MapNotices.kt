@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import to.pubky.maps.config.MapDetail
 import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.offline.regions.text
 import to.pubky.maps.status.ServicePart
@@ -101,6 +102,14 @@ sealed interface MapNotice {
     /** Results are open and the user moved the map. */
     data object SearchThisArea : MapNotice {
         override val priority = 3
+    }
+
+    /** Status of the map detail switched on last when it is on and draws nothing. */
+    data class LayerStatus(
+        val detail: MapDetail,
+        val status: MapDetailStatus,
+    ) : MapNotice {
+        override val priority = 4
     }
 
     /** Parts of the app whose every server failed ([partsOnTheChip]). */
@@ -171,6 +180,7 @@ fun shownNotices(
     missing: Set<ServicePart>,
     dismissedParts: Set<ServicePart>,
     update: Boolean,
+    layerStatus: MapNotice.LayerStatus? = null,
 ): ShownNotices {
     val regionChip = region?.takeUnless { it == RegionNotice.NoMap }?.let { MapNotice.Region(it) }
     val urgent =
@@ -183,9 +193,20 @@ fun shownNotices(
             else -> null
         }
     if (urgent != null) return ShownNotices(urgent, searchThisAreaUnder = searchThisArea)
+    // If the active layer's outage is the only missing service, let Missing show it with the missing-services sheet.
+    val effectiveLayerStatus =
+        layerStatus?.takeUnless { notice ->
+            val part = notice.detail.servicePart
+            notice.status == MapDetailStatus.Unreachable &&
+                part != null &&
+                !offline &&
+                part in missing &&
+                ((missing - dismissedParts) == setOf(part) || part in dismissedParts)
+        }
     val chip =
         regionChip
             ?: MapNotice.SearchThisArea.takeIf { searchThisArea }
+            ?: effectiveLayerStatus
             // In Offline mode or without a connection the offline icon in the bar says it once.
             ?: MapNotice.Missing(missing).takeIf { !offline && (missing - dismissedParts).isNotEmpty() }
             ?: MapNotice.UpdateReady.takeIf { update }
@@ -254,6 +275,7 @@ fun MapNotice.text(): String =
         MapNotice.NoMap -> RegionNotice.NoMap.text()
         is MapNotice.Region -> notice.text()
         MapNotice.SearchThisArea -> SEARCH_THIS_AREA
+        is MapNotice.LayerStatus -> layerStatusMessage(detail, status).orEmpty()
         is MapNotice.Missing -> missingChipText(parts)
         MapNotice.UpdateReady -> "Update ready"
     }
@@ -268,6 +290,8 @@ class NoticeActions(
     val onRegionTap: () -> Unit = {},
     val onDismissRegion: () -> Unit = {},
     val onSearchThisArea: () -> Unit = {},
+    val onTapLayerStatus: () -> Unit = {},
+    val onDismissLayerStatus: () -> Unit = {},
     val onOpenMissing: () -> Unit = {},
     val onDismissMissing: () -> Unit = {},
     val onInstallUpdate: () -> Unit = {},
@@ -327,6 +351,10 @@ private fun MapNotice.contentKey(): Any =
             }
         }
 
+        is MapNotice.LayerStatus -> {
+            "layer ${detail.key} ${status.kind}"
+        }
+
         else -> {
             text()
         }
@@ -348,6 +376,7 @@ internal fun NoticeChip(
     val dismiss: (() -> Unit)? =
         when (notice) {
             is MapNotice.Region -> actions.onDismissRegion.takeIf { notice.notice is RegionNotice.Download }
+            is MapNotice.LayerStatus -> actions.onDismissLayerStatus
             is MapNotice.Missing -> actions.onDismissMissing
             MapNotice.UpdateReady -> actions.onDismissUpdate
             else -> null
@@ -395,6 +424,7 @@ private fun ChipSurface(
             MapNotice.NoMap -> "Open offline maps" to actions.onOpenOfflineMaps
             is MapNotice.Region -> (if (notice.notice is RegionNotice.Download) "Download" else "Open offline maps") to actions.onRegionTap
             MapNotice.SearchThisArea -> null to actions.onSearchThisArea
+            is MapNotice.LayerStatus -> layerNoticeTap(notice.status, actions.onTapLayerStatus)
             is MapNotice.Missing -> "Show what is missing" to actions.onOpenMissing
             MapNotice.UpdateReady -> "Install" to actions.onInstallUpdate
         }
@@ -419,7 +449,7 @@ private fun ChipSurface(
                         )
                     } ?: Modifier,
                 ).testTag(NOTICE_CHIP_TAG)
-                .semantics {
+                .semantics(mergeDescendants = true) {
                     if (polite) liveRegion = LiveRegionMode.Polite
                     if (dismiss != null) customActions = listOf(CustomAccessibilityAction("Dismiss") { dismiss().let { true } })
                 },
@@ -457,20 +487,39 @@ private fun ChipSurface(
     }
 }
 
+private fun layerNoticeTap(
+    status: MapDetailStatus,
+    onTap: () -> Unit,
+): Pair<String?, () -> Unit>? =
+    when (status) {
+        is MapDetailStatus.TooFarOut -> "Zoom in" to onTap
+        is MapDetailStatus.Empty -> status.nearest?.let { "Go to nearest" to onTap }
+        MapDetailStatus.Unreachable -> "Try again" to onTap
+        MapDetailStatus.Loading, MapDetailStatus.NeedsConnection, MapDetailStatus.Drawn, MapDetailStatus.Offline -> null
+    }
+
 /**
  * What a tap on the chip does, shown at its end: the update chip names its action ("Install"); a chip
- * that opens something (the list of missing parts, Offline maps) has a chevron. "Download …" and
- * "Search this area" say it in their words already.
+ * that opens something (the list of missing parts, Offline maps, zoom in, go to nearest) has a chevron.
+ * "Download …" and "Search this area" say it in their words already.
  */
 @Composable
 private fun TapCue(notice: MapNotice) {
     val opens =
         notice is MapNotice.Missing ||
             notice == MapNotice.NoMap ||
-            (notice is MapNotice.Region && notice.notice !is RegionNotice.Download && notice.notice !is RegionNotice.Ready)
+            (notice is MapNotice.Region && notice.notice !is RegionNotice.Download && notice.notice !is RegionNotice.Ready) ||
+            (
+                notice is MapNotice.LayerStatus &&
+                    (notice.status is MapDetailStatus.TooFarOut || (notice.status as? MapDetailStatus.Empty)?.nearest != null)
+            )
     when {
         notice == MapNotice.UpdateReady -> {
             Text("Install", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+
+        notice is MapNotice.LayerStatus && notice.status == MapDetailStatus.Unreachable -> {
+            Text("Try again", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
 
         opens -> {
@@ -513,6 +562,13 @@ private fun NoticeIcon(notice: MapNotice) {
 
         MapNotice.UpdateReady -> {
             LabelIcon(AppIcons.SystemUpdate)
+        }
+
+        is MapNotice.LayerStatus -> {
+            when (notice.status) {
+                MapDetailStatus.Unreachable, MapDetailStatus.NeedsConnection, MapDetailStatus.Offline -> LabelIcon(AppIcons.CloudOff)
+                else -> LabelIcon(notice.detail.look.icon)
+            }
         }
 
         else -> {

@@ -1,0 +1,3 @@
+-- Version 6: record whether each area's details query asked for EV charger socket:* tags.
+
+ALTER TABLE details_area ADD COLUMN asked_plugs INTEGER NOT NULL DEFAULT 0;

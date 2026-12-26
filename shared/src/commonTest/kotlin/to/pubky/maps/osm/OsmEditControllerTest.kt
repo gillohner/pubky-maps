@@ -739,4 +739,92 @@ class OsmEditControllerTest {
                     ?.get("phone"),
             )
         }
+
+    @Test
+    fun heldEditResentByDifferentUnknownAccountClearsOldUserIdAndBindsToNewAccount() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountBUnknown = OsmNoteAuth("https://api.osm.test", "tok-b", userId = null, signInId = "sign-in-b")
+            val accountBKnown = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L, signInId = "sign-in-b")
+            var activeAuth: OsmNoteAuth? = accountA
+            val outbox = FakeEditOutbox()
+            val fake =
+                FakeEdits(
+                    OsmEditAnswer.Refused("First refusal"),
+                    OsmEditAnswer.Refused("Second refusal"),
+                    OsmEditAnswer.Sent(12, emptyMap()),
+                )
+            val ctrl = controller(fake, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            // Account A leaves a held correction in the outbox.
+            outbox.put(
+                WaitingOsmEdit(
+                    id = "held-1",
+                    target = bakery,
+                    patch = patchHours,
+                    comment = "c",
+                    surveyed = false,
+                    writtenAt = 10L,
+                    serverUrl = accountA.serverUrl,
+                    userId = accountA.userId,
+                    signInId = accountA.signInId,
+                    status = WaitingOsmEditStatus.Refused,
+                    errorReason = "Old refusal",
+                ),
+            )
+            // Reload controller from outbox so kept has held-1.
+            val reloaded = controller(fake, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            // Account B (with userId still unknown) edits and resends the held correction, hitting Refused again.
+            activeAuth = accountBUnknown
+            reloaded.send("held-1", bakery, patchHours, "c2", surveyed = false)
+            runCurrent()
+
+            val afterResend = outbox.waiting().single()
+            assertNull(afterResend.userId)
+            assertEquals("sign-in-b", afterResend.signInId)
+            assertFalse(afterResend.matchesAccount(accountA))
+
+            // Account B learns its userId; held edit binds to B (202L), never A (101L).
+            activeAuth = accountBKnown
+            reloaded.onSignedIn()
+            runCurrent()
+            assertEquals(202L, outbox.waiting().single().userId)
+        }
+
+    @Test
+    fun heldEditResentBySameSignInWithNullUserIdPreservesExistingUserId() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountAWithoutId = OsmNoteAuth("https://api.osm.test", "tok-a", userId = null, signInId = "sign-in-a")
+            var activeAuth: OsmNoteAuth? = accountAWithoutId
+            val outbox = FakeEditOutbox()
+            val fake = FakeEdits(OsmEditAnswer.Refused("Still refused"))
+            outbox.put(
+                WaitingOsmEdit(
+                    id = "held-same",
+                    target = bakery,
+                    patch = patchHours,
+                    comment = "c",
+                    surveyed = false,
+                    writtenAt = 10L,
+                    serverUrl = accountA.serverUrl,
+                    userId = accountA.userId,
+                    signInId = accountA.signInId,
+                    status = WaitingOsmEditStatus.Refused,
+                    errorReason = "Old refusal",
+                ),
+            )
+            val ctrl = controller(fake, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.send("held-same", bakery, patchHours, "c2", surveyed = false)
+            runCurrent()
+
+            val afterResend = outbox.waiting().single()
+            assertEquals(101L, afterResend.userId)
+            assertEquals("sign-in-a", afterResend.signInId)
+        }
 }

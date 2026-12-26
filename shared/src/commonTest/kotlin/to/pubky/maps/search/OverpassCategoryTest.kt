@@ -976,4 +976,66 @@ class OverpassCategoryTest {
             }
             assertEquals(ServerAttempt.Answered("ok"), fallback.attempt(server) { "ok" })
         }
+
+    @Test
+    fun chargerAndFuelCategoriesFetchAndParseOsmFactsWhileOtherCategoriesStayLean() {
+        val berlin = GeoPoint(52.52, 13.405)
+        val box = overpassCategoryBox(SearchArea(berlin, zoom = 14.0, halfDiagonalMeters = 1_500.0))
+
+        val cafeQuery = overpassCategoryQuery(searchCategoryOf("cafe")!!, box, berlin)
+        assertTrue("\"socket:type2\"" !in cafeQuery)
+        assertTrue("\"fuel:diesel\"" !in cafeQuery)
+
+        val charger = assertNotNull(searchCategoryOf("charging"))
+        val chargerQuery = overpassCategoryQuery(charger, box, berlin)
+        assertTrue("\"socket:type2_combo\"" in chargerQuery)
+        assertTrue("\"socket:type2_combo:output\"" in chargerQuery)
+        assertTrue("\"fee\"" in chargerQuery)
+        val chargerExtras = extraDetailKeysFor(charger)
+        val chargerCols =
+            chargerExtras.joinToString("\t") { key ->
+                when (key) {
+                    "fee" -> "yes"
+                    "payment:contactless" -> "yes"
+                    "socket:type2_combo" -> "2"
+                    "socket:type2_combo:output" -> "150 kW"
+                    else -> ""
+                }
+            }
+        val chargerCsv =
+            "probe\t0\t0\t0\t42\t\t\t\t\t\t\t\t" + "\t".repeat(chargerExtras.size) + "\n" +
+                "node\t555\t52.521\t13.406\tFastned\tFastned\tFastned\t\t\t\tBerlin\t24/7\tcharging_station\t$chargerCols\n" +
+                "end\t0\t0\t0\t\t\t\t\t\t\t\t\t" + "\t".repeat(chargerExtras.size) + "\n"
+        val parsedChargers = assertNotNull(parseOverpassCategory(chargerCsv, charger, berlin)).places
+        assertEquals(1, parsedChargers.size)
+        assertEquals("charging_station", parsedChargers.single().facts["amenity"])
+        assertEquals("150 kW", parsedChargers.single().facts["socket:type2_combo:output"])
+        assertEquals("yes", parsedChargers.single().facts["payment:contactless"])
+
+        val fuel = assertNotNull(searchCategoryOf("fuel"))
+        val fuelQuery = overpassCategoryQuery(fuel, box, berlin)
+        assertTrue("\"fuel:diesel\"" in fuelQuery)
+        assertTrue("\"fuel:lpg\"" in fuelQuery)
+        assertTrue("\"fuel:adblue\"" in fuelQuery)
+        val fuelExtras = extraDetailKeysFor(fuel)
+        val fuelCols =
+            fuelExtras.joinToString("\t") { key ->
+                when (key) {
+                    "fuel:diesel" -> "yes"
+                    "fuel:lpg" -> "yes"
+                    "fuel:adblue" -> "yes"
+                    "payment:dkv" -> "yes"
+                    else -> ""
+                }
+            }
+        val fuelCsv =
+            "probe\t0\t0\t0\t42\t\t\t\t\t\t\t\t" + "\t".repeat(fuelExtras.size) + "\n" +
+                "node\t556\t52.522\t13.407\tShell\tShell\tShell\t\t\t\tBerlin\t\tfuel\t$fuelCols\n" +
+                "end\t0\t0\t0\t\t\t\t\t\t\t\t\t" + "\t".repeat(fuelExtras.size) + "\n"
+        val parsedFuel = assertNotNull(parseOverpassCategory(fuelCsv, fuel, berlin)).places
+        assertEquals(1, parsedFuel.size)
+        assertEquals("yes", parsedFuel.single().facts["fuel:lpg"])
+        assertEquals("yes", parsedFuel.single().facts["fuel:adblue"])
+        assertEquals("yes", parsedFuel.single().facts["payment:dkv"])
+    }
 }

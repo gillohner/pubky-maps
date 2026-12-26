@@ -8,8 +8,10 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +34,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.tracks.Gpx
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.write.AccountTake
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.SavedRow
@@ -319,6 +323,120 @@ class BookmarkedPlacesPageTest {
         compose.onNodeWithContentDescription(SHARE_COLLECTION).performClick()
         compose.waitForIdle()
         assertEquals(4, shared.size)
+    }
+
+    @Test
+    fun openingBookmarkedPlacesDropsARestoredOpenCollection() {
+        val restore = StateRestorationTester(compose)
+        val accountList =
+            OwnList(
+                "pubky://alice/priv/social/v1/posts/coffee",
+                Kept.Private,
+                "Coffee in Zürich",
+                listOf("https://www.openstreetmap.org/node/999"),
+                names = mapOf("https://www.openstreetmap.org/node/999" to "Only in Coffee"),
+            )
+        var shown by mutableStateOf(
+            SavedScreenState(
+                places = places,
+                lists = listOf(accountList),
+                signedIn = true,
+                take = AccountTake(run = 1, number = 1),
+            ),
+        )
+        restore.setContent {
+            PubkyMapsTheme {
+                SavedScreen(shown, onOpen = { _, _ -> }, onBack = {})
+            }
+        }
+
+        compose.onNode(hasText("Coffee in Zürich") and hasClickAction()).performClick()
+        compose.onNodeWithText("Only in Coffee").assertExists()
+
+        // Restored while the homeserver lists are not loaded yet: opening Bookmarked places must drop
+        // the restored open collection so it does not hijack the screen when lists finish loading.
+        shown = SavedScreenState(places = places, lists = emptyList(), listsKnown = false, signedIn = true, take = null)
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNode(hasText("Bookmarked places") and isHeading()).assertExists()
+
+        shown =
+            SavedScreenState(
+                places = places,
+                lists = listOf(accountList),
+                listsKnown = true,
+                signedIn = true,
+                take = AccountTake(run = 2, number = 1),
+            )
+        compose.waitForIdle()
+        compose.onNode(hasText("Bookmarked places") and isHeading()).assertExists()
+        compose.onAllNodesWithText("Only in Coffee").assertCountEquals(0)
+    }
+
+    @Test
+    fun openingBookmarkedPlacesClearsRestoredCollectionEditAndDeleteDialogs() {
+        val restore = StateRestorationTester(compose)
+        var shown by mutableStateOf(SavedScreenState(places = places, lists = listOf(coffee), signedIn = true))
+        restore.setContent {
+            PubkyMapsTheme {
+                SavedScreen(
+                    shown,
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onUpdateList = { _, _ -> },
+                    onDeleteList = {},
+                )
+            }
+        }
+
+        // Open Coffee -> open Edit collection -> save state.
+        compose.onNode(hasText("Coffee in Zürich") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("Edit collection").performClick()
+        compose.onNode(hasText("Edit collection") and isHeading()).assertExists()
+
+        // Restore before lists finish loading (listsKnown = false): user visits Bookmarked places,
+        // returns to overview, lists arrive (still listsKnown = false), and reopens Coffee.
+        shown = SavedScreenState(places = places, lists = emptyList(), listsKnown = false, signedIn = true)
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        shown = SavedScreenState(places = places, lists = listOf(coffee), listsKnown = false, signedIn = true)
+        compose.waitForIdle()
+        compose.onNode(hasText("Coffee in Zürich") and hasClickAction()).performClick()
+        compose.onNode(hasText("Coffee in Zürich") and isHeading()).assertExists()
+        compose.onAllNodesWithText("Edit collection").assertCountEquals(0)
+
+        // Repeat for Delete collection confirmation dialog.
+        compose.onNodeWithContentDescription("Delete collection").performClick()
+        compose.onNodeWithText("Delete “Coffee in Zürich”?").assertExists()
+        shown = SavedScreenState(places = places, lists = emptyList(), listsKnown = false, signedIn = true)
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        shown = SavedScreenState(places = places, lists = listOf(coffee), listsKnown = false, signedIn = true)
+        compose.waitForIdle()
+        compose.onNode(hasText("Coffee in Zürich") and hasClickAction()).performClick()
+        compose.onNode(hasText("Coffee in Zürich") and isHeading()).assertExists()
+        compose.onAllNodesWithText("Delete “Coffee in Zürich”?").assertCountEquals(0)
+    }
+
+    @Test
+    fun bookmarkedPlacesOpensAtItsTopEachTime() {
+        show(places = (1..30).map { SavedRow("https://www.openstreetmap.org/node/$it", "Place $it", Kept.Private) })
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNodeWithText("Place 1").assertIsDisplayed()
+
+        // 2 header items (controls + kept note) precede the 30 bookmark items, so Place 30 is at index 31.
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(31)
+        compose.waitForIdle()
+        compose.onNodeWithText("Place 30").assertIsDisplayed()
+        compose.onAllNodesWithText("Place 1").assertCountEquals(0)
+
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Coffee in Zürich").assertExists()
+
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNodeWithText("Place 1").assertIsDisplayed()
     }
 
     private fun captureOpen(file: String) {

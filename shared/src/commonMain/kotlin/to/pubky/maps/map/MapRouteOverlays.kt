@@ -9,6 +9,8 @@ import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,18 +22,28 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.yield
 import org.maplibre.compose.camera.CameraFit
 import org.maplibre.compose.camera.CameraMoveReason
+import org.maplibre.compose.camera.CameraUpdate
 import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.interaction.MapInteractions
 import org.maplibre.compose.location.LocationState
@@ -56,15 +68,18 @@ import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.DepartureRunRestore
 import to.pubky.maps.place.DepartureRunState
 import to.pubky.maps.place.ForagingFindCell
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceRefSaver
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.title
 import to.pubky.maps.routing.Directions
@@ -501,6 +516,9 @@ class MapRouteUiState(
     val currentPlaceScrollState: MutableState<Pair<String, Int>?> = mutableStateOf(null),
     val pendingCameraRestoreState: MutableState<SavedCameraView?> = mutableStateOf(null),
     val suppressAutoCentreUriState: MutableState<String?> = mutableStateOf(null),
+    val lastSwitchedOnDetailState: MutableState<MapDetail?> = mutableStateOf(null),
+    val outdoorDrawnState: MutableState<Boolean?> = mutableStateOf(null),
+    val streetPhotosDrawnState: MutableState<Boolean?> = mutableStateOf(null),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
 
@@ -546,6 +564,9 @@ fun rememberMapRouteUiState(): MapRouteUiState {
     val currentPlaceScrollState = remember { mutableStateOf<Pair<String, Int>?>(null) }
     val pendingCameraRestoreState = remember { mutableStateOf<SavedCameraView?>(null) }
     val suppressAutoCentreUriState = remember { mutableStateOf<String?>(null) }
+    val lastSwitchedOnDetailState = remember { mutableStateOf<MapDetail?>(null) }
+    val outdoorDrawnState = remember { mutableStateOf<Boolean?>(null) }
+    val streetPhotosDrawnState = remember { mutableStateOf<Boolean?>(null) }
     return remember(
         tappedState,
         routeHostPlaceState,
@@ -575,6 +596,9 @@ fun rememberMapRouteUiState(): MapRouteUiState {
         currentPlaceScrollState,
         pendingCameraRestoreState,
         suppressAutoCentreUriState,
+        lastSwitchedOnDetailState,
+        outdoorDrawnState,
+        streetPhotosDrawnState,
     ) {
         MapRouteUiState(
             tappedState = tappedState,
@@ -605,6 +629,9 @@ fun rememberMapRouteUiState(): MapRouteUiState {
             currentPlaceScrollState = currentPlaceScrollState,
             pendingCameraRestoreState = pendingCameraRestoreState,
             suppressAutoCentreUriState = suppressAutoCentreUriState,
+            lastSwitchedOnDetailState = lastSwitchedOnDetailState,
+            outdoorDrawnState = outdoorDrawnState,
+            streetPhotosDrawnState = streetPhotosDrawnState,
         )
     }
 }
@@ -656,11 +683,13 @@ internal class MapRouteMapState(
     val layerState: MapPlacesState?,
     val pubkyPlaces: List<MapPlace>,
     val own: OwnData?,
+    val hasWriteController: Boolean = true,
     val collectionData: ShownPlaceList?,
     val onCollectionPinSelect: MutableState<(CollectionMapPlace) -> Unit>,
     val foraging: ForagingMapState,
     val detailLayers: MapDetailLayers,
     val layerHeld: MutableState<Boolean>,
+    val heldDetailsPendingMove: MutableState<Set<MapDetail>>,
     val poiTiles: PoiTiles,
     val satelliteWindow: MutableState<SatelliteLayerWindow?>,
 )
@@ -1147,6 +1176,7 @@ private fun MapRouteScreen(
     val foundTransit = session.foundTransit
     val mapState = map.mapState
     val places = context.places
+    val layerStatusPresentation = rememberLayerStatusPresentation(ui = ui, map = map)
     MapScreen(
         regions = slots.regionsUi,
         attribution = slots.mapCredits,
@@ -1243,7 +1273,10 @@ private fun MapRouteScreen(
                     },
             ),
         controls = mapControlsUi(map.connected, map.snackbarHostState, map.scope, context.zoomButtons, map.moves, mapState),
-        layers = map.detailLayers.layersUi,
+        layers = layerStatusPresentation.layersUi,
+        layerNotice = layerStatusPresentation.notice,
+        onTapLayerNotice = layerStatusPresentation.onTapNotice,
+        onDismissLayerNotice = layerStatusPresentation.onDismissNotice,
         track = slots.trackSlot,
         collection = slots.collectionSlot,
     ) {
@@ -1334,3 +1367,507 @@ private fun MapRouteScreen(
         }
     }
 }
+
+/** Layer-panel statuses, active map notice, and stable callbacks produced by [rememberLayerStatusPresentation]. */
+class LayerStatusPresentation(
+    val layersUi: MapLayersUi?,
+    val notice: MapNotice.LayerStatus?,
+    val onTapNotice: (MapNotice.LayerStatus) -> Unit,
+    val onDismissNotice: (MapNotice.LayerStatus) -> Unit,
+)
+
+/** Memoizes mapped saved-place pins so camera frame moves do not re-filter [OwnData.saved]. */
+@Composable
+fun rememberSavedPins(
+    own: OwnData?,
+    mapPins: (List<SavedEntry>) -> List<SavedEntry> = ::savedPins,
+): List<SavedEntry> = remember(own?.saved) { own?.let { mapPins(it.saved) }.orEmpty() }
+
+@Composable
+private fun rememberLayerStatusPresentation(
+    ui: MapRouteUiState,
+    map: MapRouteMapState,
+): LayerStatusPresentation {
+    val mapState = map.mapState
+    val latestMap by rememberUpdatedState(map)
+    val latestSavedPins by rememberUpdatedState(rememberSavedPins(map.own))
+    val restingView = remember(mapState) { mutableStateOf<GeoBox?>(null) }
+    LaunchedEffect(mapState) {
+        var instant = !mapState.isCameraMoving
+        snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport?.visibleBounds }
+            .collectLatest { bounds ->
+                if (bounds == null) return@collectLatest
+                if (instant) {
+                    instant = false
+                } else {
+                    delay(CAMERA_REST_MS)
+                    yield()
+                }
+                restingView.value = viewBox(bounds.west, bounds.south, bounds.east, bounds.north)
+            }
+    }
+
+    val styleUrl = map.fallback.current?.url
+    val outdoorOn = MapDetail.Outdoor in map.layerChoice.shownDetails
+    val poiBase = map.poiTiles.base
+    LaunchedEffect(mapState, outdoorOn, poiBase, styleUrl) {
+        observeRenderedLayerDrawn(
+            mapState = mapState,
+            active = outdoorOn && poiBase != null,
+            minZoom = OUTDOOR_MIN_ZOOM,
+            layerPrefix = OUTDOOR_LAYER_PREFIX,
+            targetState = ui.outdoorDrawnState,
+        )
+    }
+
+    val photoTiles = map.detailLayers.photoTiles.value
+    LaunchedEffect(mapState, photoTiles, poiBase, styleUrl) {
+        if (photoTiles == null) ui.streetPhotosDrawnState.value = null
+        observeRenderedLayerDrawn(
+            mapState = mapState,
+            active = photoTiles != null,
+            minZoom = STREET_PHOTO_GRID_ZOOM.toDouble(),
+            layerPrefix = STREET_PHOTOS_LAYER_PREFIX,
+            targetState = ui.streetPhotosDrawnState,
+        )
+    }
+
+    return rememberLayerStatusPresentation(
+        activeDetailState = ui.lastSwitchedOnDetailState,
+        baseLayersUi = map.detailLayers.layersUi,
+        cameraZoom = { mapState.cameraPosition.zoom },
+        restingView = {
+            restingView.value ?: latestMap.restState.value
+                ?.view
+                ?.let { v -> viewBox(v.west, v.south, v.east, v.north) }
+        },
+        signalsOf = { zoom, view ->
+            val currentMap = latestMap
+            MapDetailStatusSignals(
+                choice = currentMap.layerChoice,
+                zoom = zoom,
+                view = view,
+                tileStates = currentMap.detailLayers.tileStates.value,
+                tileServers = currentMap.detailLayers.tileServers,
+                pubkyPlaces = currentMap.layerState,
+                ownLoaded = !currentMap.hasWriteController || currentMap.own != null,
+                savedPins = latestSavedPins,
+                streetPhotos = currentMap.detailLayers.photoLayerState.value ?: StreetPhotoLayerState.Off,
+                streetPhotosDrawn = ui.streetPhotosDrawnState.value,
+                bitcoin = currentMap.detailLayers.bitcoinState.value ?: BitcoinLayerState.Off,
+                poiBaseReady = currentMap.poiTiles.base != null,
+                outdoorDrawn = ui.outdoorDrawnState.value,
+                wheelchair = currentMap.detailLayers.wheelchairState.value,
+                vegan = currentMap.detailLayers.veganState.value,
+                trailConditions = currentMap.detailLayers.trailConditionsState.value,
+                foraging = currentMap.foraging.layerState,
+                foragingForests = currentMap.foraging.forestLayerState,
+                foragingFinds = currentMap.foraging.findLayerState,
+                foragingUnreachable = currentMap.foraging.anyLayerUnreachable,
+                held = currentMap.layerHeld.value,
+                heldDetails = currentMap.heldDetailsPendingMove.value,
+            )
+        },
+        onZoomTo = { minZoom ->
+            val targetZoom = maxOf(mapState.cameraPosition.zoom, minZoom + LAYER_ZOOM_TARGET_EPS)
+            latestMap.scope.launch {
+                latestMap.moves.step(CameraUpdate(center = mapState.cameraPosition.center, zoom = targetZoom))
+            }
+        },
+        onPanToNearest = { detail, nearest ->
+            val targetZoom = detail.nearestTargetZoom(mapState.cameraPosition.zoom)
+            latestMap.scope.launch {
+                latestMap.moves.toPlace(Position(longitude = nearest.lon, latitude = nearest.lat), zoom = targetZoom)
+            }
+        },
+        onRetryDetail = { detail -> latestMap.detailLayers.onRetryDetail(detail) },
+    )
+}
+
+/** Derives per-layer statuses (with debounced loading) and the active switch-on notice without recomposing on camera frames. */
+@Composable
+fun rememberLayerStatusPresentation(
+    activeDetailState: MutableState<MapDetail?>,
+    baseLayersUi: MapLayersUi?,
+    cameraZoom: () -> Double,
+    restingView: () -> GeoBox?,
+    signalsOf: (zoom: Double, view: GeoBox?) -> MapDetailStatusSignals,
+    onZoomTo: (Double) -> Unit,
+    onPanToNearest: (MapDetail, GeoPoint) -> Unit,
+    onRetryDetail: (MapDetail) -> Unit,
+    loadingDisplayDelayMs: Long = LOADING_DISPLAY_DELAY_MS,
+): LayerStatusPresentation {
+    val latestSignalsOf by rememberUpdatedState(signalsOf)
+    val latestHasBase by rememberUpdatedState(baseLayersUi != null)
+    val rawStatuses =
+        remember(activeDetailState) {
+            derivedStateOf {
+                if (!latestHasBase) {
+                    emptyMap()
+                } else {
+                    detailStatusesOf(latestSignalsOf(cameraZoom(), restingView()))
+                }
+            }
+        }
+    val shownLoading = remember(activeDetailState) { mutableStateOf<Set<MapDetail>>(emptySet()) }
+    LaunchedEffect(rawStatuses, loadingDisplayDelayMs) {
+        val pendingJobs = HashMap<MapDetail, Job>()
+        snapshotFlow { rawStatuses.value.filterValues { it == MapDetailStatus.Loading }.keys }
+            .collect { currentLoading ->
+                val iterator = pendingJobs.entries.iterator()
+                while (iterator.hasNext()) {
+                    val (detail, job) = iterator.next()
+                    if (detail !in currentLoading) {
+                        job.cancel()
+                        iterator.remove()
+                    }
+                }
+                if (shownLoading.value.any { it !in currentLoading }) {
+                    shownLoading.value = shownLoading.value intersect currentLoading
+                }
+                for (detail in currentLoading) {
+                    if (detail !in pendingJobs && detail !in shownLoading.value) {
+                        pendingJobs[detail] =
+                            launch {
+                                delay(loadingDisplayDelayMs)
+                                shownLoading.value = shownLoading.value + detail
+                            }
+                    }
+                }
+            }
+    }
+    LaunchedEffect(activeDetailState, rawStatuses) {
+        var observedOnFor: MapDetail? = null
+        snapshotFlow {
+            val active = activeDetailState.value ?: return@snapshotFlow null
+            val details = latestSignalsOf(cameraZoom(), restingView()).choice.details
+            Triple(active, active in details, rawStatuses.value[active] == MapDetailStatus.Drawn)
+        }.collect { entry ->
+            if (entry == null) {
+                observedOnFor = null
+                return@collect
+            }
+            val (active, inDetails, drawn) = entry
+            if (inDetails) observedOnFor = active
+            if (drawn || (!inDetails && observedOnFor == active)) {
+                activeDetailState.value = null
+                observedOnFor = null
+            }
+        }
+    }
+    val statusesState =
+        remember(rawStatuses, shownLoading) {
+            derivedStateOf {
+                val loadingShown = shownLoading.value
+                rawStatuses.value
+                    .mapNotNull { (detail, status) ->
+                        if (status == MapDetailStatus.Loading && detail !in loadingShown) {
+                            null
+                        } else {
+                            detail to status
+                        }
+                    }.toMap()
+            }
+        }
+    val noticeState =
+        remember(activeDetailState, statusesState) {
+            derivedStateOf { layerNoticeOf(activeDetailState.value, statusesState.value) }
+        }
+    val latestBaseOnDetailChange by rememberUpdatedState(baseLayersUi?.onDetailChange)
+    val latestOnZoomTo by rememberUpdatedState(onZoomTo)
+    val latestOnPanToNearest by rememberUpdatedState(onPanToNearest)
+    val latestOnRetryDetail by rememberUpdatedState(onRetryDetail)
+    val onDetailChange =
+        remember(activeDetailState) {
+            { detail: MapDetail, on: Boolean ->
+                if (on) {
+                    activeDetailState.value = detail
+                } else if (activeDetailState.value == detail) {
+                    activeDetailState.value = null
+                }
+                latestBaseOnDetailChange?.invoke(detail, on)
+                Unit
+            }
+        }
+    val onTapNotice =
+        remember {
+            { notice: MapNotice.LayerStatus ->
+                when (val status = notice.status) {
+                    is MapDetailStatus.TooFarOut -> {
+                        latestOnZoomTo(status.minZoom)
+                    }
+
+                    is MapDetailStatus.Empty -> {
+                        status.nearest?.let { latestOnPanToNearest(notice.detail, it) }
+                    }
+
+                    MapDetailStatus.Unreachable -> {
+                        latestOnRetryDetail(notice.detail)
+                    }
+
+                    MapDetailStatus.Drawn, MapDetailStatus.Offline, MapDetailStatus.Loading, MapDetailStatus.NeedsConnection -> {}
+                }
+                Unit
+            }
+        }
+    val onDismissNotice =
+        remember(activeDetailState) {
+            { _: MapNotice.LayerStatus -> activeDetailState.value = null }
+        }
+    val statuses = statusesState.value
+    val shownNotice = noticeState.value
+    val layersUi =
+        remember(baseLayersUi, statuses, onDetailChange) {
+            baseLayersUi?.copy(
+                statuses = statuses,
+                unreachable =
+                    (baseLayersUi.unreachable + statuses.filterValues { it == MapDetailStatus.Unreachable }.keys.map { it.reachName })
+                        .distinct(),
+                onDetailChange = onDetailChange,
+            )
+        }
+    return remember(layersUi, shownNotice, onTapNotice, onDismissNotice) {
+        LayerStatusPresentation(
+            layersUi = layersUi,
+            notice = shownNotice,
+            onTapNotice = onTapNotice,
+            onDismissNotice = onDismissNotice,
+        )
+    }
+}
+
+internal enum class RenderedWatchEvent {
+    Frame,
+    Idle,
+}
+
+internal sealed interface RenderedWatchCamera {
+    data object TooFarOut : RenderedWatchCamera
+
+    data object Moving : RenderedWatchCamera
+
+    data class Rest(
+        val zoom: Double,
+        val boundsKey: Any?,
+    ) : RenderedWatchCamera
+}
+
+private suspend fun observeRenderedLayerDrawn(
+    mapState: MapState,
+    active: Boolean,
+    minZoom: Double,
+    layerPrefix: String,
+    targetState: MutableState<Boolean?>,
+) {
+    observeRenderedLayerDrawn(
+        events =
+            mapState.events.mapNotNull { event ->
+                when {
+                    event is MapEvent.FrameRendered -> RenderedWatchEvent.Frame
+                    event == MapEvent.Idle -> RenderedWatchEvent.Idle
+                    else -> null
+                }
+            },
+        active = active,
+        cameraState = {
+            val z = mapState.cameraPosition.zoom
+            when {
+                z < minZoom -> {
+                    RenderedWatchCamera.TooFarOut
+                }
+
+                mapState.isCameraMoving -> {
+                    RenderedWatchCamera.Moving
+                }
+
+                else -> {
+                    val b = mapState.viewport?.visibleBounds
+                    RenderedWatchCamera.Rest(
+                        zoom = z,
+                        boundsKey = b?.let { "${it.west},${it.south},${it.east},${it.north}" },
+                    )
+                }
+            }
+        },
+        hasStyleLayer = { hasStyleLayer(mapState, layerPrefix) },
+        queryDrawn = { mapState.hasRenderedLayerFeatures(layerPrefix) },
+        targetState = targetState,
+    )
+}
+
+internal suspend fun observeRenderedLayerDrawn(
+    events: Flow<RenderedWatchEvent>,
+    active: Boolean,
+    cameraState: () -> RenderedWatchCamera,
+    hasStyleLayer: () -> Boolean,
+    queryDrawn: suspend () -> Boolean?,
+    targetState: MutableState<Boolean?>,
+    idleFallbackMs: Long = OUTDOOR_IDLE_FALLBACK_MS,
+    postFallbackQueryIntervalMs: Long = RENDERED_QUERY_INTERVAL_MS,
+    emptySettleMs: Long = RENDERED_EMPTY_SETTLE_MS,
+) {
+    if (!active) {
+        targetState.value = null
+        return
+    }
+    snapshotFlow(cameraState)
+        .collectLatest { cam ->
+            when (cam) {
+                RenderedWatchCamera.TooFarOut -> {
+                    targetState.value = null
+                    return@collectLatest
+                }
+
+                RenderedWatchCamera.Moving -> {
+                    return@collectLatest
+                }
+
+                is RenderedWatchCamera.Rest -> {}
+            }
+            if (!hasStyleLayer()) {
+                events.first { hasStyleLayer() }
+            }
+            coroutineScope {
+                var settled = false
+                var fallbackReached = false
+                var inCooldown = false
+                var pendingTrailing = false
+                var frameCheckInFlight = false
+                val queryLock = Mutex()
+                var eventsJob: Job? = null
+                var fallbackJob: Job? = null
+                var cooldownJob: Job? = null
+                var emptyJob: Job? = null
+
+                fun finish(result: Boolean?) {
+                    if (settled) return
+                    settled = true
+                    targetState.value = result
+                    eventsJob?.cancel()
+                    fallbackJob?.cancel()
+                    cooldownJob?.cancel()
+                    emptyJob?.cancel()
+                }
+
+                suspend fun runCheck(finalizeIfNotDrawn: Boolean): Boolean? =
+                    queryLock.withLock {
+                        if (settled) return@withLock null
+                        if (!hasStyleLayer()) {
+                            if (finalizeIfNotDrawn) finish(false)
+                            return@withLock null
+                        }
+                        val drawn = queryDrawn()
+                        if (drawn == true) {
+                            finish(true)
+                        } else if (finalizeIfNotDrawn) {
+                            finish(drawn ?: false)
+                        }
+                        drawn
+                    }
+
+                fun launchFrameCheck() {
+                    if (settled || frameCheckInFlight) return
+                    frameCheckInFlight = true
+                    launch {
+                        try {
+                            runCheck(finalizeIfNotDrawn = false)
+                        } finally {
+                            frameCheckInFlight = false
+                        }
+                    }
+                }
+
+                fun scheduleCooldown() {
+                    inCooldown = true
+                    cooldownJob?.cancel()
+                    cooldownJob =
+                        launch {
+                            delay(postFallbackQueryIntervalMs)
+                            inCooldown = false
+                            if (!settled && pendingTrailing) {
+                                pendingTrailing = false
+                                scheduleCooldown()
+                                launchFrameCheck()
+                            }
+                        }
+                }
+
+                val immediate = runCheck(finalizeIfNotDrawn = false)
+                if (immediate != true && !settled) {
+                    targetState.value = null
+                    eventsJob =
+                        launch {
+                            events.collect { event ->
+                                if (settled) return@collect
+                                when (event) {
+                                    RenderedWatchEvent.Idle -> {
+                                        launch { runCheck(finalizeIfNotDrawn = true) }
+                                    }
+
+                                    RenderedWatchEvent.Frame -> {
+                                        if (!fallbackReached) {
+                                            launchFrameCheck()
+                                        } else if (!inCooldown) {
+                                            scheduleCooldown()
+                                            launchFrameCheck()
+                                        } else {
+                                            pendingTrailing = true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    fallbackJob =
+                        launch {
+                            delay(idleFallbackMs)
+                            if (settled) return@launch
+                            fallbackReached = true
+                            if (!inCooldown) {
+                                scheduleCooldown()
+                                launchFrameCheck()
+                            }
+                        }
+                    emptyJob =
+                        launch {
+                            delay(emptySettleMs)
+                            if (!settled) {
+                                runCheck(finalizeIfNotDrawn = true)
+                            }
+                        }
+                }
+            }
+        }
+}
+
+private fun hasStyleLayer(
+    mapState: MapState,
+    layerPrefix: String,
+): Boolean =
+    runCatching { mapState.style.layers.any { it.id.startsWith(layerPrefix) } }
+        .getOrDefault(false)
+
+private suspend fun MapState.hasRenderedLayerFeatures(layerPrefix: String): Boolean? {
+    val size = viewport?.size ?: return null
+    return try {
+        val layers =
+            style.layers
+                .filter { it.id.startsWith(layerPrefix) }
+                .map { it.id }
+                .toSet()
+        if (layers.isEmpty()) return null
+        queryRenderedFeatures(DpRect(DpOffset.Zero, size), layers).isNotEmpty()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private const val LOADING_DISPLAY_DELAY_MS = 500L
+private const val OUTDOOR_IDLE_FALLBACK_MS = 600L
+private const val RENDERED_QUERY_INTERVAL_MS = 1_000L
+
+// Wait 5 s before believing an empty rendered-layer check when Idle was missed: slow mobile tile fetches finish
+// within a few seconds without flashing "No … here", while missed Idle events still leave Loading reliably.
+private const val RENDERED_EMPTY_SETTLE_MS = 5_000L
+private const val LAYER_ZOOM_TARGET_EPS = 0.1

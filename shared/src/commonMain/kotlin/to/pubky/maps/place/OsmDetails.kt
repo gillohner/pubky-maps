@@ -4,6 +4,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import to.pubky.maps.search.SearchJson
+import kotlin.math.roundToLong
 
 /** How a place is for wheelchair users, from OSM `wheelchair`. */
 enum class Wheelchair(
@@ -60,6 +61,48 @@ enum class SacScale(
     DifficultAlpineHiking("difficult_alpine_hiking", "Difficult alpine trail (T6)", TrailDifficultyTier.Alpine),
 }
 
+/** Common OpenStreetMap EV charger plug types (`socket:<osmKey>`), ordered for display and filtering. */
+enum class ChargerPlug(
+    val osmKey: String,
+    val label: String,
+    val inFilter: Boolean = true,
+) {
+    Type2Combo("type2_combo", "CCS"),
+    Type2("type2", "Type 2"),
+    Type2Cable("type2_cable", "Type 2 cable"),
+    Chademo("chademo", "CHAdeMO"),
+    TeslaSupercharger("tesla_supercharger", "Tesla Supercharger"),
+    TeslaDestination("tesla_destination", "Tesla Destination", inFilter = false),
+    Schuko("schuko", "Schuko"),
+    CeeBlue("cee_blue", "CEE blue"),
+    CeeRed16A("cee_red_16a", "CEE red 16 A", inFilter = false),
+    CeeRed32A("cee_red_32a", "CEE red 32 A", inFilter = false),
+    Type1("type1", "Type 1"),
+    Type1Combo("type1_combo", "CCS1"),
+    Nacs("nacs", "NACS"),
+    TypeE("typee", "Type E", inFilter = false),
+    TypeJ("typej", "Type J", inFilter = false),
+    Sev1011("sev1011", "Swiss T13/T23", inFilter = false),
+}
+
+/** One EV charger plug type with optional socket count and maximum output in kW. */
+data class ChargerSocket(
+    val key: String,
+    val label: String,
+    val count: Int? = null,
+    val powerKw: Double? = null,
+) {
+    /** Concise plug summary such as `"2× CCS 150 kW"`, `"Type 2 22 kW"`, or `"CHAdeMO"`. */
+    fun displayText(): String {
+        val prefix = count?.let { "$it× " }.orEmpty()
+        val suffix = powerKw?.let { " ${formatPowerKw(it)}" }.orEmpty()
+        return "$prefix$label$suffix"
+    }
+}
+
+/** Label shown when an EV charging station carries no OSM `socket:*` tag. */
+internal const val PLUG_NOT_KNOWN = "Plug not known"
+
 /**
  * A place's OpenStreetMap details, from the OSM tags on its Pinakes card or those an offline area
  * keeps for it. Only what the page shows;
@@ -81,8 +124,6 @@ data class OsmDetails(
     val bitcoin: List<String>,
     val vegan: Vegan? = null,
     val vegetarian: Vegetarian? = null,
-    /** Payment methods accepted (`payment:cash`, `payment:credit_cards`, `payment:debit_cards`, `payment:contactless`). */
-    val payments: List<String> = emptyList(),
     val sacScale: SacScale? = null,
     val trailVisibility: String? = null,
     val surface: String? = null,
@@ -98,6 +139,14 @@ data class OsmDetails(
     val facebookUrl: String? = null,
     /** An https or http link to the place's Tripadvisor page (`contact:tripadvisor` / `tripadvisor`). */
     val tripadvisorUrl: String? = null,
+    /** EV charger plug types (`socket:*` and `socket:*:output`), fastest first. */
+    val sockets: List<ChargerSocket> = emptyList(),
+    /** Fuel grades available (`fuel:*=yes`, including LPG and AdBlue). */
+    val fuels: List<String> = emptyList(),
+    /** Whether a fee applies (`"Free"`, `"Paid"`, or `"Paid (0.50 CHF/kWh)"`). */
+    val fee: String? = null,
+    /** Non-Bitcoin payment methods accepted (`payment:*=yes`). */
+    val payments: List<String> = emptyList(),
 ) {
     val isEmpty: Boolean
         get() =
@@ -113,10 +162,83 @@ data class OsmDetails(
         get() =
             openingHours != null || phone != null || website != null || email != null ||
                 wheelchair != null || cuisine.isNotEmpty() || operator != null || level != null ||
-                bitcoin.isNotEmpty() || vegan != null || vegetarian != null || payments.isNotEmpty() ||
-                sacScale != null || trailVisibility != null || surface != null
+                bitcoin.isNotEmpty() || vegan != null || vegetarian != null || sacScale != null ||
+                trailVisibility != null || surface != null || sockets.isNotEmpty() ||
+                fuels.isNotEmpty() || fee != null || payments.isNotEmpty()
+
+    /** Whether these details satisfy the selected EV [plugKey] and [minPowerKw] filters. */
+    fun matchesChargerFilter(
+        plugKey: String?,
+        minPowerKw: Int?,
+    ): Boolean {
+        if (plugKey == null && minPowerKw == null) return true
+        return if (plugKey != null) {
+            sockets.any { socket ->
+                socket.key == plugKey && (minPowerKw == null || (socket.powerKw != null && socket.powerKw >= minPowerKw))
+            }
+        } else {
+            sockets.any { socket -> socket.powerKw != null && socket.powerKw >= minPowerKw!! }
+        }
+    }
+
+    /**
+     * True when [plugKey] or [minPowerKw] cannot be evaluated for this station because the plug list
+     * is missing or the relevant socket lacks a kW rating.
+     */
+    fun isMissingChargerFilterData(
+        plugKey: String?,
+        minPowerKw: Int?,
+    ): Boolean {
+        if (plugKey == null && minPowerKw == null) return false
+        if (sockets.isEmpty()) return true
+        if (matchesChargerFilter(plugKey, minPowerKw)) return false
+        return if (plugKey != null) {
+            sockets.any { it.key == plugKey && it.powerKw == null }
+        } else {
+            sockets.any { it.powerKw == null }
+        }
+    }
 
     companion object {
+        internal val PAYMENT_TAG_LABELS: List<Pair<String, String>> =
+            listOf(
+                "payment:cash" to "Cash",
+                "payment:credit_cards" to "Credit cards",
+                "payment:debit_cards" to "Debit cards",
+                "payment:contactless" to "Contactless",
+                "payment:cards" to "Cards",
+                "payment:app" to "App",
+                "payment:rfid" to "RFID",
+                "payment:membership_card" to "Membership card",
+                "payment:fuel_card" to "Fuel card",
+                "payment:dkv" to "DKV",
+                "payment:uta" to "UTA",
+            )
+
+        internal val FUEL_TAG_LABELS: List<Pair<String, String>> =
+            listOf(
+                "fuel:diesel" to "Diesel",
+                "fuel:HGV_diesel" to "HGV diesel",
+                "fuel:octane_95" to "Petrol 95",
+                "fuel:e10" to "E10",
+                "fuel:e5" to "E5",
+                "fuel:octane_98" to "Petrol 98",
+                "fuel:octane_91" to "Petrol 91",
+                "fuel:octane_100" to "Petrol 100",
+                "fuel:e85" to "E85",
+                "fuel:lpg" to "LPG",
+                "fuel:cng" to "CNG",
+                "fuel:lng" to "LNG",
+                "fuel:adblue" to "AdBlue",
+                "fuel:biodiesel" to "Biodiesel",
+                "fuel:hydrogen" to "Hydrogen",
+                "fuel:electricity" to "EV charging",
+            )
+
+        /** Extra charger/fuel keys fetched alongside [KEYS] whose `"yes"` value alone is not shown (`:output`, `charge`, `amenity`). */
+        internal val CHARGER_OUTPUT_KEYS: List<String> =
+            ChargerPlug.entries.map { "socket:${it.osmKey}:output" } + listOf("charge", "amenity", "fuel:hgv_diesel")
+
         /** Every OSM tag [from] reads: the offline areas keep these of their places. */
         val KEYS: List<String> =
             listOf(
@@ -131,6 +253,7 @@ data class OsmDetails(
                 "cuisine",
                 "operator",
                 "level",
+                "fee",
                 "payment:lightning",
                 "payment:lightning_contactless",
                 "payment:onchain",
@@ -145,7 +268,10 @@ data class OsmDetails(
                 "facebook",
                 "contact:tripadvisor",
                 "tripadvisor",
-            )
+            ) +
+                PAYMENT_TAG_LABELS.map { it.first } +
+                ChargerPlug.entries.map { "socket:${it.osmKey}" } +
+                FUEL_TAG_LABELS.map { it.first }
 
         /** The details in [facts] (OSM tag names as keys); null when there are none. */
         fun from(facts: Map<String, String>): OsmDetails? {
@@ -180,7 +306,6 @@ data class OsmDetails(
                     bitcoin = bitcoinPayments(facts),
                     vegan = veganOf(facts["diet:vegan"]),
                     vegetarian = vegetarianOf(facts["diet:vegetarian"]),
-                    payments = standardPayments(facts),
                     sacScale = sacScale,
                     trailVisibility = trailVisibility,
                     surface = surface,
@@ -190,17 +315,83 @@ data class OsmDetails(
                     instagramUrl = first("contact:instagram", "instagram")?.let(::instagramLink),
                     facebookUrl = first("contact:facebook", "facebook")?.let(::facebookLink),
                     tripadvisorUrl = first("contact:tripadvisor", "tripadvisor")?.let(::tripadvisorLink),
+                    sockets = chargerSockets(facts),
+                    fuels = fuelTypes(facts),
+                    fee = feeText(facts),
+                    payments = standardPayments(facts),
                 )
             return details.takeUnless { it.isEmpty }
         }
 
-        /** Standard payment methods recorded in [facts]. */
+        /** EV charger plugs from `socket:<key>` and `socket:<key>:output` in [facts], sorted fastest first. */
+        internal fun chargerSockets(facts: Map<String, String>): List<ChargerSocket> {
+            val socketKeys = LinkedHashSet<String>()
+            for (tag in facts.keys) {
+                if (!tag.startsWith("socket:")) continue
+                val rest = tag.removePrefix("socket:")
+                if (rest.isEmpty()) continue
+                val key =
+                    if (rest.endsWith(":output")) {
+                        rest.removeSuffix(":output")
+                    } else {
+                        rest
+                    }
+                if (key.isNotEmpty() && ':' !in key) socketKeys += key
+            }
+            if (socketKeys.isEmpty()) return emptyList()
+            val out = ArrayList<ChargerSocket>(socketKeys.size)
+            for (key in socketKeys) {
+                val rawValue = facts["socket:$key"]?.trim()?.lowercase()
+                if (rawValue in ABSENT_SOCKET_VALUES) continue
+                val powerKw = parsePowerKw(facts["socket:$key:output"])
+                if (rawValue == null && powerKw == null) continue
+                val count = rawValue?.let(::parseSocketCount)
+                out +=
+                    ChargerSocket(
+                        key = key,
+                        label = chargerPlugLabel(key),
+                        count = count,
+                        powerKw = powerKw,
+                    )
+            }
+            return out.sortedWith(
+                compareByDescending<ChargerSocket> { it.powerKw ?: -1.0 }
+                    .thenBy { plugOrder(it.key) }
+                    .thenBy { it.label },
+            )
+        }
+
+        /** Fuel types accepted (`fuel:*=yes`, including LPG and AdBlue) in display order. */
+        internal fun fuelTypes(facts: Map<String, String>): List<String> =
+            buildList {
+                for ((key, label) in FUEL_TAG_LABELS) {
+                    val present =
+                        facts[key]?.trim()?.equals("yes", ignoreCase = true) == true ||
+                            (key == "fuel:HGV_diesel" && facts["fuel:hgv_diesel"]?.trim()?.equals("yes", ignoreCase = true) == true)
+                    if (present && label !in this) add(label)
+                }
+            }
+
+        /** Plain-word fee summary (`"Free"`, `"Paid"`, or `"Paid (0.50 CHF/kWh)"`), or null when omitted. */
+        internal fun feeText(facts: Map<String, String>): String? {
+            val rawFee = facts["fee"]?.trim()?.lowercase()
+            val rawCharge = facts["charge"]?.trim()?.takeIf { it.isNotEmpty() }
+            val freeCharge = rawCharge != null && isFreeChargeValue(rawCharge)
+            val paidCharge = rawCharge?.takeIf { !freeCharge && !it.equals("yes", ignoreCase = true) }
+            return when (rawFee) {
+                "no" -> "Free"
+                "yes", "only" -> paidCharge?.let { "Paid ($it)" } ?: "Paid"
+                else -> if (freeCharge) "Free" else paidCharge?.let { "Paid ($it)" }
+            }
+        }
+
+        /** Standard payment methods recorded in [facts] (`payment:*=yes`). */
         internal fun standardPayments(facts: Map<String, String>): List<String> =
             buildList {
-                if (facts["payment:cash"] == "yes") add("Cash")
-                if (facts["payment:credit_cards"] == "yes") add("Credit cards")
-                if (facts["payment:debit_cards"] == "yes") add("Debit cards")
-                if (facts["payment:contactless"] == "yes") add("Contactless")
+                for ((key, label) in PAYMENT_TAG_LABELS) {
+                    if (key == "payment:cards" && ("Credit cards" in this || "Debit cards" in this)) continue
+                    if (facts[key]?.trim()?.equals("yes", ignoreCase = true) == true) add(label)
+                }
             }
 
         /** Bitcoin payment methods recorded in [facts] (`payment:lightning*`, `payment:onchain`, `currency:XBT`). */
@@ -462,3 +653,123 @@ internal fun hasBitcoinFromFacts(json: String?): Boolean = decodeFacts(json)?.le
 
 /** Reads a JSON object of OpenStreetMap tags (as kept in region search files and area details) and returns its `diet:vegan` value. */
 internal fun veganFromFacts(json: String?): Vegan? = OsmDetails.veganOf(decodeFacts(json)?.get("diet:vegan"))
+
+private val ABSENT_SOCKET_VALUES = setOf("no", "0", "none", "false", "")
+private val FREE_CHARGE_VALUES = setOf("no", "free", "none")
+private val EXPLICIT_POWER_REGEX =
+    Regex("(?:^|(?<=[\\s;/,+(\\-*>~=:\u2013\u2014×])|(?<=\\d[x×]))(\\d+(?:[.,]\\d+)?)\\s*(kw|w)(?![a-z0-9])", RegexOption.IGNORE_CASE)
+private val BARE_POWER_REGEX = Regex("^\\d+(?:[.,]\\d+)?$")
+private const val MIN_POWER_KW = 0.1
+private const val MAX_BARE_KW = 1000.0
+private const val MIN_BARE_WATTS = 3000.0
+private const val MAX_POWER_KW = 2000.0
+private val PLUG_BY_KEY = ChargerPlug.entries.associateBy { it.osmKey }
+private val PLUG_ORDER_BY_KEY = ChargerPlug.entries.withIndex().associate { (i, plug) -> plug.osmKey to i }
+
+private fun isFreeChargeValue(raw: String): Boolean =
+    raw.lowercase() in FREE_CHARGE_VALUES ||
+        raw.replace(',', '.').toDoubleOrNull()?.let { it.isFinite() && it == 0.0 } == true
+
+internal fun chargerPlugLabel(key: String): String =
+    PLUG_BY_KEY[key]?.label ?: key.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+
+private fun plugOrder(key: String): Int = PLUG_ORDER_BY_KEY[key] ?: Int.MAX_VALUE
+
+private fun parseSocketCount(raw: String): Int? {
+    val parts = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return null
+    val counts = parts.map { it.toIntOrNull()?.takeIf { n -> n > 0 } ?: return null }
+    return counts.sum()
+}
+
+internal fun parsePowerKw(raw: String?): Double? {
+    val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    var best: Double? = null
+    for (match in EXPLICIT_POWER_REGEX.findAll(text)) {
+        val number = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: continue
+        if (!number.isFinite()) continue
+        val kw = if (match.groupValues[2].equals("w", ignoreCase = true)) number / 1000.0 else number
+        if (kw in MIN_POWER_KW..MAX_POWER_KW && (best == null || kw > best)) {
+            best = kw
+        }
+    }
+    if (best != null) return best
+    // Bare numbers count only when every semicolon-separated part is a plain number (no unknown units/text beside them).
+    val parts = text.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.isEmpty() || parts.any { !BARE_POWER_REGEX.matches(it) }) return null
+    for (part in parts) {
+        val number = part.replace(',', '.').toDoubleOrNull() ?: continue
+        if (!number.isFinite()) continue
+        val kw =
+            when {
+                number in MIN_POWER_KW..MAX_BARE_KW -> number
+                number >= MIN_BARE_WATTS -> number / 1000.0
+                else -> continue
+            }
+        if (kw in MIN_POWER_KW..MAX_POWER_KW && (best == null || kw > best)) {
+            best = kw
+        }
+    }
+    return best
+}
+
+internal fun formatPowerKw(kw: Double): String {
+    val tenths = (kw * 10.0).roundToLong()
+    return if (tenths % 10L == 0L) {
+        "${tenths / 10L} kW"
+    } else {
+        "${tenths / 10L}.${tenths % 10L} kW"
+    }
+}
+
+/** Whether a place with [category], Pinakes [osmCategory], or [facts] is an EV charging station. */
+internal fun isChargingStation(
+    category: String? = null,
+    osmCategory: String? = null,
+    facts: Map<String, String>? = null,
+): Boolean =
+    facts?.get("amenity")?.trim() == "charging_station" ||
+        osmCategory == "amenity/charging_station" ||
+        category == "Charging station" ||
+        category == "amenity/charging_station"
+
+/** Whether a place with [category], Pinakes [osmCategory], or [facts] is a petrol/fuel station. */
+internal fun isFuelStation(
+    category: String? = null,
+    osmCategory: String? = null,
+    facts: Map<String, String>? = null,
+): Boolean =
+    facts?.get("amenity")?.trim() == "fuel" ||
+        osmCategory == "amenity/fuel" ||
+        category == "Petrol station" ||
+        category == "amenity/fuel"
+
+/**
+ * Concise charger/fuel summary for a search result row: plugs (or [PLUG_NOT_KNOWN] when missing on a
+ * charging station), fuel types (including LPG and AdBlue), operator (when not already in [title]),
+ * fee, and payment methods. Null for non-charger/non-fuel places without sockets or fuels.
+ */
+internal fun chargerFuelSummaryText(
+    title: String,
+    isChargingStation: Boolean,
+    isFuelStation: Boolean,
+    osm: OsmDetails?,
+    includeMissingPlug: Boolean = true,
+): String? {
+    val sockets = osm?.sockets.orEmpty()
+    val fuels = osm?.fuels.orEmpty()
+    if (!isChargingStation && !isFuelStation && sockets.isEmpty() && fuels.isEmpty()) return null
+    val plugsPart =
+        when {
+            sockets.isNotEmpty() -> sockets.joinToString(", ") { it.displayText() }
+            isChargingStation && includeMissingPlug -> PLUG_NOT_KNOWN
+            else -> null
+        }
+    val fuelsPart = fuels.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    val operatorPart = osm?.operator?.takeIf { op -> !title.contains(op, ignoreCase = true) }
+    val feePart = osm?.fee
+    val payPart = osm?.let { (it.payments + it.bitcoin).distinct() }?.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    return listOfNotNull(plugsPart, fuelsPart, operatorPart, feePart, payPart)
+        .joinToString(" · ")
+        .ifEmpty { null }
+}

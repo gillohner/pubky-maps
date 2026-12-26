@@ -302,11 +302,15 @@ fun SavedScreen(
     // Opening one page drops the other, also a collection kept from a restored screen.
     val openBookmarks = {
         openList = null
+        confirmDeleteUri = null
+        editingListUri = null
         bookmarksOpen = true
     }
     val openCollection = { uri: String ->
         bookmarksOpen = false
         resetSelection()
+        confirmDeleteUri = null
+        editingListUri = null
         openList = uri
         openFor = state.take
     }

@@ -167,9 +167,9 @@ class OverpassDetailsTest {
     @Test
     fun anElementWithOnlyWikiTagsIsParsedWithoutEmptyOsmDetails() {
         val prefix = "node\t99" + "\t".repeat(OsmDetails.KEYS.size)
-        val trailingModes = "\t".repeat(TRANSIT_MODE_KEYS.size)
+        val trailing = "\t".repeat(TRANSIT_MODE_KEYS.size + OsmDetails.CHARGER_OUTPUT_KEYS.size)
         val suffix = "\t".repeat(OVERPASS_DETAIL_KEYS.size)
-        val text = "$prefix\tde:Frauenkirche\tQ123\tde:Dresden$trailingModes\nend\t1$suffix\n"
+        val text = "$prefix\tde:Frauenkirche\tQ123\tde:Dresden$trailing\nend\t1$suffix\n"
         val parsed = assertNotNull(parseOverpassDetails(text))
         assertEquals(
             listOf(
@@ -186,8 +186,9 @@ class OverpassDetailsTest {
     @Test
     fun transitVehicleTagsAreParsedWithoutEmptyOsmDetails() {
         val prefix = "node\t9140785825" + "\t".repeat(OsmDetails.KEYS.size + WIKI_DETAIL_KEYS.size)
+        val trailing = "\t".repeat(OsmDetails.CHARGER_OUTPUT_KEYS.size)
         val suffix = "\t".repeat(OVERPASS_DETAIL_KEYS.size)
-        val text = "$prefix\tyes\tyes\t\t\t\t\nend\t1$suffix\n"
+        val text = "$prefix\tyes\tyes\t\t\t\t$trailing\nend\t1$suffix\n"
         val parsed = assertNotNull(parseOverpassDetails(text))
         assertEquals(
             listOf(ElementDetails(OsmId(OsmType.Node, 9140785825), mapOf("tram" to "yes", "bus" to "yes"))),

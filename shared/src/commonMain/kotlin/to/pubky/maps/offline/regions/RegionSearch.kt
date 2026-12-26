@@ -217,7 +217,11 @@ class RegionSearch(
             .sortedByDescending { it.pack.mapData ?: it.pack.built }
             .firstNotNullOfOrNull { open ->
                 val facts = runCatching { open.file?.detailsOf(osm) }.getOrNull() ?: return@firstNotNullOfOrNull null
-                KeptDetails(facts, fetchedAt = open.pack.mapData ?: open.pack.built)
+                KeptDetails(
+                    facts,
+                    fetchedAt = open.pack.mapData ?: open.pack.built,
+                    askedPlugs = facts.keys.any { it.startsWith("socket:") },
+                )
             }
 
     private inline fun <T> timedFromRegions(crossinline read: (RegionSearchFile, Long) -> List<T>): List<T> =

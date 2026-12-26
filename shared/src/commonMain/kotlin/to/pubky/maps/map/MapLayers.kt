@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +88,8 @@ data class MapLayersUi(
     val choice: MapLayerChoice,
     val onMapTypeChange: (MapType) -> Unit = {},
     val onDetailChange: (MapDetail, Boolean) -> Unit = { _, _ -> },
+    /** Live status per enabled detail; non-drawn states show a short label on that detail's tile. */
+    val statuses: Map<MapDetail, MapDetailStatus> = emptyMap(),
     /** The names of the layers switched on that no server of their list answered for, in the panel's order. */
     val unreachable: List<String> = emptyList(),
     /** Asks the servers of [unreachable] again. */
@@ -130,7 +133,7 @@ internal fun MapLayersPanel(
         SectionTitle("Map type")
         MapTypeRow(ui.choice, ui.onMapTypeChange)
         SectionTitle("Map details")
-        DetailGrid(ui.choice, ui.onDetailChange)
+        DetailGrid(ui.choice, ui.statuses, ui.onDetailChange)
         if (ui.bitcoinNeedsList) {
             Text(
                 BITCOIN_NEEDS_LIST_LINE,
@@ -262,6 +265,7 @@ private fun MapTypeTile(
 @Composable
 private fun DetailGrid(
     choice: MapLayerChoice,
+    statuses: Map<MapDetail, MapDetailStatus>,
     onChange: (MapDetail, Boolean) -> Unit,
 ) {
     BoxWithConstraints(Modifier.padding(horizontal = Space.xl).widthIn(max = LAYER_ROWS_MAX_WIDTH).fillMaxWidth()) {
@@ -279,6 +283,7 @@ private fun DetailGrid(
                     detail = detail,
                     on = detail in choice.details,
                     available = choice.available(detail),
+                    status = statuses[detail],
                     onChange = { onChange(detail, it) },
                     modifier = Modifier.width(width),
                 )
@@ -292,6 +297,7 @@ private fun DetailToggle(
     detail: MapDetail,
     on: Boolean,
     available: Boolean,
+    status: MapDetailStatus?,
     onChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -300,12 +306,32 @@ private fun DetailToggle(
     val fill by animateColorAsState(if (on) look.color else colors.surfaceContainerHighest, Motion.effects(), label = "fill")
     val ring by animateColorAsState(if (on) colors.primary else Color.Transparent, Motion.effects(), label = "ring")
     val label by animateColorAsState(if (on) colors.primary else colors.onSurface, Motion.effects(), label = "label")
+    val statusLabel = if (on && available) status?.let(::tileStatusLabel) else null
+    val statusDescription =
+        if (on && available && status != null && status != MapDetailStatus.Drawn && status != MapDetailStatus.Offline) {
+            layerStatusMessage(detail, status)?.let { message ->
+                val spoken =
+                    if (message.startsWith("Bitcoin ") || message.startsWith("Pubky ")) {
+                        message
+                    } else {
+                        message.replaceFirstChar(Char::lowercaseChar)
+                    }
+                "On, $spoken"
+            }
+        } else {
+            null
+        }
     Column(
         modifier
             .clip(MaterialTheme.shapes.large)
             .toggleable(value = on, enabled = available, role = Role.Switch, onValueChange = onChange)
-            .semantics { if (!available) stateDescription = needsConnectionState(if (on) "On" else "Off") }
-            .alpha(if (available) 1f else DISABLED_ALPHA)
+            .semantics {
+                if (!available) {
+                    stateDescription = needsConnectionState(if (on) "On" else "Off")
+                } else if (statusDescription != null) {
+                    stateDescription = statusDescription
+                }
+            }.alpha(if (available) 1f else DISABLED_ALPHA)
             .padding(vertical = Space.xs),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -341,6 +367,15 @@ private fun DetailToggle(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = Space.xs),
         )
+        if (statusLabel != null) {
+            Text(
+                statusLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (status == MapDetailStatus.Unreachable) colors.error else colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
     }
 }
 

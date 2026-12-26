@@ -258,14 +258,14 @@ class PlaceIconActionsTest {
         compose.onNode(hasText("Directions") and hasClickAction()).performClick()
         iconButton("Bookmark").performClick()
         iconButton("Share").performClick()
-        listOf("Start here", "Tag", "Post", "Add to collection").forEach { label ->
+        listOf("Start here", "Post", "Add to collection").forEach { label ->
             iconButton("More").performClick()
             compose.onNode(hasText(label) and hasAnyAncestor(isPopup())).performClick()
             compose.waitForIdle()
         }
         iconButton("More").performClick()
         compose.onNode(hasText("Open in Google Maps (web)") and hasAnyAncestor(isPopup())).performClick()
-        assertEquals(listOf("Directions", "Bookmark", "Share", "Start here", "Tag", "Post", "Add to collection"), tapped)
+        assertEquals(listOf("Directions", "Bookmark", "Share", "Start here", "Post", "Add to collection"), tapped)
         assertEquals(listOf(google), opened)
     }
 
@@ -273,9 +273,10 @@ class PlaceIconActionsTest {
     fun theMoreMenuHasEveryOtherActionByItsWords() {
         show(SheetStop.Half)
         iconButton("More").performClick()
-        listOf("Start here", "Tag", "Post", "Add to collection", "Open in Organic Maps", "Open in Google Maps (web)").forEach {
+        listOf("Start here", "Post", "Add to collection", "Open in Organic Maps", "Open in Google Maps (web)").forEach {
             compose.onNode(hasText(it) and hasAnyAncestor(isPopup())).assertIsDisplayed()
         }
+        compose.onNode(hasText("Tag") and hasAnyAncestor(isPopup())).assertDoesNotExist()
         captureScreenRoboImage("screenshots/place-actions-more-phone-light.png")
     }
 
@@ -284,7 +285,7 @@ class PlaceIconActionsTest {
     fun theMoreMenuPhoneDark() {
         show(SheetStop.Half)
         iconButton("More").performClick()
-        compose.onNode(hasText("Tag") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        compose.onNode(hasText("Post") and hasAnyAncestor(isPopup())).assertIsDisplayed()
         captureScreenRoboImage("screenshots/place-actions-more-phone-dark.png")
     }
 
@@ -400,7 +401,7 @@ class PlaceIconActionsTest {
     fun thePanelsMoreHasTheRest() {
         show()
         iconButton("More").performClick()
-        compose.onNode(hasText("Tag") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        compose.onNode(hasText("Post") and hasAnyAncestor(isPopup())).assertIsDisplayed()
         captureScreenRoboImage("screenshots/place-actions-more-tablet-light.png")
     }
 
@@ -409,7 +410,7 @@ class PlaceIconActionsTest {
     fun thePanelsMoreDark() {
         show()
         iconButton("More").performClick()
-        compose.onNode(hasText("Tag") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        compose.onNode(hasText("Post") and hasAnyAncestor(isPopup())).assertIsDisplayed()
         captureScreenRoboImage("screenshots/place-actions-more-tablet-dark.png")
     }
 

@@ -295,6 +295,10 @@ fun MapScreen(
     onCloseForagingCell: () -> Unit = {},
     /** A small passive note shown above the credits chip (e.g. "No sharper imagery here" past zoom 14 on Sentinel-2). */
     imageryNote: String? = null,
+    /** Status notice for the detail layer switched on last while it draws nothing. */
+    layerNotice: MapNotice.LayerStatus? = null,
+    onTapLayerNotice: (MapNotice.LayerStatus) -> Unit = {},
+    onDismissLayerNotice: (MapNotice.LayerStatus) -> Unit = {},
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
@@ -416,6 +420,7 @@ fun MapScreen(
                 missing = chipParts,
                 dismissedParts = dismissedParts,
                 update = update != null,
+                layerStatus = layerNotice,
             )
         val noticeActions =
             NoticeActions(
@@ -424,6 +429,8 @@ fun MapScreen(
                 onRegionTap = regions?.onNoticeTap ?: {},
                 onDismissRegion = regions?.onDismissNotice ?: {},
                 onSearchThisArea = search?.actions?.onSearchThisArea ?: {},
+                onTapLayerStatus = { layerNotice?.let(onTapLayerNotice) },
+                onDismissLayerStatus = { layerNotice?.let(onDismissLayerNotice) },
                 onOpenMissing = { missingOpen = true },
                 onDismissMissing = { dismissedParts = dismissedParts + chipParts },
                 onInstallUpdate = update?.onInstall ?: {},

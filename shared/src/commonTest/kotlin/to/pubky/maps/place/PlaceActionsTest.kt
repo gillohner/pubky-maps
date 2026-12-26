@@ -43,7 +43,7 @@ class PlaceActionsTest {
     fun bookmarkComesRightAfterDirectionsThenStartHereWithTheirWordsAndLooks() {
         val row = placeActions(actions(writes(OwnPlace.None)))
         assertEquals(
-            listOf("Directions", "Bookmark", "Start here", "Tag", "Post", "Add to collection", "Share", "Open in"),
+            listOf("Directions", "Bookmark", "Start here", "Post", "Add to collection", "Share", "Open in"),
             row.map { it.label },
         )
         assertEquals(
@@ -55,16 +55,15 @@ class PlaceActionsTest {
                 ActionLook.Outlined,
                 ActionLook.Outlined,
                 ActionLook.Outlined,
-                ActionLook.Outlined,
             ),
             row.map { it.look },
         )
         // As icons only Directions is filled: nothing is on, so no tonal one.
-        assertEquals(listOf(ActionLook.Filled) + List(7) { ActionLook.Outlined }, row.map { it.iconLook })
+        assertEquals(listOf(ActionLook.Filled) + List(6) { ActionLook.Outlined }, row.map { it.iconLook })
         val app = row.last().choices.single()
         row.forEach { it.onClick() }
         app.onClick()
-        assertEquals(listOf("directions", "save", "start", "tag", "post", "list", "share", "open Google Maps"), tapped)
+        assertEquals(listOf("directions", "save", "start", "post", "list", "share", "open Google Maps"), tapped)
         assertEquals("Google Maps (web)", app.label)
         assertEquals("Open in Google Maps (web)", app.overflowLabel)
     }
@@ -92,7 +91,7 @@ class PlaceActionsTest {
         val bar = placeActionBar(actions(writes(OwnPlace.None)))
         assertEquals(listOf("Directions", "Bookmark"), bar.primary.map { it.label })
         assertEquals("Share", bar.share?.label)
-        assertEquals(listOf("Start here", "Tag", "Post", "Add to collection", "Open in"), bar.more.map { it.label })
+        assertEquals(listOf("Start here", "Post", "Add to collection", "Open in"), bar.more.map { it.label })
     }
 
     @Test

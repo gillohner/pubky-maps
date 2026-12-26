@@ -696,7 +696,7 @@ class SearchRankingTest {
         val expect: Expected,
     )
 
-    @Serializable
+    @kotlinx.serialization.Serializable
     private data class Expected(
         val title: String,
         val category: String? = null,
@@ -705,6 +705,69 @@ class SearchRankingTest {
         val lon: Double,
         @kotlinx.serialization.SerialName("within_m") val withinM: Double,
     )
+
+    @Test
+    fun chargerFilterAppliesBeforeMaxResultsCapAndPreservesFactsOnPlaceRef() {
+        val centre = GeoPoint(52.52, 13.405)
+        val view = GeoBox(west = 13.38, south = 52.50, east = 13.43, north = 52.54)
+        val area = SearchArea(centre, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = view)
+        val charging = assertNotNull(searchCategoryOf("charging"))
+        val slowNear =
+            (1..18).map { i ->
+                OfflinePlace(
+                    name = "Slow $i",
+                    osm = OsmId(OsmType.Node, 100L + i),
+                    key = "amenity",
+                    value = "charging_station",
+                    category = "Charging station",
+                    point = GeoPoint(52.52 + i * 0.0002, 13.405),
+                    facts =
+                        mapOf(
+                            "amenity" to "charging_station",
+                            "socket:type2" to "2",
+                            "socket:type2:output" to "22 kW",
+                        ),
+                )
+            }
+        val fastFarther =
+            OfflinePlace(
+                name = "Ionity Fast",
+                osm = OsmId(OsmType.Node, 999L),
+                key = "amenity",
+                value = "charging_station",
+                category = "Charging station",
+                point = GeoPoint(52.526, 13.405),
+                facts =
+                    mapOf(
+                        "amenity" to "charging_station",
+                        "operator" to "Ionity",
+                        "socket:type2_combo" to "4",
+                        "socket:type2_combo:output" to "350 kW",
+                        "fee" to "yes",
+                    ),
+            )
+        val filtered =
+            SearchRanking.rank(
+                query = "charging",
+                area = area,
+                photon = emptyList(),
+                pinakes = emptyList(),
+                scope = SearchScope.ThisArea,
+                filters = SearchFilters(chargerPlug = "type2_combo", minPowerKw = 150),
+                category = charging,
+                overpass = slowNear + fastFarther,
+            )
+        assertEquals(listOf("Ionity Fast"), filtered.map { it.place.title })
+        assertEquals(
+            listOf("4× CCS 350 kW"),
+            filtered
+                .single()
+                .osmDetails
+                ?.sockets
+                ?.map { it.displayText() },
+        )
+        assertEquals("350 kW", filtered.single().place.facts["socket:type2_combo:output"])
+    }
 }
 
 internal fun photonPlace(

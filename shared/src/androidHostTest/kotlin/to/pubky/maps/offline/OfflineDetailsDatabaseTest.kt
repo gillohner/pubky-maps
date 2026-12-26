@@ -53,8 +53,8 @@ class OfflineDetailsDatabaseTest {
         store.replace("zh", 50, listOf(ElementDetails(OsmId(OsmType.Way, 1), mapOf("website" to "https://example.ch"))))
 
         assertEquals(mapOf("zh" to 50L, "west" to 200L), store.areas())
-        assertEquals(KeptDetails(mapOf("opening_hours" to "24/7"), 200), store.detailsOf(node(1)))
-        assertEquals(KeptDetails(mapOf("website" to "https://example.ch"), 50), store.detailsOf(OsmId(OsmType.Way, 1)))
+        assertEquals(KeptDetails(mapOf("opening_hours" to "24/7"), 200, askedPlugs = true), store.detailsOf(node(1)))
+        assertEquals(KeptDetails(mapOf("website" to "https://example.ch"), 50, askedPlugs = true), store.detailsOf(OsmId(OsmType.Way, 1)))
         store.delete("west")
         assertNull(store.detailsOf(node(1)), "the area that had it replaced its details, the other was deleted")
         assertEquals(mapOf("zh" to 50L), store.areas())
@@ -64,7 +64,7 @@ class OfflineDetailsDatabaseTest {
     fun detailsWrittenInAShapeThisVersionCannotReadAreAsIfNotKept() {
         val driver = driver()
         OfflinePlacesDatabase.Schema.create(driver)
-        driver.execute(null, "INSERT INTO details_area VALUES ('zh', 1)", 0)
+        driver.execute(null, "INSERT INTO details_area(id, fetched_at) VALUES ('zh', 1)", 0)
         driver.execute(null, "INSERT INTO details VALUES ('zh', 'Node', 1, '[\"not a map\"]')", 0)
         assertNull(SqlOfflineDetails(driver).detailsOf(node(1)))
     }
@@ -109,7 +109,7 @@ class OfflineDetailsDatabaseTest {
         val details = SqlOfflineDetails(driver)
         assertEquals(emptyMap(), details.areas(), "no details yet: every area is fetched")
         details.replace("a", 7, listOf(ElementDetails(node(1), mapOf("wheelchair" to "yes"))))
-        assertEquals(KeptDetails(mapOf("wheelchair" to "yes"), 7), details.detailsOf(node(1)))
+        assertEquals(KeptDetails(mapOf("wheelchair" to "yes"), 7, askedPlugs = true), details.detailsOf(node(1)))
     }
 
     /** Each table's columns (name, type, not null, primary key) and each index's table and columns, by name. */
@@ -346,8 +346,41 @@ class OfflineDetailsDatabaseTest {
             KeptDetails(
                 mapOf("wikipedia" to "de:Kunsthaus Zürich", "wikidata" to "Q685038", "wikivoyage" to "de:Zürich"),
                 1_000,
+                askedPlugs = true,
             ),
             store.detailsOf(OsmId(OsmType.Relation, 3768127)),
         )
+    }
+
+    @Test
+    fun aVersionFiveDatabaseMarksExistingAreasAsNotHavingPlugColumnsUntilRefetched() {
+        val driver = driver("v5.db")
+        listOf(
+            "CREATE TABLE area (id TEXT NOT NULL PRIMARY KEY, new_data_at INTEGER NOT NULL)",
+            "CREATE TABLE place (id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, name TEXT NOT NULL, osm_type TEXT, " +
+                "osm_id INTEGER, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, category TEXT, lat REAL NOT NULL, lon REAL NOT NULL, " +
+                "locality TEXT)",
+            "CREATE INDEX place_area ON place(area)",
+            "CREATE INDEX place_tag ON place(tag_key, tag_value)",
+            "CREATE INDEX place_osm ON place(osm_id, osm_type) WHERE osm_id IS NOT NULL",
+            "CREATE INDEX place_point ON place(lat, lon)",
+            "CREATE INDEX place_label ON place(lat, lon) WHERE tag_key = 'place'",
+            "CREATE TABLE word (word TEXT NOT NULL, place INTEGER NOT NULL)",
+            "CREATE INDEX word_word ON word(word)",
+            "CREATE INDEX word_place ON word(place)",
+            "CREATE TABLE details_area (id TEXT NOT NULL PRIMARY KEY, fetched_at INTEGER NOT NULL)",
+            "CREATE TABLE details (area TEXT NOT NULL, osm_type TEXT NOT NULL, osm_id INTEGER NOT NULL, facts TEXT NOT NULL)",
+            "CREATE INDEX details_osm ON details(osm_id, osm_type)",
+            "CREATE INDEX details_by_area ON details(area)",
+            "INSERT INTO details_area VALUES ('old', 100)",
+            "INSERT INTO details VALUES ('old', 'Node', 55, '{\"opening_hours\":\"24/7\"}')",
+        ).forEach { driver.execute(null, it, 0) }
+
+        OfflinePlacesDatabase.Schema.migrate(driver, 5, OfflinePlacesDatabase.Schema.version)
+
+        val store = SqlOfflineDetails(driver)
+        assertEquals(KeptDetails(mapOf("opening_hours" to "24/7"), 100, askedPlugs = false), store.detailsOf(node(55)))
+        store.replace("new", 200, listOf(ElementDetails(node(56), mapOf("amenity" to "charging_station"))))
+        assertEquals(KeptDetails(mapOf("amenity" to "charging_station"), 200, askedPlugs = true), store.detailsOf(node(56)))
     }
 }

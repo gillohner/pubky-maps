@@ -287,7 +287,16 @@ sheet:
 | Vegan | Dark green, green and yellow badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Foraging | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
 
-- The choice is kept in the settings, and the map opens with it the next time.
+- The choice is kept in the settings, and the map opens with it the next time. Switching on a layer
+  keeps the panel open and asks or checks the map behind it at once.
+- When an active layer draws nothing in the current view, its tile in the panel shows why ("Zoom in",
+  "Loading…", "None here", "Needs connection", or "Can't reach"), and TalkBack announces the full
+  reason. On the map, at most one chip for the layer switched on last says why ("Zoom in to see
+  …", where a tap zooms to that level; "Loading …" once a check takes more than half a second; "No
+  … here", where a tap goes to the nearest place the phone knows; "… needs a connection once"; or
+  "Can't reach …"), and goes away for good once anything of that layer draws, when you swipe it
+  away, or when the app starts again. While the map settles, the panel tile and chip keep what
+  they showed instead of flashing "Loading".
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
   servers](settings-and-servers.md)); Terrain, Transit, Cycling, Hiking, Trail conditions and
   Street view all draw above every fill, building, road and bridge of the base map (and Transit,
@@ -405,7 +414,7 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
 - A tap on a badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
   details, the page still says "Wheelchair accessible", "Partly wheelchair accessible" or "Not
   wheelchair accessible" from your regions and areas or from the layer's answer.
-- After two failed cell fetches in a row while a failed cell remains in view online, the map's notice says "Can't reach wheelchair access" and the panel "Can't reach the wheelchair access layer", each with **Try again** (a single isolated cell failure keeps no map notice up), until the cells in view have answers (zoomed out below 16, nothing is missing, and switching to Offline mode or losing the connection clears the outage). A failed cell backs off exponentially (1 min up to 16 min) and is asked again when the map rests there after its wait, at Try again, or when you turn the layer off and on.
+- After two failed cell fetches in a row while a failed cell remains in view online, the layer reports its outage to `ServiceHealth`; a single isolated cell failure keeps no persistent background notice up when other cells draw places. When nothing of the active layer is drawn in view and a cell in view failed, its panel tile and notice show "Can't reach …" with **Try again**. A failed cell backs off exponentially (1 min up to 16 min) and is asked again when the map rests there after its wait, at Try again, or when you turn the layer off and on.
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map, as the Pubky places layer: those points never leave the phone.
 
@@ -561,7 +570,8 @@ The map says one thing at a time, in one chip under the search bar: under the ro
 route planning, under the banner during guidance, and at the top centre of the map beside a wide
 screen's panel. A chip has an icon, a short text and at most one action. Its text fits one line at
 the normal font and wraps, never cut, at a larger one. A chip whose tap opens something (the list of
-missing parts, Offline maps) ends with a chevron, and the update chip with **Install**.
+missing parts, Offline maps) or moves the map (zoom in, go to nearest) ends with a chevron, and
+the update chip ends with **Install** and an unreachable layer chip with **Try again**.
 
 | Priority | When | Chip | A tap |
 | --- | --- | --- | --- |
@@ -569,7 +579,8 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
 | 1 | In Offline mode or without a connection the phone has no map of the view, and the download chip does not apply. This includes a map whose styles failed without a connection | "No map of this area on this phone" | Opens Offline maps. Without a connection the map also comes back by itself once the connection does |
 | 2 | In Offline mode or without a connection, the region of the view is not on the phone | The download chip ([Offline maps](offline.md#on-the-map)) | Downloads, or opens Offline maps |
 | 3 | Results are open and you moved the map | "Search this area" | Searches the view ([Search](search.md#search-this-area)) |
-| 4 | A service is missing | One part: its own text. More than one: "Some services can't be reached" | Opens the list of missing parts |
+| 4 (first) | The layer switched on last is on and draws nothing (until it draws, is dismissed, or the app restarts) | "Zoom in to see …", "Loading …", "No … here", "… needs a connection once", or "Can't reach …" | Zooms to its minimum zoom, moves to the nearest known place, or retries |
+| 4 (else) | A service is missing, or the active layer's outage is the only missing service (or was dismissed there) | One part: its own text. More than one: "Some services can't be reached" | Opens the list of missing parts |
 | 5 | An update is ready | "Update ready" | Installs it ([Updates](updates.md#where-a-found-update-shows)) |
 
 - A chip waits while one of a higher priority shows, and shows when that one leaves. "Search this
@@ -634,7 +645,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapPoiDensity.kt`, `map/PoiDensity.kt`: point-of-interest zooms per style.
 - `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/StyleIcons.kt`: Pubky places and highlights.
 - `map/MapTap.kt`: which place a tap opens.
-- `map/MapLayers.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, style list fallback,
+- `map/MapLayers.kt`, `map/MapLayerStatus.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, per-layer active status and map notice messages, style list fallback,
   the list tried again by itself.
 - `config/ServerConfig.kt`, `config/ServerDefaults.kt`, `config/SatelliteImagery.kt`, `map/SatelliteOverlay.kt`, `map/LayerTilesOnMap.kt`: per-server raster tile size/zoom/coverage specs (`RasterTileSpec`), Satellite aerial layers and the hybrid overlay built from the loaded style's layers.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.

@@ -182,6 +182,10 @@ data class CellLayerState<P>(
     val zoomedOut: Boolean = true,
     /** No server of the list answered for a cell in view. */
     val unreachable: Boolean = false,
+    /** True while cells in view are still being read from disk/offline or asked online. */
+    val loading: Boolean = false,
+    /** True when at least one cell in view failed its last online fetch (even before [minFailuresForNotice]). */
+    val hasFailedCellInView: Boolean = false,
 )
 
 /**
@@ -241,6 +245,9 @@ internal class OverpassCellLayer<P : Any>(
 
     private var job: Job? = null
     private var offlineJob: Job? = null
+    private var offlineToken = 0L
+    private var asking = false
+    private var readingOffline = false
     private var pendingTryAgain = false
 
     /** The cells of the view the camera last rested on, nearest the centre first. */
@@ -284,11 +291,13 @@ internal class OverpassCellLayer<P : Any>(
             pendingTryAgain = true
         } else {
             pendingTryAgain = false
+            asking = true
             job =
                 scope.launch {
                     onTryAgain?.invoke()
                     loadAndAskMissing()
                 }
+            emitCurrentState()
         }
         return true
     }
@@ -310,18 +319,31 @@ internal class OverpassCellLayer<P : Any>(
         if (zoom < minZoom) {
             inView = emptyList()
             offlineInView = emptyMap()
+            offlineToken++
             offlineJob?.cancel()
+            readingOffline = false
             consecutiveFailures = 0
-            mutableState.value = mutableState.value.copy(places = emptyList(), zoomedOut = true)
+            mutableState.value =
+                mutableState.value.copy(
+                    places = emptyList(),
+                    zoomedOut = true,
+                    loading = false,
+                    hasFailedCellInView = false,
+                )
         } else {
             inView = cellsOf(view).take(maxViewCells)
             val now = clock.now()
             val missing = inView.filter { freshKept(it, now) == null }
             if (inView.isNotEmpty() && missing.isEmpty()) consecutiveFailures = 0
             offlineInView = offlineInView.filterKeys { it in missing }
-            mutableState.value = mutableState.value.copy(places = placesInView(), zoomedOut = false)
             refreshOffline(missing)
-            if ((online || diskCache != null) && job?.isActive != true) job = scope.launch { loadAndAskMissing() }
+            if (online || diskCache != null) {
+                asking = true
+                if (job?.isActive != true) {
+                    job = scope.launch { loadAndAskMissing() }
+                }
+            }
+            emitCurrentState()
         }
         showFailures()
     }
@@ -334,11 +356,14 @@ internal class OverpassCellLayer<P : Any>(
      */
     fun hide() {
         shown = false
+        asking = false
+        readingOffline = false
         pendingTryAgain = false
         failedAt.clear()
         consecutiveFailures = 0
         inView = emptyList()
         offlineInView = emptyMap()
+        offlineToken++
         offlineJob?.cancel()
         mutableState.value = CellLayerState()
         recoverOutage()
@@ -367,29 +392,38 @@ internal class OverpassCellLayer<P : Any>(
     }
 
     private fun refreshOffline(missing: List<GridCell>) {
+        val token = ++offlineToken
         offlineJob?.cancel()
         val keptOffline = offline
         if (keptOffline == null || missing.isEmpty()) {
             offlineInView = emptyMap()
+            readingOffline = false
             return
         }
         val cells = missing.toSet()
         val box = boxOf(missing)
+        readingOffline = true
         offlineJob =
             scope.launch {
-                val loaded =
-                    withContext(io) {
-                        try {
-                            keptOffline(box)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            emptyList()
+                try {
+                    val loaded =
+                        withContext(io) {
+                            try {
+                                keptOffline(box)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                emptyList()
+                            }
                         }
+                    if (!shown || offlineToken != token) return@launch
+                    offlineInView = loaded.groupBy { gridCellOf(latOf(it), lonOf(it)) }.filterKeys { it in cells }
+                } finally {
+                    if (offlineToken == token) {
+                        readingOffline = false
+                        if (shown && inView.isNotEmpty()) emitCurrentState()
                     }
-                if (!shown) return@launch
-                offlineInView = loaded.groupBy { gridCellOf(latOf(it), lonOf(it)) }.filterKeys { it in cells }
-                mutableState.value = mutableState.value.copy(places = placesInView())
+                }
             }
     }
 
@@ -425,23 +459,30 @@ internal class OverpassCellLayer<P : Any>(
                 consecutiveFailures = 0
                 showFailures()
             }
-            if (shown) mutableState.value = mutableState.value.copy(places = placesInView())
+            if (shown) emitCurrentState()
         }
     }
 
     private suspend fun loadAndAskMissing() {
-        val checkedDisk = HashSet<GridCell>()
-        while (true) {
-            loadFromDisk(checkedDisk)
-            if (online) {
-                askMissing(checkedDisk)
-                return
+        asking = true
+        if (shown && inView.isNotEmpty()) emitCurrentState()
+        try {
+            val checkedDisk = HashSet<GridCell>()
+            while (true) {
+                loadFromDisk(checkedDisk)
+                if (online) {
+                    askMissing(checkedDisk)
+                    return
+                }
+                val now = clock.now()
+                val hasUnchecked =
+                    diskCache != null &&
+                        inView.any { freshKept(it, now) == null && it !in checkedDisk }
+                if (!hasUnchecked) return
             }
-            val now = clock.now()
-            val hasUnchecked =
-                diskCache != null &&
-                    inView.any { freshKept(it, now) == null && it !in checkedDisk }
-            if (!hasUnchecked) return
+        } finally {
+            asking = false
+            if (shown && inView.isNotEmpty()) emitCurrentState()
         }
     }
 
@@ -492,7 +533,7 @@ internal class OverpassCellLayer<P : Any>(
                             }
                         }
                     }
-                    if (shown) mutableState.value = mutableState.value.copy(places = placesInView())
+                    if (shown) emitCurrentState()
                     showFailures()
                 }
 
@@ -529,13 +570,28 @@ internal class OverpassCellLayer<P : Any>(
                     consecutiveFailures >= minFailuresForNotice ||
                         inView.any { (failedAt[it]?.times ?: 0) >= minFailuresForNotice }
                 )
-        mutableState.value = mutableState.value.copy(unreachable = failing)
+        mutableState.value =
+            mutableState.value.copy(
+                unreachable = failing,
+                hasFailedCellInView = online && shown && inView.any { it in failedAt },
+            )
         if (!failing) {
             recoverOutage()
         } else if (justFailed || !reportedOutage) {
             reportedOutage = true
             health?.failed(servicePart, reporter = this)
         }
+    }
+
+    private fun emitCurrentState() {
+        if (!shown || inView.isEmpty()) return
+        mutableState.value =
+            mutableState.value.copy(
+                places = placesInView(),
+                zoomedOut = false,
+                loading = asking || readingOffline,
+                hasFailedCellInView = online && inView.any { it in failedAt },
+            )
     }
 
     private fun keep(
@@ -605,5 +661,9 @@ internal fun mergeKeptDetails(
                 }
             }
         }
-    return if (merged.size == area.facts.size) area else KeptDetails(merged, area.fetchedAt)
+    return if (merged.size == area.facts.size && !newerLayers.any { it.askedPlugs && !area.askedPlugs }) {
+        area
+    } else {
+        KeptDetails(merged, area.fetchedAt, askedPlugs = area.askedPlugs || newerLayers.any { it.askedPlugs })
+    }
 }

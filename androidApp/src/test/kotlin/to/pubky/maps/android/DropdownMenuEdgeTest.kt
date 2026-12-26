@@ -157,7 +157,7 @@ class DropdownMenuEdgeTest {
             compose.onNodeWithContentDescription(SHEET_HANDLE).assertExists()
         }
         compose.onNode(hasContentDescription("More")).performClick()
-        compose.onNode(hasText("Tag") and hasAnyAncestor(isPopup())).assertExists()
+        compose.onNode(hasText("Post") and hasAnyAncestor(isPopup())).assertExists()
     }
 
     private fun PixelMap.leftEdgeColors(): List<Color> {

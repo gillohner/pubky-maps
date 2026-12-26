@@ -31,12 +31,22 @@ enum class SearchTypeFilter {
 data class SearchFilters(
     val type: SearchTypeFilter? = null,
     val tags: List<String> = emptyList(),
+    /** Selected OSM `socket:<key>` plug filter for EV charging results (e.g. `"type2_combo"`). */
+    val chargerPlug: String? = null,
+    /** Selected minimum charger power output in kW (e.g. `50` for `50+ kW`). */
+    val minPowerKw: Int? = null,
 ) {
-    val active: Boolean get() = type != null || tags.isNotEmpty()
+    val active: Boolean get() = type != null || tags.isNotEmpty() || hasChargerFilter
 
     /** True when the filter narrows to Pubky tags or events, so Photon and unmarked OSM tile badges are omitted. */
     val pinakesOnly: Boolean get() = tags.isNotEmpty() || type == SearchTypeFilter.Events
+
+    /** True when an EV charging plug or minimum power filter is active. */
+    val hasChargerFilter: Boolean get() = chargerPlug != null || minPowerKw != null
 }
+
+/** Standard minimum kW thresholds offered in the EV charger filter chip. */
+internal val CHARGER_POWER_OPTIONS: List<Int> = listOf(11, 22, 50, 100, 150, 300)
 
 /**
  * Pinakes caps `tags` at 5 labels, or 3 with `match=all` (HTTP 400 past that): keeping up to 3 lets

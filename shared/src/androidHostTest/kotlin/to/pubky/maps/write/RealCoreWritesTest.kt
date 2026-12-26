@@ -315,6 +315,73 @@ class RealCoreWritesTest {
     }
 
     @Test
+    fun editListAddAndRemoveThroughRealCoreKeepCollectionDescription() {
+        val description = "Where to sit with a book"
+        val second = "https://www.openstreetmap.org/node/2"
+        val third = "https://www.openstreetmap.org/node/3"
+        val writes = UniffiPubkyWrites { error("the core was built") }
+        val builtPrivate = writes.buildList(AUTHOR, "Private", description, listOf(PLACE), private = true)
+        assertTrue(builtPrivate.path.startsWith("/priv/"))
+        assertEquals(description, json(json(builtPrivate.json)["content"]!!.jsonPrimitive.content)["description"]!!.jsonPrimitive.content)
+
+        val created = buildCollection(AUTHOR, "Coffee", description, listOf(CollectionItem(PLACE, null)))
+
+        val added =
+            editCollection(
+                AUTHOR,
+                created.id,
+                created.editId!!,
+                created.json,
+                CollectionEdit.Add(second, null),
+            )!!
+        val addedContent = json(json(added.json)["content"]!!.jsonPrimitive.content)
+        assertEquals(description, addedContent["description"]!!.jsonPrimitive.content)
+        assertEquals(listOf(PLACE, second), addedContent["items"]!!.jsonArray.map { it.jsonObject["uri"]!!.jsonPrimitive.content })
+
+        val removed =
+            editCollection(
+                AUTHOR,
+                created.id,
+                added.editId!!,
+                added.json,
+                CollectionEdit.Remove(second),
+            )!!
+        val removedContent = json(json(removed.json)["content"]!!.jsonPrimitive.content)
+        assertEquals(description, removedContent["description"]!!.jsonPrimitive.content)
+        assertEquals(listOf(PLACE), removedContent["items"]!!.jsonArray.map { it.jsonObject["uri"]!!.jsonPrimitive.content })
+
+        val addedMany =
+            editCollection(
+                AUTHOR,
+                created.id,
+                removed.editId!!,
+                removed.json,
+                CollectionEdit.AddMany(listOf(second, third)),
+            )!!
+        val addedManyContent = json(json(addedMany.json)["content"]!!.jsonPrimitive.content)
+        assertEquals(description, addedManyContent["description"]!!.jsonPrimitive.content)
+        assertEquals(
+            listOf(PLACE, second, third),
+            addedManyContent["items"]!!.jsonArray.map { it.jsonObject["uri"]!!.jsonPrimitive.content },
+        )
+
+        val removedMany =
+            editCollection(
+                AUTHOR,
+                created.id,
+                addedMany.editId!!,
+                addedMany.json,
+                CollectionEdit.RemoveMany(listOf(second)),
+            )!!
+        val removedManyContent = json(json(removedMany.json)["content"]!!.jsonPrimitive.content)
+        assertEquals(description, removedManyContent["description"]!!.jsonPrimitive.content)
+        assertEquals(
+            listOf(PLACE, third),
+            removedManyContent["items"]!!.jsonArray.map { it.jsonObject["uri"]!!.jsonPrimitive.content },
+        )
+    }
+
+    @Test
     fun buildCoverFileAndReviseCollectionCoverThroughRealCore() {
         val writes = UniffiPubkyWrites { error("the core was built") }
         val pubBuilt = writes.buildCoverFile(AUTHOR, JPEG, "image/jpeg", private = false)

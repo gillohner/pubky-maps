@@ -3,6 +3,8 @@ package to.pubky.maps.search
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.geoUri
@@ -74,9 +76,23 @@ data class SearchResult(
     val otherWords: String? = null,
     /** When it takes place, for an event Pinakes listed: its row says it instead of its kind. */
     val event: EventTime? = null,
+    /** OpenStreetMap details parsed from Overpass, Pinakes, or offline kept facts for this row. */
+    val osmDetails: OsmDetails? = null,
 ) {
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
+
+    /** True when this result represents an OpenStreetMap EV charging station (`amenity=charging_station`). */
+    internal val isChargingStation: Boolean
+        get() =
+            to.pubky.maps.place
+                .isChargingStation(category = place.category, facts = place.facts)
+
+    /** True when this result represents an OpenStreetMap fuel station (`amenity=fuel`). */
+    internal val isFuelStation: Boolean
+        get() =
+            to.pubky.maps.place
+                .isFuelStation(category = place.category, facts = place.facts)
 }
 
 /**
@@ -126,6 +142,9 @@ object SearchRanking {
     /** At most this many rows are shown. */
     const val MAX_RESULTS = 15
 
+    /** At most this many unknown-plug/power charging stations can be revealed under a filter. */
+    const val MAX_UNKNOWN_CHARGERS = 30
+
     /** Rows kept for places outside the view when there are that many, however many are inside. */
     const val MIN_ELSEWHERE = 5
 
@@ -142,6 +161,8 @@ object SearchRanking {
     internal data class RankedResults(
         val results: List<SearchResult>,
         val farLeftOut: Boolean = false,
+        val unknownChargerCount: Int = 0,
+        val matchingCount: Int = results.size,
     )
 
     fun rank(
@@ -154,7 +175,26 @@ object SearchRanking {
         filters: SearchFilters = SearchFilters(),
         category: SearchCategory? = null,
         overpass: List<OfflinePlace> = emptyList(),
-    ): List<SearchResult> = rankWithMeta(query, area, photon, pinakes, offline, scope, filters, category, overpass).results
+        keptFacts: Map<OsmId, Map<String, String>> = emptyMap(),
+        keptHours: Map<OsmId, String> = emptyMap(),
+        keptAskedPlugs: Set<OsmId> = emptySet(),
+        showUnknownChargers: Boolean = false,
+    ): List<SearchResult> =
+        rankWithMeta(
+            query,
+            area,
+            photon,
+            pinakes,
+            offline,
+            scope,
+            filters,
+            category,
+            overpass,
+            keptFacts,
+            keptHours,
+            keptAskedPlugs,
+            showUnknownChargers,
+        ).results
 
     internal fun rankWithMeta(
         query: String,
@@ -166,6 +206,10 @@ object SearchRanking {
         filters: SearchFilters = SearchFilters(),
         category: SearchCategory? = null,
         overpass: List<OfflinePlace> = emptyList(),
+        keptFacts: Map<OsmId, Map<String, String>> = emptyMap(),
+        keptHours: Map<OsmId, String> = emptyMap(),
+        keptAskedPlugs: Set<OsmId> = emptySet(),
+        showUnknownChargers: Boolean = false,
     ): RankedResults {
         val tagSearch = parseTagSearch(query)
         val isCategorySearch =
@@ -196,6 +240,7 @@ object SearchRanking {
                     // Events tagged on Pubky keep their own row and never merge into their venue's OSM element.
                     val cards = byType.map { if (it.event != null) it.copy(osm = null) else it }.distinctBy { it.uri }
                     merge(photon, cards, combinedOffline)
+                        .map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) }
                         .map { it.copy(score = score(q, area, it)) }
                         .sortedWith(
                             compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
@@ -257,6 +302,7 @@ object SearchRanking {
                         return osm == null && pt != null && pt in exactSettlementPoints
                     }
                     merge(photon, byType, combinedOffline)
+                        .map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) }
                         .map { row ->
                             val match = isMatch(row)
                             val rowScore = if (match) categoryScore(area, row) else score(q, area, row)
@@ -276,40 +322,70 @@ object SearchRanking {
                                 } else {
                                     cleaned.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
                                 }
-                            if (scope == SearchScope.Everywhere) {
-                                return RankedResults(withView.take(MAX_RESULTS))
-                            }
+                            val matchingAll = if (filters.hasChargerFilter) withView.applyChargerFilter(filters) else withView
+                            val unknownAll =
+                                if (filters.hasChargerFilter) {
+                                    withView.filter { it.isMissingChargerData(filters) }
+                                } else {
+                                    emptyList()
+                                }
                             val nearbyNameRadius = maxOf(NEARBY_CATEGORY_METERS, area.halfDiagonalMeters * 2.0)
                             val nearbyCategoryRadius = maxOf(MAX_CATEGORY_RADIUS_METERS, area.halfDiagonalMeters * 2.0)
                             val hasNearMatch =
-                                withView.any { row ->
+                                matchingAll.any { row ->
                                     row.inView == true ||
                                         (row.place.point?.let { distanceMeters(area.centre, it) <= nearbyCategoryRadius } == true)
                                 }
                             val fallbackRadius = maxOf(MAX_LOCAL_REGION_METERS, nearbyCategoryRadius)
                             var farLeftOut = false
-                            val kept =
-                                withView.filter { row ->
-                                    if (row.inView == true || isExactSettlement(row)) return@filter true
-                                    val dist = row.place.point?.let { distanceMeters(area.centre, it) } ?: Double.POSITIVE_INFINITY
-                                    val isCat = matchesByUri[row.place.uri] == true
-                                    val limit =
-                                        when {
-                                            !hasNearMatch -> fallbackRadius
-                                            view != null && !isCat -> nearbyNameRadius
-                                            else -> nearbyCategoryRadius
-                                        }
-                                    val inside = dist <= limit
-                                    if (!inside) farLeftOut = true
-                                    inside
+                            val keptMatching =
+                                if (scope == SearchScope.Everywhere) {
+                                    matchingAll
+                                } else {
+                                    matchingAll.filter { row ->
+                                        if (row.inView == true || isExactSettlement(row)) return@filter true
+                                        val dist = row.place.point?.let { distanceMeters(area.centre, it) } ?: Double.POSITIVE_INFINITY
+                                        val isCat = matchesByUri[row.place.uri] == true
+                                        val limit =
+                                            when {
+                                                !hasNearMatch -> fallbackRadius
+                                                view != null && !isCat -> nearbyNameRadius
+                                                else -> nearbyCategoryRadius
+                                            }
+                                        val inside = dist <= limit
+                                        if (!inside) farLeftOut = true
+                                        inside
+                                    }
                                 }
-                            if (view == null) return RankedResults(kept.take(MAX_RESULTS), farLeftOut)
-                            if (scope == SearchScope.ThisArea) {
-                                return RankedResults(kept.filter { it.inView == true }.take(MAX_RESULTS), farLeftOut)
+                            val shownMatching = selectByScope(keptMatching, view, scope, MAX_RESULTS)
+                            if (!filters.hasChargerFilter) {
+                                return RankedResults(shownMatching, farLeftOut)
                             }
-                            val (inside, outside) = kept.partition { it.inView == true }
-                            val shownInside = inside.take(MAX_RESULTS - min(outside.size, MIN_ELSEWHERE))
-                            return RankedResults(shownInside + outside.take(MAX_RESULTS - shownInside.size), farLeftOut)
+                            val keptUnknown =
+                                if (scope == SearchScope.Everywhere) {
+                                    unknownAll
+                                } else {
+                                    unknownAll.filter { row ->
+                                        row.inView == true ||
+                                            (row.place.point?.let { distanceMeters(area.centre, it) <= nearbyCategoryRadius } == true)
+                                    }
+                                }
+                            val shownUnknown = selectByScope(keptUnknown, view, scope, MAX_UNKNOWN_CHARGERS)
+                            return if (showUnknownChargers) {
+                                RankedResults(
+                                    results = shownMatching + shownUnknown,
+                                    farLeftOut = farLeftOut,
+                                    unknownChargerCount = 0,
+                                    matchingCount = shownMatching.size,
+                                )
+                            } else {
+                                RankedResults(
+                                    results = shownMatching,
+                                    farLeftOut = farLeftOut,
+                                    unknownChargerCount = shownUnknown.size,
+                                    matchingCount = shownMatching.size,
+                                )
+                            }
                         }
                 }
 
@@ -317,6 +393,7 @@ object SearchRanking {
                     val q = normalizeForMatch(query)
                     val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
                     merge(photon, byType, combinedOffline)
+                        .map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) }
                         .map { it.copy(score = score(q, area, it)) }
                         .sortedWith(
                             compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
@@ -325,22 +402,47 @@ object SearchRanking {
                         ).withoutRepeatedStops()
                 }
             }
-        val view = area.view ?: return RankedResults(ranked.take(MAX_RESULTS))
-        val marked = ranked.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
-        when (scope) {
-            SearchScope.ThisArea -> {
-                return RankedResults(marked.filter { it.inView == true }.take(MAX_RESULTS))
-            }
+        return finishLinearRanking(ranked, area.view, scope, filters, showUnknownChargers)
+    }
 
-            SearchScope.Everywhere -> {
-                return RankedResults(marked.take(MAX_RESULTS))
+    private fun finishLinearRanking(
+        ranked: List<SearchResult>,
+        view: GeoBox?,
+        scope: SearchScope,
+        filters: SearchFilters,
+        showUnknownChargers: Boolean,
+    ): RankedResults {
+        val marked =
+            if (view == null) {
+                ranked
+            } else {
+                ranked.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
             }
-
-            SearchScope.AreaFirst -> {}
+        if (!filters.hasChargerFilter) {
+            return RankedResults(selectByScope(marked, view, scope, MAX_RESULTS))
         }
-        val (inside, outside) = marked.partition { it.inView == true }
-        val shownInside = inside.take(MAX_RESULTS - min(outside.size, MIN_ELSEWHERE))
-        return RankedResults(shownInside + outside.take(MAX_RESULTS - shownInside.size))
+        val matching = marked.applyChargerFilter(filters)
+        val unknown = marked.filter { it.isMissingChargerData(filters) }
+        val shownMatching = selectByScope(matching, view, scope, MAX_RESULTS)
+        val shownUnknown = selectByScope(unknown, view, scope, MAX_UNKNOWN_CHARGERS)
+        return if (showUnknownChargers) {
+            RankedResults(results = shownMatching + shownUnknown, unknownChargerCount = 0, matchingCount = shownMatching.size)
+        } else {
+            RankedResults(results = shownMatching, unknownChargerCount = shownUnknown.size, matchingCount = shownMatching.size)
+        }
+    }
+
+    private fun selectByScope(
+        rows: List<SearchResult>,
+        view: GeoBox?,
+        scope: SearchScope,
+        limit: Int,
+    ): List<SearchResult> {
+        if (view == null || scope == SearchScope.Everywhere) return rows.take(limit)
+        if (scope == SearchScope.ThisArea) return rows.filter { it.inView == true }.take(limit)
+        val (inside, outside) = rows.partition { it.inView == true }
+        val shownInside = inside.take(limit - min(outside.size, MIN_ELSEWHERE))
+        return shownInside + outside.take(limit - shownInside.size)
     }
 
     internal fun merge(
@@ -392,6 +494,8 @@ object SearchRanking {
                         category = prev.category ?: place.category,
                         otherWords = prev.otherWords ?: place.otherWords,
                         openingHours = prev.openingHours ?: place.openingHours,
+                        facts = if (place.facts.isEmpty()) prev.facts else place.facts + prev.facts,
+                        askedPlugs = prev.askedPlugs || place.askedPlugs,
                     )
                 }
         }
@@ -403,14 +507,19 @@ object SearchRanking {
             val base = if (card != null) merged(place, card) else fromPhoton(place)
             rows +=
                 if (extra != null) {
+                    val mergedFacts = if (extra.facts.isEmpty()) base.place.facts else extra.facts + base.place.facts
+                    val details = if (mergedFacts.isEmpty()) base.osmDetails else OsmDetails.from(mergedFacts)
                     base.copy(
                         place =
                             base.place.copy(
                                 address = base.place.address ?: extra.address,
                                 locality = base.place.locality ?: extra.locality,
                                 category = base.place.category ?: extra.category,
+                                facts = mergedFacts,
+                                askedPlugs = base.place.askedPlugs || extra.askedPlugs,
                             ),
-                        openingHours = base.openingHours ?: extra.openingHours,
+                        openingHours = base.openingHours ?: extra.openingHours ?: details?.openingHours,
+                        osmDetails = details,
                     )
                 } else {
                     base
@@ -507,8 +616,9 @@ object SearchRanking {
             event = card.event,
         )
 
-    private fun fromOffline(place: OfflinePlace) =
-        SearchResult(
+    private fun fromOffline(place: OfflinePlace): SearchResult {
+        val details = place.facts.takeIf { it.isNotEmpty() }?.let(OsmDetails::from)
+        return SearchResult(
             place =
                 PlaceRef(
                     uri = place.osm?.url ?: geoUri(place.point),
@@ -520,12 +630,16 @@ object SearchRanking {
                     address = place.address,
                     locality = place.locality,
                     category = place.category,
+                    facts = place.facts,
+                    askedPlugs = place.askedPlugs,
                 ),
             prominence = prominenceOf(place.key, place.value),
             kind = placeKindOf(place.key, place.value, place.photonType),
-            openingHours = place.openingHours,
+            openingHours = place.openingHours ?: details?.openingHours,
             otherWords = place.otherWords,
+            osmDetails = details,
         )
+    }
 
     /** A Pinakes card with the category and kind the offline map gives its element. */
     private fun merged(
@@ -559,6 +673,7 @@ object SearchRanking {
             } else {
                 resolvedCardName ?: place.name
             }
+        val details = place.facts.takeIf { it.isNotEmpty() }?.let(OsmDetails::from)
         return row.copy(
             place =
                 row.place.copy(
@@ -567,11 +682,14 @@ object SearchRanking {
                     address = mergedAddress,
                     locality = place.locality,
                     category = mergedCategory,
+                    facts = place.facts,
+                    askedPlugs = place.askedPlugs,
                 ),
             prominence = prominenceOf(place.key, place.value),
             kind = placeKindOf(place.key, place.value, place.photonType).takeIf { it != PlaceKind.Other } ?: row.kind,
-            openingHours = place.openingHours,
+            openingHours = place.openingHours ?: details?.openingHours,
             otherWords = place.otherWords,
+            osmDetails = details,
         )
     }
 
@@ -971,4 +1089,45 @@ private val FOLDS: Map<Char, String> =
         put('æ', "ae")
         put('œ', "oe")
         put('ł', "l")
+    }
+
+internal fun SearchResult.withFacts(
+    keptFacts: Map<OsmId, Map<String, String>> = emptyMap(),
+    keptHours: Map<OsmId, String> = emptyMap(),
+    keptAskedPlugs: Set<OsmId> = emptySet(),
+): SearchResult {
+    val osm = place.osm
+    val extra = osm?.let(keptFacts::get).orEmpty()
+    val merged =
+        when {
+            extra.isEmpty() -> place.facts
+            place.facts.isEmpty() -> extra
+            else -> extra + place.facts
+        }
+    val details = if (merged.isEmpty()) osmDetails else OsmDetails.from(merged)
+    val hour = openingHours ?: details?.openingHours ?: osm?.let(keptHours::get)
+    val askedPlugs = place.askedPlugs || (osm != null && osm in keptAskedPlugs)
+    val nextPlace =
+        if (merged == place.facts && askedPlugs == place.askedPlugs) {
+            place
+        } else {
+            place.copy(facts = merged, askedPlugs = askedPlugs)
+        }
+    return if (nextPlace === place && hour == openingHours && details == osmDetails) {
+        this
+    } else {
+        copy(place = nextPlace, openingHours = hour, osmDetails = details)
+    }
+}
+
+private fun SearchResult.isMissingChargerData(filters: SearchFilters): Boolean =
+    filters.hasChargerFilter &&
+        (isChargingStation || !osmDetails?.sockets.isNullOrEmpty()) &&
+        (osmDetails?.isMissingChargerFilterData(filters.chargerPlug, filters.minPowerKw) ?: true)
+
+private fun List<SearchResult>.applyChargerFilter(filters: SearchFilters): List<SearchResult> =
+    if (!filters.hasChargerFilter) {
+        this
+    } else {
+        filter { it.osmDetails?.matchesChargerFilter(filters.chargerPlug, filters.minPowerKw) == true }
     }

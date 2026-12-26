@@ -1596,6 +1596,222 @@ class WriteControllerTest {
         }
 
     @Test
+    fun addingAndRemovingPlacesOnAPhoneCollectionKeepsItsDescription() =
+        runTest {
+            account.value = AccountState.SignedOut()
+            val description = "Quiet cafés with a seat by the window."
+            val picnic = OwnList("phone:1", Kept.Phone, "Picnic", emptyList(), description = description)
+            phone.putList(picnic)
+            val writer = controller()
+            val lindenhof = WriteTarget("https://www.openstreetmap.org/node/2", "Lindenhof")
+            val bürkli = WriteTarget("https://www.openstreetmap.org/node/3", "Bürkliplatz")
+            runCurrent()
+
+            writer.addToList(
+                target,
+                writer.own.value.lists
+                    .single(),
+            )
+            runCurrent()
+            assertEquals(
+                listOf(OSM),
+                writer.own.value.lists
+                    .single()
+                    .items,
+            )
+            assertEquals(
+                description,
+                writer.own.value.lists
+                    .single()
+                    .description,
+            )
+            assertEquals(
+                description,
+                phone.data.lists
+                    .single()
+                    .description,
+            )
+
+            writer.removeFromList(
+                target,
+                setOf(OSM),
+                writer.own.value.lists
+                    .single(),
+            )
+            runCurrent()
+            assertEquals(
+                emptyList(),
+                writer.own.value.lists
+                    .single()
+                    .items,
+            )
+            assertEquals(
+                description,
+                writer.own.value.lists
+                    .single()
+                    .description,
+            )
+            assertEquals(
+                description,
+                phone.data.lists
+                    .single()
+                    .description,
+            )
+
+            writer.addManyToList(
+                listOf(lindenhof, bürkli),
+                writer.own.value.lists
+                    .single(),
+            )
+            runCurrent()
+            assertEquals(
+                listOf(lindenhof.uri, bürkli.uri),
+                writer.own.value.lists
+                    .single()
+                    .items,
+            )
+            assertEquals(
+                description,
+                writer.own.value.lists
+                    .single()
+                    .description,
+            )
+            assertEquals(
+                description,
+                phone.data.lists
+                    .single()
+                    .description,
+            )
+
+            writer.removeManyFromList(
+                listOf(lindenhof),
+                writer.own.value.lists
+                    .single(),
+            )
+            runCurrent()
+            assertEquals(
+                listOf(bürkli.uri),
+                writer.own.value.lists
+                    .single()
+                    .items,
+            )
+            assertEquals(
+                description,
+                writer.own.value.lists
+                    .single()
+                    .description,
+            )
+            assertEquals(
+                description,
+                phone.data.lists
+                    .single()
+                    .description,
+            )
+        }
+
+    @Test
+    fun addingAndRemovingPlacesOnAHomeserverCollectionKeepsItsDescription() =
+        runTest {
+            val pubDesc = "Where to sit with a book"
+            val privDesc = "Weekend stops"
+            val pubList = coffeeList.copy(description = pubDesc)
+            val privList =
+                OwnList("pubky://$ME/priv/social/v1/posts/list2", Kept.Private, "Private spots", emptyList(), description = privDesc)
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(pubList), emptyList()),
+                    true to ListScan(listOf(privList), emptyList()),
+                )
+            signedIn(connection = Connection.Online)
+            val writer = controller()
+            runCurrent()
+            val second = WriteTarget("https://www.openstreetmap.org/node/2", "Lindenhof")
+            val third = WriteTarget("https://www.openstreetmap.org/node/3", "Bürkliplatz")
+
+            fun list(kept: Kept): OwnList =
+                writer.own.value.lists
+                    .single { it.kept == kept }
+
+            // While offline/pending, OwnData keeps descriptions on both Public and Private single edits.
+            signedIn(connection = Connection.Offline)
+            runCurrent()
+            writer.addToList(target, list(Kept.Public))
+            writer.addToList(target, list(Kept.Private))
+            runCurrent()
+            assertTrue(list(Kept.Public).pending && list(Kept.Private).pending)
+            assertEquals(listOf("geo:1,2", OSM), list(Kept.Public).items)
+            assertEquals(listOf(OSM), list(Kept.Private).items)
+            assertEquals(pubDesc, list(Kept.Public).description)
+            assertEquals(privDesc, list(Kept.Private).description)
+
+            signedIn(connection = Connection.Online)
+            runCurrent()
+            assertFalse(list(Kept.Public).pending || list(Kept.Private).pending)
+            assertEquals(listOf("geo:1,2", OSM), list(Kept.Public).items)
+            assertEquals(listOf(OSM), list(Kept.Private).items)
+            assertEquals(pubDesc, list(Kept.Public).description)
+            assertEquals(privDesc, list(Kept.Private).description)
+
+            signedIn(connection = Connection.Offline)
+            runCurrent()
+            writer.removeFromList(target, setOf(OSM), list(Kept.Public))
+            writer.removeFromList(target, setOf(OSM), list(Kept.Private))
+            runCurrent()
+            assertTrue(list(Kept.Public).pending && list(Kept.Private).pending)
+            assertEquals(listOf("geo:1,2"), list(Kept.Public).items)
+            assertEquals(emptyList(), list(Kept.Private).items)
+            assertEquals(pubDesc, list(Kept.Public).description)
+            assertEquals(privDesc, list(Kept.Private).description)
+
+            signedIn(connection = Connection.Online)
+            runCurrent()
+            assertFalse(list(Kept.Public).pending || list(Kept.Private).pending)
+            assertEquals(listOf("geo:1,2"), list(Kept.Public).items)
+            assertEquals(emptyList(), list(Kept.Private).items)
+            assertEquals(pubDesc, list(Kept.Public).description)
+            assertEquals(privDesc, list(Kept.Private).description)
+
+            // Batch add/remove while queued and once confirmed also keep descriptions.
+            signedIn(connection = Connection.Offline)
+            runCurrent()
+            writer.addManyToList(listOf(second, third), list(Kept.Public))
+            writer.addManyToList(listOf(second, third), list(Kept.Private))
+            runCurrent()
+            assertTrue(list(Kept.Public).pending && list(Kept.Private).pending)
+            assertEquals(listOf("geo:1,2", second.uri, third.uri), list(Kept.Public).items)
+            assertEquals(listOf(second.uri, third.uri), list(Kept.Private).items)
+            assertEquals(pubDesc, list(Kept.Public).description)
+            assertEquals(privDesc, list(Kept.Private).description)
+
+            signedIn(connection = Connection.Online)
+            runCurrent()
+            assertFalse(list(Kept.Public).pending || list(Kept.Private).pending)
+            assertEquals(listOf("geo:1,2", second.uri, third.uri), list(Kept.Public).items)
+            assertEquals(listOf(second.uri, third.uri), list(Kept.Private).items)
+            assertEquals(pubDesc, list(Kept.Public).description)
+            assertEquals(privDesc, list(Kept.Private).description)
+
+            signedIn(connection = Connection.Offline)
+            runCurrent()
+            writer.removeManyFromList(listOf(second), list(Kept.Public))
+            writer.removeManyFromList(listOf(second), list(Kept.Private))
+            runCurrent()
+            assertTrue(list(Kept.Public).pending && list(Kept.Private).pending)
+            assertEquals(listOf("geo:1,2", third.uri), list(Kept.Public).items)
+            assertEquals(listOf(third.uri), list(Kept.Private).items)
+            assertEquals(pubDesc, list(Kept.Public).description)
+            assertEquals(privDesc, list(Kept.Private).description)
+
+            signedIn(connection = Connection.Online)
+            runCurrent()
+            assertFalse(list(Kept.Public).pending || list(Kept.Private).pending)
+            assertEquals(listOf("geo:1,2", third.uri), list(Kept.Public).items)
+            assertEquals(listOf(third.uri), list(Kept.Private).items)
+            assertEquals(pubDesc, list(Kept.Public).description)
+            assertEquals(privDesc, list(Kept.Private).description)
+        }
+
+    @Test
     fun aPhoneCollectionKeepsWhereItsPlacesAreFromTheirPages() =
         runTest {
             account.value = AccountState.SignedOut()

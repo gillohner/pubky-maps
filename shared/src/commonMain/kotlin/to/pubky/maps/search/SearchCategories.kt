@@ -232,28 +232,35 @@ private val CATEGORIES_BY_WORDS: Map<String, SearchCategory> =
     }.mapValues { (_, tags) -> searchCategoryForTags(tags) }
 
 /**
+ * The category a search resolved for the current results, even when active charger filters suppress
+ * unmarked base-tile badges on the map ([categoryOnMap]).
+ */
+internal fun SearchState.resolvedCategory(): SearchCategory? {
+    val shown =
+        when (mode) {
+            SearchMode.Results, SearchMode.Selected -> true
+            SearchMode.Editing -> resultsAreCurrent
+            SearchMode.Idle -> false
+        }
+    if (!shown || filters.pinakesOnly || (photon == SourceState.Idle && pinakes == SourceState.Idle && overpass == SourceState.Idle)) {
+        return null
+    }
+    return if (resultsCategoryQuery.isNotEmpty() && resultsCategoryQuery.trim() == resultsQuery.trim()) {
+        resultsCategory
+    } else {
+        searchCategoryOf(resultsQuery)
+    }
+}
+
+/**
  * The category a search shows on the map: that of the text the results answer, while they are on the
  * map (their list, one of them picked, or while the text that found them is edited and still the
- * same, as the results' pins stay). Null otherwise, for text that names no category, and when no
- * source was asked: a recent place opened again ("Kiosk") or typed coordinates are no search for a kind.
+ * same, as the results' pins stay). Null otherwise, for text that names no category, when active
+ * filters suppress unmarked tile badges, and when no source was asked: a recent place opened again
+ * ("Kiosk") or typed coordinates are no search for a kind.
  */
 val SearchState.categoryOnMap: SearchCategory?
-    get() {
-        val shown =
-            when (mode) {
-                SearchMode.Results, SearchMode.Selected -> true
-                SearchMode.Editing -> resultsAreCurrent
-                SearchMode.Idle -> false
-            }
-        if (!shown || filters.pinakesOnly || (photon == SourceState.Idle && pinakes == SourceState.Idle && overpass == SourceState.Idle)) {
-            return null
-        }
-        return if (resultsCategoryQuery.isNotEmpty() && resultsCategoryQuery.trim() == resultsQuery.trim()) {
-            resultsCategory
-        } else {
-            searchCategoryOf(resultsQuery)
-        }
-    }
+    get() = if (filters.hasChargerFilter) null else resolvedCategory()
 
 /** Whether [selected] is a place picked on the map that is no row of [results] (a category's mark). */
 fun notListed(

@@ -160,16 +160,6 @@ fun PlaceSheet(
             if (!rest.aboveLowest) sheetWasAboveLowest = false
         }
     }
-    val openTag: () -> Unit = {
-        val writes = actions.writes
-        if (writes != null) {
-            writes.onTag()
-            if (!writes.signInToTag) {
-                tagEditing = true
-                if (currentStop != SheetStop.Full) currentOnStopChange(SheetStop.Full)
-            }
-        }
-    }
     val steps = route?.directions?.steps.orEmpty()
     val transitFound = route?.directions?.status as? RouteStatus.TransitFound
     val hasTransitTrips = transitFound != null && transitFound.plan.itineraries.isNotEmpty()
@@ -270,7 +260,6 @@ fun PlaceSheet(
                                 modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri).takeIf { rest != SheetStop.Hidden }),
                                 expanded = rest == SheetStop.Half || rest == SheetStop.Full,
                                 pageHidden = pageHidden,
-                                onOpenTag = openTag,
                             )
                         }
                     }
@@ -468,13 +457,6 @@ fun PlacePanel(
         }
     }
     LaunchedEffect(routeShown) { if (routeShown) tagEditing = false }
-    val openTag: () -> Unit = {
-        val writes = actions.writes
-        if (writes != null) {
-            writes.onTag()
-            if (!writes.signInToTag) tagEditing = true
-        }
-    }
     val steps = route?.directions?.steps.orEmpty()
     val transitFound = route?.directions?.status as? RouteStatus.TransitFound
     val hasTransitTrips = transitFound != null && transitFound.plan.itineraries.isNotEmpty()
@@ -523,7 +505,6 @@ fun PlacePanel(
                                 actions,
                                 modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri)).padding(top = Space.sm),
                                 onClose = actions.onClose,
-                                onOpenTag = openTag,
                             )
                         }
                     }

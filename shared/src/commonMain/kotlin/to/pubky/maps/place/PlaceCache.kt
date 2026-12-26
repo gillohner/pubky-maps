@@ -96,4 +96,6 @@ fun interface KeptPlaceDetails {
 data class KeptDetails(
     val facts: Map<String, String>,
     val fetchedAt: Long,
+    /** True when the source queried EV charger `socket:*` tags (distinguishes untagged stations from old areas). */
+    val askedPlugs: Boolean = false,
 )
