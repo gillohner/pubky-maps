@@ -33,11 +33,13 @@ if [ -n "$boot_again" ]; then
 fi
 wait_status=0
 python3 -I "$here/tile_hosts_wait.py" "${wait_args[@]}" || wait_status=$?
-if [ "$wait_status" = 3 ]; then
-    adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
-    exit 0
-elif [ "$wait_status" != 0 ]; then
-    adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
+if [ "$wait_status" != 0 ]; then
+    if timeout 5 adb get-state > /dev/null 2>&1; then
+        timeout 30 adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
+    fi
+    if [ "$wait_status" = 3 ]; then
+        exit 0
+    fi
     exit "$wait_status"
 fi
 

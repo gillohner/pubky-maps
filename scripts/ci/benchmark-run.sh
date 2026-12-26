@@ -21,7 +21,9 @@ source "$here/anr-lib.sh"
 mkdir -p "$out"
 
 if ! python3 -I "$here/tile_hosts_wait.py" --env-prefix BENCHMARK_DNS; then
-    adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
+    if timeout 5 adb get-state > /dev/null 2>&1; then
+        timeout 30 adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
+    fi
     exit 1
 fi
 prepare_benchmark_log

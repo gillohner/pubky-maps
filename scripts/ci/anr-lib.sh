@@ -40,7 +40,10 @@ prepare_benchmark_log() {
 # logged an ANR of $2, printing the ANR line and the app's last log lines.
 finish_benchmark_log() {
     local logcat=$1 package=$2 status=$3 failure_msg=$4 anr
-    adb logcat -d > "$logcat" 2> /dev/null || true
+    : > "$logcat"
+    if timeout 5 adb get-state > /dev/null 2>&1; then
+        timeout 30 adb logcat -d > "$logcat" 2> /dev/null || true
+    fi
     anr=$(own_anr "$logcat" "$package")
     if [ "$status" != 0 ] || [ -n "$anr" ]; then
         if [ "$status" != 0 ]; then

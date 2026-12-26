@@ -78,7 +78,9 @@ wait_for_network_or_exit() {
     python3 -I "$here/tile_hosts_wait.py" "${wait_args[@]}" || wait_status=$?
     if [ "$wait_status" != 0 ]; then
         mkdir -p "$suite_out"
-        adb logcat -d > "$suite_out/$(basename "$smoke_out")-dns-logcat.txt" 2> /dev/null || true
+        if timeout 5 adb get-state > /dev/null 2>&1; then
+            timeout 30 adb logcat -d > "$suite_out/$(basename "$smoke_out")-dns-logcat.txt" 2> /dev/null || true
+        fi
         if [ "$wait_status" = 3 ]; then
             exit 0
         fi

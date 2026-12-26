@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks scripts/ci/emulator-smoke.sh, scripts/ci/emulator-suite.sh and the shared tile-host DNS
-wait (scripts/ci/tile_hosts_wait.py) against a fake adb, plus .github/workflows/android.yml's
-emulator-smoke new-boot wiring.
+wait (scripts/ci/tile_hosts_wait.py) against a fake adb (including disconnected-device logcat
+guards and isolated /tmp/smoke paths), plus .github/workflows/android.yml's emulator-smoke new-boot
+wiring.
 
 With --boot-again-without-network and GITHUB_OUTPUT set, a boot whose phone never resolves the tile
 hosts saves logcat.txt, writes network=missing to GITHUB_OUTPUT, warns naming the missing network and
@@ -44,7 +45,14 @@ FAKE_ADB = r"""#!/usr/bin/env bash
 state="$FAKE_ADB_STATE"
 echo "$*" >> "$state/calls"
 if [ -e "$state/adb_fail" ]; then exit 1; fi
+if [ -e "$state/adb_no_device" ]; then
+    case "$*" in
+        "get-state") echo "error: no devices/emulators found" >&2; exit 1 ;;
+        "logcat -d") echo "- waiting for device -" >&2; sleep 30; exit 1 ;;
+    esac
+fi
 case "$*" in
+    "get-state") echo "device" ;;
     "shell settings get global hide_error_dialogs") echo "1" ;;
     "logcat -d") cat "$state/logcat" ;;
     "shell cmd wifi status")
@@ -85,6 +93,7 @@ def run_smoke(
     dns_never=False,
     resolve_after=None,
     stop_at_start=False,
+    adb_no_device=False,
     wifi_status=None,
     github_output=None,
     wait_s="1",
@@ -109,6 +118,8 @@ def run_smoke(
             (state / "resolve_after").write_text(str(resolve_after))
         if stop_at_start:
             (state / "stop_at_start").write_text("1")
+        if adb_no_device:
+            (state / "adb_no_device").write_text("1")
         if wifi_status is not None:
             (state / "wifi_status").write_text(wifi_status)
         out = tmp / "out"
@@ -216,6 +227,21 @@ code, out, err, calls, _, output_text = run_smoke(
 expect(code == 2 and output_text == "" and "SMOKE_DNS_POLL_S must be a non-negative finite number" in out,
        f"invalid SMOKE_DNS_POLL_S wrong: {code} {output_text!r} {out!r}")
 
+# Never resolves when adb has no attached device (`get-state` exits 1 while `logcat -d` would block):
+# exits quickly without hanging on `adb logcat -d`.
+code, out, err, calls, logcat_text, output_text = run_smoke(
+    extra_args=("--boot-again-without-network",),
+    dns_never=True,
+    adb_no_device=True,
+    github_output="",
+    wait_s="0.05",
+    settle_s="0",
+    poll_s="0.01",
+)
+expect(code == 0 and output_text == "network=missing\n" and logcat_text is None
+       and "get-state" in calls and "logcat -d" not in calls,
+       f"no-device dns_never smoke failed: code={code} out={out!r} err={err!r} calls={calls}")
+
 # Resolves on the third try: waits until both hosts resolve, logs the wait, then installs and starts the app.
 code, out, err, calls, _, _ = run_smoke(
     extra_args=("--boot-again-without-network",),
@@ -282,7 +308,16 @@ def extract_script_lines(step):
     return []
 
 
-def run_step_script_lines(script_lines, network_missing=False, fail_script=None, initial_output=""):
+def run_step_script_lines(
+    script_lines,
+    network_missing=False,
+    fail_script=None,
+    initial_output="",
+    adb_no_device=False,
+    wait_exit=None,
+    dns_logcat="suite dns logcat\n",
+    captured_files=None,
+):
     """Runs each line of a workflow step's `script:` in its own `sh -c`, as android-emulator-runner does."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -290,6 +325,17 @@ def run_step_script_lines(script_lines, network_missing=False, fail_script=None,
         ci.mkdir(parents=True)
         shutil.copy2(SUITE, ci / "emulator-suite.sh")
         (ci / "emulator-suite.sh").chmod(0o755)
+        fake_bin = tmp / "bin"
+        fake_bin.mkdir()
+        state = tmp / "state"
+        state.mkdir()
+        (state / "calls").write_text("")
+        (state / "logcat").write_text(dns_logcat)
+        if adb_no_device:
+            (state / "adb_no_device").write_text("1")
+        adb = fake_bin / "adb"
+        adb.write_text(FAKE_ADB)
+        adb.chmod(0o755)
 
         stub_sh = r"""#!/usr/bin/env bash
 name=$(basename "$0")
@@ -311,6 +357,9 @@ exit 0
 import os, sys
 name = os.path.basename(sys.argv[0])
 if name == "tile_hosts_wait.py":
+    forced = os.environ.get("STUB_WAIT_EXIT")
+    if forced:
+        sys.exit(int(forced))
     if os.environ.get("STUB_NETWORK_MISSING") == "1" and "--boot-again-without-network" in sys.argv[1:]:
         out = os.environ.get("GITHUB_OUTPUT")
         if out:
@@ -337,17 +386,24 @@ if os.environ.get("STUB_FAIL_SCRIPT") == name:
         log.write_text("")
         out_file = tmp / "github_output.txt"
         out_file.write_text(initial_output)
+        smoke_dir = tmp / "smoke"
+        smoke_root = str(smoke_dir)
         env = {
             **os.environ,
+            "PATH": f"{fake_bin}:{os.environ['PATH']}",
+            "FAKE_ADB_STATE": str(state),
             "STUB_LOG": str(log),
             "STUB_NETWORK_MISSING": "1" if network_missing else "0",
             "STUB_FAIL_SCRIPT": fail_script or "",
+            "STUB_WAIT_EXIT": "" if wait_exit is None else str(wait_exit),
             "GITHUB_OUTPUT": str(out_file),
         }
         line_codes = []
+        rc = 0
         for line in script_lines:
+            isolated = line.replace("/tmp/smoke", smoke_root)
             done = subprocess.run(
-                ["sh", "-c", line],
+                ["sh", "-c", isolated],
                 cwd=tmp,
                 env=env,
                 capture_output=True,
@@ -356,8 +412,14 @@ if os.environ.get("STUB_FAIL_SCRIPT") == name:
             )
             line_codes.append(done.returncode)
             if done.returncode != 0:
-                return done.returncode, line_codes, log.read_text().splitlines(), out_file.read_text()
-        return 0, line_codes, log.read_text().splitlines(), out_file.read_text()
+                rc = done.returncode
+                break
+        if captured_files is not None and smoke_dir.exists():
+            for path in smoke_dir.iterdir():
+                if path.is_file():
+                    captured_files[path.name] = path.read_text()
+        ran = [entry.replace(smoke_root, "/tmp/smoke") for entry in log.read_text().splitlines()]
+        return rc, line_codes, ran, out_file.read_text()
 
 
 def parse_suite_parts(suite_text):
@@ -565,6 +627,38 @@ if len(smoke_steps) == 2:
         "emulator-pubky-pois.sh apk/androidApp-direct-debug.apk /tmp/smoke/pubky-pois",
         "emulator-offline.sh apk/androidApp-direct-debug.apk /tmp/smoke/offline",
     ], f"local emulator-suite.sh (no --part) wrong: rc={rc} ran={ran}")
+
+    # 6) emulator-suite.sh saves dns logcat when connected, and never hangs on `adb logcat -d` when no device is attached.
+    for part_name in ("search-place", "sign-in-pois"):
+        connected_files = {}
+        rc, _, ran, output_text = run_step_script_lines(
+            [f"bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --part {part_name} --boot-again-without-network"],
+            network_missing=True,
+            adb_no_device=False,
+            captured_files=connected_files,
+        )
+        expect(rc == 0 and ran == [] and output_text == "network=missing\n"
+               and connected_files.get("smoke-dns-logcat.txt") == "suite dns logcat\n",
+               f"{part_name} connected network=missing wrong: rc={rc} ran={ran} out={output_text!r} files={connected_files}")
+        no_dev_files = {}
+        rc, _, ran, output_text = run_step_script_lines(
+            [f"bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --part {part_name} --boot-again-without-network"],
+            network_missing=True,
+            adb_no_device=True,
+            captured_files=no_dev_files,
+        )
+        expect(rc == 0 and ran == [] and output_text == "network=missing\n"
+               and "smoke-dns-logcat.txt" not in no_dev_files,
+               f"{part_name} no-device network=missing wrong: rc={rc} ran={ran} out={output_text!r} files={no_dev_files}")
+        fail_files = {}
+        rc, _, ran, _ = run_step_script_lines(
+            [f"bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --part {part_name}"],
+            wait_exit=1,
+            adb_no_device=True,
+            captured_files=fail_files,
+        )
+        expect(rc == 1 and ran == [] and "smoke-dns-logcat.txt" not in fail_files,
+               f"{part_name} no-device DNS failure wrong: rc={rc} ran={ran} files={fail_files}")
 
 build_job = re.split(r"\n  [a-z-]+:\n", yml.split("\n  build:\n", 1)[1], maxsplit=1)[0]
 expect(any(line.strip() == "python3 -I scripts/ci/emulator-smoke-check.py" for line in build_job.splitlines()),

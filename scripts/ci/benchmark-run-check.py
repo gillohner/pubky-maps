@@ -44,7 +44,14 @@ if [ -e "$state/log_adb_fail" ]; then
         *settings*|*logcat*) exit 1 ;;
     esac
 fi
+if [ -e "$state/adb_no_device" ]; then
+    case "$*" in
+        "get-state") echo "error: no devices/emulators found" >&2; exit 1 ;;
+        "logcat -d") echo "- waiting for device -" >&2; sleep 30; exit 1 ;;
+    esac
+fi
 case "$*" in
+    "get-state") echo "device" ;;
     "shell settings get global hide_error_dialogs") echo "1" ;;
     "logcat -d") cat "$state/logcat" ;;
     "shell cmd wifi status")
@@ -88,7 +95,7 @@ exit 0
 
 
 def run(command_script, logcat="", extra_args=(), adb_fail=False, log_adb_fail=False,
-        dns_never=False, dns_fail_host=None, resolve_after=None, drop_on=None,
+        adb_no_device=False, dns_never=False, dns_fail_host=None, resolve_after=None, drop_on=None,
         drop_after=None, icmp_blocked=False, wifi_status=None,
         wait_s="1", settle_s="0", poll_s="0"):
     with tempfile.TemporaryDirectory() as tmp:
@@ -104,6 +111,8 @@ def run(command_script, logcat="", extra_args=(), adb_fail=False, log_adb_fail=F
         state.mkdir()
         (state / "calls").write_text("")
         (state / "logcat").write_text(logcat)
+        if adb_no_device:
+            (state / "adb_no_device").write_text("1")
         if adb_fail:
             (state / "adb_fail").write_text("1")
         if log_adb_fail:
@@ -140,7 +149,7 @@ def run(command_script, logcat="", extra_args=(), adb_fail=False, log_adb_fail=F
         return done.returncode, done.stdout, done.stderr, calls, logcat_text
 
 
-def run_frame_timing(gradle_exit=0, logcat="", write_result=True, extra_args=()):
+def run_frame_timing(gradle_exit=0, logcat="", write_result=True, extra_args=(), adb_no_device=False):
     """Runs the real scripts/ci/frame-timing.sh in a temporary workspace with fake adb, curl,
     ./gradlew, and a python3 wrapper (app_log.py real, fixture/summary scripts stubbed)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -191,6 +200,8 @@ def run_frame_timing(gradle_exit=0, logcat="", write_result=True, extra_args=())
         state.mkdir()
         (state / "calls").write_text("")
         (state / "logcat").write_text(logcat)
+        if adb_no_device:
+            (state / "adb_no_device").write_text("1")
         out = tmp / "out"
         env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}", "FAKE_ADB_STATE": str(state)}
         done = subprocess.run(
@@ -313,6 +324,15 @@ expect("::error::tiles.openfreemap.org, tiles.versatiles.org do not resolve on t
        f"never-resolves error message wrong: {out!r}")
 expect(logcat_text is not None and START in logcat_text, "never-resolves did not save logcat.txt")
 
+# DNS wait: no attached device (`get-state` exits 1 while `logcat -d` would block) exits quickly without hanging.
+code, out, _, calls, logcat_text = run(
+    "exit 0", f"{START}\n", dns_never=True, adb_no_device=True,
+    wait_s="0.05", settle_s="0", poll_s="0.01",
+)
+expect(code == 1 and not any(c.startswith("cmd:") for c in calls)
+       and "get-state" in calls and "logcat -d" not in calls and logcat_text is None,
+       f"no-device DNS failure wrong: code={code} calls={calls} logcat={logcat_text!r}")
+
 # DNS wait: one host failing names only that host.
 code, out, _, calls, _ = run(
     "exit 0", dns_fail_host="tiles.versatiles.org",
@@ -376,6 +396,13 @@ code, out, err, calls, has_data, _ = run_frame_timing(gradle_exit=1, logcat=f"{S
 expect(code == 1 and has_data and not any(c.startswith("frame_timing.py") for c in calls)
        and "::error::the frame timing benchmark failed" in out and "::group::The app's last log lines" in out,
        f"frame-timing.sh failing gradle run: {code} {calls} {out!r}")
+
+code, out, err, calls, has_data, has_logcat = run_frame_timing(
+    gradle_exit=1, logcat=f"{START}\n{APP_LINE}\n", adb_no_device=True
+)
+expect(code == 1 and has_data and has_logcat and "get-state" in calls and "logcat -d" not in calls
+       and "::error::the frame timing benchmark failed" in out,
+       f"frame-timing.sh no-device failing gradle run: {code} {calls} {out!r}")
 
 code, out, err, calls, has_data, _ = run_frame_timing(gradle_exit=0, logcat=f"{START}\n{APP_LINE}\n{OWN_ANR}\n")
 expect(code == 1 and has_data and not any(c.startswith("frame_timing.py") for c in calls)
