@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -15,7 +16,12 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.DistanceUnit
 
@@ -217,6 +223,34 @@ val successColor: Color
     @ReadOnlyComposable
     get() = if (isAppDark) SuccessDark else SuccessLight
 
+private val DefaultTypography = Typography()
+
+private fun Typography.withDirection(rtl: Boolean): Typography {
+    val align = if (rtl) TextAlign.Right else TextAlign.Unspecified
+
+    fun TextStyle.directed() = copy(textDirection = TextDirection.ContentOrLtr, textAlign = align)
+    return Typography(
+        displayLarge = displayLarge.directed(),
+        displayMedium = displayMedium.directed(),
+        displaySmall = displaySmall.directed(),
+        headlineLarge = headlineLarge.directed(),
+        headlineMedium = headlineMedium.directed(),
+        headlineSmall = headlineSmall.directed(),
+        titleLarge = titleLarge.directed(),
+        titleMedium = titleMedium.directed(),
+        titleSmall = titleSmall.directed(),
+        bodyLarge = bodyLarge.directed(),
+        bodyMedium = bodyMedium.directed(),
+        bodySmall = bodySmall.directed(),
+        labelLarge = labelLarge.directed(),
+        labelMedium = labelMedium.directed(),
+        labelSmall = labelSmall.directed(),
+    )
+}
+
+private val LtrTypography = DefaultTypography.withDirection(rtl = false)
+private val RtlTypography = DefaultTypography.withDirection(rtl = true)
+
 /**
  * The app's Material 3 theme; light or dark as [darkTheme]. Production code enters through
  * `AppTheme` so Settings > Theme applies everywhere (enforced by `ThemeLiteralsTest`); tests may
@@ -229,12 +263,13 @@ fun PubkyMapsTheme(
     content: @Composable () -> Unit,
 ) {
     val scheme = if (darkTheme) DarkColors else LightColors
+    val typography = if (LocalLayoutDirection.current == LayoutDirection.Rtl) RtlTypography else LtrTypography
     CompositionLocalProvider(
         LocalMapSurfaceStyle provides mapSurfaceStyle(scheme, darkTheme),
         LocalDarkTheme provides darkTheme,
         LocalDistanceUnit provides distanceUnit,
     ) {
         // The type scale is Material 3's in the system font: no font file, every script covered.
-        MaterialTheme(colorScheme = scheme, shapes = AppShapes, content = content)
+        MaterialTheme(colorScheme = scheme, shapes = AppShapes, typography = typography, content = content)
     }
 }

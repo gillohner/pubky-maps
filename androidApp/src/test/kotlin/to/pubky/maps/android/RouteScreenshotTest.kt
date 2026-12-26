@@ -70,8 +70,8 @@ class RouteScreenshotTest {
                     if (largeFont) fontScale(2f)
                 },
         ) {
-            ScreenshotTheme {
-                CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) { content() }
+            CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                ScreenshotTheme { content() }
             }
         }
     }
