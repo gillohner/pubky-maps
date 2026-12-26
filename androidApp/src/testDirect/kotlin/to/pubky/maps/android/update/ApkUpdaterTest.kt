@@ -4,11 +4,16 @@ import android.app.Activity
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import to.pubky.maps.config.InMemoryServerConfigRepository
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.update.FeedProblem
@@ -32,6 +38,7 @@ import to.pubky.maps.update.readyToInstall
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The updater's flow on Robolectric with a fake network and installer: when it checks, what it
@@ -71,12 +78,14 @@ class ApkUpdaterTest {
 
         override fun canInstallPackages() = canInstall
 
+        override fun installerUri(file: File): Uri = Uri.fromFile(file)
+
         override fun launchInstaller(
             activity: Activity,
-            file: File,
+            uri: Uri,
         ) {
             if (installerMissing) throw ActivityNotFoundException("no installer")
-            handedToInstaller += file.readBytes()
+            handedToInstaller += File(requireNotNull(uri.path)).readBytes()
         }
 
         override fun openInstallPermissionSettings(activity: Activity) {
@@ -109,11 +118,50 @@ class ApkUpdaterTest {
         return """{"feed":"${feed.replace("\"", "\\\"")}","signature":"$signature"}""".encodeToByteArray()
     }
 
+    private class HoldableIoDispatcher(
+        private val delegate: CoroutineDispatcher,
+    ) : CoroutineDispatcher() {
+        var held = false
+        var runningOnIo = false
+            private set
+        private val pending = ArrayDeque<Pair<CoroutineContext, Runnable>>()
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            val wrapped =
+                Runnable {
+                    runningOnIo = true
+                    try {
+                        block.run()
+                    } finally {
+                        runningOnIo = false
+                    }
+                }
+            if (held) {
+                pending.addLast(context to wrapped)
+            } else {
+                delegate.dispatch(context, wrapped)
+            }
+        }
+
+        fun release() {
+            held = false
+            while (pending.isNotEmpty()) {
+                val (context, block) = pending.removeFirst()
+                delegate.dispatch(context, block)
+            }
+        }
+    }
+
     private fun TestScope.updater(
         platform: UpdatePlatform,
         installed: InstalledBuild = installedBuild,
+        io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        application: Application = app,
     ): ApkUpdater {
-        val dispatcher = StandardTestDispatcher(testScheduler)
+        val main = StandardTestDispatcher(testScheduler)
         val checker =
             UpdateChecker(
                 fetch = {
@@ -125,13 +173,13 @@ class ApkUpdaterTest {
                 verifier = SignatureVerifier { _, message, signature -> signature.contentEquals(fakeSign(message)) },
             )
         return ApkUpdater(
-            app,
+            application,
             installed,
             InMemoryServerConfigRepository(ServerDefaults.config),
             checker,
             platform,
-            dispatcher,
-            dispatcher,
+            main,
+            io,
         )
     }
 
@@ -947,5 +995,270 @@ class ApkUpdaterTest {
             advanceUntilIdle()
             assertNull(updater.state.value.dialog)
             assertTrue(updater.state.value.status is UpdateStatus.Available)
+        }
+
+    @Test
+    fun verifiedInstallChecksMissingFileOnIoBeforeEnteringDownload() =
+        runTest {
+            var downloads = 0
+            val fake = FakePlatform(apk)
+            val platform =
+                object : UpdatePlatform by fake {
+                    override fun download(
+                        url: String,
+                        target: File,
+                        expectedSize: Long,
+                        onProgress: (Long) -> Unit,
+                    ): Long {
+                        downloads++
+                        return fake.download(url, target, expectedSize, onProgress)
+                    }
+                }
+            val io = HoldableIoDispatcher(StandardTestDispatcher(testScheduler))
+            val updater = updater(platform, io = io)
+            Robolectric.buildActivity(Activity::class.java).setup()
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+            assertTrue(updater.state.value.dialog is UpdateDialog.NeedsPermission)
+            assertEquals(1, downloads)
+
+            // Re-open the offer with the verified file still registered, then evict it from disk.
+            updater.checkNow()
+            advanceUntilIdle()
+            assertTrue(updater.state.value.dialog is UpdateDialog.Offer)
+            assertTrue(File(updatesDir(), "pubky-maps-1001.apk").delete())
+
+            // Calling install() on main must not probe File.exists() synchronously on main.
+            fake.canInstall = true
+            io.held = true
+            updater.install()
+            runCurrent()
+            assertTrue("dialog switched to Downloading synchronously on main", updater.state.value.dialog is UpdateDialog.Offer)
+            // A second rapid tap while the IO check is in flight is ignored.
+            updater.install()
+            runCurrent()
+
+            io.release()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertEquals(2, downloads)
+            assertTrue(fake.handedToInstaller.single().contentEquals(apk))
+        }
+
+    @Test
+    fun verifiedInstallChecksExistingFileOnIoBeforeHandOff() =
+        runTest {
+            var permissionChecks = 0
+            val fake = FakePlatform(apk)
+            val platform =
+                object : UpdatePlatform by fake {
+                    override fun canInstallPackages(): Boolean {
+                        permissionChecks++
+                        return fake.canInstallPackages()
+                    }
+                }
+            val io = HoldableIoDispatcher(StandardTestDispatcher(testScheduler))
+            val updater = updater(platform, io = io)
+            Robolectric.buildActivity(Activity::class.java).setup()
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+            assertEquals(1, permissionChecks)
+
+            updater.checkNow()
+            advanceUntilIdle()
+            assertTrue(updater.state.value.dialog is UpdateDialog.Offer)
+
+            fake.canInstall = true
+            io.held = true
+            updater.install()
+            runCurrent()
+            assertTrue("dialog cleared synchronously on main before IO check", updater.state.value.dialog is UpdateDialog.Offer)
+            assertEquals(1, permissionChecks)
+
+            io.release()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertEquals(2, permissionChecks)
+            assertTrue(fake.handedToInstaller.single().contentEquals(apk))
+        }
+
+    @Test
+    fun installerUriRunsOnIoAndLaunchInstallerRunsOnMain() =
+        runTest {
+            val io = HoldableIoDispatcher(StandardTestDispatcher(testScheduler))
+            val fake = FakePlatform(apk).apply { canInstall = true }
+            var uriOnIo: Boolean? = null
+            var launchOnIo: Boolean? = null
+            val expectedUri = Uri.parse("content://to.pubky.maps.updates/updates/pubky-maps-1001.apk")
+            var receivedUri: Uri? = null
+            val platform =
+                object : UpdatePlatform by fake {
+                    override fun installerUri(file: File): Uri {
+                        uriOnIo = io.runningOnIo
+                        return expectedUri
+                    }
+
+                    override fun launchInstaller(
+                        activity: Activity,
+                        uri: Uri,
+                    ) {
+                        launchOnIo = io.runningOnIo
+                        receivedUri = uri
+                    }
+                }
+            val updater = updater(platform, io = io)
+            Robolectric.buildActivity(Activity::class.java).setup()
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+
+            assertEquals(true, uriOnIo)
+            assertEquals(false, launchOnIo)
+            assertEquals(expectedUri, receivedUri)
+        }
+
+    @Test
+    fun androidUpdatePlatformResolvesUpdatesFileProviderUriAndLaunchesViewIntent() {
+        val dir = updatesDir().apply { mkdirs() }
+        val file = File(dir, "pubky-maps-1001.apk").apply { writeBytes(apk) }
+        val platform = AndroidUpdatePlatform(app)
+
+        val uri = platform.installerUri(file)
+        assertEquals("content", uri.scheme)
+        assertEquals("${app.packageName}.updates", uri.authority)
+        assertTrue(uri.toString(), uri.toString().endsWith("/pubky-maps-1001.apk"))
+
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        platform.launchInstaller(activity, uri)
+        val launched = shadowOf(activity).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, launched.action)
+        assertEquals(uri, launched.data)
+        assertEquals("application/vnd.android.package-archive", launched.type)
+        assertTrue((launched.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+    }
+
+    @Test
+    fun constructingUpdaterDefersCacheDirLookupToIo() =
+        runTest {
+            val io = HoldableIoDispatcher(StandardTestDispatcher(testScheduler))
+            val cacheDirOnIo = mutableListOf<Boolean>()
+            val wrappedApp =
+                object : Application() {
+                    init {
+                        attachBaseContext(app)
+                    }
+
+                    override fun getCacheDir(): File {
+                        cacheDirOnIo += io.runningOnIo
+                        return app.cacheDir
+                    }
+
+                    override fun registerActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks?) =
+                        app.registerActivityLifecycleCallbacks(callback)
+                }
+            val updater = updater(FakePlatform(apk), io = io, application = wrappedApp)
+            assertTrue("cacheDir read during ApkUpdater construction", cacheDirOnIo.isEmpty())
+
+            updater.onAppStart()
+            advanceUntilIdle()
+            assertEquals(listOf(true), cacheDirOnIo)
+        }
+
+    @Test
+    fun dismissDialogIsIgnoredWhileVerifiedInstallChecksIo() =
+        runTest {
+            val io = HoldableIoDispatcher(StandardTestDispatcher(testScheduler))
+            val fake = FakePlatform(apk)
+            val updater = updater(fake, io = io)
+            Robolectric.buildActivity(Activity::class.java).setup()
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+
+            updater.checkNow()
+            advanceUntilIdle()
+            assertTrue(updater.state.value.dialog is UpdateDialog.Offer)
+
+            fake.canInstall = true
+            io.held = true
+            updater.install()
+            runCurrent()
+            // Tapping Back / Later while the verified file check is in flight must not dismiss over install().
+            updater.dismissDialog()
+            assertTrue(updater.state.value.dialog is UpdateDialog.Offer)
+
+            io.release()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertTrue(fake.handedToInstaller.single().contentEquals(apk))
+        }
+
+    @Test
+    fun unsharableInstallerUriTurnsIntoRetryableNotInstalledAndCleansVerifiedFile() =
+        runTest {
+            val fake = FakePlatform(apk).apply { canInstall = true }
+            var failUri = true
+            val platform =
+                object : UpdatePlatform by fake {
+                    override fun installerUri(file: File): Uri {
+                        if (failUri) throw IllegalArgumentException("outside configured roots")
+                        return fake.installerUri(file)
+                    }
+                }
+            val updater = updater(platform)
+            Robolectric.buildActivity(Activity::class.java).setup()
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+
+            val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertEquals("The download could not be kept on this phone, so nothing was installed.", refused.message)
+            assertEquals(UpdateDialog.NotInstalled.Next.TryAgain, refused.next)
+            assertTrue(updatesDir().list()!!.isEmpty())
+
+            failUri = false
+            updater.install()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertTrue(fake.handedToInstaller.single().contentEquals(apk))
+        }
+
+    @Test
+    fun activityPausedMidHandOffQueuesHandOffUntilResumed() =
+        runTest {
+            val io = HoldableIoDispatcher(StandardTestDispatcher(testScheduler))
+            val fake = FakePlatform(apk)
+            val updater = updater(fake, io = io)
+            val activity = Robolectric.buildActivity(Activity::class.java).setup()
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+            assertTrue(updater.state.value.dialog is UpdateDialog.NeedsPermission)
+
+            updater.openInstallPermissionSettings()
+            advanceUntilIdle()
+            fake.canInstall = true
+            io.held = true
+            activity.pause().resume()
+            runCurrent()
+            // Activity pauses again while handOff() is checking the APK and building its URI on IO.
+            activity.pause()
+
+            io.release()
+            advanceUntilIdle()
+            assertTrue(fake.handedToInstaller.isEmpty())
+
+            activity.resume()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertTrue(fake.handedToInstaller.single().contentEquals(apk))
         }
 }
