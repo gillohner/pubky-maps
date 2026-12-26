@@ -68,9 +68,11 @@ then leaves the phone, and a page of this run of the app that is still open says
 
 ### Notes waiting in Settings
 
-While notes wait, Settings has **Notes waiting**. It lists each note with its place, its text and
-when it was written, with **Try now**. Any note whose try is not under way can be deleted (asked
-first), so it never goes.
+While notes or place corrections wait, Settings has **Notes waiting** (shown as **Notes & edits
+waiting** when place edits are queued). It lists each item with its place, its text or summary and
+when it was written, with **Try now** when items are waiting to retry. Any item whose try is not
+under way can be deleted (asked first), so it never goes; held place corrections (conflicts,
+refusals, deleted places or ended sign-ins) show why and open for review when tapped.
 
 ### After Android stopped the app
 

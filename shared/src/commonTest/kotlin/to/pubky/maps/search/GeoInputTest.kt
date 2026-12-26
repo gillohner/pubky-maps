@@ -591,7 +591,7 @@ class GeoInputTest {
             "London EC1V 9HX",
             "Gate 22C",
             "9G8F+6 8001",
-            "9G8F+ (Home)",
+            "9G8F+ (Home) x",
         ).forEach { assertFalse(mayBePointBeingTyped(it), it) }
     }
 
@@ -718,5 +718,43 @@ class GeoInputTest {
         assertNear(GeoPoint(46.005, 8.9515), plusCodeNearTown("2X32+XJ Lugano")?.placedNear(lugano)?.point, 2e-4)
         // The same code near Zürich is 110 km north: the town decides.
         assertNear(GeoPoint(47.005, 8.9515), point("2X32+XJ", GeoPoint(47.3769, 8.5417)), 2e-4)
+    }
+
+    @Test
+    fun anUnfinishedPlusCodeBeforeALabelInTheBarWaitsForSearch() {
+        for (text in listOf(
+            "9G8F+6(H",
+            "9G8F+6 (H",
+            "9G8F+(H",
+            "9G8F+ (Home)",
+            "9G8F+6(",
+            "9G8F+6()",
+            "9G8F(H",
+            "8FVC9G8F+6(Ho",
+            "8FVC9G8F+(Ho",
+            "8FVC9G8F+ (Home)",
+            "Zürich 9G8F+6(Ho",
+            "Zürich 9G8F+(Ho",
+            "Zürich 9G8F(Ho",
+            "Zürich 8FVC9G8F+6(Ho",
+            "9G8F+6 Zürich(Ho",
+            "9G8F+6X, (Home)",
+        )) {
+            assertTrue(mayBePointBeingTyped(text), text)
+        }
+        // Text after `)` makes it no label, and normal words or short tails in brackets stay searches.
+        for (text in listOf(
+            "9G8F+6 (Home) x",
+            "9G8F+ (Home) x",
+            "9G8F+6X (Home) x",
+            "Zürich 9G8 (Home)",
+            "Café (Home)",
+            "Route 66 (Zürich)",
+            "8001 (Zürich)",
+            "1.5 (km)",
+            "12.05-14.30 (Monday)",
+        )) {
+            assertFalse(mayBePointBeingTyped(text), text)
+        }
     }
 }

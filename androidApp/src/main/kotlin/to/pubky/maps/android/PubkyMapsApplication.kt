@@ -64,7 +64,9 @@ import to.pubky.maps.offline.startOfflinePlaceIndexer
 import to.pubky.maps.offline.startOfflinePubkyPlaces
 import to.pubky.maps.osm.NoteController
 import to.pubky.maps.osm.OsmAccountController
+import to.pubky.maps.osm.OsmAccountState
 import to.pubky.maps.osm.OsmAccountUi
+import to.pubky.maps.osm.OsmEditController
 import to.pubky.maps.osm.osmAuthClient
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceTimeZones
@@ -321,12 +323,16 @@ class PubkyMapsApplication : Application() {
      * both were read from the phone.
      */
     val outboxWaiting: StateFlow<Boolean?> by lazy {
-        combine(writes.waiting, places.notes?.waiting ?: MutableStateFlow(false), ::anyWaiting)
-            .stateIn(scope, SharingStarted.Eagerly, null)
+        combine(
+            writes.waiting,
+            places.notes?.waiting ?: MutableStateFlow(false),
+            places.osmEdits?.waiting ?: MutableStateFlow(false),
+            ::anyWaiting,
+        ).stateIn(scope, SharingStarted.Eagerly, null)
     }
 
-    /** Asks the account, the outbox and the notes to try now. */
-    fun sendWaitingNow() = sendWaitingNow(account.controller, writes, places.notes)
+    /** Asks the account, the outbox, the notes, and pending OSM edits to try now. */
+    fun sendWaitingNow() = sendWaitingNow(account.controller, writes, places.notes, places.osmEdits)
 
     override fun onCreate() {
         super.onCreate()
@@ -372,6 +378,13 @@ class PubkyMapsApplication : Application() {
                 scope = scope,
                 io = Dispatchers.IO,
             ).also { it.start() }
+        scope.launch {
+            osmController.state.collect { state ->
+                if (state is OsmAccountState.SignedIn && !state.signingOut) {
+                    places.osmEdits?.onSignedIn()
+                }
+            }
+        }
         osmAccount =
             OsmAccountUi(
                 controller = osmController,
@@ -413,8 +426,10 @@ internal fun sendWaitingNow(
     account: AccountController,
     writes: WriteController,
     notes: NoteController?,
+    osmEdits: OsmEditController? = null,
 ) {
     account.onNetworkAvailable()
     writes.flush()
     notes?.flush()
+    osmEdits?.flush()
 }

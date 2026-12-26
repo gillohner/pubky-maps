@@ -49,6 +49,7 @@ data class OsmCredentials(
     val clientId: String,
     val accessToken: String,
     val user: OsmUser? = null,
+    val signInId: String? = null,
 ) {
     override fun toString(): String =
         "OsmCredentials(serverUrl=$serverUrl, serverName=$serverName, clientId=$clientId, accessToken=<redacted>, user=$user)"

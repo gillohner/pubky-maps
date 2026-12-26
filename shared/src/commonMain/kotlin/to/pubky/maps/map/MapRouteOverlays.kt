@@ -772,6 +772,7 @@ internal fun MapRouteOverlaysAndScreen(
                         }
                     },
                 context.onReportProblem,
+                onEditOsmPlace = writes.onEditOsmPlace,
                 onNotHere =
                     shown?.place?.takeIf { it.source == PlaceSource.Overture }?.overtureId?.let { ovId ->
                         {

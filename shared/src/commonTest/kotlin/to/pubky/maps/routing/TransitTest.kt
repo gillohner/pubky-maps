@@ -84,7 +84,13 @@ class TransitTest {
         assertNotNull(occ)
         assertEquals(1, occ.firstClass)
         assertEquals(1, occ.secondClass)
-        assertEquals("1st Low · 2nd Low", occupancyText(occ))
+        assertFalse(occ.hasMediumOrHigh)
+        assertEquals("Occupancy: 1st class low, 2nd class low", occupancySpokenText(occ))
+        val cardNow = Instant.parse("2026-12-25T20:00:00Z")
+        val medCardDesc = transitCardDescription(enriched.itineraries[0].copy(occupancy = TransitOccupancy(1, 2)), now = cardNow)
+        assertTrue("Occupancy: 1st class low, 2nd class medium" in medCardDesc, "Medium occupancy belongs in trip card description")
+        val lowCardDesc = transitCardDescription(enriched.itineraries[0], now = cardNow)
+        assertFalse("Occupancy" in lowCardDesc, "Low/low occupancy must stay out of trip card description")
     }
 
     @Test

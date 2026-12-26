@@ -12,6 +12,7 @@ import to.pubky.maps.links.TravelMode
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.StyleIcons
 import to.pubky.maps.osm.NoteController
+import to.pubky.maps.osm.OsmEditController
 import to.pubky.maps.routing.DirectionsController
 
 /**
@@ -29,6 +30,7 @@ class PlaceServices(
     val data: PlaceData,
     val directions: DirectionsController? = null,
     val notes: NoteController? = null,
+    val osmEdits: OsmEditController? = null,
     /** The base map's own icons for the Pubky places it has as points of interest; without it they keep the kind's badge. */
     val styleIcons: StyleIcons? = null,
     val streetPhotos: StreetPhotosController? = null,

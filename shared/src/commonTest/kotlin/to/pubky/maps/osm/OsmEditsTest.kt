@@ -1,0 +1,961 @@
+package to.pubky.maps.osm
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.respondError
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.UserAgent
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.Wheelchair
+import to.pubky.maps.search.searchUserAgent
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class OsmEditsTest {
+    private val bakery = OsmEditTarget(OsmId(OsmType.Node, 270803095), "Conditorei Schober", GeoPoint(47.3722, 8.5446))
+    private val cafe = OsmEditTarget(OsmId(OsmType.Way, 9001), "Café Central", GeoPoint(47.3730, 8.5450))
+    private val farShop = OsmEditTarget(OsmId(OsmType.Node, 9002), "Berlin Shop", GeoPoint(52.5200, 13.4050))
+    private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
+
+    private class RecordedCall(
+        val method: HttpMethod,
+        val path: String,
+        val body: String,
+        val auth: String?,
+        val userAgent: String?,
+    )
+
+    private fun nodeJson(
+        id: Long = 270803095,
+        version: Long = 4,
+        visible: Boolean = true,
+        tags: Map<String, String> = mapOf("name" to "Conditorei Schober", "shop" to "bakery", "roof:shape" to "gabled"),
+    ): String {
+        val tagEntries = tags.entries.joinToString(",") { (k, v) -> "\"$k\":\"$v\"" }
+        return buildString {
+            append("""{"version":"0.6","elements":[{"type":"node","id":$id,"lat":47.3722015,"lon":8.5446025,""")
+            append(""""version":$version,"visible":$visible,"tags":{$tagEntries}}]}""")
+        }
+    }
+
+    @Test
+    fun updatesChangedTagsPreservesUnknownTagsAndSendsSurveyOnlyWhenChecked() =
+        runTest {
+            val calls = mutableListOf<RecordedCall>()
+            val engine =
+                MockEngine { request ->
+                    val body = (request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                    calls +=
+                        RecordedCall(
+                            request.method,
+                            request.url.encodedPath,
+                            body,
+                            request.headers[HttpHeaders.Authorization],
+                            request.headers[HttpHeaders.UserAgent],
+                        )
+                    when {
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/node/270803095.json" -> {
+                            respond(nodeJson(), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond("8801", HttpStatusCode.OK)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/node/270803095" -> {
+                            respond("5", HttpStatusCode.OK)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/changeset/8801/close" -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("0.3.0") } }
+            val edits =
+                HttpOsmEdits(
+                    client = client,
+                    appVersion = "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "secret-token") },
+                )
+
+            val initial = mapOf("name" to "Conditorei Schober", "shop" to "bakery", "roof:shape" to "gabled")
+            val form =
+                OsmPlaceFormState.fromOsmTags(initial).copy(
+                    openingHours = "Mo-Fr 08:00-18:00",
+                    wheelchair = Wheelchair.Yes,
+                    vegan = OsmDietChoice.Yes,
+                    payments = mapOf(OsmPaymentKind.Cash to true),
+                    surveyed = true,
+                )
+            val (patch, changes) = buildOsmPlaceDiff(initial, form)
+            val comment = buildOsmChangesetComment(bakery.name, changes, closedForGood = false)
+            val answer = edits.submit(bakery, patch, comment, surveyed = true)
+
+            val sent = assertIs<OsmEditAnswer.Sent>(answer)
+            assertEquals(5L, sent.newVersion)
+            assertEquals("gabled", sent.mergedTags["roof:shape"])
+            assertEquals("Mo-Fr 08:00-18:00", sent.mergedTags["opening_hours"])
+            assertEquals("yes", sent.mergedTags["wheelchair"])
+
+            assertEquals(4, calls.size)
+            assertEquals("PubkyMaps/0.3.0", calls[1].userAgent)
+            assertEquals("Bearer secret-token", calls[1].auth)
+            assertTrue(calls[1].body.contains("""<tag k="created_by" v="Pubky Maps 0.3.0"/>"""))
+            assertTrue(calls[1].body.contains("""<tag k="source" v="survey"/>"""))
+            assertTrue(calls[1].body.contains("""<tag k="comment" v="$comment"/>"""))
+
+            val elementXml = calls[2].body
+            assertTrue(elementXml.contains("""<node id="270803095" changeset="8801" version="4" lat="47.3722015" lon="8.5446025">"""))
+            assertTrue(elementXml.contains("""<tag k="roof:shape" v="gabled"/>"""))
+            assertTrue(elementXml.contains("""<tag k="opening_hours" v="Mo-Fr 08:00-18:00"/>"""))
+            assertTrue(elementXml.contains("""<tag k="wheelchair" v="yes"/>"""))
+            assertTrue(elementXml.contains("""<tag k="diet:vegan" v="yes"/>"""))
+            assertTrue(elementXml.contains("""<tag k="payment:cash" v="yes"/>"""))
+        }
+
+    @Test
+    fun omitsSourceSurveyWhenUserDidNotCheckSurveyed() =
+        runTest {
+            val csBodies = mutableListOf<String>()
+            val engine =
+                MockEngine { request ->
+                    val body = (request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                    if (request.url.encodedPath == "/api/0.6/changeset/create") csBodies += body
+                    when {
+                        request.method == HttpMethod.Get -> respond(nodeJson(), HttpStatusCode.OK, jsonHeaders)
+                        request.url.encodedPath.endsWith("/create") -> respond("99", HttpStatusCode.OK)
+                        request.url.encodedPath.endsWith("/close") -> respond("", HttpStatusCode.OK)
+                        else -> respond("5", HttpStatusCode.OK)
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val patch = OsmEditPatch(setTags = mapOf("phone" to "+41 44 123 45 67"))
+            edits.submit(bakery, patch, "Update phone", surveyed = false)
+            assertFalse(csBodies.single().contains("source"))
+        }
+
+    @Test
+    fun closedForGoodMovesPrimaryTagToDisusedWithoutDeletingObject() =
+        runTest {
+            val elementBodies = mutableListOf<String>()
+            val engine =
+                MockEngine { request ->
+                    val body = (request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                    if (request.url.encodedPath == "/api/0.6/node/270803095" && request.method == HttpMethod.Put) {
+                        elementBodies += body
+                    }
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            respond(
+                                nodeJson(
+                                    tags =
+                                        mapOf(
+                                            "name" to "Conditorei Schober",
+                                            "shop" to "bakery",
+                                            "opening_hours" to "Mo-Fr 08:00-18:00",
+                                            "addr:street" to "Napfgasse",
+                                        ),
+                                ),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        }
+
+                        request.url.encodedPath.endsWith("/create") -> {
+                            respond("42", HttpStatusCode.OK)
+                        }
+
+                        request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            respond("5", HttpStatusCode.OK)
+                        }
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val patch = OsmEditPatch(closedForGood = true, expectedPrimaryKey = "shop", expectedPrimaryValue = "bakery")
+            val answer = assertIs<OsmEditAnswer.Sent>(edits.submit(bakery, patch, "Mark closed for good", surveyed = false))
+            assertNull(answer.mergedTags["shop"])
+            assertNull(answer.mergedTags["opening_hours"])
+            assertEquals("bakery", answer.mergedTags["disused:shop"])
+            assertEquals("Napfgasse", answer.mergedTags["addr:street"])
+            assertTrue(elementBodies.single().contains("""<tag k="disused:shop" v="bakery"/>"""))
+            assertFalse(elementBodies.single().contains("""k="shop""""))
+        }
+
+    @Test
+    fun conflictOnFreshReadNeverOpensChangesetOrOverwrites() =
+        runTest {
+            var openedChangeset = false
+            val engine =
+                MockEngine { request ->
+                    if (request.url.encodedPath.contains("changeset")) openedChangeset = true
+                    respond(
+                        nodeJson(
+                            version = 7,
+                            tags = mapOf("name" to "Conditorei Schober", "opening_hours" to "Mo-Su 09:00-19:00"),
+                        ),
+                        HttpStatusCode.OK,
+                        jsonHeaders,
+                    )
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val patch =
+                OsmEditPatch(
+                    setTags = mapOf("opening_hours" to "Mo-Fr 08:00-18:00"),
+                    expectedOld = mapOf("opening_hours" to "Mo-Fr 09:00-17:00"),
+                )
+            val conflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, patch, "Update hours", surveyed = false))
+            assertFalse(openedChangeset)
+            assertEquals(1, conflict.conflicts.size)
+            assertEquals("Mo-Fr 08:00-18:00", conflict.conflicts.single().yourValue)
+            assertEquals("Mo-Su 09:00-19:00", conflict.conflicts.single().currentOsmValue)
+        }
+
+    @Test
+    fun server409ConflictReturnsLiveElementWithoutRetrying() =
+        runTest {
+            var getCount = 0
+            var putCount = 0
+            var closedChangeset = false
+            val engine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            getCount++
+                            val ver = if (getCount == 1) 4L else 5L
+                            val hrs = if (getCount == 1) "Mo-Fr 09:00-17:00" else "Mo-Sa 08:00-20:00"
+                            respond(nodeJson(version = ver, tags = mapOf("opening_hours" to hrs)), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.url.encodedPath.endsWith("/create") -> {
+                            respond("77", HttpStatusCode.OK)
+                        }
+
+                        request.url.encodedPath.endsWith("/close") -> {
+                            closedChangeset = true
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            putCount++
+                            respond("Version mismatch", HttpStatusCode.Conflict)
+                        }
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val patch =
+                OsmEditPatch(
+                    setTags = mapOf("opening_hours" to "Mo-Fr 08:00-18:00"),
+                    expectedOld = mapOf("opening_hours" to "Mo-Fr 09:00-17:00"),
+                )
+            val conflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, patch, "Update hours", surveyed = false))
+            assertEquals(1, putCount)
+            assertTrue(closedChangeset)
+            assertEquals(5L, conflict.liveElement?.version)
+            assertEquals("Mo-Sa 08:00-20:00", conflict.liveElement?.tags?.get("opening_hours"))
+        }
+
+    @Test
+    fun deleted410AndUnauthorized401AreReportedAndRejectedTokenIsCleared() =
+        runTest {
+            var rejected: String? = null
+            val deletedEngine = MockEngine { respond("", HttpStatusCode.Gone) }
+            val deletedEdits =
+                HttpOsmEdits(
+                    HttpClient(deletedEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            assertEquals(OsmEditAnswer.Deleted, deletedEdits.submit(bakery, OsmEditPatch(setTags = mapOf("phone" to "123")), "c", false))
+
+            val authEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> respond(nodeJson(), HttpStatusCode.OK, jsonHeaders)
+                        else -> respond("", HttpStatusCode.Unauthorized)
+                    }
+                }
+            val authEdits =
+                HttpOsmEdits(
+                    HttpClient(authEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "revoked-token") },
+                    onUnauthorized = { rejected = it },
+                )
+            assertEquals(OsmEditAnswer.Unauthorized, authEdits.submit(bakery, OsmEditPatch(setTags = mapOf("phone" to "123")), "c", false))
+            assertEquals("revoked-token", rejected)
+        }
+
+    @Test
+    fun nearbyBatchSharesOneChangesetWhileDistantPlaceGetsItsOwn() =
+        runTest {
+            var changesets = 0
+            val elementChangesets = mutableListOf<String>()
+            val engine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/node/270803095.json" -> {
+                            respond(nodeJson(270803095, 4, true, mapOf("shop" to "bakery")), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/way/9001.json" -> {
+                            respond(
+                                """{"version":"0.6","elements":[{"type":"way","id":9001,"version":2,"visible":true,"nodes":[1,2],"tags":{"amenity":"cafe"}}]}""",
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        }
+
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/node/9002.json" -> {
+                            respond(nodeJson(9002, 1, true, mapOf("shop" to "books")), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            changesets++
+                            respond("${100 + changesets}", HttpStatusCode.OK)
+                        }
+
+                        request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            val body = (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
+                            elementChangesets += Regex("""changeset="(\d+)"""").find(body)!!.groupValues[1]
+                            respond("5", HttpStatusCode.OK)
+                        }
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val batch =
+                listOf(
+                    OsmEditBatchItem("1", bakery, OsmEditPatch(setTags = mapOf("phone" to "111")), "c1", surveyed = false),
+                    OsmEditBatchItem("2", cafe, OsmEditPatch(setTags = mapOf("phone" to "222")), "c2", surveyed = false),
+                    OsmEditBatchItem("3", farShop, OsmEditPatch(setTags = mapOf("phone" to "333")), "c3", surveyed = false),
+                )
+            val answers = edits.submitBatch(batch)
+            assertEquals(2, changesets)
+            assertEquals(listOf("101", "101", "102"), elementChangesets)
+            assertTrue(answers.values.all { it is OsmEditAnswer.Sent })
+        }
+
+    @Test
+    fun offlineConnectFailureIsUnreachableAndPutTimeoutIsNoAnswer() =
+        runTest {
+            val offlineEngine = MockEngine { throw ConnectTimeoutException("offline") }
+            val offlineEdits =
+                HttpOsmEdits(
+                    HttpClient(offlineEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            assertEquals(OsmEditAnswer.Unreachable, offlineEdits.submit(bakery, OsmEditPatch(setTags = mapOf("phone" to "1")), "c", false))
+
+            val slowPutEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> respond(nodeJson(), HttpStatusCode.OK, jsonHeaders)
+                        request.url.encodedPath.endsWith("/create") -> respond("1", HttpStatusCode.OK)
+                        else -> throw HttpRequestTimeoutException(request.url.toString(), 15_000)
+                    }
+                }
+            val slowEdits =
+                HttpOsmEdits(
+                    HttpClient(slowPutEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            assertEquals(OsmEditAnswer.NoAnswer, slowEdits.submit(bakery, OsmEditPatch(setTags = mapOf("phone" to "1")), "c", false))
+        }
+
+    @Test
+    fun xmlEscapingAndFormValidationWork() {
+        val escaped = xmlEscape("""Cafe "A & B" <1>'s""")
+        assertEquals("Cafe &quot;A &amp; B&quot; &lt;1&gt;&apos;s", escaped)
+        assertFalse(validateOsmPlaceForm(OsmPlaceFormState(phone = "not-a-phone")).valid)
+        assertFalse(validateOsmPlaceForm(OsmPlaceFormState(website = "not valid url")).valid)
+        assertTrue(validateOsmPlaceForm(OsmPlaceFormState(openingHours = "Mo-Fr 08:00-18:00", phone = "+41 44 123 45 67")).valid)
+    }
+
+    @Test
+    fun samePlaceBatchEditsAdvanceVersionAndHttp409ReturnsTagConflicts() =
+        runTest {
+            val versionsSent = mutableListOf<String>()
+            val uploadedBodies = mutableListOf<String>()
+            val engine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            respond(
+                                nodeJson(
+                                    version = 4,
+                                    tags = mapOf("shop" to "bakery", "opening_hours" to "Mo-Fr 09:00-17:00"),
+                                ),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        }
+
+                        request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond("201", HttpStatusCode.OK)
+                        }
+
+                        request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            val body = (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
+                            uploadedBodies += body
+                            val ver = Regex("""version="(\d+)"""").find(body)!!.groupValues[1]
+                            versionsSent += ver
+                            respond("${ver.toLong() + 1}", HttpStatusCode.OK)
+                        }
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val batch =
+                listOf(
+                    OsmEditBatchItem(
+                        "e1",
+                        bakery,
+                        OsmEditPatch(setTags = mapOf("opening_hours" to "Mo-Fr 08:00-18:00")),
+                        "c1",
+                        surveyed = false,
+                    ),
+                    OsmEditBatchItem(
+                        "e2",
+                        bakery,
+                        OsmEditPatch(setTags = mapOf("phone" to "+41 44 123 45 67")),
+                        "c2",
+                        surveyed = false,
+                    ),
+                )
+            val answers = edits.submitBatch(batch)
+            assertEquals(listOf("4", "5"), versionsSent)
+            assertTrue(answers["e1"] is OsmEditAnswer.Sent)
+            assertTrue(answers["e2"] is OsmEditAnswer.Sent)
+            assertTrue(uploadedBodies[1].contains("""k="opening_hours" v="Mo-Fr 08:00-18:00""""))
+            assertTrue(uploadedBodies[1].contains("""k="phone" v="+41 44 123 45 67""""))
+
+            var getCount = 0
+            val conflictEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            getCount++
+                            val tags =
+                                if (getCount == 1) {
+                                    mapOf("shop" to "bakery", "opening_hours" to "Mo-Fr 09:00-17:00")
+                                } else {
+                                    mapOf("shop" to "bakery", "opening_hours" to "Mo-Sa 07:00-19:00")
+                                }
+                            respond(nodeJson(version = if (getCount == 1) 4 else 5, tags = tags), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond("202", HttpStatusCode.OK)
+                        }
+
+                        request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            respond("Version mismatch", HttpStatusCode.Conflict)
+                        }
+                    }
+                }
+            val conflictEdits =
+                HttpOsmEdits(
+                    HttpClient(conflictEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val conflictAns =
+                conflictEdits.submit(
+                    bakery,
+                    OsmEditPatch(
+                        setTags = mapOf("opening_hours" to "Mo-Fr 08:00-18:00"),
+                        expectedOld = mapOf("opening_hours" to "Mo-Fr 09:00-17:00"),
+                    ),
+                    "c",
+                    false,
+                )
+            val conflict = conflictAns as OsmEditAnswer.Conflict
+            assertEquals(1, conflict.conflicts.size)
+            assertEquals("Mo-Sa 07:00-19:00", conflict.conflicts.single().currentOsmValue)
+        }
+
+    @Test
+    fun unauthorizedMidBatchMarksSiblingsUnauthorizedAndOfflineCloseWithoutPrimaryTagRefuses() =
+        runTest {
+            var unauthorizedCount = 0
+            val engine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get && request.url.encodedPath.endsWith("270803095.json") -> {
+                            respond(nodeJson(tags = mapOf("public_transport" to "platform")), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.method == HttpMethod.Get -> {
+                            respond(nodeJson(), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond("301", HttpStatusCode.OK)
+                        }
+
+                        request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            respond("bad token", HttpStatusCode.Unauthorized)
+                        }
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                    onUnauthorized = { unauthorizedCount++ },
+                )
+            val nearNode = OsmEditTarget(OsmId(OsmType.Node, 270803099), "Near Café", GeoPoint(47.3728, 8.5448))
+            val nearbySecond = OsmEditTarget(OsmId(OsmType.Node, 270803100), "Next Door", GeoPoint(47.3731, 8.5450))
+            val answers =
+                edits.submitBatch(
+                    listOf(
+                        OsmEditBatchItem("closed", bakery, OsmEditPatch(closedForGood = true), "close", surveyed = false),
+                        OsmEditBatchItem("b1", nearNode, OsmEditPatch(setTags = mapOf("phone" to "111")), "c1", surveyed = false),
+                        OsmEditBatchItem("b2", nearbySecond, OsmEditPatch(setTags = mapOf("phone" to "222")), "c2", surveyed = false),
+                        OsmEditBatchItem("b3", farShop, OsmEditPatch(setTags = mapOf("phone" to "333")), "c3", surveyed = false),
+                    ),
+                )
+            assertTrue(answers["closed"] is OsmEditAnswer.Refused)
+            assertEquals(OsmEditAnswer.Unauthorized, answers["b1"])
+            assertEquals(OsmEditAnswer.Unauthorized, answers["b2"])
+            assertEquals(OsmEditAnswer.Unauthorized, answers["b3"])
+            assertEquals(1, unauthorizedCount)
+        }
+
+    @Test
+    fun websiteWithoutSchemeMatchesExistingHttpsWebsiteWithoutDiff() {
+        val base = mapOf("shop" to "bakery", "website" to "https://schober.ch")
+        val form = OsmPlaceFormState.fromOsmTags(base).copy(website = "schober.ch")
+        val (patch, changes) = buildOsmPlaceDiff(base, form)
+        assertTrue(patch.isEmpty)
+        assertTrue(changes.isEmpty())
+    }
+
+    @Test
+    fun offlineEditConflictsWithLiveValueAndContactKeysAndClosingConfirmedAgainstLiveKind() =
+        runTest {
+            val engine =
+                MockEngine { request ->
+                    if (request.method == HttpMethod.Get) {
+                        respond(
+                            nodeJson(
+                                version = 3,
+                                tags =
+                                    mapOf(
+                                        "shop" to "bakery",
+                                        "opening_hours" to "Mo-Su 09:00-19:00",
+                                        "contact:phone" to "+41 44 999 88 77",
+                                        "contact:website" to "https://old.example",
+                                    ),
+                            ),
+                            HttpStatusCode.OK,
+                            jsonHeaders,
+                        )
+                    } else {
+                        error("Unexpected write without baseline confirmation: ${request.method} ${request.url.encodedPath}")
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+
+            val (hoursPatch, _) = buildOsmPlaceDiff(null, OsmPlaceFormState(openingHours = "Mo-Fr 08:00-18:00"))
+            val hoursConflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, hoursPatch, "hours", false))
+            assertEquals("Mo-Su 09:00-19:00", hoursConflict.conflicts.single().currentOsmValue)
+
+            val (phonePatch, _) = buildOsmPlaceDiff(null, OsmPlaceFormState(phone = "+41 44 111 22 33"))
+            val phoneConflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, phonePatch, "phone", false))
+            assertEquals("+41 44 999 88 77", phoneConflict.conflicts.single().currentOsmValue)
+
+            val (sitePatch, _) = buildOsmPlaceDiff(null, OsmPlaceFormState(website = "https://new.example"))
+            val siteConflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, sitePatch, "website", false))
+            assertEquals("https://old.example", siteConflict.conflicts.single().currentOsmValue)
+
+            val (closePatch, _) = buildOsmPlaceDiff(null, OsmPlaceFormState(closedForGood = true))
+            val closeConflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, closePatch, "close", false))
+            assertEquals("shop=bakery", closeConflict.conflicts.single().currentOsmValue)
+        }
+
+    @Test
+    fun closingCafeBakeryMovesAllPrimaryPoiKeysToDisusedAndShowsAllInReview() {
+        val base =
+            mapOf(
+                "name" to "Bäcker Café",
+                "shop" to "bakery",
+                "amenity" to "cafe",
+                "opening_hours" to "24/7",
+                "addr:street" to "Marktgasse",
+            )
+        val (patch, changes) = buildOsmPlaceDiff(base, OsmPlaceFormState.fromOsmTags(base).copy(closedForGood = true))
+        assertEquals("shop=bakery, amenity=cafe", changes.single().oldDisplay)
+
+        val merged = patch.applyTo(base)
+        assertNull(merged["shop"])
+        assertNull(merged["amenity"])
+        assertNull(merged["opening_hours"])
+        assertEquals("bakery", merged["disused:shop"])
+        assertEquals("cafe", merged["disused:amenity"])
+        assertEquals("Marktgasse", merged["addr:street"])
+    }
+
+    @Test
+    fun xmlEscapePreservesTabsAndLineBreaksByteForByte() {
+        assertEquals("line1&#10;line2&#13;&#10;&#9;indented", xmlEscape("line1\nline2\r\n\tindented"))
+        val snap =
+            OsmElementSnapshot(
+                osm = bakery.osm,
+                version = 4,
+                latText = "47.3722",
+                lonText = "8.5446",
+                tags = mapOf("shop" to "bakery", "note" to "First line\nSecond\tcol\r"),
+            )
+        val xml = elementUpdateXml(snap, 10L, snap.tags + ("phone" to "+41 44 123 45 67"))
+        assertTrue(xml.contains("""<tag k="note" v="First line&#10;Second&#9;col&#13;"/>"""))
+    }
+
+    @Test
+    fun malformedWayNodeOrRelationMemberFailsInsteadOfShorteningAndDeletedNodeWithoutCoordsIsDeleted() {
+        val wayJson =
+            """{"version":"0.6","elements":[{"type":"way","id":9001,"version":2,"visible":true,""" +
+                """"nodes":[10,"bad",20],"tags":{"amenity":"cafe"}}]}"""
+        assertNull(parseOsmElementJson(cafe.osm, wayJson))
+
+        val relOsm = OsmId(OsmType.Relation, 777)
+        val relJson =
+            """{"version":"0.6","elements":[{"type":"relation","id":777,"version":3,"visible":true,""" +
+                """"members":[{"type":"node","ref":1,"role":"stop"},{"type":"way","role":"inner"}],"tags":{"name":"Route"}}]}"""
+        assertNull(parseOsmElementJson(relOsm, relJson))
+
+        val deletedNodeJson = """{"version":"0.6","elements":[{"type":"node","id":270803095,"version":8,"visible":false}]}"""
+        val deletedSnap = parseOsmElementJson(bakery.osm, deletedNodeJson)
+        assertFalse(deletedSnap!!.visible)
+    }
+
+    @Test
+    fun untouchedInvalidFieldsDoNotBlockReviewAndSemicolonListsAndHttpsLengthWork() {
+        val quirkyBase =
+            mapOf(
+                "shop" to "bakery",
+                "phone" to "ask at counter",
+                "website" to "ftp://legacy.example",
+            )
+        // Untouched quirky tags stay valid when editing another field.
+        val editedOther = OsmPlaceFormState.fromOsmTags(quirkyBase).copy(wheelchair = Wheelchair.Yes)
+        assertTrue(validateOsmPlaceForm(editedOther, quirkyBase).valid)
+
+        // Semicolon-separated phone and website lists are valid.
+        val multiForm =
+            OsmPlaceFormState(
+                phone = "+41 44 111 22 33; +41 44 222 33 44",
+                website = "a.example; b.example",
+            )
+        assertTrue(validateOsmPlaceForm(multiForm).valid)
+        val (patch, _) = buildOsmPlaceDiff(emptyMap(), multiForm)
+        assertEquals("https://a.example;https://b.example", patch.setTags["website"])
+
+        // 250-char schemeless URL exceeds 255 once "https://" is added.
+        val borderlineUrl = "example.com/" + "a".repeat(238)
+        assertEquals(250, borderlineUrl.length)
+        assertFalse(validateOsmPlaceForm(OsmPlaceFormState(website = borderlineUrl)).valid)
+    }
+
+    @Test
+    fun bothPhoneAndContactPhonePresentUpdatesSameOrKeepsDifferentSecondNumber() {
+        val sameBase = mapOf("shop" to "bakery", "phone" to "+41 44 111 22 33", "contact:phone" to "+41 44 111 22 33")
+        val (samePatch, _) = buildOsmPlaceDiff(sameBase, OsmPlaceFormState.fromOsmTags(sameBase).copy(phone = "+41 44 555 66 77"))
+        assertEquals("+41 44 555 66 77", samePatch.setTags["phone"])
+        assertEquals("+41 44 555 66 77", samePatch.setTags["contact:phone"])
+
+        val diffBase = mapOf("shop" to "bakery", "phone" to "+41 44 111 22 33", "contact:phone" to "+41 44 999 88 77")
+        val (diffPatch, _) = buildOsmPlaceDiff(diffBase, OsmPlaceFormState.fromOsmTags(diffBase).copy(phone = "+41 44 555 66 77"))
+        assertEquals("+41 44 555 66 77", diffPatch.setTags["phone"])
+        assertFalse("contact:phone" in diffPatch.setTags)
+        assertFalse("contact:phone" in diffPatch.removeTags)
+
+        val (clearDiffPatch, _) = buildOsmPlaceDiff(diffBase, OsmPlaceFormState.fromOsmTags(diffBase).copy(phone = ""))
+        assertTrue("phone" in clearDiffPatch.removeTags)
+        assertFalse("contact:phone" in clearDiffPatch.removeTags)
+    }
+
+    @Test
+    fun unknownChipValuesShowRawValueInBeforeColumn() {
+        val base =
+            mapOf(
+                "shop" to "bakery",
+                "wheelchair" to "unknown",
+                "diet:vegan" to "mostly",
+                "payment:credit_cards" to "visa",
+            )
+        val form =
+            OsmPlaceFormState.fromOsmTags(base).copy(
+                wheelchair = Wheelchair.Yes,
+                vegan = OsmDietChoice.Yes,
+                payments = mapOf(OsmPaymentKind.CreditCards to true),
+            )
+        val (_, changes) = buildOsmPlaceDiff(base, form)
+        val byKey = changes.associateBy { it.key }
+        assertEquals("unknown", byKey["wheelchair"]?.oldDisplay)
+        assertEquals("mostly", byKey["diet:vegan"]?.oldDisplay)
+        assertEquals("visa", byKey["payment:credit_cards"]?.oldDisplay)
+    }
+
+    @Test
+    fun submitBatchRejectsAccountMismatchBeforeSending() =
+        runTest {
+            var hitNetwork = false
+            val engine =
+                MockEngine {
+                    hitNetwork = true
+                    respond("", HttpStatusCode.OK)
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L) },
+                )
+            val ans =
+                edits.submitBatch(
+                    listOf(
+                        OsmEditBatchItem(
+                            "e1",
+                            bakery,
+                            OsmEditPatch(setTags = mapOf("phone" to "123")),
+                            "c",
+                            surveyed = false,
+                            expectedServerUrl = "https://api.osm.test",
+                            expectedUserId = 101L,
+                        ),
+                    ),
+                )
+            assertFalse(hitNetwork)
+            assertEquals(OsmEditAnswer.Unauthorized, ans["e1"])
+        }
+
+    @Test
+    fun unauthorized401OnInitialLiveFetchClearsTokenAndReturnsUnauthorized() =
+        runTest {
+            var rejected: String? = null
+            val engine = MockEngine { respond("", HttpStatusCode.Unauthorized) }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "expired-tok", userId = 42L) },
+                    onUnauthorized = { rejected = it },
+                )
+            val ans = edits.submit(bakery, OsmEditPatch(setTags = mapOf("phone" to "123")), "c", false)
+            assertEquals(OsmEditAnswer.Unauthorized, ans)
+            assertEquals("expired-tok", rejected)
+        }
+
+    @Test
+    fun submitBatchRejectsUnknownIdsAndUsesOwnEarlierEditAsBaseline() =
+        runTest {
+            var hitNetwork = false
+            val noMatchEngine =
+                MockEngine {
+                    hitNetwork = true
+                    respond("", HttpStatusCode.OK)
+                }
+            val unknownEdits =
+                HttpOsmEdits(
+                    HttpClient(noMatchEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok-b", userId = null) },
+                )
+            val rejected =
+                unknownEdits.submitBatch(
+                    listOf(
+                        OsmEditBatchItem(
+                            "e1",
+                            bakery,
+                            OsmEditPatch(setTags = mapOf("phone" to "+41 44 111 22 33"), hasBaseline = false),
+                            "c1",
+                            surveyed = false,
+                            expectedServerUrl = "https://api.osm.test",
+                            expectedUserId = null,
+                        ),
+                    ),
+                )
+            assertFalse(hitNetwork)
+            assertEquals(OsmEditAnswer.Unauthorized, rejected["e1"])
+
+            val uploaded = mutableListOf<String>()
+            var currentTags = mapOf("shop" to "bakery")
+            var currentVersion = 4L
+            val okEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            respond(nodeJson(version = currentVersion, tags = currentTags), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond("501", HttpStatusCode.OK)
+                        }
+
+                        request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            val body = (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
+                            uploaded += body
+                            currentVersion++
+                            val phone = Regex("""k="phone" v="([^"]+)"""").find(body)?.groupValues?.get(1)
+                            if (phone != null) currentTags = currentTags + ("phone" to phone)
+                            respond(currentVersion.toString(), HttpStatusCode.OK)
+                        }
+                    }
+                }
+            val batchEdits =
+                HttpOsmEdits(
+                    HttpClient(okEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val twoOffline =
+                listOf(
+                    OsmEditBatchItem(
+                        "e1",
+                        bakery,
+                        OsmEditPatch(setTags = mapOf("phone" to "+41 44 111 22 33"), hasBaseline = false),
+                        "c1",
+                        surveyed = false,
+                    ),
+                    OsmEditBatchItem(
+                        "e2",
+                        bakery,
+                        OsmEditPatch(setTags = mapOf("phone" to "+41 44 111 22 44"), hasBaseline = false),
+                        "c2",
+                        surveyed = false,
+                    ),
+                )
+            val ans = batchEdits.submitBatch(twoOffline)
+            assertIs<OsmEditAnswer.Sent>(ans["e1"])
+            assertIs<OsmEditAnswer.Sent>(ans["e2"])
+            assertTrue(uploaded.last().contains("""k="phone" v="+41 44 111 22 44""""))
+
+            // When live OSM already carries somebody else's phone, both offline edits conflict with that value.
+            val conflictEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            respond(
+                                nodeJson(version = 4, tags = mapOf("shop" to "bakery", "phone" to "+41 44 999 88 77")),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val conflictEdits =
+                HttpOsmEdits(
+                    HttpClient(conflictEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val conflictAns = conflictEdits.submitBatch(twoOffline)
+            val c1 = assertIs<OsmEditAnswer.Conflict>(conflictAns["e1"])
+            val c2 = assertIs<OsmEditAnswer.Conflict>(conflictAns["e2"])
+            assertEquals("+41 44 999 88 77", c1.conflicts.single().currentOsmValue)
+            assertEquals("+41 44 999 88 77", c2.conflicts.single().currentOsmValue)
+        }
+}

@@ -90,6 +90,113 @@ class SqlNoteOutboxTest {
         val migrated = outbox.waiting().single()
         assertEquals("v1", migrated.id)
         assertEquals(false, migrated.signedIn)
+        // v3 waiting_osm_edit and local_osm_edit tables exist after migration.
+        val editOutbox = SqlOsmEditOutbox(upgradedDriver)
+        val target = OsmEditTarget(OsmId(OsmType.Node, 42), "Test Café", GeoPoint(47.37, 8.54))
+        val patch = OsmEditPatch(setTags = mapOf("opening_hours" to "Mo-Fr 09:00-18:00"))
+        editOutbox.put(WaitingOsmEdit("e1", target, patch, "Update hours", surveyed = true, writtenAt = 200))
+        editOutbox.putLocalEdit(LocalOsmEdit(target.osm, patch, sent = false, editedAt = 200))
+        assertEquals(listOf("e1"), editOutbox.waiting().map { it.id })
+        assertEquals(false, editOutbox.localEdits()[target.osm]?.sent)
+        editOutbox.markLocalEditSent(target.osm)
+        assertEquals(true, editOutbox.localEdits()[target.osm]?.sent)
         upgradedDriver.close()
+    }
+
+    @Test
+    fun osmEditOutboxRoundTripsNullExpectedOldClosedTagsConflictsAndSignOutDeletes() {
+        val dbFile = File(dir, "osm-edits-outbox.db")
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        NoteOutboxDatabase.Schema.create(driver)
+        val outbox = SqlOsmEditOutbox(driver)
+        val target = OsmEditTarget(OsmId(OsmType.Node, 42), "Test Café", GeoPoint(47.37, 8.54))
+        val target2 = OsmEditTarget(OsmId(OsmType.Way, 99), "Second Place", GeoPoint(47.38, 8.55))
+
+        // Patch with explicit null inside expectedOld and closedForGood primary tags.
+        val patchWithNullOld =
+            OsmEditPatch(
+                setTags = mapOf("opening_hours" to "24/7", "phone" to "+41 44 111 22 33"),
+                expectedOld = mapOf("opening_hours" to null, "phone" to "+41 44 000 00 00"),
+                hasBaseline = true,
+            )
+        val closePatch =
+            OsmEditPatch(
+                closedForGood = true,
+                expectedPrimaryKey = "shop",
+                expectedPrimaryValue = "bakery",
+                expectedPrimaryTags = mapOf("shop" to "bakery", "amenity" to "cafe"),
+                hasBaseline = true,
+            )
+        val storedConflict =
+            StoredOsmConflict(
+                liveVersion = 7L,
+                liveTags = mapOf("opening_hours" to "Mo-Fr 09:00-18:00"),
+                conflicts = listOf(OsmTagConflict("opening_hours", "Opening hours", null, "24/7", "Mo-Fr 09:00-18:00")),
+            )
+
+        outbox.put(
+            WaitingOsmEdit(
+                id = "e1",
+                target = target,
+                patch = patchWithNullOld,
+                comment = "Update hours",
+                surveyed = true,
+                writtenAt = 100L,
+                serverUrl = "https://api.openstreetmap.org",
+                userId = 777L,
+                signInId = "signin-777",
+            ),
+        )
+        outbox.put(
+            WaitingOsmEdit(
+                id = "e2",
+                target = target2,
+                patch = closePatch,
+                comment = "Mark closed",
+                surveyed = false,
+                writtenAt = 200L,
+                serverUrl = "https://api.openstreetmap.org",
+                userId = null,
+                signInId = "signin-777",
+            ),
+        )
+        outbox.setUserId("e2", 777L)
+        outbox.setOnItsWay("e1", true)
+        outbox.setOutcome("e1", WaitingOsmEditStatus.Conflict, "Conflict reason", storedConflict)
+
+        val loaded = outbox.waiting().associateBy { it.id }
+        val e1 = loaded.getValue("e1")
+        assertEquals(false, e1.onItsWay)
+        assertEquals(WaitingOsmEditStatus.Conflict, e1.status)
+        assertEquals("Conflict reason", e1.errorReason)
+        assertEquals(storedConflict, e1.conflict)
+        assertEquals("https://api.openstreetmap.org", e1.serverUrl)
+        assertEquals(777L, e1.userId)
+        assertEquals("signin-777", e1.signInId)
+        assertEquals(true, e1.patch.expectedOld.containsKey("opening_hours"))
+        assertEquals(null, e1.patch.expectedOld["opening_hours"])
+        assertEquals("+41 44 000 00 00", e1.patch.expectedOld["phone"])
+
+        val e2 = loaded.getValue("e2")
+        assertEquals(777L, e2.userId)
+        assertEquals("signin-777", e2.signInId)
+        assertEquals(mapOf("shop" to "bakery", "amenity" to "cafe"), e2.patch.effectiveExpectedPrimaryTags())
+
+        // Local edits: deletePendingLocalEdits keeps sent=1 and removes sent=0 except exceptOsms.
+        outbox.putLocalEdit(LocalOsmEdit(target.osm, patchWithNullOld, sent = true, editedAt = 100L))
+        outbox.putLocalEdit(LocalOsmEdit(target2.osm, closePatch, sent = false, editedAt = 200L))
+        val target3 = OsmId(OsmType.Node, 100)
+        outbox.putLocalEdit(LocalOsmEdit(target3, patchWithNullOld, sent = false, editedAt = 300L))
+        outbox.deletePendingLocalEdits(exceptOsms = setOf(target2.osm))
+        val locals = outbox.localEdits()
+        assertEquals(setOf(target.osm, target2.osm), locals.keys)
+        assertEquals(true, locals[target.osm]?.sent)
+
+        // deleteAllSignedIn keeps exceptIds and deletes everything else.
+        outbox.deleteAllSignedIn(exceptIds = setOf("e2"))
+        assertEquals(listOf("e2"), outbox.waiting().map { it.id })
+        outbox.deleteAllSignedIn()
+        assertEquals(emptyList<WaitingOsmEdit>(), outbox.waiting())
+        driver.close()
     }
 }

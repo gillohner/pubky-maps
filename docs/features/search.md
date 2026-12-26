@@ -306,8 +306,9 @@ leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 3 to 8 plus-code 
 (`9G8`, `CFG`, `8FVC9G`), also a whole code with the comma before its town (`8FVC9G8F+6X,`) or with
 a postcode after it, before its town (`9G8F+6X 8001`, `9G8F+6X 00-950`; in a `geo:` URI's `q=` a short
 code's `+` as `%2B`): the town is looked up from its first letter on. A code edited before its town
-(`9G8F+6 Zürich`, `9G8+6X Zürich`), or after its town with text after it (`Zürich 9G8F+6,
-Switzerland`), waits too. Typed after its town, a code waits from its 4th
+(`9G8F+6 Zürich`, `9G8+6X Zürich`), before a label (`9G8F+6(H`, `9G8F+ (Home)`, `Zürich 9G8F+6(Ho`;
+text after the label's `)` on a code alone is searched as you type), or after its town with text after it
+(`Zürich 9G8F+6, Switzerland`), waits too. Typed after its town, a code waits from its 4th
 character (`Zürich 9G8F`) until it is whole (`Zürich 9G8F+6X`), also with a comma after it; the town
 and the code's first 3 characters are searched as you type until then, as house numbers and the end
 of a postcode look the same (`Musterstraße 23c`, `London EC1V 9HX`). In a `geo:` URI's `q=` a short
@@ -315,7 +316,7 @@ code with a town and its `+` as typed (`q=Zürich+9G8F+6X`, `q=9G8F+6X+Zürich`,
 `q=Zürich+9G8F+6X+Switzerland`) waits for Search, as the code does alone. The same holds for the text after `q=` in a `geo:` URI you type, also
 while a percent escape is not typed to its end (`q=47.37%2`, the start of `%2C`, a comma, or
 `q=47%C2`, the start of `%C2%B0`, a degree sign) and while a label is typed after it: a short plus
-code with its `+` as typed (`q=9G8F+6X(Ho`) or any start of a point before the `(` waits for Search
+code with its `+` as typed (`q=9G8F+6X(Ho`) or any start of a point before the `(` (or `%28`) waits for Search
 (text after the label's `)` is searched as you type), and
 `geo:0,0?q=47.37,8.54(Ho` or `geo:0,0?q=8FVC9G8F+6X(Ho` already shows the point. Press Search to look such text up as a name.
 Some road names, postcodes and short words are made of plus-code characters (`M25`, `WC2H`,

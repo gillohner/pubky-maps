@@ -1,0 +1,974 @@
+package to.pubky.maps.osm
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import to.pubky.maps.config.ServerUrl
+import to.pubky.maps.place.OpeningSchedule
+import to.pubky.maps.place.Wheelchair
+import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.KeptBadge
+import to.pubky.maps.write.WritePage
+import to.pubky.maps.write.WriteSection
+import kotlin.random.Random
+
+/** Plain-English message for a place correction that was not sent. */
+fun editNotSentText(answer: OsmEditAnswer): String =
+    when (answer) {
+        is OsmEditAnswer.Refused -> {
+            "OpenStreetMap did not take the edit: ${answer.reason.trimEnd('.')}."
+        }
+
+        is OsmEditAnswer.Conflict -> {
+            "Someone updated this place on OpenStreetMap after you opened it. Your changes were not overwritten."
+        }
+
+        OsmEditAnswer.Deleted -> {
+            "This place was deleted on OpenStreetMap, so it can no longer be edited."
+        }
+
+        OsmEditAnswer.NoAnswer -> {
+            "No answer in time: your edit may be on OpenStreetMap already. Check the place later before sending again."
+        }
+
+        OsmEditAnswer.Failed -> {
+            "Not sent: the server had a problem. Send it again later."
+        }
+
+        OsmEditAnswer.Unauthorized -> {
+            "Your OpenStreetMap sign-in ended. Sign in again to send your edit."
+        }
+
+        is OsmEditAnswer.Sent, OsmEditAnswer.Unreachable -> {
+            "Not sent: no OpenStreetMap server could be reached."
+        }
+    }
+
+/**
+ * Full-screen "Correct this place" flow: edits hours, phone, website, wheelchair, diet, payment, or
+ * closed for good, then previews old vs new values before sending to OpenStreetMap API v0.6.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun OsmEditPage(
+    target: OsmEditTarget,
+    form: OsmPlaceFormState,
+    onFormChange: (OsmPlaceFormState) -> Unit,
+    baseTags: Map<String, String>?,
+    fetching: Boolean,
+    fetchError: OsmEditFetchResult?,
+    reviewing: Boolean,
+    onReview: () -> Unit,
+    onBackToForm: () -> Unit,
+    comment: String,
+    onCommentChange: (String) -> Unit,
+    send: OsmEditSend?,
+    onSend: () -> Unit,
+    onAcceptRemote: (OsmElementSnapshot) -> Unit,
+    onClose: () -> Unit,
+    osmUser: OsmUser?,
+    wrongServerNote: String? = null,
+    onSignIn: (() -> Unit)? = null,
+    onOpenOsmAccount: (() -> Unit)? = null,
+    onDeleteWaiting: (() -> Unit)? = null,
+) {
+    val validation = validateOsmPlaceForm(form, baseTags)
+    val (_, changes) = buildOsmPlaceDiff(baseTags, form)
+    val sending = send == OsmEditSend.Sending
+    val canReview = !fetching && fetchError != OsmEditFetchResult.Deleted && changes.isNotEmpty() && validation.valid
+    val canSend = !sending && !fetching && osmUser != null && wrongServerNote == null && changes.isNotEmpty() && validation.valid
+    val placeLabel = target.name ?: target.osm.routeText
+
+    val barAction: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? =
+        when {
+            send == OsmEditSend.Sent || send == OsmEditSend.Waiting || fetchError == OsmEditFetchResult.Deleted -> {
+                null
+            }
+
+            send is OsmEditSend.NotSent &&
+                (send.answer == OsmEditAnswer.NoAnswer || send.answer == OsmEditAnswer.Deleted) -> {
+                null
+            }
+
+            reviewing -> {
+                {
+                    Button(onClick = onSend, enabled = canSend) {
+                        Text(if (sending) "Sending" else "Send")
+                    }
+                }
+            }
+
+            else -> {
+                {
+                    Button(onClick = onReview, enabled = canReview) {
+                        Text("Review")
+                    }
+                }
+            }
+        }
+
+    val backToFormOnClose =
+        reviewing &&
+            send != OsmEditSend.Sent &&
+            send != OsmEditSend.Waiting &&
+            fetchError != OsmEditFetchResult.Deleted &&
+            (send as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.NoAnswer &&
+            (send as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.Deleted
+
+    WritePage(
+        title = "Correct this place",
+        place = placeLabel,
+        onClose = if (backToFormOnClose) onBackToForm else onClose,
+        action = barAction,
+    ) {
+        when {
+            send == OsmEditSend.Sent -> {
+                EditDone(
+                    title = "Thank you, your edit is on OpenStreetMap",
+                    text = "The place page shows your update now. The map updates later.",
+                    onDone = onClose,
+                )
+            }
+
+            send == OsmEditSend.Waiting -> {
+                EditDone(
+                    title = "Your edit waits on this phone",
+                    text =
+                        "No OpenStreetMap server could be reached. The app tries again by itself as soon as one can be, " +
+                            "also when it is closed. The place page shows your update now.",
+                    onDone = onClose,
+                )
+            }
+
+            fetchError == OsmEditFetchResult.Deleted || (send as? OsmEditSend.NotSent)?.answer == OsmEditAnswer.Deleted -> {
+                Text(
+                    "This place was deleted on OpenStreetMap, so it can no longer be edited.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                if (onDeleteWaiting != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        Button(onClick = onDeleteWaiting) { Text("Delete edit") }
+                        OutlinedButton(onClick = onClose) { Text("Done") }
+                    }
+                } else {
+                    Button(onClick = onClose) { Text("Done") }
+                }
+            }
+
+            send is OsmEditSend.NotSent && send.answer == OsmEditAnswer.NoAnswer -> {
+                EditDone(
+                    title = "No answer in time",
+                    text = editNotSentText(send.answer),
+                    onDone = onClose,
+                )
+            }
+
+            reviewing -> {
+                ReviewSection(
+                    changes = changes,
+                    comment = comment,
+                    onCommentChange = onCommentChange,
+                    surveyed = form.surveyed,
+                    osmUser = osmUser,
+                    wrongServerNote = wrongServerNote,
+                    sending = sending,
+                    send = send,
+                    onSignIn = onSignIn,
+                    onOpenOsmAccount = onOpenOsmAccount,
+                    onBackToForm = onBackToForm,
+                    onAcceptRemote = onAcceptRemote,
+                )
+            }
+
+            else -> {
+                EditAccountBanner(
+                    osmUser = osmUser,
+                    wrongServerNote = wrongServerNote,
+                    onSignIn = onSignIn,
+                    onOpenOsmAccount = onOpenOsmAccount,
+                )
+                if (fetching) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            "Loading current OpenStreetMap details…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else if (fetchError == OsmEditFetchResult.Unreachable || fetchError == OsmEditFetchResult.Failed) {
+                    Text(
+                        "Could not load current OpenStreetMap tags. You can still enter your changes; the app checks OpenStreetMap before sending.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                val alreadyDisused = baseTags != null && isAlreadyDisusedPoi(baseTags)
+                if (alreadyDisused) {
+                    Text(
+                        "This place is already marked closed for good on OpenStreetMap.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                val fieldsEnabled = !fetching && !form.closedForGood
+                WriteSection("Details") {
+                    val hoursTrimmed = form.openingHours.trim()
+                    val hoursHint =
+                        when {
+                            validation.hoursTooLong -> {
+                                "Too long for OpenStreetMap"
+                            }
+
+                            hoursTrimmed.isNotEmpty() && OpeningSchedule.parse(hoursTrimmed) == null -> {
+                                "Check format (e.g. Mo-Fr 09:00-18:00 or 24/7)"
+                            }
+
+                            else -> {
+                                "e.g. Mo-Fr 09:00-18:00; Sa 09:00-14:00"
+                            }
+                        }
+                    OutlinedTextField(
+                        value = form.openingHours,
+                        onValueChange = { onFormChange(form.copy(openingHours = it)) },
+                        enabled = fieldsEnabled,
+                        label = { Text("Opening hours") },
+                        supportingText = { Text(hoursHint) },
+                        isError = validation.hoursTooLong,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = form.phone,
+                        onValueChange = { onFormChange(form.copy(phone = it)) },
+                        enabled = fieldsEnabled,
+                        label = { Text("Phone") },
+                        supportingText = validation.phoneError?.let { msg -> { Text(msg) } },
+                        isError = validation.phoneError != null,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = form.website,
+                        onValueChange = { onFormChange(form.copy(website = it)) },
+                        enabled = fieldsEnabled,
+                        label = { Text("Website") },
+                        supportingText = validation.websiteError?.let { msg -> { Text(msg) } },
+                        isError = validation.websiteError != null,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                WriteSection("Accessibility and diet") {
+                    Text("Wheelchair access", style = MaterialTheme.typography.labelLarge)
+                    unmappedChipOsmValue(baseTags, "wheelchair")?.let { raw ->
+                        Text(
+                            "On OpenStreetMap now: $raw",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        listOf(Wheelchair.Yes to "Yes", Wheelchair.Limited to "Limited", Wheelchair.No to "No").forEach { (choice, label) ->
+                            FilterChip(
+                                selected = form.wheelchair == choice,
+                                onClick = {
+                                    onFormChange(form.copy(wheelchair = if (form.wheelchair == choice) null else choice))
+                                },
+                                enabled = fieldsEnabled,
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Text("Vegan", style = MaterialTheme.typography.labelLarge)
+                    unmappedChipOsmValue(baseTags, "diet:vegan")?.let { raw ->
+                        Text(
+                            "On OpenStreetMap now: $raw",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        OsmDietChoice.entries.forEach { choice ->
+                            FilterChip(
+                                selected = form.vegan == choice,
+                                onClick = { onFormChange(form.copy(vegan = if (form.vegan == choice) null else choice)) },
+                                enabled = fieldsEnabled,
+                                label = { Text(choice.label) },
+                            )
+                        }
+                    }
+                    Text("Vegetarian", style = MaterialTheme.typography.labelLarge)
+                    unmappedChipOsmValue(baseTags, "diet:vegetarian")?.let { raw ->
+                        Text(
+                            "On OpenStreetMap now: $raw",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        OsmDietChoice.entries.forEach { choice ->
+                            FilterChip(
+                                selected = form.vegetarian == choice,
+                                onClick = {
+                                    onFormChange(form.copy(vegetarian = if (form.vegetarian == choice) null else choice))
+                                },
+                                enabled = fieldsEnabled,
+                                label = { Text(choice.label) },
+                            )
+                        }
+                    }
+                }
+
+                WriteSection("Payment") {
+                    OsmPaymentKind.entries.forEach { kind ->
+                        val current = form.payments[kind]
+                        val unknownPayment = unmappedChipOsmValue(baseTags, kind.osmKey)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = Space.sm)) {
+                                Text(kind.label, style = MaterialTheme.typography.bodyLarge)
+                                if (unknownPayment != null) {
+                                    Text(
+                                        "On OpenStreetMap: $unknownPayment",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                                FilterChip(
+                                    selected = current == true,
+                                    onClick = {
+                                        val next = if (current == true) null else true
+                                        onFormChange(form.copy(payments = form.payments + (kind to next)))
+                                    },
+                                    enabled = fieldsEnabled,
+                                    label = { Text("Yes") },
+                                )
+                                FilterChip(
+                                    selected = current == false,
+                                    onClick = {
+                                        val next = if (current == false) null else false
+                                        onFormChange(form.copy(payments = form.payments + (kind to next)))
+                                    },
+                                    enabled = fieldsEnabled,
+                                    label = { Text("No") },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val canMarkClosed = !alreadyDisused && (baseTags == null || primaryPoiTag(baseTags) != null)
+                if (canMarkClosed) {
+                    WriteSection("Place status") {
+                        SwitchOptionRow(
+                            title = "Closed for good",
+                            summary = "Mark this place permanently closed on OpenStreetMap",
+                            checked = form.closedForGood,
+                            enabled = !fetching,
+                            onCheckedChange = { onFormChange(form.copy(closedForGood = it)) },
+                        )
+                        if (form.closedForGood) {
+                            Text(
+                                "Other fields stay unchanged when marking a place closed for good.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                WriteSection("Verification") {
+                    SwitchOptionRow(
+                        title = "I checked this in person",
+                        summary = "Adds source=survey to your OpenStreetMap edit",
+                        checked = form.surveyed,
+                        enabled = !fetching,
+                        onCheckedChange = { onFormChange(form.copy(surveyed = it)) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditAccountBanner(
+    osmUser: OsmUser?,
+    wrongServerNote: String?,
+    onSignIn: (() -> Unit)?,
+    onOpenOsmAccount: (() -> Unit)?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+        KeptBadge(Kept.Public)
+        when {
+            osmUser == null -> {
+                Text(
+                    "Sign in with OpenStreetMap to send edits. Your edits are public under your OpenStreetMap name for good.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (onSignIn != null) {
+                    Button(onClick = onSignIn) { Text("Sign in with OpenStreetMap") }
+                } else if (onOpenOsmAccount != null) {
+                    OutlinedButton(onClick = onOpenOsmAccount) { Text("OpenStreetMap account") }
+                }
+            }
+
+            wrongServerNote != null -> {
+                Text(
+                    wrongServerNote,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                onOpenOsmAccount?.let { open ->
+                    OutlinedButton(onClick = open) { Text("OpenStreetMap account") }
+                }
+            }
+
+            else -> {
+                Text(
+                    "Anyone can see your edit on OpenStreetMap, under your name (${osmUser.displayName}) for good.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewSection(
+    changes: List<OsmEditChange>,
+    comment: String,
+    onCommentChange: (String) -> Unit,
+    surveyed: Boolean,
+    osmUser: OsmUser?,
+    wrongServerNote: String?,
+    sending: Boolean,
+    send: OsmEditSend?,
+    onSignIn: (() -> Unit)?,
+    onOpenOsmAccount: (() -> Unit)?,
+    onBackToForm: () -> Unit,
+    onAcceptRemote: (OsmElementSnapshot) -> Unit,
+) {
+    EditAccountBanner(
+        osmUser = osmUser,
+        wrongServerNote = wrongServerNote,
+        onSignIn = onSignIn,
+        onOpenOsmAccount = onOpenOsmAccount,
+    )
+    Text(
+        "Review changes",
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+    )
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier.padding(Space.lg),
+            verticalArrangement = Arrangement.spacedBy(Space.md),
+        ) {
+            changes.forEach { change ->
+                Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Text(
+                        change.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        "Before: ${change.oldDisplay}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "After: ${change.newDisplay}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+    }
+    OutlinedTextField(
+        value = comment,
+        onValueChange = { if (it.length <= OSM_TAG_MAX_CHARS) onCommentChange(it) },
+        enabled = !sending,
+        label = { Text("Change summary") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (surveyed) {
+        Text(
+            "Source: checked in person (source=survey).",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    val answer = (send as? OsmEditSend.NotSent)?.answer
+    if (answer != null) {
+        Text(
+            editNotSentText(answer),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        if (answer is OsmEditAnswer.Conflict) {
+            ConflictDetails(
+                conflict = answer,
+                onAcceptRemote = onAcceptRemote,
+                onBackToForm = onBackToForm,
+            )
+        } else if (answer == OsmEditAnswer.Unauthorized) {
+            onSignIn?.let { signIn ->
+                Button(onClick = signIn) { Text("Sign in with OpenStreetMap") }
+            } ?: onOpenOsmAccount?.let { open ->
+                OutlinedButton(onClick = open) { Text("OpenStreetMap account") }
+            }
+        }
+    }
+    if (answer !is OsmEditAnswer.Conflict) {
+        OutlinedButton(onClick = onBackToForm, enabled = !sending) { Text("Edit changes") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConflictDetails(
+    conflict: OsmEditAnswer.Conflict,
+    onAcceptRemote: (OsmElementSnapshot) -> Unit,
+    onBackToForm: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+        if (conflict.conflicts.isNotEmpty()) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    Modifier.padding(Space.lg),
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                ) {
+                    conflict.conflicts.forEach { item ->
+                        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                            Text(
+                                item.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Text(
+                                "Your value: ${item.yourValue ?: "Removed"}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Text(
+                                "OpenStreetMap now: ${item.currentOsmValue ?: "Not set"}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+            conflict.liveElement?.let { live ->
+                Button(onClick = { onAcceptRemote(live) }) { Text("Use OpenStreetMap's values") }
+            }
+            OutlinedButton(onClick = onBackToForm) { Text("Back to form") }
+        }
+    }
+}
+
+@Composable
+private fun SwitchOptionRow(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TouchTarget)
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                ),
+    ) {
+        Column(Modifier.weight(1f).padding(end = Space.md)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(Space.sm))
+        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun EditDone(
+    title: String,
+    text: String,
+    onDone: () -> Unit,
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(Space.sm),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Button(onClick = onDone) { Text("Done") }
+}
+
+internal enum class SeenEditSend { MaybeSent, Sent, Waiting }
+
+internal fun OsmEditSend.seen(): SeenEditSend? =
+    when (this) {
+        OsmEditSend.Sending -> SeenEditSend.MaybeSent
+        OsmEditSend.Sent -> SeenEditSend.Sent
+        OsmEditSend.Waiting -> SeenEditSend.Waiting
+        is OsmEditSend.NotSent -> SeenEditSend.MaybeSent.takeIf { answer == OsmEditAnswer.NoAnswer }
+    }
+
+internal fun shownEditSend(
+    live: OsmEditSend?,
+    seen: SeenEditSend?,
+): OsmEditSend? =
+    live ?: when (seen) {
+        SeenEditSend.Sent -> OsmEditSend.Sent
+        SeenEditSend.Waiting -> OsmEditSend.Waiting
+        SeenEditSend.MaybeSent -> OsmEditSend.NotSent(OsmEditAnswer.NoAnswer)
+        null -> null
+    }
+
+private val OsmPlaceFormSaver: Saver<OsmPlaceFormState, Any> =
+    listSaver(
+        save = { form ->
+            listOf(
+                form.openingHours,
+                form.phone,
+                form.website,
+                form.wheelchair?.name,
+                form.vegan?.name,
+                form.vegetarian?.name,
+                form.closedForGood,
+                form.surveyed,
+                form.payments.entries
+                    .mapNotNull { (k, v) -> v?.let { "${k.name}=$it" } }
+                    .joinToString(","),
+            )
+        },
+        restore = { saved ->
+            val paymentsRaw = saved.getOrNull(8) as? String ?: ""
+            val payments =
+                paymentsRaw
+                    .split(',')
+                    .mapNotNull { entry ->
+                        val parts = entry.split('=')
+                        if (parts.size != 2) return@mapNotNull null
+                        val kind = OsmPaymentKind.entries.firstOrNull { it.name == parts[0] } ?: return@mapNotNull null
+                        val value = parts[1].toBooleanStrictOrNull() ?: return@mapNotNull null
+                        kind to value
+                    }.toMap()
+            OsmPlaceFormState(
+                openingHours = saved[0] as? String ?: "",
+                phone = saved[1] as? String ?: "",
+                website = saved[2] as? String ?: "",
+                wheelchair = (saved[3] as? String)?.let { n -> Wheelchair.entries.firstOrNull { it.name == n } },
+                vegan = (saved[4] as? String)?.let { n -> OsmDietChoice.entries.firstOrNull { it.name == n } },
+                vegetarian = (saved[5] as? String)?.let { n -> OsmDietChoice.entries.firstOrNull { it.name == n } },
+                payments = payments,
+                closedForGood = saved[6] as? Boolean ?: false,
+                surveyed = saved[7] as? Boolean ?: false,
+            )
+        },
+    )
+
+/** Live OpenStreetMap place-edit screen wired to [osmEdits], [osmAccount], and [onClose]. */
+@Composable
+fun OsmEditRoute(
+    osmEdits: OsmEditController,
+    target: OsmEditTarget,
+    onClose: () -> Unit,
+    onOpenOsmAccount: () -> Unit,
+    osmAccount: OsmAccountUi? = null,
+    activeServerName: String = "OpenStreetMap",
+    activeServerUrl: String = "",
+    waitingEditId: String? = null,
+) {
+    val waitingEdit = remember(waitingEditId) { waitingEditId?.let { osmEdits.waitingEdit(it) } }
+    val pageId = rememberSaveable(waitingEditId) { waitingEditId ?: Random.nextLong().toULong().toString(36) }
+    var form by rememberSaveable(stateSaver = OsmPlaceFormSaver) {
+        mutableStateOf(
+            if (waitingEdit != null) {
+                val base = waitingEdit.conflict?.liveTags.orEmpty()
+                val patched =
+                    if (waitingEdit.patch.closedForGood) base else waitingEdit.patch.applyTo(base)
+                OsmPlaceFormState
+                    .fromOsmTags(patched)
+                    .copy(closedForGood = waitingEdit.patch.closedForGood, surveyed = waitingEdit.surveyed)
+            } else {
+                OsmPlaceFormState()
+            },
+        )
+    }
+    var formInitialized by rememberSaveable { mutableStateOf(waitingEdit != null) }
+    var baseTagsLoaded by rememberSaveable {
+        mutableStateOf(
+            waitingEdit != null &&
+                (waitingEdit.status == WaitingOsmEditStatus.Deleted || waitingEdit.conflict?.liveTags != null),
+        )
+    }
+    var baseTags by rememberSaveable { mutableStateOf<Map<String, String>?>(waitingEdit?.conflict?.liveTags) }
+    var fetching by remember { mutableStateOf(!baseTagsLoaded && (waitingEdit != null || !formInitialized)) }
+    var fetchError by remember {
+        mutableStateOf<OsmEditFetchResult?>(
+            if (waitingEdit?.status == WaitingOsmEditStatus.Deleted) OsmEditFetchResult.Deleted else null,
+        )
+    }
+    var reviewing by rememberSaveable {
+        mutableStateOf(
+            waitingEdit != null &&
+                waitingEdit.status != WaitingOsmEditStatus.Waiting &&
+                waitingEdit.status != WaitingOsmEditStatus.Deleted,
+        )
+    }
+    var comment by rememberSaveable { mutableStateOf(waitingEdit?.comment.orEmpty()) }
+    var seen by rememberSaveable { mutableStateOf<SeenEditSend?>(null) }
+    var clearedWaitingSend by rememberSaveable { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+
+    val sends by osmEdits.sends.collectAsStateWithLifecycle()
+    val live = sends[pageId]
+    LaunchedEffect(live, attempt) {
+        when {
+            live == null -> Unit
+            live is OsmEditSend.NotSent && live.answer != OsmEditAnswer.NoAnswer -> seen = null
+            else -> seen = live.seen()
+        }
+    }
+
+    val accountState =
+        osmAccount
+            ?.controller
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val signedIn = (accountState as? OsmAccountState.SignedIn)?.takeUnless { it.signingOut }
+    val wrongServerNote =
+        signedIn?.takeIf { activeServerUrl.isNotEmpty() && ServerUrl.parse(it.serverUrl) != ServerUrl.parse(activeServerUrl) }?.let {
+            "Your OpenStreetMap sign-in is on ${it.serverName}, while Settings uses $activeServerName."
+        }
+
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(target.osm, waitingEditId) {
+        if (baseTagsLoaded || (waitingEdit == null && formInitialized)) {
+            fetching = false
+            return@LaunchedEffect
+        }
+        fetching = true
+        fetchError = null
+        when (val result = osmEdits.fetchLive(target.osm)) {
+            is OsmEditFetchResult.Loaded -> {
+                baseTags = result.element.tags
+                baseTagsLoaded = true
+                form =
+                    if (waitingEdit != null) {
+                        val patched =
+                            if (waitingEdit.patch.closedForGood) {
+                                result.element.tags
+                            } else {
+                                waitingEdit.patch.applyTo(result.element.tags)
+                            }
+                        OsmPlaceFormState
+                            .fromOsmTags(patched)
+                            .copy(closedForGood = waitingEdit.patch.closedForGood, surveyed = waitingEdit.surveyed)
+                    } else {
+                        OsmPlaceFormState.fromOsmTags(result.element.tags)
+                    }
+                formInitialized = true
+            }
+
+            OsmEditFetchResult.Deleted -> {
+                fetchError = OsmEditFetchResult.Deleted
+            }
+
+            OsmEditFetchResult.Unreachable, OsmEditFetchResult.Failed -> {
+                fetchError = result
+            }
+        }
+        fetching = false
+    }
+
+    val close = {
+        osmEdits.forget(pageId)
+        onClose()
+    }
+    val restoredWaitingSend =
+        if (!clearedWaitingSend) {
+            waitingEdit?.takeIf { it.status != WaitingOsmEditStatus.Waiting }?.let { OsmEditSend.NotSent(it.toAnswer()) }
+        } else {
+            null
+        }
+    val shownSend = shownEditSend(live, seen) ?: restoredWaitingSend
+    val backToFormOnSystemBack =
+        reviewing &&
+            shownSend != OsmEditSend.Sent &&
+            shownSend != OsmEditSend.Waiting &&
+            fetchError != OsmEditFetchResult.Deleted &&
+            (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.NoAnswer &&
+            (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.Deleted
+    SystemBack(
+        onBack =
+            if (backToFormOnSystemBack) {
+                {
+                    osmEdits.clearSend(pageId)
+                    seen = null
+                    clearedWaitingSend = true
+                    reviewing = false
+                }
+            } else {
+                close
+            },
+    )
+
+    OsmEditPage(
+        target = target,
+        form = form,
+        onFormChange = {
+            form = it
+            formInitialized = true
+        },
+        baseTags = baseTags,
+        fetching = fetching,
+        fetchError = fetchError,
+        reviewing = reviewing,
+        onReview = {
+            val (_, changes) = buildOsmPlaceDiff(baseTags, form)
+            if (comment.isBlank()) {
+                comment = buildOsmChangesetComment(target.name, changes, form.closedForGood)
+            }
+            reviewing = true
+        },
+        onBackToForm = {
+            osmEdits.clearSend(pageId)
+            seen = null
+            clearedWaitingSend = true
+            reviewing = false
+        },
+        comment = comment,
+        onCommentChange = { comment = it },
+        send = shownSend,
+        onSend = {
+            val (patch, changes) = buildOsmPlaceDiff(baseTags, form)
+            val sendComment = comment.trim().ifEmpty { buildOsmChangesetComment(target.name, changes, form.closedForGood) }
+            clearedWaitingSend = true
+            osmEdits.send(pageId, target, patch, sendComment, form.surveyed)
+            osmEdits.sends.value[pageId]?.let { s ->
+                seen = if (s is OsmEditSend.NotSent && s.answer != OsmEditAnswer.NoAnswer) null else s.seen()
+            }
+            attempt++
+        },
+        onAcceptRemote = { remote ->
+            osmEdits.clearSend(pageId)
+            if (waitingEditId != null) osmEdits.withdraw(waitingEditId)
+            seen = null
+            clearedWaitingSend = true
+            fetchError = null
+            baseTags = remote.tags
+            baseTagsLoaded = true
+            form = OsmPlaceFormState.fromOsmTags(remote.tags).copy(surveyed = form.surveyed)
+            formInitialized = true
+            comment = ""
+            reviewing = false
+        },
+        onClose = close,
+        osmUser = signedIn?.user,
+        wrongServerNote = wrongServerNote,
+        onSignIn = osmAccount?.let { { scope.launch { onOpenOsmAccount() } } },
+        onOpenOsmAccount = onOpenOsmAccount,
+        onDeleteWaiting =
+            waitingEditId?.let { id ->
+                {
+                    osmEdits.withdraw(id)
+                    close()
+                }
+            },
+    )
+}

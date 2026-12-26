@@ -44,12 +44,14 @@ sealed interface OsmAccountState {
     ) : OsmAccountState
 }
 
-/** Bearer credentials used by [HttpOsmNotes] for a matching [serverUrl]; [toString] is redacted. */
+/** Bearer credentials used by [HttpOsmNotes] and [HttpOsmEdits] for a matching [serverUrl]; [toString] is redacted. */
 data class OsmNoteAuth(
     val serverUrl: String,
     val accessToken: String,
+    val userId: Long? = null,
+    val signInId: String? = null,
 ) {
-    override fun toString(): String = "OsmNoteAuth(serverUrl=$serverUrl, accessToken=<redacted>)"
+    override fun toString(): String = "OsmNoteAuth(serverUrl=$serverUrl, userId=$userId, accessToken=<redacted>)"
 }
 
 private const val OSM_SESSION_ENDED = "Your OpenStreetMap sign-in ended. Please sign in again."
@@ -71,6 +73,7 @@ class OsmAccountController(
     private val io: CoroutineDispatcher = Dispatchers.Default,
     private val createVerifier: () -> String = ::generatePkceVerifier,
     private val createState: () -> String = ::generateOAuthState,
+    private val createSignInId: () -> String = ::generateOAuthState,
 ) {
     private val mutableState = MutableStateFlow<OsmAccountState>(OsmAccountState.Loading)
     val state: StateFlow<OsmAccountState> = mutableState.asStateFlow()
@@ -104,18 +107,26 @@ class OsmAccountController(
             try {
                 val savedSession = io { secrets.read(SecretStore.OSM_SESSION) }?.let(::decodeOsmCredentials)
                 if (savedSession != null) {
-                    credentials = savedSession
+                    val session =
+                        if (savedSession.signInId != null) {
+                            savedSession
+                        } else {
+                            savedSession.copy(signInId = createSignInId()).also { upgraded ->
+                                runCatching { io { secrets.write(SecretStore.OSM_SESSION, encodeOsmCredentials(upgraded)) } }
+                            }
+                        }
+                    credentials = session
                     pending = null
                     io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
                     mutableState.value =
                         OsmAccountState.SignedIn(
-                            user = savedSession.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
-                            serverName = savedSession.serverName,
-                            serverUrl = savedSession.serverUrl,
+                            user = session.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
+                            serverName = session.serverName,
+                            serverUrl = session.serverUrl,
                         )
                     restored.complete(Unit)
-                    if (savedSession.user == null) {
-                        refreshStoredUser(savedSession)
+                    if (session.user == null) {
+                        refreshStoredUser(session)
                     }
                     return@enqueue
                 }
@@ -228,6 +239,7 @@ class OsmAccountController(
                                     clientId = flow.clientId,
                                     accessToken = tokenResult.accessToken,
                                     user = user,
+                                    signInId = createSignInId(),
                                 )
                             io { secrets.write(SecretStore.OSM_SESSION, encodeOsmCredentials(stored)) }
                             credentials = stored
@@ -267,8 +279,8 @@ class OsmAccountController(
         }
     }
 
-    /** Revokes the OAuth 2 token (best effort), clears [SecretStore], and runs [afterSignedOut]. */
-    fun signOut(afterSignedOut: () -> Unit = {}) {
+    /** Revokes the OAuth 2 token (best effort), clears [SecretStore], and runs [afterSignedOut] before reporting signed out. */
+    fun signOut(afterSignedOut: suspend () -> Unit = {}) {
         enqueue {
             val current = credentials
             if (current == null) {
@@ -306,7 +318,7 @@ class OsmAccountController(
         val active = credentials ?: return null
         val shown = mutableState.value as? OsmAccountState.SignedIn
         if (shown?.signingOut == true) return null
-        return OsmNoteAuth(active.serverUrl, active.accessToken)
+        return OsmNoteAuth(active.serverUrl, active.accessToken, active.user?.id, active.signInId)
     }
 
     /** Clears the stored session if [rejectedToken] matches the active session (e.g. HTTP 401 from OSM). */

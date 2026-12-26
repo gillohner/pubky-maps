@@ -1,7 +1,8 @@
 # OpenStreetMap account
 
 You can optionally sign in with an OpenStreetMap account to send map notes under your
-OpenStreetMap name. Everything else in Pubky Maps works without an OpenStreetMap account.
+OpenStreetMap name and to correct OpenStreetMap place details. Everything else in Pubky Maps works
+without an OpenStreetMap account.
 
 ## What you can do
 
@@ -10,6 +11,44 @@ OpenStreetMap name. Everything else in Pubky Maps works without an OpenStreetMap
   `S256`, scopes `read_prefs`, `write_api` and `write_notes`, returning to `pubkymaps://osm`).
 - See your OpenStreetMap display name and refresh it, or tap **Sign out** to revoke the token on
   the server (`/oauth2/revoke`) and remove it from the phone.
+- On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
+  website, wheelchair access, vegan and vegetarian diet options, payment methods, or to mark a
+  place closed for good (`disused:<tag>`).
+
+## Correcting a place
+
+- **Read live first:** opening **Correct this place** reads the live object from OpenStreetMap API
+  v0.6 (`/api/0.6/<type>/<id>.json`). If the object was deleted (`410`), the page stops and tells
+  you.
+- **Review before sending:** tapping **Review** shows each changed field's **Before** and **After**
+  values, the plain-English changeset summary, and whether **I checked this in person**
+  (`source=survey`) is set.
+- **Safe updates and conflicts (`409`):** right before writing, the app reads the live OpenStreetMap
+  object again, preserves every untouched tag, opens one changeset per nearby batch (within 5 km,
+  with `created_by=Pubky Maps <version>`), and writes only your changes against the live version.
+  If someone updated a changed tag meanwhile or the server returns `409 Conflict`, both values are
+  shown side by side and nothing is overwritten.
+- **Offline edits:** if no OpenStreetMap server can be reached, the edit waits in `note-outbox.db`,
+  is bound to the OpenStreetMap server and account that wrote it (matching by user ID or by that
+  sign-in's ID until the user ID is known, never matching two unknown accounts, and writing the
+  user ID into waiting edits once it is read for that sign-in), shows under **Notes & edits
+  waiting** in Settings, and flushes through the background outbox job once online. Server errors,
+  rate limits (`429`), timeouts and interrupted runs stay in the outbox and try again safely
+  (since the live object is read first); `401 Unauthorized` holds the edit until that same account
+  signs in again; conflicts, refusals and deleted places stay listed with the reason and open for
+  review when tapped without keeping the background job running. Signing out of OpenStreetMap
+  deletes waiting edits before sign-out completes.
+- **Offline baseline checks:** edits entered offline without reading live OpenStreetMap tags check
+  for any non-empty live value (including `contact:phone` and `contact:website`), use what an
+  earlier waiting or sent edit of the same place set as their baseline so consecutive offline fixes
+  do not conflict with each other, and require confirmation against the live primary place kind
+  when closing a place for good.
+- **Immediate local view:** as soon as you send or queue an edit, the place page displays the new
+  values with **"The map updates later."** (or **"Closed for good"**, cleared if the place is
+  edited again while open). A sent local view leaves once a live OpenStreetMap read shows it was
+  reverted or superseded, once a newer card or kept details catch up, or after 7 days.
+- Moving or deleting objects and drawing lines or areas are not supported, and values from Pinakes,
+  Overture, Mangrove or other maps are never copied into OpenStreetMap edits.
 
 ## How sign-in works
 
@@ -41,6 +80,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`:
 - `osm/OsmAuth.kt`: PKCE `S256`, authorization URL, callback parser, OAuth token/user/revoke HTTP client.
 - `osm/OsmAccountController.kt`: serialized sign-in, restore, refresh, 401 clearing and sign-out queue.
 - `osm/OsmAccountScreen.kt`: Settings row and account screen.
+- `osm/OsmEdits.kt`, `osm/OsmPlaceForm.kt`, `osm/OsmEditOutbox.kt`, `osm/OsmEditController.kt`, `osm/OsmEditPage.kt`: OpenStreetMap API v0.6 place-correction client, form diffing, changeset batching, outbox queue and edit screen.
 - `androidApp/src/main/AndroidManifest.xml`, `androidApp/src/main/kotlin/to/pubky/maps/android/links/AndroidLinks.kt`: `pubkymaps://osm` callback handling.
 
 ## Decisions

@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
@@ -959,6 +961,9 @@ private fun RouteSummary(
     )
 }
 
+/** Dispatcher used to build a route's GPX file off the main thread; overridden in tests for deterministic scheduling. */
+val LocalRouteGpxDispatcher = compositionLocalOf<CoroutineDispatcher> { Dispatchers.Default }
+
 /**
  * **More** on a found route: Share as GPX file (a route with a line to write), Map data (the routing
  * server's credit) and Report a map error. The file is written off the main thread: a long car route
@@ -974,6 +979,7 @@ private fun RouteMore(
     var open by remember { mutableStateOf(false) }
     val directions = ui.directions
     val shareCooldown = rememberShareCooldown((directions.status as? RouteStatus.Found)?.route)
+    val gpxDispatcher = LocalRouteGpxDispatcher.current
     Box {
         IconButton(onClick = { open = true }) { Icon(AppIcons.MoreVert, contentDescription = "More") }
         AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -983,7 +989,7 @@ private fun RouteMore(
                     onClick = {
                         open = false
                         shareCooldown.launch {
-                            val file = withContext(Dispatchers.Default) { routeGpxFile(placeName, directions) } ?: return@launch false
+                            val file = withContext(gpxDispatcher) { routeGpxFile(placeName, directions) } ?: return@launch false
                             shareGpx(file)
                             true
                         }

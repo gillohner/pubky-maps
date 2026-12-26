@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -67,14 +68,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.datetime.DatePeriod
@@ -136,7 +140,7 @@ internal fun transitChangesText(transfers: Int): String =
         else -> "$transfers changes"
     }
 
-/** Spoken occupancy label for TalkBack on a train leg when occupancy is medium or high. */
+/** Spoken occupancy label for TalkBack on a train leg and on trip cards when occupancy is medium or high. */
 internal fun occupancySpokenText(occupancy: TransitOccupancy): String {
     fun word(v: Int?): String? =
         when (v) {
@@ -153,21 +157,33 @@ internal fun occupancySpokenText(occupancy: TransitOccupancy): String {
     return if (parts.isEmpty()) "Occupancy" else "Occupancy: ${parts.joinToString(", ")}"
 }
 
-/** Human-readable occupancy label (`"1st Low · 2nd Med"`), or null when unknown. */
-internal fun occupancyText(occupancy: TransitOccupancy?): String? {
-    if (occupancy == null || !occupancy.isKnown) return null
+/** Small people icon for medium or high occupancy, tinted error when high, with optional spoken label. */
+@Composable
+private fun TransitOccupancyIcon(
+    occupancy: TransitOccupancy,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = occupancySpokenText(occupancy),
+) {
+    val high = occupancy.firstClass == 3 || occupancy.secondClass == 3
+    Icon(
+        AppIcons.Group,
+        contentDescription = contentDescription,
+        tint = if (high) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.size(16.dp),
+    )
+}
 
-    fun level(v: Int?): String? =
-        when (v) {
-            1 -> "Low"
-            2 -> "Med"
-            3 -> "High"
-            else -> null
-        }
-    return listOfNotNull(
-        level(occupancy.firstClass)?.let { "1st $it" },
-        level(occupancy.secondClass)?.let { "2nd $it" },
-    ).joinToString(" · ").takeIf { it.isNotEmpty() }
+/**
+ * Keeps English/numeric strings reading left-to-right while aligning them to the layout's start
+ * (right edge in RTL) so weighted labels stay beside their leading icon.
+ */
+@Composable
+private fun TextStyle.ltrAlignedToLayoutStart(): TextStyle {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    return copy(
+        textDirection = TextDirection.Ltr,
+        textAlign = if (rtl) TextAlign.Right else TextAlign.Left,
+    )
 }
 
 /**
@@ -466,7 +482,7 @@ internal fun TransitTripList(
 ) {
     Column(
         modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),
-        verticalArrangement = Arrangement.spacedBy(Space.sm),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         if (found.plan.previousCursor != null) {
             TextButton(
@@ -480,6 +496,9 @@ internal fun TransitTripList(
             }
         }
         found.plan.itineraries.forEachIndexed { index, trip ->
+            if (index > 0) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
             TransitTripCard(
                 itinerary = trip,
                 selected = index == found.selectedIndex,
@@ -546,7 +565,7 @@ private fun TransitAttributionFooter(enrichedBySwiss: Boolean) {
     }
 }
 
-/** One SBB-style selectable connection card in [TransitTripList]. */
+/** One box-free selectable connection row in [TransitTripList]. */
 @Composable
 internal fun TransitTripCard(
     itinerary: TransitItinerary,
@@ -556,13 +575,11 @@ internal fun TransitTripCard(
     modifier: Modifier = Modifier,
     explicitTime: Boolean = false,
 ) {
-    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-    val borderWidth = if (selected) 2.dp else 1.dp
     val container =
         if (selected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            Color.Transparent
         }
     val spoken = transitCardDescription(itinerary, now, explicitTime)
     Surface(
@@ -576,9 +593,8 @@ internal fun TransitTripCard(
                 },
         shape = MaterialTheme.shapes.medium,
         color = container,
-        border = BorderStroke(borderWidth, borderColor),
     ) {
-        Box(Modifier.padding(horizontal = Space.lg, vertical = Space.md)) {
+        Box(Modifier.padding(horizontal = Space.md, vertical = Space.md)) {
             TransitTripCardContent(itinerary = itinerary, now = now, compact = false, explicitTime = explicitTime)
         }
     }
@@ -645,19 +661,15 @@ private fun TransitTripCardContent(
             ) {
                 ClockWithDelay(depText, depDelay, errorColor)
                 Spacer(Modifier.width(Space.sm))
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        summaryText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    HorizontalDivider(
-                        Modifier.padding(horizontal = Space.sm, vertical = 2.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
-                }
+                Text(
+                    summaryText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                )
                 Spacer(Modifier.width(Space.sm))
                 ClockWithDelay(arrText, arrDelay, errorColor)
             }
@@ -686,10 +698,10 @@ private fun TransitTripCardContent(
             }
         }
 
-        // Boarding stop, platform, walk to stop, occupancy, cancellation, tight change.
+        // Boarding stop, platform, walk to stop, medium/high occupancy icon, cancellation, tight change.
         val platform = firstTransit?.from?.shownTrack
         val walk = itinerary.initialWalk?.takeIf { it.durationSeconds >= 60 || (it.distanceMeters ?: 0.0) >= 50 }
-        val occupancy = occupancyText(itinerary.occupancy)
+        val occupancy = itinerary.occupancy?.takeIf { it.hasMediumOrHigh }
         val boardingName = firstTransit?.from?.name?.takeIf { it.isNotBlank() && it != "START" }
         val tightTransfer =
             if (!itinerary.hasCancelledLeg && !itinerary.hasMissedConnection) {
@@ -710,6 +722,7 @@ private fun TransitTripCardContent(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(Space.md),
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 if (itinerary.hasCancelledLeg) {
                     Text(
@@ -779,12 +792,10 @@ private fun TransitTripCardContent(
                     )
                 }
                 if (occupancy != null) {
-                    val high = itinerary.occupancy?.firstClass == 3 || itinerary.occupancy?.secondClass == 3
-                    Text(
+                    TransitOccupancyIcon(
                         occupancy,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (high) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (high) errorColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterVertically).testTag("transit-card-occupancy"),
+                        contentDescription = null,
                     )
                 }
             }
@@ -920,7 +931,7 @@ internal fun transitCardDescription(
         first?.from?.shownTrack?.let { track ->
             spokenPlatformLabel(track, first.mode)
         }
-    val occ = occupancyText(itinerary.occupancy)
+    val occ = itinerary.occupancy?.takeIf { it.hasMediumOrHigh }?.let(::occupancySpokenText)
     val tight =
         if (!itinerary.hasCancelledLeg && !itinerary.hasMissedConnection && itinerary.hasTightConnection) {
             "Tight change"
@@ -985,14 +996,14 @@ internal fun TransitTripPageHeader(
                 {
                     Text(
                         headerTimes,
-                        style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Ltr),
+                        style = MaterialTheme.typography.titleMedium.ltrAlignedToLayoutStart(),
                         fontWeight = FontWeight.Bold,
                     )
                 },
                 {
                     Text(
                         summary,
-                        style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                        style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
@@ -1446,7 +1457,7 @@ private fun TransitTimelineWalkRow(
             )
             Text(
                 label,
-                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
+                style = MaterialTheme.typography.bodyMedium.ltrAlignedToLayoutStart(),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
@@ -1566,7 +1577,7 @@ private fun TransitTimelineTransferRow(
                 )
                 Text(
                     text,
-                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                    style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
                     fontWeight = if (transfer.missedConnection || transfer.tightConnection) FontWeight.SemiBold else FontWeight.Medium,
                     color = contentColor,
                     modifier = Modifier.weight(1f),
@@ -1632,7 +1643,6 @@ private fun TransitLegTimeline(
     val durLabel = durationText(leg.durationSeconds.toDouble())
     val rideText = if (leg.intermediateStops.isEmpty()) "$durLabel · Non-stop" else durLabel
     val showOccupancy = leg.mode in RAIL_MODES && legOccupancy?.hasMediumOrHigh == true
-    val highOccupancy = legOccupancy?.firstClass == 3 || legOccupancy?.secondClass == 3
     val canFocusLeg = leg.boundingBox() != null
     val largeFont = LocalDensity.current.fontScale >= 1.3f
 
@@ -1684,12 +1694,7 @@ private fun TransitLegTimeline(
                             )
                         }
                         if (showOccupancy) {
-                            Icon(
-                                AppIcons.Group,
-                                contentDescription = occupancySpokenText(legOccupancy),
-                                tint = if (highOccupancy) errorColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp).align(Alignment.CenterVertically),
-                            )
+                            TransitOccupancyIcon(legOccupancy, Modifier.align(Alignment.CenterVertically))
                         }
                         if (leg.cancelled) {
                             Text(
@@ -1719,7 +1724,7 @@ private fun TransitLegTimeline(
                     ) {
                         Text(
                             rideText,
-                            style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                            style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1914,7 +1919,7 @@ private fun TransitTimelineStopRow(
                     dwellText,
                     style =
                         (if (isMajor) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall)
-                            .copy(textDirection = TextDirection.Ltr),
+                            .ltrAlignedToLayoutStart(),
                     fontWeight = if (isMajor) FontWeight.Bold else FontWeight.Medium,
                     color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 )
@@ -2124,7 +2129,7 @@ internal fun TransitTripRunView(
                     ).joinToString(" · ")
                 Text(
                     summary,
-                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                    style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Column(
@@ -2279,7 +2284,7 @@ internal fun DepartureRunBody(
         }
         Text(
             summary,
-            style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+            style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Column(

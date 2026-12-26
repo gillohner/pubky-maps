@@ -1,5 +1,9 @@
 package to.pubky.maps.search
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runTest
 import to.pubky.maps.links.GeoPoint
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -206,6 +210,51 @@ class MultilingualCategorySearchTest {
         assertEquals("FJ", CountryLanguages.countryCodeOf(GeoPoint(-18.1416, 178.4419)), "Suva, Fiji")
         assertEquals("RU", CountryLanguages.countryCodeOf(GeoPoint(64.7337, 177.4968)), "Anadyr, Russia")
     }
+
+    @Test
+    fun previouslyMissingIsoTerritoriesResolveCountryAndPresetLanguages() {
+        assertEquals("AZ", CountryLanguages.countryCodeOf(GeoPoint(40.4093, 49.8671)), "Baku, Azerbaijan")
+        assertEquals("KH", CountryLanguages.countryCodeOf(GeoPoint(11.5564, 104.9282)), "Phnom Penh, Cambodia")
+        assertEquals("LA", CountryLanguages.countryCodeOf(GeoPoint(17.9757, 102.6331)), "Vientiane, Laos")
+        assertEquals("MM", CountryLanguages.countryCodeOf(GeoPoint(16.8409, 96.1735)), "Yangon, Myanmar")
+        assertEquals("FO", CountryLanguages.countryCodeOf(GeoPoint(62.0079, -6.7910)), "Tórshavn, Faroe Islands")
+        assertEquals("GI", CountryLanguages.countryCodeOf(GeoPoint(36.1408, -5.3536)), "Gibraltar")
+        assertEquals("TV", CountryLanguages.countryCodeOf(GeoPoint(-8.5211, 179.1962)), "Funafuti, Tuvalu")
+        assertEquals("AQ", CountryLanguages.countryCodeOf(GeoPoint(-77.85, 166.67)), "McMurdo, Antarctica")
+        assertEquals("AQ", CountryLanguages.countryCodeOf(GeoPoint(-78.46, 106.84)), "Vostok, Antarctica")
+        assertEquals("AQ", CountryLanguages.countryCodeOf(GeoPoint(-89.0, 0.0)), "South Pole, Antarctica")
+
+        val kinshasa = GeoPoint(-4.3276, 15.3136)
+        assertEquals("CD", CountryLanguages.countryCodeOf(kinshasa), "Kinshasa, DR Congo")
+        val cdLangs = CountryLanguages.languagesFor(kinshasa, phoneLanguage = "en")
+        assertTrue("fr" in cdLangs, "Expected French for DR Congo: $cdLangs")
+        assertEquals(OsmTag("amenity", "pharmacy"), searchCategoryOf("pharmacie", cdLangs)?.tags?.first())
+        assertEquals(OsmTag("shop", "bakery"), searchCategoryOf("boulangerie", cdLangs)?.tags?.first())
+
+        val dili = GeoPoint(-8.5569, 125.5603)
+        assertEquals("TL", CountryLanguages.countryCodeOf(dili), "Dili, Timor-Leste")
+        val tlLangs = CountryLanguages.languagesFor(dili, phoneLanguage = "en")
+        assertTrue("pt" in tlLangs, "Expected Portuguese for Timor-Leste: $tlLangs")
+        assertEquals(OsmTag("amenity", "pharmacy"), searchCategoryOf("farmácia", tlLangs)?.tags?.first())
+    }
+
+    @Test
+    fun concurrentEnsureLoadedResolvesPresetsAndCountriesCleanly() =
+        runTest {
+            CategoryPresets.clearLoadedForTest()
+            CountryLanguages.clearLoadedForTest()
+            val jobs =
+                (1..6).map {
+                    async {
+                        CategoryPresets.ensureLoaded(Dispatchers.Default)
+                        CountryLanguages.ensureLoaded(Dispatchers.Default)
+                    }
+                }
+            jobs.awaitAll()
+            assertTrue(CategoryPresets.isLoaded())
+            assertEquals("CD", CountryLanguages.countryCodeIfLoaded(GeoPoint(-4.3276, 15.3136)))
+            assertEquals(OsmTag("amenity", "pharmacy"), searchCategoryOf("pharmacie", listOf("fr"))?.tags?.first())
+        }
 
     @Test
     fun namedPlacesAddressesAndBrandsAreNeverTurnedIntoCategories() {

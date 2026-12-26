@@ -91,7 +91,7 @@ in an Android backup.
 | `offline-places.db` | The offline place index and the OSM details of offline areas | Kept |
 | `overpass-cache.db` | Cached Overpass 1/64° grid cells for map layers (Wheelchair access, Vegan, Trail conditions, Foraging forests), kept up to 7 days | Kept |
 | `offline-pubky-places.db` | Pubky places of offline areas and their Tags from Nexus | Kept |
-| `note-outbox.db` | Map notes waiting to be sent | Anonymous notes kept; signed-in OSM notes deleted on OSM sign-out |
+| `note-outbox.db` | Map notes and OpenStreetMap place edits waiting to be sent, plus local optimistic place-page overrides | Anonymous notes and sent local overrides kept; signed-in OSM notes and pending edits deleted on OSM sign-out |
 | `bitcoin-places.json` | BTC Map's places for the [Bitcoin layer](features/map.md#bitcoin), when they were last brought up to date and BTC Map's latest change among them | Kept |
 | `regions/` | The signed list of offline regions as fetched (`manifest.json`), when it was last fetched, the regions on the phone and their downloads (`regions.json`), the region packs, the regions' search and Overture files (`<region>.search.db`, `<region>.overture.db`, SQLite, opened read-only), the parts being downloaded and the regions' boundaries (`boundaries-<sha256>.geojson.gz`) | Kept |
 | `typed-posts.json` | The app index of [typed posts](features/typed-posts.md#where-they-come-from) (experimental): yours and those of the people you follow | Deleted |

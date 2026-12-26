@@ -1496,8 +1496,9 @@ object ServerDefaults {
 
     /**
      * ISO 3166-1 alpha-2 country code to Geofabrik continent extract served by `ovp.dresel.systems`,
-     * measured live against each endpoint for every country polygon in `countries.tsv.gz`.
-     * Multi-continent codes (`RU`, `FR`, `ES`, `NL`) split by coordinates in [overpassContinentUrlsFor].
+     * measured live against each endpoint for every country polygon in `countries.tsv.gz` (`AQ`
+     * has no extract on `ovp.dresel.systems`, so it is deferred). Multi-continent codes (`RU`,
+     * `FR`, `ES`, `NL`, `UM`) split by coordinates in [overpassContinentUrlsFor].
      */
     internal val countryOverpassContinents: Map<String, String> =
         mapOf(
@@ -1517,9 +1518,11 @@ object ServerDefaults {
             "EE" to DRESEL_EUROPE_OVERPASS_URL,
             "ES" to DRESEL_EUROPE_OVERPASS_URL,
             "FI" to DRESEL_EUROPE_OVERPASS_URL,
+            "FO" to DRESEL_EUROPE_OVERPASS_URL,
             "FR" to DRESEL_EUROPE_OVERPASS_URL,
             "GB" to DRESEL_EUROPE_OVERPASS_URL,
             "GG" to DRESEL_EUROPE_OVERPASS_URL,
+            "GI" to DRESEL_EUROPE_OVERPASS_URL,
             "GR" to DRESEL_EUROPE_OVERPASS_URL,
             "HR" to DRESEL_EUROPE_OVERPASS_URL,
             "HU" to DRESEL_EUROPE_OVERPASS_URL,
@@ -1597,6 +1600,7 @@ object ServerDefaults {
             "CO" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
             "EC" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
             "FK" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "GS" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
             "GY" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
             "PE" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
             "PY" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
@@ -1608,6 +1612,7 @@ object ServerDefaults {
             "BI" to DRESEL_AFRICA_OVERPASS_URL,
             "BJ" to DRESEL_AFRICA_OVERPASS_URL,
             "BW" to DRESEL_AFRICA_OVERPASS_URL,
+            "CD" to DRESEL_AFRICA_OVERPASS_URL,
             "CF" to DRESEL_AFRICA_OVERPASS_URL,
             "CG" to DRESEL_AFRICA_OVERPASS_URL,
             "CI" to DRESEL_AFRICA_OVERPASS_URL,
@@ -1661,6 +1666,7 @@ object ServerDefaults {
             "AE" to DRESEL_ASIA_OVERPASS_URL,
             "AF" to DRESEL_ASIA_OVERPASS_URL,
             "AM" to DRESEL_ASIA_OVERPASS_URL,
+            "AZ" to DRESEL_ASIA_OVERPASS_URL,
             "BD" to DRESEL_ASIA_OVERPASS_URL,
             "BH" to DRESEL_ASIA_OVERPASS_URL,
             "BN" to DRESEL_ASIA_OVERPASS_URL,
@@ -1677,12 +1683,15 @@ object ServerDefaults {
             "JO" to DRESEL_ASIA_OVERPASS_URL,
             "JP" to DRESEL_ASIA_OVERPASS_URL,
             "KG" to DRESEL_ASIA_OVERPASS_URL,
+            "KH" to DRESEL_ASIA_OVERPASS_URL,
             "KP" to DRESEL_ASIA_OVERPASS_URL,
             "KR" to DRESEL_ASIA_OVERPASS_URL,
             "KW" to DRESEL_ASIA_OVERPASS_URL,
             "KZ" to DRESEL_ASIA_OVERPASS_URL,
+            "LA" to DRESEL_ASIA_OVERPASS_URL,
             "LB" to DRESEL_ASIA_OVERPASS_URL,
             "LK" to DRESEL_ASIA_OVERPASS_URL,
+            "MM" to DRESEL_ASIA_OVERPASS_URL,
             "MN" to DRESEL_ASIA_OVERPASS_URL,
             "MO" to DRESEL_ASIA_OVERPASS_URL,
             "MV" to DRESEL_ASIA_OVERPASS_URL,
@@ -1698,6 +1707,7 @@ object ServerDefaults {
             "SY" to DRESEL_ASIA_OVERPASS_URL,
             "TH" to DRESEL_ASIA_OVERPASS_URL,
             "TJ" to DRESEL_ASIA_OVERPASS_URL,
+            "TL" to DRESEL_ASIA_OVERPASS_URL,
             "TM" to DRESEL_ASIA_OVERPASS_URL,
             "TW" to DRESEL_ASIA_OVERPASS_URL,
             "UZ" to DRESEL_ASIA_OVERPASS_URL,
@@ -1709,6 +1719,7 @@ object ServerDefaults {
             "FJ" to DRESEL_OCEANIA_OVERPASS_URL,
             "FM" to DRESEL_OCEANIA_OVERPASS_URL,
             "GU" to DRESEL_OCEANIA_OVERPASS_URL,
+            "HM" to DRESEL_OCEANIA_OVERPASS_URL,
             "KI" to DRESEL_OCEANIA_OVERPASS_URL,
             "MH" to DRESEL_OCEANIA_OVERPASS_URL,
             "MP" to DRESEL_OCEANIA_OVERPASS_URL,
@@ -1724,6 +1735,8 @@ object ServerDefaults {
             "SB" to DRESEL_OCEANIA_OVERPASS_URL,
             "TF" to DRESEL_OCEANIA_OVERPASS_URL,
             "TO" to DRESEL_OCEANIA_OVERPASS_URL,
+            "TV" to DRESEL_OCEANIA_OVERPASS_URL,
+            "UM" to DRESEL_OCEANIA_OVERPASS_URL,
             "VU" to DRESEL_OCEANIA_OVERPASS_URL,
             "WF" to DRESEL_OCEANIA_OVERPASS_URL,
             "WS" to DRESEL_OCEANIA_OVERPASS_URL,
@@ -1765,6 +1778,14 @@ object ServerDefaults {
                     listOf(DRESEL_CENTRAL_AMERICA_OVERPASS_URL)
                 } else {
                     listOf(DRESEL_EUROPE_OVERPASS_URL)
+                }
+            }
+
+            "UM" -> {
+                when {
+                    point.lon in -100.0..0.0 -> listOf(DRESEL_CENTRAL_AMERICA_OVERPASS_URL)
+                    point.lat > 20.0 && point.lon < 0.0 -> listOf(DRESEL_NORTH_AMERICA_OVERPASS_URL)
+                    else -> listOf(DRESEL_OCEANIA_OVERPASS_URL)
                 }
             }
 

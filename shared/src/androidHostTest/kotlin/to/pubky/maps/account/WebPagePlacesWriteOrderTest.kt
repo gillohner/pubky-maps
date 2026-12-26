@@ -1,5 +1,6 @@
 package to.pubky.maps.account
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,17 +22,31 @@ class WebPagePlacesWriteOrderTest {
         runBlocking {
             val stored = BlockingNotPlacePages()
             val places =
-                PinakesWebPagePlaces(rule = { true }, data = { CardData() }, now = { 0L }, remembered = stored, io = Dispatchers.IO)
+                PinakesWebPagePlaces(
+                    rule = { true },
+                    data = { CardData() },
+                    now = { 0L },
+                    remembered = stored,
+                    io = Dispatchers.Unconfined,
+                )
             places.isPlace(ARTICLE)
 
-            val saving = async(Dispatchers.Default) { places.save() }
-            assertTrue(stored.writing.await(5, TimeUnit.SECONDS), "the write started")
-            val forgetting = async(Dispatchers.Default) { places.forget() }
-            // Time for the sign-out to clear the phone under the write, would it not wait for it.
-            Thread.sleep(300)
-            stored.gate.countDown()
+            val saving = async(Dispatchers.IO) { places.save() }
+            val forgetting =
+                try {
+                    assertTrue(stored.writing.await(5, TimeUnit.SECONDS), "the write started")
+                    // UNDISPATCHED + Unconfined io runs forget() synchronously up to writing.withLock (so it
+                    // is parked on the mutex if guarded, or runs clear() immediately before gate opens if not).
+                    val started = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { places.forget() }
+                    assertEquals(1L, stored.cleared.count, "sign-out waits for the in-flight write before clearing")
+                    assertTrue(started.isActive, "sign-out is still waiting on the write")
+                    started
+                } finally {
+                    stored.gate.countDown()
+                }
             listOf(saving, forgetting).awaitAll()
 
+            assertEquals(0L, stored.cleared.count, "sign-out cleared the phone after the write ended")
             assertEquals(emptyMap(), stored.pages, "the earlier account's answer is not left on the phone")
         }
 
@@ -67,6 +82,7 @@ private class BlockingNotPlacePages : NotPlacePages {
     val pages = ConcurrentHashMap<String, Long>()
     val writing = CountDownLatch(1)
     val gate = CountDownLatch(1)
+    val cleared = CountDownLatch(1)
 
     override fun read(since: Long): Map<String, Long> = pages.toMap()
 
@@ -80,5 +96,8 @@ private class BlockingNotPlacePages : NotPlacePages {
         places.forEach { pages.remove(it) }
     }
 
-    override fun clear() = pages.clear()
+    override fun clear() {
+        pages.clear()
+        cleared.countDown()
+    }
 }

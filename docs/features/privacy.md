@@ -66,7 +66,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | Valhalla | The start and end of each route |
 | Transit routes (Transitous) and, in Switzerland, Departures (`/v1/connections`) | The start and end coordinates and the chosen departure or arrival time of each public transport search |
 | Departures | The point of each public transport stop opened (Opendata.ch only inside the Swiss box; Transitous / MOTIS worldwide), never your position; when you tap a departure, its trip ID (or stop, line, direction and planned minute on MOTIS for a Swiss departure) to load its vehicle run; off in Offline mode |
-| OpenStreetMap API | The notes you send (public, anonymous unless signed in to OpenStreetMap with Stay anonymous off), and `/api/0.6/user/details.json` at sign-in or Refresh |
+| OpenStreetMap API | The notes you send (public, anonymous unless signed in to OpenStreetMap with Stay anonymous off), the OpenStreetMap places you open in **Correct this place** and the edits and changesets you send (public under your OpenStreetMap name), and `/api/0.6/user/details.json` at sign-in or Refresh |
 | Panoramax | The point of each place opened; with the layer on, the tiles the map shows |
 | BTC Map (Bitcoin layer on) | That the layer is on, when the map shows it online and the list on the phone is a day old (again after a failed try); nothing about where you are or look (the whole list comes to the phone) |
 | Open-Meteo (Foraging layer on) | Online from zoom 10 (off in Offline mode), the 0.1° grid cell centres (~11 km) in view, never your exact point or view |
