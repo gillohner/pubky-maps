@@ -175,7 +175,16 @@ private fun TrackDetails(
                     }
                 }
                 if (onShare != null) {
-                    OutlinedIconButton(onClick = onShare, border = ButtonDefaults.outlinedButtonBorder()) {
+                    val shareCooldown = rememberShareCooldown(track.openedAt)
+                    OutlinedIconButton(
+                        onClick = {
+                            shareCooldown.runNow {
+                                onShare()
+                                true
+                            }
+                        },
+                        border = ButtonDefaults.outlinedButtonBorder(),
+                    ) {
                         Icon(AppIcons.ExportFile, contentDescription = shareLabel(track.track))
                     }
                 }

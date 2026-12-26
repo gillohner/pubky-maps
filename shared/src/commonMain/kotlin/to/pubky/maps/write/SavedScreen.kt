@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.tracks.SharedFile
+import to.pubky.maps.tracks.rememberShareCooldown
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
@@ -207,6 +208,7 @@ fun SavedScreen(
             }
         }
     val shareFile = onShareFile.takeIf { share != null }
+    val shareCooldown = rememberShareCooldown(open?.uri to bookmarksOpen)
     val deleting = open?.takeIf { confirmDeleteUri == it.uri }
     if (deleting != null && onDeleteList != null) {
         DeleteCollectionDialog(
@@ -274,17 +276,20 @@ fun SavedScreen(
                     // control is shown only when it works.
                     if (shareFile != null && share != null) {
                         IconButton(onClick = {
-                            // Written on the tap, not on each recomposition: a few hundred waypoints at most.
-                            val gpx = share() ?: return@IconButton
-                            shareFile(gpx.file)
-                            val leftOut = if (open != null) collectionLeftOutText(gpx.leftOut) else bookmarksLeftOutText(gpx.leftOut)
-                            leftOut?.let { text ->
-                                // Until dismissed: the share sheet covers it and the user may be in
-                                // the other app for a while, so a timed one would be gone unseen.
-                                scope.launch {
-                                    snackbars.currentSnackbarData?.dismiss()
-                                    snackbars.showSnackbar(text, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+                            shareCooldown.runNow {
+                                // Written on the tap, not on each recomposition: a few hundred waypoints at most.
+                                val gpx = share() ?: return@runNow false
+                                shareFile(gpx.file)
+                                val leftOut = if (open != null) collectionLeftOutText(gpx.leftOut) else bookmarksLeftOutText(gpx.leftOut)
+                                leftOut?.let { text ->
+                                    // Until dismissed: the share sheet covers it and the user may be in
+                                    // the other app for a while, so a timed one would be gone unseen.
+                                    scope.launch {
+                                        snackbars.currentSnackbarData?.dismiss()
+                                        snackbars.showSnackbar(text, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+                                    }
                                 }
+                                true
                             }
                         }) {
                             Icon(
