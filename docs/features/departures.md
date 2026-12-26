@@ -99,8 +99,10 @@ with its next departures, as Google Maps lists them on a stop's page.
 ## Refreshing and caching
 
 - The stop's next 12 departures are asked at once, and again every 60 s while the page stays open on
-  screen. Previously fetched answers are cached in memory per stop and server list for 60 s across
-  closing and reopening the page.
+  screen. Previously fetched answers are cached in memory per stop name, point and server list for
+  60 s across closing and reopening the page, so a card or kept details arriving with a refined stop
+  kind reuses the running question, the cached board and the kept station match without a second
+  request.
 - A refresh asks only for the departures of the stop matched before (`/v1/stationboard` or
   `/api/v1/stoptimes`), one request instead of two. When a kept stop is no longer known (e.g. HTTP
   404 from MOTIS or null station from Opendata.ch), the stop is matched again at once.

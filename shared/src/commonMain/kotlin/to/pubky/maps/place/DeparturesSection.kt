@@ -109,7 +109,7 @@ internal fun DeparturesSection(
                     } ?: 0.dp
                 }
             ).coerceIn(MinBadgeWidth, MaxBadgeWidth)
-        val activeNotice = rowNotice?.takeIf { it.stop == state.stop }
+        val activeNotice = rowNotice?.takeIf { it.stop.samePlace(state.stop) }
         departures.forEach { departure ->
             val notice = activeNotice?.takeIf { it.key == DepartureTapKey.of(departure) }
             DepartureRow(

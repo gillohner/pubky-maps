@@ -1981,7 +1981,7 @@ fun rememberPlacePage(
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
             onOpenStreetPhoto = { photo -> onOpenStreetView(StreetViewStart.AtPhoto(photo, streetPhotos?.point)) },
-            departures = departures?.takeIf { it.stop == page.departureStop },
+            departures = departures?.takeIf { page.departureStop?.let(it.stop::samePlace) == true },
             onSelectDeparture = departureRun?.onSelectDeparture,
             departureRowNotice = departureRun?.rowNotice,
             departureRun = activeDepartureRunUi.takeIf { route == null },
