@@ -452,4 +452,56 @@ class EditCollectionPageTest {
         compose.onNodeWithText("Save").assertIsEnabled().performClick()
         assertEquals(mapOf(schober to "Synced note"), savedRevision?.notes)
     }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun placeRemovedOnAnotherDeviceKeepsItsNameAndTrailingWhitespaceKeepsSaveDisabled() {
+        val phoneList =
+            OwnList(
+                uri = "phone:edit-names",
+                kept = Kept.Phone,
+                name = "Coffee in Zürich ",
+                items = listOf(schober, kunsthaus),
+                names = mapOf(schober to "Conditorei Schober", kunsthaus to "Kunsthaus Café"),
+                description = "Morning spots ",
+                notes = mapOf(schober to "Cortado "),
+            )
+        var lists by mutableStateOf(listOf(phoneList))
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SavedScreen(
+                    state =
+                        SavedScreenState(
+                            places = emptyList(),
+                            lists = lists,
+                            signedIn = false,
+                        ),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onUpdateList = { _, _ -> },
+                    initialCollection = phoneList.uri,
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Edit collection").performClick()
+
+        // Trailing spaces in title/description/notes do not enable Save before any edit.
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+
+        // Removing Kunsthaus Café on another device keeps its name visible in the editor.
+        lists =
+            listOf(
+                phoneList.copy(
+                    items = listOf(schober),
+                    names = mapOf(schober to "Conditorei Schober"),
+                ),
+            )
+        compose.waitForIdle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Kunsthaus Café"))
+        compose.onNodeWithText("Kunsthaus Café").assertExists()
+
+        // Close leaves cleanly without a Discard dialog.
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.onNodeWithText("Discard changes?").assertDoesNotExist()
+    }
 }

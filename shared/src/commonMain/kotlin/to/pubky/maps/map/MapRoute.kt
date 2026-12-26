@@ -1476,7 +1476,12 @@ fun MapRoute(
             onPinSelect = { handler -> onCollectionPinSelect.value = handler },
             mapState = mapState,
             moves = moves,
-            computeFitPadding = ::resultsFitPadding,
+            latestRoomTop = {
+                uncoveredMap
+                    ?.takeIf { shown == null && it.first == collectionData?.list?.uri }
+                    ?.second
+                    ?.top ?: 0.dp
+            },
         )
     val trackSlot =
         rememberOpenTrackUi(
@@ -1578,7 +1583,9 @@ fun MapRoute(
         search = mapSearch,
         placePage = placePage,
         areaPicker = areaPicker,
-        onUncoveredMap = { room -> uncoveredMap = room?.let { r -> shown?.place?.uri?.let { it to r } } },
+        onUncoveredMap = { room ->
+            uncoveredMap = room?.let { r -> (shown?.place?.uri ?: collectionData?.list?.uri)?.let { it to r } }
+        },
         onSheetAtTop = { sheetAtTop = it },
         onCardCover = { cardCover = it },
         guidance = guidance,

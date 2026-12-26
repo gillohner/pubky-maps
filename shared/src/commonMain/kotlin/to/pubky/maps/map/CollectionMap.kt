@@ -7,10 +7,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,9 +90,11 @@ import to.pubky.maps.ui.SheetFrame
 import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.SidePanel
+import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.sidePanelWidth
 import to.pubky.maps.write.KeptLine
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
@@ -133,6 +138,10 @@ private const val PIN_NUMBER = "n"
 private const val COLLECTION_FIT_MARGIN_DEGREES = 0.001
 private val COLLECTION_PIN_SIZE = DpSize(28.dp, 28.dp)
 private val COLLECTION_BADGE_SIZE = 28.dp
+private val COLLECTION_FIT_TOP = 136.dp
+private val COLLECTION_FIT_SIDE = 48.dp
+private val COLLECTION_PIN_TOP_MARGIN = COLLECTION_PIN_SIZE.height + Space.sm
+private val COLLECTION_MIN_ROOM = 120.dp
 
 /**
  * Builds the [ShownCollection] for [uri] from [own], assigning sequential 1-based numbers to places
@@ -567,6 +576,61 @@ fun resolvedPinnedPoint(
 }
 
 /**
+ * Padding for fitting a collection's places into the map left in view: under the search bar (plus
+ * safe-area inset, any active notice via [roomTop], and room for a pin at the top edge), above the
+ * half-height sheet on a phone or beside the side panel on a wide screen.
+ */
+internal fun collectionFitPadding(
+    size: DpSize?,
+    roomTop: Dp = 0.dp,
+    safeTop: Dp = 0.dp,
+): DpPadding {
+    val topClearance = maxOf(roomTop, uncoveredMapTop(safeTop, 0.dp))
+    val wantedTop = maxOf(COLLECTION_FIT_TOP, topClearance + COLLECTION_PIN_TOP_MARGIN)
+    if (size != null && size.width >= SidePanelMinWidth) {
+        val left = sidePanelWidth(size.width) + COLLECTION_FIT_SIDE
+        val wantedBottom = 120.dp
+        val room = size.height - minOf(size.height / 2, COLLECTION_MIN_ROOM)
+        val wanted = wantedTop + wantedBottom
+        val scale = if (wanted > room) room / wanted else 1f
+        return DpPadding(
+            left = left,
+            top = wantedTop * scale,
+            right = COLLECTION_FIT_SIDE,
+            bottom = wantedBottom * scale,
+        )
+    }
+    val wantedBottom = (size?.height ?: 800.dp) / 2 + 120.dp
+    if (size == null) {
+        return DpPadding(left = COLLECTION_FIT_SIDE, top = wantedTop, right = COLLECTION_FIT_SIDE, bottom = wantedBottom)
+    }
+    val minRoom = minOf(size.height / 2, COLLECTION_MIN_ROOM)
+    val available = (size.height - minRoom).coerceAtLeast(0.dp)
+    val (top, bottom) =
+        when {
+            wantedTop + wantedBottom <= available -> {
+                wantedTop to wantedBottom
+            }
+
+            wantedTop <= available -> {
+                wantedTop to (available - wantedTop)
+            }
+
+            else -> {
+                val scale = available / (wantedTop + wantedBottom)
+                (wantedTop * scale) to (wantedBottom * scale)
+            }
+        }
+    val across = if (size.width < COLLECTION_FIT_SIDE * 4) size.width / 4 else COLLECTION_FIT_SIDE
+    return DpPadding(
+        left = across,
+        top = top,
+        right = across,
+        bottom = bottom,
+    )
+}
+
+/**
  * Wires the collection map state, one-shot bounds fit, Back handling, and sheet/panel slot for [MapRoute],
  * keeping the register count out of [MapRoute].
  */
@@ -590,9 +654,10 @@ internal fun rememberCollectionMapUi(
     onPinSelect: ((CollectionMapPlace) -> Unit) -> Unit,
     mapState: MapState,
     moves: CameraMoves,
-    computeFitPadding: (DpSize?) -> DpPadding,
-): PlacePageSlot? =
-    rememberCollectionMapSlot(
+    latestRoomTop: () -> Dp = { 0.dp },
+): PlacePageSlot? {
+    val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    return rememberCollectionMapSlot(
         config = config,
         own = own,
         shown = shown,
@@ -612,9 +677,10 @@ internal fun rememberCollectionMapUi(
         awaitViewportSize = { snapshotFlow { mapState.viewport?.size }.filterNotNull().first() },
         fitCollection = { current, size ->
             val bounds = collectionFitBounds(current.places) ?: return@rememberCollectionMapSlot
-            moves.toFit(bounds, CameraFit(fitPadding = computeFitPadding(size)))
+            moves.toFit(bounds, CameraFit(fitPadding = collectionFitPadding(size, roomTop = latestRoomTop(), safeTop = safeTop)))
         },
     )
+}
 
 /**
  * Builds the [PlacePageSlot] for a shown collection on the map, keeping the collection open
