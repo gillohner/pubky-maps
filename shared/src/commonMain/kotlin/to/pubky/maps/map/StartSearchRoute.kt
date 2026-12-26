@@ -217,6 +217,7 @@ internal fun rememberStartSearch(
                 onTypeFilterChange = controller::setTypeFilter,
                 onChargerPlugChange = controller::setChargerPlug,
                 onMinPowerKwChange = controller::setMinPowerKw,
+                onShowUnknownChargers = controller::showUnknownChargers,
                 onToggleTagFilter = controller::toggleTagFilter,
                 onOpenSaved = onOpenBookmarks?.let { openBookmarks -> { openBookmarks(choosing) } },
             )

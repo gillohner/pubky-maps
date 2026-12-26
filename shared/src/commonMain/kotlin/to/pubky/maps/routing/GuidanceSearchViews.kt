@@ -285,7 +285,7 @@ private fun AlongRouteResultRow(
                 item.result.isChargingStation,
                 item.result.isFuelStation,
                 item.result.osmDetails,
-                includeMissingPlug = item.result.osmDetails != null || place.facts.isNotEmpty(),
+                includeMissingPlug = place.askedPlugs || place.facts.keys.any { it == "amenity" || it.startsWith("socket:") },
             ),
             place.address?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")

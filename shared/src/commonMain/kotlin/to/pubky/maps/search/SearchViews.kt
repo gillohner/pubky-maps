@@ -136,6 +136,8 @@ data class SearchActions(
     val onChargerPlugChange: (String?) -> Unit = {},
     /** The user picked or cleared an EV charger minimum kW filter. */
     val onMinPowerKwChange: (Int?) -> Unit = {},
+    /** The user tapped the line to show stations omitted for lacking plug or kW data. */
+    val onShowUnknownChargers: () -> Unit = {},
     /** The user tapped a Pubky tag filter chip over the results. */
     val onToggleTagFilter: (String) -> Unit = {},
     /** Opens the user's bookmarks and collections; null where there are none. */
@@ -315,8 +317,7 @@ fun SearchList(
             if (showsSkeleton(state)) {
                 items(SKELETON_ROWS, key = { "skeleton:$it" }) { index -> SkeletonRow(spoken = index == 0, Modifier.rowMotion(this)) }
             }
-            val hasChargerFactsSource = state.overpass == SourceState.Answered || state.offlineMaps == SourceState.Answered
-            for (group in resultGroups(state.listed, state.listedScope)) {
+            for (group in resultGroups(state.listed, state.listedScope, keepOrder = keepChargerResultOrder(state))) {
                 group.title?.let { title -> item(key = "group:$title") { SectionHeader(title, Modifier.rowMotion(this)) } }
                 items(group.results, key = ::resultKey) { result ->
                     ResultRow(
@@ -325,14 +326,27 @@ fun SearchList(
                         now,
                         selected = result == state.selected,
                         grows = rowsGrow,
-                        includeMissingPlug = hasChargerFactsSource || result.osmDetails != null || result.place.facts.isNotEmpty(),
+                        includeMissingPlug =
+                            result.place.askedPlugs ||
+                                result.place.facts.keys
+                                    .any { it == "amenity" || it.startsWith("socket:") },
                         modifier = Modifier.rowMotion(this),
                     ) { actions.onSelect(result) }
+                }
+            }
+            if (state.listed.isNotEmpty() && state.unknownChargerCount > 0) {
+                item(key = UNKNOWN_CHARGERS_KEY) {
+                    UnknownChargersLine(state.unknownChargerCount, actions.onShowUnknownChargers, Modifier.rowMotion(this))
                 }
             }
             // After the results: what is missing is said once, under what was found.
             statusLine(state, reach)?.let { line ->
                 item(key = STATUS_KEY) { StatusLine(line, offline = state.linesOffline, Modifier.rowMotion(this)) }
+            }
+            if (state.listed.isEmpty() && state.unknownChargerCount > 0) {
+                item(key = UNKNOWN_CHARGERS_KEY) {
+                    UnknownChargersLine(state.unknownChargerCount, actions.onShowUnknownChargers, Modifier.rowMotion(this))
+                }
             }
             // The list may cover the map and its credits: the results' sources are named under them.
             if (state.listed.isNotEmpty() && credits.isNotEmpty()) item(key = "credits") { CreditsLine(credits) }
@@ -365,14 +379,35 @@ internal fun firstRowKey(
     recentsShown: Boolean,
 ): String? =
     when {
-        recentsShown -> null
-        state.listed.isNotEmpty() -> resultKey(resultGroups(state.listed, state.listedScope).first().results.first())
-        showsSkeleton(state) -> "skeleton:0"
-        state.offersChips && statusLine(state) != null -> STATUS_KEY
-        else -> null
+        recentsShown -> {
+            null
+        }
+
+        state.listed.isNotEmpty() -> {
+            resultKey(resultGroups(state.listed, state.listedScope, keepOrder = keepChargerResultOrder(state)).first().results.first())
+        }
+
+        showsSkeleton(state) -> {
+            "skeleton:0"
+        }
+
+        state.unknownChargerCount > 0 -> {
+            UNKNOWN_CHARGERS_KEY
+        }
+
+        state.offersChips && statusLine(state) != null -> {
+            STATUS_KEY
+        }
+
+        else -> {
+            null
+        }
     }
 
+private fun keepChargerResultOrder(state: SearchState): Boolean = state.showUnknownChargers && state.filters.hasChargerFilter
+
 private const val STATUS_KEY = "status"
+private const val UNKNOWN_CHARGERS_KEY = "unknown-chargers"
 
 /** A titled part of the results; [title] is null for a list that is not split. */
 internal data class ResultGroup(
@@ -390,8 +425,9 @@ internal data class ResultGroup(
 internal fun resultGroups(
     results: List<SearchResult>,
     scope: SearchScope = SearchScope.AreaFirst,
+    keepOrder: Boolean = false,
 ): List<ResultGroup> {
-    if (scope == SearchScope.Everywhere || results.none { it.inView == false }) return listOf(ResultGroup(null, results))
+    if (keepOrder || scope == SearchScope.Everywhere || results.none { it.inView == false }) return listOf(ResultGroup(null, results))
     val (inside, outside) = results.partition { it.inView == true }
     if (inside.isEmpty()) return listOf(ResultGroup(null, outside))
     return listOf(ResultGroup(null, inside), ResultGroup(ELSEWHERE, outside))
@@ -640,7 +676,21 @@ internal fun statusLine(
             }
         return tagSearchLine(state, display, tagSearch?.eventsOnly == true, reach)
     }
+    val emptyChargerFilter =
+        state.filters.hasChargerFilter &&
+            !state.searching &&
+            state.resultsAreCurrent &&
+            state.listed.isEmpty() &&
+            (state.overpass == SourceState.Answered || state.offlineMaps == SourceState.Answered)
     return when {
+        emptyChargerFilter -> {
+            if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
+                "No matching charging stations in this area"
+            } else {
+                "No charging stations match your plug or power filter"
+            }
+        }
+
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.listed.isEmpty() && state.resultsAreCurrent) {
                 if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
@@ -799,6 +849,29 @@ private fun StatusLine(
             Spacer(Modifier.width(Space.sm))
         }
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun UnknownChargersLine(
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = TouchTarget)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = Space.lg, vertical = Space.md),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            text = "$count more without plug or power data",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 

@@ -482,7 +482,7 @@ class SqlOfflineDetails(
     ) = queries.transaction {
         queries.deleteDetails(area)
         details.forEach { queries.insertDetails(area, it.osm.type.name, it.osm.id, SearchJson.encodeToString(factsSerializer, it.facts)) }
-        queries.putDetailsArea(area, fetchedAt)
+        queries.putDetailsArea(area, fetchedAt, 1L)
     }
 
     override fun delete(area: String) =
@@ -502,7 +502,7 @@ class SqlOfflineDetails(
             } catch (e: IllegalArgumentException) {
                 return null
             }
-        return KeptDetails(facts, fetchedAt = row.fetched_at)
+        return KeptDetails(facts, fetchedAt = row.fetched_at, askedPlugs = row.asked_plugs != 0L)
     }
 
     override fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair> =

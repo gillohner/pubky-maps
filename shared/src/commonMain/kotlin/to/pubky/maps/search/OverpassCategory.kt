@@ -435,6 +435,7 @@ internal fun parseOverpassCategoryResult(
             }
 
         pendingSeen.add(osm)
+        val hasCharger = category.tags.any { it.key == "amenity" && it.value == "charging_station" }
         pending +=
             OfflinePlace(
                 name = title,
@@ -446,6 +447,7 @@ internal fun parseOverpassCategoryResult(
                 address = address,
                 openingHours = openingHours,
                 facts = facts,
+                askedPlugs = hasCharger,
             )
     }
     val probed = roads ?: return null

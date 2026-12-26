@@ -125,33 +125,59 @@ data class PlacePageState(
             PlacePart.Social !in loading && PlacePart.Posts !in loading &&
                 social != null && social.tags.isEmpty() && posts.isEmpty() && photos.isEmpty()
 
+    private val nonCardOsmFacts: Map<String, String>?
+        get() {
+            val kept = keptDetails?.facts.orEmpty()
+            val fromSearch = place.facts
+            return when {
+                kept.isEmpty() && fromSearch.isEmpty() -> null
+                kept.isEmpty() -> fromSearch
+                fromSearch.isEmpty() -> kept
+                else -> kept + fromSearch
+            }
+        }
+
+    private val baseOsmFacts: Map<String, String>?
+        get() = if (cardOsm != null) card?.facts else nonCardOsmFacts
+
     /**
-     * The OSM tags active for this page: the card's facts first, else those kept for offline areas,
-     * else tags carried from search ([PlaceRef.facts]), with any optimistic [localOsmEdit] applied
-     * on top.
+     * The OSM tags active for this page: the card's facts when the card carries OSM details, else
+     * kept offline area tags merged with search-carried tags ([PlaceRef.facts] winning per tag),
+     * with any optimistic [localOsmEdit] applied on top.
      */
     internal val osmFacts: Map<String, String>?
         get() {
-            val baseFacts =
-                card?.facts?.takeIf { it.isNotEmpty() }
-                    ?: keptDetails?.facts?.takeIf { it.isNotEmpty() }
-                    ?: place.facts.takeIf { it.isNotEmpty() }
+            val base = baseOsmFacts
             val local = localOsmEdit
             return when {
-                local != null -> local.patch.applyTo(baseFacts.orEmpty())
-                baseFacts != null -> baseFacts
+                local != null -> local.patch.applyTo(base.orEmpty())
+                base != null -> base
                 else -> null
             }
         }
 
     /**
-     * The OSM details of the card, else those kept for the offline areas, else tags carried from
-     * search, with any optimistic [localOsmEdit] applied on top; null when none has any. A card
-     * with details wins as a whole before any local edit, so the page never mixes two sources'
-     * fields.
+     * The OSM details of the card, else those merged from offline kept details and search-carried
+     * tags, with any optimistic [localOsmEdit] applied on top; null when none has any. A card with
+     * details wins as a whole before any local edit, so the page never mixes a card's fields with
+     * older kept tags.
      */
     val osm: OsmDetails?
         get() = osmFacts?.let(OsmDetails::from)
+
+    /**
+     * True when the active OSM source queried EV charger `socket:*` tags (a Pinakes card with OSM
+     * details, Overpass category search, or an offline area saved after plug columns were added).
+     */
+    internal val askedPlugs: Boolean
+        get() =
+            if (cardOsm != null) {
+                true
+            } else {
+                keptDetails?.askedPlugs == true ||
+                    place.askedPlugs ||
+                    place.facts.keys.any { it == "amenity" || it.startsWith("socket:") }
+            }
 
     private val cardOsm: OsmDetails? get() = card.osmDetails()
 

@@ -273,7 +273,7 @@ class AlongRouteController(
                         offline = mergedOffline,
                     )
                 val kept = sources.hours.readDetails(merged.map { it.place.osm })
-                val withFacts = merged.map { it.withFacts(kept.facts, kept.hours) }
+                val withFacts = merged.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
                 val corridorHits = rankCorridorCandidates(withFacts, ahead)
                 val queriedOnline = listOfNotNull(fetched.photon, fetched.pinakes, fetched.overpass)
                 val allOnlineDown = queriedOnline.isNotEmpty() && queriedOnline.all { it is SourceAnswer.Unreachable }

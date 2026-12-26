@@ -206,7 +206,11 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   `CCS`, `Type 2`, `Type 2 cable`, `CHAdeMO`, `Tesla Supercharger`, `Schuko`, `CEE blue`, `Type 1`,
   `CCS1`, `NACS`) and **Min kW** (`Any power`, `11+`, `22+`, `50+`, `100+`, `150+`, `300+ kW`)
   dropdown chips that filter results
-  and the visible list locally without re-asking Overpass.
+  and the visible list locally without re-asking Overpass. When a plug or power filter omits
+  stations that lack plug or kW tags in OpenStreetMap, one short line under the list (`"N more
+  without plug or power data"`) shows how many were hidden, and tapping it appends them after the
+  matching results (empty filter messages appear before `"Pubky places are not answering"` when
+  Overpass or offline maps answered).
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `shelter`,
   `picnic_site`, `information`, `viewpoint`) include unnamed nodes, ways and relations, naming them

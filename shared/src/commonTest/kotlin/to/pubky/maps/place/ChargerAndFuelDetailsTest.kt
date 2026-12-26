@@ -143,4 +143,78 @@ class ChargerAndFuelDetailsTest {
             ),
         )
     }
+
+    @Test
+    fun parsePowerKwHandlesOsmTaginfoValuesAndRejectsOtherUnits() {
+        val rejected =
+            listOf(
+                "32 A",
+                "32A",
+                "6.5/150A",
+                "43MW",
+                "?",
+                "yes",
+                "unknown",
+                "xx kW",
+                "22 kVA",
+                "22 kWh",
+                "150 kWh",
+                "1500",
+                "2999",
+                "30 W",
+                "22 kVA; 50",
+                "unknown 50",
+            )
+        for (raw in rejected) {
+            assertNull(parsePowerKw(raw), "expected null for '$raw'")
+        }
+
+        val expected =
+            listOf(
+                "11 - 22 kW" to 22.0,
+                "3.7 - 11 kw" to 11.0,
+                "7-22 kW" to 22.0,
+                "5,5 - 11 kW" to 11.0,
+                "2x22kW" to 22.0,
+                "2×22kW" to 22.0,
+                "1x 43kW;4x 22kW" to 43.0,
+                "1× 43kW;4× 22kW" to 43.0,
+                "1x22kW/2x11kW" to 22.0,
+                "1×22kW/2×11kW" to 22.0,
+                "11+22 kW" to 22.0,
+                "320 kW / 160 kW" to 320.0,
+                "150 kW, 300 kW" to 300.0,
+                "18 kW; 22 kVA" to 18.0,
+                "50 kW DC" to 50.0,
+                "HPC 300kW" to 300.0,
+                "22kW (11kW)" to 22.0,
+                "22" to 22.0,
+                "150" to 150.0,
+                "1000" to 1000.0,
+                "22000" to 22.0,
+                "7400" to 7.4,
+                "3000" to 3.0,
+                "unknown 50 kW" to 50.0,
+            )
+        for ((raw, kw) in expected) {
+            assertEquals(kw, parsePowerKw(raw), "wrong kW for '$raw'")
+        }
+
+        val watts22144 = assertNotNull(parsePowerKw("22144"))
+        assertEquals(22.1, watts22144, 0.05)
+        assertEquals("22.1 kW", formatPowerKw(watts22144))
+    }
+
+    @Test
+    fun feeTextTreatsFreeNoneAndZeroChargeAsFreeUnlessFeeIsYes() {
+        assertEquals("Free", OsmDetails.feeText(mapOf("charge" to "free")))
+        assertEquals("Free", OsmDetails.feeText(mapOf("charge" to "none")))
+        assertEquals("Free", OsmDetails.feeText(mapOf("charge" to "0")))
+        assertEquals("Free", OsmDetails.feeText(mapOf("charge" to "0.00")))
+        assertEquals("Paid", OsmDetails.feeText(mapOf("fee" to "yes", "charge" to "free")))
+        assertEquals("Paid", OsmDetails.feeText(mapOf("fee" to "yes", "charge" to "none")))
+        assertEquals("Paid", OsmDetails.feeText(mapOf("fee" to "yes", "charge" to "0")))
+        assertEquals("Paid (0.69 EUR/kWh)", OsmDetails.feeText(mapOf("fee" to "yes", "charge" to "0.69 EUR/kWh")))
+        assertEquals("Free", OsmDetails.feeText(mapOf("fee" to "no", "charge" to "free")))
+    }
 }

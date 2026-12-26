@@ -181,6 +181,24 @@ data class OsmDetails(
         }
     }
 
+    /**
+     * True when [plugKey] or [minPowerKw] cannot be evaluated for this station because the plug list
+     * is missing or the relevant socket lacks a kW rating.
+     */
+    fun isMissingChargerFilterData(
+        plugKey: String?,
+        minPowerKw: Int?,
+    ): Boolean {
+        if (plugKey == null && minPowerKw == null) return false
+        if (sockets.isEmpty()) return true
+        if (matchesChargerFilter(plugKey, minPowerKw)) return false
+        return if (plugKey != null) {
+            sockets.any { it.key == plugKey && it.powerKw == null }
+        } else {
+            sockets.any { it.powerKw == null }
+        }
+    }
+
     companion object {
         internal val PAYMENT_TAG_LABELS: List<Pair<String, String>> =
             listOf(
@@ -357,14 +375,13 @@ data class OsmDetails(
         /** Plain-word fee summary (`"Free"`, `"Paid"`, or `"Paid (0.50 CHF/kWh)"`), or null when omitted. */
         internal fun feeText(facts: Map<String, String>): String? {
             val rawFee = facts["fee"]?.trim()?.lowercase()
-            val rawCharge =
-                facts["charge"]
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() && !it.equals("no", ignoreCase = true) && !it.equals("yes", ignoreCase = true) }
+            val rawCharge = facts["charge"]?.trim()?.takeIf { it.isNotEmpty() }
+            val freeCharge = rawCharge != null && isFreeChargeValue(rawCharge)
+            val paidCharge = rawCharge?.takeIf { !freeCharge && !it.equals("yes", ignoreCase = true) }
             return when (rawFee) {
                 "no" -> "Free"
-                "yes", "only" -> rawCharge?.let { "Paid ($it)" } ?: "Paid"
-                else -> rawCharge?.let { "Paid ($it)" }
+                "yes", "only" -> paidCharge?.let { "Paid ($it)" } ?: "Paid"
+                else -> if (freeCharge) "Free" else paidCharge?.let { "Paid ($it)" }
             }
         }
 
@@ -638,9 +655,20 @@ internal fun hasBitcoinFromFacts(json: String?): Boolean = decodeFacts(json)?.le
 internal fun veganFromFacts(json: String?): Vegan? = OsmDetails.veganOf(decodeFacts(json)?.get("diet:vegan"))
 
 private val ABSENT_SOCKET_VALUES = setOf("no", "0", "none", "false", "")
-private val POWER_TOKEN_REGEX = Regex("^(\\d+(?:[.,]\\d+)?)\\s*(kw|w)?(?:\\b|\\s|\\(|$)", RegexOption.IGNORE_CASE)
+private val FREE_CHARGE_VALUES = setOf("no", "free", "none")
+private val EXPLICIT_POWER_REGEX =
+    Regex("(?:^|(?<=[\\s;/,+(\\-*>~=:\u2013\u2014×])|(?<=\\d[x×]))(\\d+(?:[.,]\\d+)?)\\s*(kw|w)(?![a-z0-9])", RegexOption.IGNORE_CASE)
+private val BARE_POWER_REGEX = Regex("^\\d+(?:[.,]\\d+)?$")
+private const val MIN_POWER_KW = 0.1
+private const val MAX_BARE_KW = 1000.0
+private const val MIN_BARE_WATTS = 3000.0
+private const val MAX_POWER_KW = 2000.0
 private val PLUG_BY_KEY = ChargerPlug.entries.associateBy { it.osmKey }
 private val PLUG_ORDER_BY_KEY = ChargerPlug.entries.withIndex().associate { (i, plug) -> plug.osmKey to i }
+
+private fun isFreeChargeValue(raw: String): Boolean =
+    raw.lowercase() in FREE_CHARGE_VALUES ||
+        raw.replace(',', '.').toDoubleOrNull()?.let { it.isFinite() && it == 0.0 } == true
 
 internal fun chargerPlugLabel(key: String): String =
     PLUG_BY_KEY[key]?.label ?: key.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
@@ -657,13 +685,28 @@ private fun parseSocketCount(raw: String): Int? {
 internal fun parsePowerKw(raw: String?): Double? {
     val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     var best: Double? = null
-    for (part in text.split(';')) {
-        val match = POWER_TOKEN_REGEX.find(part.trim()) ?: continue
+    for (match in EXPLICIT_POWER_REGEX.findAll(text)) {
         val number = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: continue
-        if (!number.isFinite() || number <= 0.0) continue
-        val unit = match.groupValues[2].lowercase()
-        val kw = if (unit == "w") number / 1000.0 else number
-        if (kw > 0.0 && kw <= 2000.0 && (best == null || kw > best)) {
+        if (!number.isFinite()) continue
+        val kw = if (match.groupValues[2].equals("w", ignoreCase = true)) number / 1000.0 else number
+        if (kw in MIN_POWER_KW..MAX_POWER_KW && (best == null || kw > best)) {
+            best = kw
+        }
+    }
+    if (best != null) return best
+    // Bare numbers count only when every semicolon-separated part is a plain number (no unknown units/text beside them).
+    val parts = text.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.isEmpty() || parts.any { !BARE_POWER_REGEX.matches(it) }) return null
+    for (part in parts) {
+        val number = part.replace(',', '.').toDoubleOrNull() ?: continue
+        if (!number.isFinite()) continue
+        val kw =
+            when {
+                number in MIN_POWER_KW..MAX_BARE_KW -> number
+                number >= MIN_BARE_WATTS -> number / 1000.0
+                else -> continue
+            }
+        if (kw in MIN_POWER_KW..MAX_POWER_KW && (best == null || kw > best)) {
             best = kw
         }
     }

@@ -51,7 +51,8 @@ CREATE INDEX word_place ON word(place);
 -- are read again from the tiles at every map update.
 CREATE TABLE details_area (
     id TEXT NOT NULL PRIMARY KEY,
-    fetched_at INTEGER NOT NULL
+    fetched_at INTEGER NOT NULL,
+    asked_plugs INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE details (
@@ -176,7 +177,7 @@ detailsAreas:
 SELECT id, fetched_at FROM details_area;
 
 putDetailsArea:
-INSERT OR REPLACE INTO details_area(id, fetched_at) VALUES (?, ?);
+INSERT OR REPLACE INTO details_area(id, fetched_at, asked_plugs) VALUES (?, ?, ?);
 
 insertDetails:
 INSERT INTO details(area, osm_type, osm_id, facts) VALUES (?, ?, ?, ?);
@@ -189,7 +190,7 @@ DELETE FROM details_area WHERE id = ?;
 
 -- The details of an OpenStreetMap element, from the area that fetched them last.
 detailsOf:
-SELECT details.facts, details_area.fetched_at FROM details JOIN details_area ON details_area.id = details.area
+SELECT details.facts, details_area.fetched_at, details_area.asked_plugs FROM details JOIN details_area ON details_area.id = details.area
 WHERE details.osm_id = :id AND details.osm_type = :type
 ORDER BY details_area.fetched_at DESC
 LIMIT 1;

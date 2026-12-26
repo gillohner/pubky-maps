@@ -82,6 +82,8 @@ data class PlaceRef(
     val event: CardEvent? = null,
     /** OpenStreetMap tags carried from Overpass or offline search until a Pinakes card loads. */
     val facts: Map<String, String> = emptyMap(),
+    /** True when [facts] came from a source that queried EV charger `socket:*` tags. */
+    val askedPlugs: Boolean = false,
 ) {
     /** True when [point] is the place, so the map pins it: not a map view, not a search near it. */
     val pinned: Boolean get() = point != null && !pointIsView && query == null

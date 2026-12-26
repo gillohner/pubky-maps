@@ -727,6 +727,7 @@ fun PlaceSections(
                 val osm = page.osm
                 val showMissingPlug =
                     !page.cardLoading &&
+                        page.askedPlugs &&
                         page.osmFacts != null &&
                         isChargingStation(page.place.category, card?.category, page.osmFacts) &&
                         osm?.sockets.isNullOrEmpty()

@@ -4035,4 +4035,124 @@ class SearchControllerTest {
                     .map { it.place.title },
             )
         }
+
+    @Test
+    fun chargerFilterCountsAndRevealsOnlyUnknownStationsAfterMatches() =
+        runTest {
+            val view = GeoBox(west = 8.53, south = 47.365, east = 8.55, north = 47.38)
+            val area = SearchArea(GeoPoint(47.372, 8.54), zoom = 14.0, halfDiagonalMeters = 1_500.0, view = view)
+            val places =
+                listOf(
+                    OfflinePlace(
+                        name = "CCS Fast",
+                        osm = OsmId(OsmType.Node, 1001),
+                        key = "amenity",
+                        value = "charging_station",
+                        category = "Charging station",
+                        point = GeoPoint(47.372, 8.540),
+                        facts =
+                            mapOf(
+                                "amenity" to "charging_station",
+                                "socket:type2_combo" to "2",
+                                "socket:type2_combo:output" to "150 kW",
+                            ),
+                    ),
+                    OfflinePlace(
+                        name = "Known Type2 Only",
+                        osm = OsmId(OsmType.Node, 1002),
+                        key = "amenity",
+                        value = "charging_station",
+                        category = "Charging station",
+                        point = GeoPoint(47.3721, 8.5401),
+                        facts =
+                            mapOf(
+                                "amenity" to "charging_station",
+                                "socket:type2" to "2",
+                                "socket:type2:output" to "22 kW",
+                            ),
+                    ),
+                    OfflinePlace(
+                        name = "Unknown A",
+                        osm = OsmId(OsmType.Node, 1003),
+                        key = "amenity",
+                        value = "charging_station",
+                        category = "Charging station",
+                        point = GeoPoint(47.3722, 8.5402),
+                        facts = mapOf("amenity" to "charging_station"),
+                    ),
+                    OfflinePlace(
+                        name = "Unknown B",
+                        osm = OsmId(OsmType.Node, 1004),
+                        key = "amenity",
+                        value = "charging_station",
+                        category = "Charging station",
+                        point = GeoPoint(47.3723, 8.5403),
+                        facts = mapOf("amenity" to "charging_station"),
+                    ),
+                    OfflinePlace(
+                        name = "Unknown C",
+                        osm = OsmId(OsmType.Node, 1005),
+                        key = "amenity",
+                        value = "charging_station",
+                        category = "Charging station",
+                        point = GeoPoint(47.3724, 8.5404),
+                        facts = mapOf("amenity" to "charging_station"),
+                    ),
+                )
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Unreachable
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(places, "https://ovp.example")
+                }
+            val controller = SearchController(search, recents, this, io = UnconfinedTestDispatcher(testScheduler))
+            controller.startEditing()
+            controller.onQueryChange("charging", area)
+            controller.submit(area)
+            advanceUntilIdle()
+
+            // 1 matching (CCS Fast), 1 known non-matching (Type2 Only), 3 unknown.
+            controller.setChargerPlug("type2_combo")
+            assertEquals(
+                listOf("CCS Fast"),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(3, controller.state.value.unknownChargerCount)
+            assertFalse(controller.state.value.showUnknownChargers)
+
+            // Tapping the line reveals the 3 unknown after the match and hides the count.
+            controller.showUnknownChargers()
+            assertEquals(
+                listOf("CCS Fast", "Unknown A", "Unknown B", "Unknown C"),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(0, controller.state.value.unknownChargerCount)
+
+            // Raising min kW to 300 gives 0 matches and resets to hiding the 3 unknown.
+            controller.setMinPowerKw(300)
+            assertEquals(
+                emptyList<String>(),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(3, controller.state.value.unknownChargerCount)
+            assertFalse(controller.state.value.showUnknownChargers)
+        }
 }

@@ -605,5 +605,9 @@ internal fun mergeKeptDetails(
                 }
             }
         }
-    return if (merged.size == area.facts.size) area else KeptDetails(merged, area.fetchedAt)
+    return if (merged.size == area.facts.size && !newerLayers.any { it.askedPlugs && !area.askedPlugs }) {
+        area
+    } else {
+        KeptDetails(merged, area.fetchedAt, askedPlugs = area.askedPlugs || newerLayers.any { it.askedPlugs })
+    }
 }

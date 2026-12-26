@@ -126,6 +126,7 @@ class ChargerAndFuelScreenshotTest {
             resultsCategory = chargingCategory,
             resultsCategoryQuery = "charging",
             filters = SearchFilters(chargerPlug = "type2_combo", minPowerKw = 150),
+            unknownChargerCount = 1,
             overpass = SourceState.Answered,
             photon = SourceState.Answered,
             pinakes = SourceState.Answered,
@@ -160,12 +161,6 @@ class ChargerAndFuelScreenshotTest {
                             "socket:type2:output" to "22 kW",
                             "fee" to "yes",
                         ),
-                    ),
-                    chargerResult(
-                        103L,
-                        "Berlin Charger (untagged)",
-                        "Spandauer Damm 10, 14059 Berlin",
-                        mapOf("amenity" to "charging_station"),
                     ),
                 ),
         )

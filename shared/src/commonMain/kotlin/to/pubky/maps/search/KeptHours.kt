@@ -16,6 +16,9 @@ fun interface KeptOpeningHours {
 
     /** The kept OSM tag maps for those of [elements] that have any; empty by default. */
     suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> = emptyMap()
+
+    /** The subset of [elements] whose kept facts came from a source that queried EV charger `socket:*` tags. */
+    suspend fun askedPlugsOf(elements: Collection<OsmId>): Set<OsmId> = emptySet()
 }
 
 /**
@@ -24,6 +27,21 @@ fun interface KeptOpeningHours {
  */
 fun KeptPlaceDetails.openingHours(io: CoroutineDispatcher = Dispatchers.IO): KeptOpeningHours =
     object : KeptOpeningHours {
+        private fun readAll(elements: Collection<OsmId>): Map<OsmId, to.pubky.maps.place.KeptDetails> =
+            elements
+                .distinct()
+                .mapNotNull { osm ->
+                    val kept =
+                        try {
+                            detailsOf(osm)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
+                    kept?.takeIf { it.facts.isNotEmpty() }?.let { osm to it }
+                }.toMap()
+
         override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> =
             factsOf(elements)
                 .mapNotNull { (osm, facts) -> OsmDetails.from(facts)?.openingHours?.let { osm to it } }
@@ -31,19 +49,14 @@ fun KeptPlaceDetails.openingHours(io: CoroutineDispatcher = Dispatchers.IO): Kep
 
         override suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> =
             withContext(io) {
-                elements
-                    .distinct()
-                    .mapNotNull { osm ->
-                        val kept =
-                            try {
-                                detailsOf(osm)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                null
-                            }
-                        kept?.facts?.takeIf { it.isNotEmpty() }?.let { osm to it }
-                    }.toMap()
+                readAll(elements).mapValues { (_, kept) -> kept.facts }
+            }
+
+        override suspend fun askedPlugsOf(elements: Collection<OsmId>): Set<OsmId> =
+            withContext(io) {
+                readAll(elements)
+                    .filterValues { it.askedPlugs }
+                    .keys
             }
     }
 
@@ -51,6 +64,7 @@ fun KeptPlaceDetails.openingHours(io: CoroutineDispatcher = Dispatchers.IO): Kep
 internal data class KeptData(
     val hours: Map<OsmId, String> = emptyMap(),
     val facts: Map<OsmId, Map<String, String>> = emptyMap(),
+    val askedPlugs: Set<OsmId> = emptySet(),
 )
 
 /**
@@ -67,7 +81,8 @@ internal suspend fun KeptOpeningHours?.readDetails(elements: Collection<OsmId?>)
                 facts
                     .mapNotNull { (osm, tags) -> tags["opening_hours"]?.trim()?.ifEmpty { null }?.let { osm to it } }
                     .toMap()
-            KeptData(hours = parsedHours, facts = facts)
+            val askedPlugs = askedPlugsOf(facts.keys)
+            KeptData(hours = parsedHours, facts = facts, askedPlugs = askedPlugs)
         } else {
             KeptData(hours = hoursOf(ids))
         }
