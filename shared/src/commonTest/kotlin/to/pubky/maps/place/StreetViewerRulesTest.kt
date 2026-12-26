@@ -1,6 +1,7 @@
 package to.pubky.maps.place
 
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -88,6 +89,7 @@ class StreetViewerRulesTest {
         assertEquals("Previous photo, 5 m behind", stepLabel(StreetLink("b", at, StreetLinkKind.Previous), 5.0, -170.0))
         assertEquals("Other street, 12 m to the right", stepLabel(StreetLink("c", at, StreetLinkKind.Other), 12.0, 80.0))
         assertEquals("Other street, 1 m to the left", stepLabel(StreetLink("d", at, StreetLinkKind.Other), 0.3, -45.0))
+        assertEquals("Next photo, 21 ft ahead", stepLabel(StreetLink("a", at, StreetLinkKind.Next), 6.4, 10.0, DistanceUnit.MilesFeet))
     }
 
     @Test

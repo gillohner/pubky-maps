@@ -1,5 +1,6 @@
 package to.pubky.maps.tracks
 
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.TrackMarkAt
 import to.pubky.maps.map.keptTrackMark
@@ -97,6 +98,8 @@ class ProfileMarkTest {
         assertEquals("1.5\u00A0km · 612\u00A0m", markLabel(1_500.0, 611.6))
         assertEquals("80\u00A0m · 408\u00A0m", markLabel(78.0, 408.0))
         assertEquals("At 1.5 km, 612 m", markSpoken(1_500.0, 611.6))
+        assertEquals("0.9\u00A0mi · 2007\u00A0ft", markLabel(1_500.0, 611.6, DistanceUnit.MilesFeet))
+        assertEquals("At 0.9 mi, 2007 ft", markSpoken(1_500.0, 611.6, DistanceUnit.MilesFeet))
     }
 
     @Test

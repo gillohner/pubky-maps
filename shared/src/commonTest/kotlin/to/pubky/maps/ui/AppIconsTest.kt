@@ -37,6 +37,7 @@ class AppIconsTest {
             AppIcons.Event,
             AppIcons.Place,
             AppIcons.Search,
+            AppIcons.Straighten,
             AppIcons.Close,
             AppIcons.Share,
             AppIcons.Bookmark,

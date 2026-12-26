@@ -5,6 +5,8 @@ import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.METERS_PER_MILE
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.Fixtures
 import kotlin.math.round
@@ -212,6 +214,46 @@ class ValhallaTest {
         )
         assertEquals("Drive south.", route.steps[route.legs[0].stepRange.first].instruction)
         assertEquals("Continue east.", route.steps[route.legs[1].stepRange.first].instruction)
+    }
+
+    @Test
+    fun milesRequestSendsMilesUnitsAndScalesReturnedMilesToMeters() {
+        val body =
+            Json
+                .parseToJsonElement(
+                    valhallaRouteBody(GeoPoint(40.758, -73.985), GeoPoint(40.761, -73.978), TravelMode.Car, DistanceUnit.MilesFeet),
+                ).jsonObject
+        assertEquals("miles", body["units"]!!.jsonPrimitive.content)
+
+        val shape = encode(GeoPoint(40.758, -73.985), GeoPoint(40.761, -73.978))
+        val jsonWithUnits =
+            """{"trip":{"units":"miles","legs":[{"shape":"$shape","summary":{"time":120.0,"length":1.0},""" +
+                """"maneuvers":[{"type":1,"instruction":"Drive north.","length":1.0,"time":120.0,"begin_shape_index":0},""" +
+                """{"type":4,"instruction":"You have arrived.","length":0.0,"time":0.0,"begin_shape_index":1}]}],""" +
+                """"summary":{"time":120.0,"length":1.0}}}"""
+        val route = parseValhallaRoute(jsonWithUnits)
+        assertEquals(METERS_PER_MILE, route.meters, 0.001)
+        assertEquals(METERS_PER_MILE, route.legs.single().meters, 0.001)
+        assertEquals(METERS_PER_MILE, route.steps.first().meters, 0.001)
+
+        val jsonWithoutUnits =
+            """{"trip":{"legs":[{"shape":"$shape","maneuvers":[""" +
+                """{"type":1,"instruction":"Drive north.","length":0.5,"time":60.0,"begin_shape_index":0}]}],""" +
+                """"summary":{"time":60.0,"length":0.5}}}"""
+        val fallbackRoute = parseValhallaRoute(jsonWithoutUnits, DistanceUnit.MilesYards)
+        assertEquals(0.5 * METERS_PER_MILE, fallbackRoute.meters, 0.001)
+        assertEquals(0.5 * METERS_PER_MILE, fallbackRoute.steps.single().meters, 0.001)
+
+        // Real Valhalla /route responses place "units" on the root object; prefer it over the
+        // requested fallback if a server ignores `"units": "miles"` and answers in kilometers.
+        val jsonWithRootKm =
+            """{"units":"kilometers","trip":{"legs":[{"shape":"$shape","summary":{"time":120.0,"length":2.0},""" +
+                """"maneuvers":[{"type":1,"instruction":"Drive north.","length":2.0,"time":120.0,"begin_shape_index":0}]}],""" +
+                """"summary":{"time":120.0,"length":2.0}}}"""
+        val rootKmRoute = parseValhallaRoute(jsonWithRootKm, DistanceUnit.MilesFeet)
+        assertEquals(2_000.0, rootKmRoute.meters, 0.001)
+        assertEquals(2_000.0, rootKmRoute.legs.single().meters, 0.001)
+        assertEquals(2_000.0, rootKmRoute.steps.single().meters, 0.001)
     }
 
     @Test

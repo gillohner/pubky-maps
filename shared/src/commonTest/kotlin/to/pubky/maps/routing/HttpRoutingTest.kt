@@ -8,10 +8,15 @@ import io.ktor.client.plugins.UserAgent
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.searchUserAgent
@@ -101,6 +106,30 @@ class HttpRoutingTest {
         runTest {
             val r = routing(listOf("https://a.test", "https://b.test")) { "down" }
             assertEquals(RouteAnswer.Unreachable, r.route(from, to, TravelMode.Car))
+        }
+
+    @Test
+    fun requestsUseTheConfiguredDistanceUnits() =
+        runTest {
+            var activeUnit = DistanceUnit.MilesFeet
+            val sentUnits = ArrayList<String>()
+            val engine =
+                MockEngine { request ->
+                    val text = (request.body as TextContent).text
+                    sentUnits +=
+                        Json
+                            .parseToJsonElement(text)
+                            .jsonObject["units"]!!
+                            .jsonPrimitive.content
+                    respond(Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json"), HttpStatusCode.OK, json)
+                }
+            val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }
+            val r = HttpRouting(client, { listOf("https://valhalla.test") }, timeSource = testScheduler.timeSource, units = { activeUnit })
+
+            r.route(from, to, TravelMode.Car)
+            activeUnit = DistanceUnit.Kilometres
+            r.route(from, to, TravelMode.Bike)
+            assertEquals(listOf("miles", "kilometers"), sentUnits)
         }
 
     @Test

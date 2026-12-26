@@ -123,6 +123,8 @@ private data class StoredSettings(
     val streetPhotosLayer: Boolean? = null,
     /** A [ThemeChoice] key, written only when not [ThemeChoice.System]; a key this version does not know reads as it. */
     val theme: String? = null,
+    /** A [DistanceChoice] key, written only when not [DistanceChoice.Automatic]; an unknown key reads as it. */
+    val distance: String? = null,
     /** Written only when on (its default is off), as [streetPhotosLayer]. */
     val typedPosts: Boolean? = null,
     /** Written only when off, as [mushroomPickingBans]. */
@@ -160,6 +162,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
         voiceGuidance = if (voiceGuidance) null else false,
         streetPhotosLayer = if (streetPhotosLayer) true else null,
         theme = theme.takeUnless { it == ThemeChoice.System }?.key,
+        distance = distance.takeUnless { it == DistanceChoice.Automatic }?.key,
         typedPosts = if (typedPosts) true else null,
         regionsWifiOnly = if (regionsWifiOnly) null else false,
         regionsOnRemovable = if (regionsOnRemovable) true else null,
@@ -222,6 +225,7 @@ private fun StoredSettings.toSettings(): AppSettings {
         voiceGuidance ?: true,
         streetPhotosLayer ?: false,
         theme?.let { ThemeChoice.fromKey(it) } ?: ThemeChoice.System,
+        distance?.let { DistanceChoice.fromKey(it) } ?: DistanceChoice.Automatic,
         typedPosts ?: false,
         regionsWifiOnly ?: true,
         regionsOnRemovable ?: false,

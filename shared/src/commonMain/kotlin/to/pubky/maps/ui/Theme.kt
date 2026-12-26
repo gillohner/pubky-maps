@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.config.DistanceUnit
 
 /**
  * The app's colours: a full Material 3 scheme from the Pubky teal #00897B (hue 185, chroma 42 in
@@ -193,6 +194,8 @@ val MapSurfaces: MapSurfaceStyle
 
 private val LocalDarkTheme = staticCompositionLocalOf { false }
 
+private val LocalDistanceUnit = staticCompositionLocalOf { DistanceUnit.Kilometres }
+
 /**
  * Whether the app draws dark: the [PubkyMapsTheme] it is in, which is the user's Settings > Theme
  * choice, not the phone's own (isSystemInDarkTheme). The map picks its light or dark style by it.
@@ -201,6 +204,12 @@ val isAppDark: Boolean
     @Composable
     @ReadOnlyComposable
     get() = LocalDarkTheme.current
+
+/** Active distance unit from Settings → Distance (and the phone's region when Automatic). */
+val currentDistanceUnit: DistanceUnit
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDistanceUnit.current
 
 /** The app's "it is fine" colour for the current theme: "Open". */
 val successColor: Color
@@ -212,12 +221,14 @@ val successColor: Color
 @Composable
 fun PubkyMapsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    distanceUnit: DistanceUnit = DistanceUnit.Kilometres,
     content: @Composable () -> Unit,
 ) {
     val scheme = if (darkTheme) DarkColors else LightColors
     CompositionLocalProvider(
         LocalMapSurfaceStyle provides mapSurfaceStyle(scheme, darkTheme),
         LocalDarkTheme provides darkTheme,
+        LocalDistanceUnit provides distanceUnit,
     ) {
         // The type scale is Material 3's in the system font: no font file, every script covered.
         MaterialTheme(colorScheme = scheme, shapes = AppShapes, content = content)

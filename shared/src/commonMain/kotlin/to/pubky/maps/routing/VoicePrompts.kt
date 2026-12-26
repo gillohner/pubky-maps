@@ -1,7 +1,8 @@
 package to.pubky.maps.routing
 
 import kotlinx.coroutines.flow.Flow
-import kotlin.math.roundToInt
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.spokenDistanceIn
 
 /**
  * What a route guiding the user says aloud, and when, as Google Maps', CoMaps' and OsmAnd's voice:
@@ -28,7 +29,10 @@ class VoicePrompts {
 
     private enum class Prompt { Warning, Before }
 
-    fun next(directions: Directions): String? {
+    fun next(
+        directions: Directions,
+        unit: DistanceUnit = DistanceUnit.Kilometres,
+    ): String? {
         if (!directions.guiding) {
             reset(null)
             return null
@@ -83,7 +87,7 @@ class VoicePrompts {
         if (distance <= warnAt && distance > sayAt * WARNING_ROOM && (n to Prompt.Warning) !in said) {
             said += n to Prompt.Warning
             val alert = intermediateStop?.let { "Arrive at ${it.name}." } ?: step.spoken?.alert ?: step.instruction
-            return "In ${spokenDistance(distance)}, ${alert.replaceFirstChar { it.lowercase() }}"
+            return "In ${spokenDistance(distance, unit)}, ${alert.replaceFirstChar { it.lowercase() }}"
         }
         return null
     }
@@ -170,6 +174,7 @@ suspend fun speakGuidance(
     prompts: VoicePrompts,
     speaker: () -> Speaker?,
     voice: () -> Boolean,
+    distanceUnit: () -> DistanceUnit = { DistanceUnit.Kilometres },
 ) {
     directions.collect { d ->
         if (d == null || !d.guiding) {
@@ -177,7 +182,7 @@ suspend fun speakGuidance(
             return@collect
         }
         val now = speaker() ?: return@collect
-        val text = prompts.next(d) ?: return@collect
+        val text = prompts.next(d, distanceUnit()) ?: return@collect
         if (voice()) now.say(text)
     }
 }
@@ -213,24 +218,9 @@ private const val WARNING_ROOM = 1.5
 private const val MAX_WARNING_METERS = 2_000.0
 
 /**
- * A distance as said aloud in the routing server's words ("meters"): to 50 m below 1 km, to 0.1 km
- * up to 10 km, whole kilometres beyond.
+ * A distance as said aloud ("meters", "kilometers", "feet", "yards", "miles") in [unit].
  */
-internal fun spokenDistance(meters: Double): String {
-    val fifties = (meters / 50).roundToInt() * 50
-    return when {
-        fifties < 1_000 -> {
-            "${maxOf(fifties, 50)} meters"
-        }
-
-        meters < 9_950 -> {
-            val tenths = (meters / 100).roundToInt()
-            val km = if (tenths % 10 == 0) "${tenths / 10}" else "${tenths / 10}.${tenths % 10}"
-            if (km == "1") "1 kilometer" else "$km kilometers"
-        }
-
-        else -> {
-            "${(meters / 1_000).roundToInt()} kilometers"
-        }
-    }
-}
+internal fun spokenDistance(
+    meters: Double,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String = spokenDistanceIn(meters, unit)

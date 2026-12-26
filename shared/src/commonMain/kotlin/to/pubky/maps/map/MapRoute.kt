@@ -81,6 +81,8 @@ import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.compose.map.StyleLoadState
 import org.maplibre.compose.map.rememberMapState
 import org.maplibre.compose.overlay.DisappearingScaleBar
+import org.maplibre.compose.overlay.ScaleBarMeasure
+import org.maplibre.compose.overlay.ScaleBarMeasures
 import org.maplibre.compose.sources.VectorTileSourceHandle
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.compose.util.DpPadding
@@ -90,6 +92,7 @@ import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
@@ -209,6 +212,7 @@ import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.makeRoom
 import to.pubky.maps.ui.reducedMotion
@@ -2049,7 +2053,7 @@ private fun rememberPlacePage(
             nowMillis = now.toEpochMilliseconds(),
             timeZone = zone,
             language = Locale.current.language,
-            distance = distanceText(userLocation, shown.place.point ?: page.card?.point),
+            distance = distanceText(userLocation, shown.place.point ?: page.card?.point, currentDistanceUnit),
             provider = shown.provider,
             zonesVersion = tzVersion,
         )
@@ -3874,15 +3878,24 @@ private fun mapControlsUi(
         bearing = { mapState.cameraPosition.bearing.toFloat() },
         onNorthUp = { scope.launch { moves.northUp() } },
         scaleBar = {
+            val scaleMeasures = scaleBarMeasures(currentDistanceUnit)
             DisappearingScaleBar(
                 metersPerDp = { mapState.viewport?.metersPerDpAtCenter ?: 0.0 },
                 zoom = { mapState.cameraPosition.zoom },
+                measures = scaleMeasures,
                 visibilityDuration = SCALE_BAR_SHOWN,
                 enterTransition = fadeIn(Motion.effects()),
                 exitTransition = fadeOut(Motion.effects()),
             )
         },
     )
+
+internal fun scaleBarMeasures(unit: DistanceUnit): ScaleBarMeasures =
+    when (unit) {
+        DistanceUnit.Kilometres -> ScaleBarMeasures(ScaleBarMeasure.Metric)
+        DistanceUnit.MilesFeet -> ScaleBarMeasures(ScaleBarMeasure.FeetAndMiles)
+        DistanceUnit.MilesYards -> ScaleBarMeasures(ScaleBarMeasure.YardsAndMiles)
+    }
 
 /**
  * The style list the map draws from: dark or light as the app's theme ([isAppDark], the user's

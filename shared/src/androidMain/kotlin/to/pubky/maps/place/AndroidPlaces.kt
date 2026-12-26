@@ -9,6 +9,7 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DeparturesApi
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.config.phoneDistanceUnit
 import to.pubky.maps.map.HttpTileProbe
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.StyleIcons
@@ -198,7 +199,11 @@ fun androidPlaceServices(
         data = data,
         directions =
             DirectionsController(
-                HttpRouting(routingHttpClient(appVersion), servers = { servers(Service.Valhalla) }),
+                HttpRouting(
+                    routingHttpClient(appVersion),
+                    servers = { servers(Service.Valhalla) },
+                    units = { (settings.settings.value ?: AppSettings()).distance.resolve(phoneDistanceUnit()) },
+                ),
                 main,
                 health = health,
                 transit =

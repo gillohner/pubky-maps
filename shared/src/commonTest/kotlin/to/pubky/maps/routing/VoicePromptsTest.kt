@@ -3,6 +3,7 @@ package to.pubky.maps.routing
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.Fixtures
 import kotlin.test.Test
@@ -195,6 +196,25 @@ class VoicePromptsTest {
         assertEquals("1.2 kilometers", spokenDistance(1_240.0))
         assertEquals("2 kilometers", spokenDistance(2_010.0))
         assertEquals("12 kilometers", spokenDistance(12_400.0))
+        assertEquals("450 feet", spokenDistance(137.0, DistanceUnit.MilesFeet))
+        assertEquals("0.3 miles", spokenDistance(480.0, DistanceUnit.MilesFeet))
+        assertEquals("150 yards", spokenDistance(140.0, DistanceUnit.MilesYards))
+    }
+
+    @Test
+    fun voicePromptsSpeakWarningsInActiveDistanceUnit() {
+        val prompts = VoicePrompts()
+        assertEquals(
+            "Drive north. Then, in 40 meters, Turn right onto Museumstrasse.",
+            prompts.next(guiding(1, 300.0), DistanceUnit.MilesFeet),
+        )
+        assertEquals("In 0.2 miles, turn right onto Museumstrasse.", prompts.next(guiding(1, 290.0), DistanceUnit.MilesFeet))
+        val yardPrompts = VoicePrompts()
+        yardPrompts.next(guiding(1, 200.0).copy(mode = TravelMode.Bike), DistanceUnit.MilesYards)
+        assertEquals(
+            "In 150 yards, turn right onto Museumstrasse.",
+            yardPrompts.next(guiding(1, 140.0).copy(mode = TravelMode.Bike), DistanceUnit.MilesYards),
+        )
     }
 
     private class FakeSpeaker : Speaker {

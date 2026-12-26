@@ -66,9 +66,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   and asks for a route there from your location or the start you chose, as Directions on that page
   would. Closing the page brings the track's sheet back. A file of waypoints only has no such button.
 - The sheet shows at its lowest stop the track's name and one line: its length ("Track · 12 km", "in 3 parts" when it has more than
-  one), how long it took when the file has its times ("3 h 20 min"; TalkBack says "3 hours 20
-  minutes"), how far it goes up and down when the file has its heights ("↑ 450 m ↓ 430 m"; TalkBack says
-  "450 m up, 430 m down"), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only;
+  one, or miles/feet/yards from [Settings](settings-and-servers.md#map)), how long it took when the file has its times ("3 h 20 min"; TalkBack says "3 hours 20
+  minutes"), how far it goes up and down when the file has its heights ("↑ 450 m ↓ 430 m", or `ft`
+  when miles are active; TalkBack says "450 m up, 430 m down"), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only;
   "1000 of 1234 waypoints shown" for a file of more than the map shows) and "From a
   GPX file" under the profile at half. When the sheet says how long a track took, the start goes in front of that last line
   ("29 Nov 2026, 09:12 · From a GPX file"): the first time of its first part, in the phone's time
@@ -77,12 +77,13 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - At half (the sheet's other stop, half the screen or as high as its content), under the climb, the
   elevation profile: how high the track is from its start (left) to its end
   (right), a purple line filled below, between its lowest height (bottom line) and its highest (top
-  line), both named at its right ("869 m", "408 m"). TalkBack reads it as "Elevation profile, lowest
-  408 m, highest 869 m". It shows when the sheet names a climb and the track has a length; the parts are drawn one after the
+  line), both named at its right ("869 m", "408 m", or `ft` when miles are active in
+  [Settings](settings-and-servers.md#map)). TalkBack reads it as "Elevation profile, lowest
+  408 m, highest 869 m" (or `ft`). It shows when the sheet names a climb and the track has a length; the parts are drawn one after the
   other, as the gaps between them are no length.
 - A touch on the profile marks that point: a line across the chart with a dot on the profile, how
   far along the track it is and how high at the chart's top, on the side away from the mark ("2.4 km ·
-  729 m"), and a white dot ringed in purple on the track's line on the map. A drag runs the mark
+  729 m", or miles and feet under **Distance**), and a white dot ringed in purple on the track's line on the map. A drag runs the mark
   along the track; a finger past either end of the chart marks that end. The mark stays when the
   finger lifts or the phone turns, and goes with the sheet: a place, a search or directions opened over the track, Close
   or another file. TalkBack reads it after the chart's heights: "At 2.4 km, 729 m". The distance

@@ -2,6 +2,7 @@ package to.pubky.maps.settings
 
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.DistanceChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.ThemeChoice
@@ -27,6 +28,7 @@ internal fun settingsToReset(
 ): List<String> =
     buildList {
         if (settings.theme != ThemeChoice.System) add("Theme")
+        if (settings.distance != DistanceChoice.Automatic) add("Distance")
         if (settings.zoomButtons) add("Zoom buttons")
         if (settings.mapType != MapType.Default || settings.mapDetails.isNotEmpty() || settings.streetPhotosLayer) {
             add("The map's type and layers")

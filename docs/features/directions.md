@@ -24,7 +24,9 @@ my-location button does (the permission only then) and routes from there to the 
 
 - Mode: car at first, then the mode picked last.
 - Routes come from the Valhalla server list: FOSSGIS' public server by default, at most one request
-  a second, the next server taking over when one fails.
+  a second, the next server taking over when one fails. Requests ask for `kilometers` or `miles`
+  from Settings → Map → **Distance** ([Settings](settings-and-servers.md#map)), and all route, leg,
+  step and guidance distances follow that setting.
 - The map draws the route's line, from its start to its end in 600 ms, and fits it into the part
   the panel and the sheet leave in view. With Android's "Remove animations" the line is there at
   once, as it is when the map comes back with the route still open.
@@ -269,7 +271,9 @@ accuracy when that is worse.
 
 ### Voice
 
-Guidance speaks through the phone's speech engine, in US English, with Valhalla's spoken sentences.
+Guidance speaks through the phone's speech engine, in US English, with Valhalla's spoken sentences,
+and formats warning distances in the active [Distance](settings-and-servers.md#map) unit (`meters` /
+`kilometers`, `feet` / `miles`, or `yards` / `miles`).
 
 | Prompt | When | Spoken |
 | --- | --- | --- |

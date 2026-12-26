@@ -43,11 +43,13 @@ import to.pubky.maps.account.SignInAgain
 import to.pubky.maps.account.accountRowTarget
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.DistanceChoice
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.ThemeChoice
 import to.pubky.maps.config.detailsOn
+import to.pubky.maps.config.rememberPhoneDistanceUnit
 import to.pubky.maps.config.withDetail
 import to.pubky.maps.links.AppLinks
 import to.pubky.maps.links.GeoPoint
@@ -358,9 +360,10 @@ fun AppTheme(
     content: @Composable () -> Unit,
 ) {
     val dark = (settings?.theme ?: ThemeChoice.System).isDark(phoneDark = isSystemInDarkTheme())
+    val distanceUnit = (settings?.distance ?: DistanceChoice.Automatic).resolve(rememberPhoneDistanceUnit())
     val onDark by rememberUpdatedState(onDarkChange)
     LaunchedEffect(dark) { onDark(dark) }
-    PubkyMapsTheme(darkTheme = dark) {
+    PubkyMapsTheme(darkTheme = dark, distanceUnit = distanceUnit) {
         // The window's own background is the phone's theme (values-night); it would show through
         // while one screen fades into the next.
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
@@ -762,6 +765,8 @@ private fun AppNavigation(
                 onOpenStoredOnline = { navController.open(StoredOnlineDestination) },
                 onOpenOpenIn = { navController.open(OpenInAppsDestination) },
                 onThemeChange = { choice -> update { it.copy(theme = choice) } },
+                onDistanceChange = { choice -> update { it.copy(distance = choice) } },
+                phoneDistanceUnit = rememberPhoneDistanceUnit(),
                 onOpenLicences = { navController.open(LicencesDestination) },
                 onBack = back,
                 updates = updatesState,

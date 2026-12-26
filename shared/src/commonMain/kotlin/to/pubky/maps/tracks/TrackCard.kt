@@ -24,6 +24,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.elevationValueAndUnit
 import to.pubky.maps.place.clock
 import to.pubky.maps.place.dateText
 import to.pubky.maps.routing.durationText
@@ -36,6 +38,7 @@ import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.SidePanel
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.currentDistanceUnit
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 
@@ -125,9 +128,10 @@ private fun TrackHeader(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() },
         )
-        val spoken = trackFacts(track.track, spoken = true)
+        val unit = currentDistanceUnit
+        val spoken = trackFacts(track.track, spoken = true, unit = unit)
         Text(
-            text = trackFacts(track.track),
+            text = trackFacts(track.track, unit = unit),
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = Space.xs).semantics { contentDescription = spoken },
         )
@@ -224,6 +228,7 @@ internal fun closeLabel(track: Track): String = if (track.lines.isEmpty()) "Clos
 internal fun trackFacts(
     track: Track,
     spoken: Boolean = false,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
     val separator = if (spoken) ", " else " · "
     val parts = track.lines.size
@@ -250,7 +255,7 @@ internal fun trackFacts(
             }
         }
     if (parts == 0) return waypoints.orEmpty()
-    val length = "Track$separator${formatDistance(track.length)}"
+    val length = "Track$separator${formatDistance(track.length, unit)}"
     val line = if (parts > 1) "$length in $parts parts" else length
     // No-break spaces: a line that wraps keeps "1 h 35 min" together.
     val took =
@@ -259,10 +264,10 @@ internal fun trackFacts(
         }
     val climb =
         track.climb?.takeIf { showsClimb(track) }?.let {
-            val up = it.up.roundToInt()
-            val down = it.down.roundToInt()
+            val (up, heightUnit) = elevationValueAndUnit(it.up, unit)
+            val (down, _) = elevationValueAndUnit(it.down, unit)
             // No-break spaces: a line that wraps keeps an arrow with its height.
-            if (spoken) "$up m up, $down m down" else "↑\u00A0$up\u00A0m ↓\u00A0$down\u00A0m"
+            if (spoken) "$up $heightUnit up, $down $heightUnit down" else "↑\u00A0$up\u00A0$heightUnit ↓\u00A0$down\u00A0$heightUnit"
         }
     return listOfNotNull(line, took, climb, waypoints).joinToString(separator)
 }

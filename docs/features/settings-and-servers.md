@@ -14,6 +14,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | --- | --- | --- | --- |
 | Account | Your name, or **Sign in with Pubky Ring** | Sign in with Pubky Ring or Pubky Passport, see Profile and homeserver status, refresh or sign out ([You](you.md) holds your Bookmarks, Collections, Posts and Tags) | [Pubky social](pubky-social.md#the-account-page) |
 | Map | Theme | Same as the phone, Light or Dark (a dialog) | [Map](#map) |
+| Map | Distance | Automatic (from the phone's region), Kilometres or Miles (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
 | Map | Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
@@ -199,6 +200,12 @@ while TalkBack, Switch Access or Voice Access is on (see [Map](map.md#controls))
 **Theme**: Same as the phone (the default), Light or Dark. It sets the app, its map style and the
 system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in daylight.
 
+**Distance**: Automatic (the default), Kilometres or Miles. **Automatic** follows the phone's region:
+miles and feet in the US, miles and yards in the UK, kilometres and metres elsewhere. **Miles** uses
+miles and yards when the phone's region does, else miles and feet. It sets search rows, place pages,
+the map's scale bar, route and leg summaries, turn steps, transit walk distances, guidance, voice
+prompts, street view step labels and track lengths and heights (heights in feet when Miles is active).
+
 The app draws its theme's background under every screen. Only the blank window before the settings
 file is read at start-up is in the phone's theme.
 
@@ -228,7 +235,7 @@ phone. Its line says how many settings you changed ("3 settings changed"); when 
 its default, or while the settings file could not be read from the phone, it says so and takes no
 tap.
 
-A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Zoom buttons, the map's type and layers, Offline mode, Download on Wi-Fi only,
+A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Distance, Zoom buttons, the map's type and layers, Offline mode, Download on Wi-Fi only,
 Keep new regions on the SD card, Open in other apps, What is stored online (naming where each kind
 goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:

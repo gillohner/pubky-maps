@@ -40,6 +40,7 @@ a chosen start to any place.
   (`→ headsign`), line badge and train/line name, and boarding/alighting platform (highlighting
   changed platforms in red).
 - Transfers between transit legs show the change wait time and any transfer walk distance and time.
+  Walking distances follow [Distance](settings-and-servers.md#map) in Settings (`m`/`km`, `ft`/`mi` or `yd`/`mi`).
 - Cancelled transit legs and missed connections (arriving after the next leg departs or without
   enough time for the transfer walk) are flagged in red on the trip card, on the affected leg or
   transfer, and in a banner at the top of the trip page with a one-tap **Next option** button (or

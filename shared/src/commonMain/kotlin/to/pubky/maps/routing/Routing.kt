@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.net.ResponseLimits
@@ -81,6 +82,7 @@ class HttpRouting(
     clock: Clock = Clock.System,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val spacing: Duration = 1.seconds,
+    private val units: () -> DistanceUnit = { DistanceUnit.Kilometres },
 ) : Routing {
     private val fallback = ServerFallback(clock)
     private val mutex = Mutex()
@@ -90,7 +92,8 @@ class HttpRouting(
         points: List<GeoPoint>,
         mode: TravelMode,
     ): RouteAnswer {
-        val body = valhallaRouteBody(points, mode)
+        val routeUnits = units()
+        val body = valhallaRouteBody(points, mode, routeUnits)
         var refusal: RouteAnswer.NoRoute? = null
         val answer =
             fallback.first(servers()) { server ->
@@ -103,7 +106,7 @@ class HttpRouting(
                     when {
                         response.status.isSuccess() -> {
                             val text = response.readLimitedText(ResponseLimits.ROUTE_BYTES)
-                            val route = withContext(Dispatchers.Default) { parseValhallaRoute(text) }
+                            val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
                             RouteAnswer.Found(route, server)
                         }
 

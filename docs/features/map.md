@@ -156,7 +156,9 @@ the place of the magnifier, the offline icon and You.
 
 - **Compass**: shows while the map is turned or tilted. Its needle points north; a tap turns the map
   north up and flat.
-- **Scale bar**: at the bottom start, 8 dp over the credits, while the zoom changes and 1.5 s after.
+- **Scale bar**: at the bottom start, 8 dp over the credits, while the zoom changes and 1.5 s after,
+  in the active [Distance](settings-and-servers.md#map) unit (kilometres/metres, miles/feet or
+  miles/yards).
 - **Zoom buttons**: one 48 x 96 dp pill over Layers. Off by default; on with Settings → Map →
   **Zoom buttons**, and always while an assistive service is on.
 - **My location**: the map moves to you and then follows each new position, until you move the map

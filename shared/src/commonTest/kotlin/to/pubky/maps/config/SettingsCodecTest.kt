@@ -85,6 +85,26 @@ class SettingsCodecTest {
         assertTrue("\"streetPhotosLayer\": true" in codec.encode(AppSettings(streetPhotosLayer = true)))
         assertFalse("theme" in text, text)
         assertTrue("\"theme\": \"light\"" in codec.encode(AppSettings(theme = ThemeChoice.Light)))
+        assertFalse("distance" in text, text)
+        assertTrue("\"distance\": \"miles\"" in codec.encode(AppSettings(distance = DistanceChoice.Miles)))
+        assertEquals(
+            DistanceChoice.Kilometres,
+            codec.decode(codec.encode(AppSettings(distance = DistanceChoice.Kilometres))).distance,
+        )
+    }
+
+    @Test
+    fun distanceFollowsAutomaticUntilPicked() {
+        assertEquals(DistanceChoice.Automatic, codec.decode("{}").distance)
+        assertEquals(DistanceChoice.Automatic, codec.decode("""{"schemaVersion": 1}""").distance)
+        assertEquals(
+            DistanceChoice.Kilometres,
+            codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "distance": "kilometres"}""").distance,
+        )
+        assertEquals(DistanceChoice.Miles, codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "distance": "miles"}""").distance)
+        val later = codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "distance": "leagues", "voiceGuidance": false}""")
+        assertEquals(DistanceChoice.Automatic, later.distance)
+        assertFalse(later.voiceGuidance)
     }
 
     @Test

@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
@@ -46,6 +47,7 @@ import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.currentDistanceUnit
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -117,9 +119,10 @@ fun guidanceText(
     directions: Directions,
     placeName: String,
     now: Instant = Clock.System.now(),
+    unit: DistanceUnit = DistanceUnit.Kilometres,
 ): GuidanceText {
     if (directions.status is RouteStatus.TransitFound) {
-        return transitGuidanceText(directions, placeName, now)
+        return transitGuidanceText(directions, placeName, now, unit)
     }
     val found = directions.status as? RouteStatus.Found
     val progress = directions.progress
@@ -127,7 +130,11 @@ fun guidanceText(
     val noNewRoute = directions.noNewRoute
     return when {
         progress.offRoute && directions.rerouting -> {
-            GuidanceText("Finding a new route…", "You're about ${formatDistance(progress.offBy)} off the route", GuidanceIcon.OffRoute)
+            GuidanceText(
+                "Finding a new route…",
+                "You're about ${formatDistance(progress.offBy, unit)} off the route",
+                GuidanceIcon.OffRoute,
+            )
         }
 
         progress.offRoute && noNewRoute != null -> {
@@ -137,7 +144,7 @@ fun guidanceText(
         progress.offRoute -> {
             GuidanceText(
                 "You're off the route",
-                "About ${formatDistance(progress.offBy)} from it",
+                "About ${formatDistance(progress.offBy, unit)} from it",
                 GuidanceIcon.OffRoute,
                 routeAgain = true,
             )
@@ -151,14 +158,14 @@ fun guidanceText(
             val stepIndex = progress.nextStep
             val step = stepIndex?.let { found.route.steps.getOrNull(it) }
             if (stepIndex == null || step == null) {
-                GuidanceText(formatDistance(progress.metersLeft), "To $placeName", GuidanceIcon.Arrived, titleIsDistance = true)
+                GuidanceText(formatDistance(progress.metersLeft, unit), "To $placeName", GuidanceIcon.Arrived, titleIsDistance = true)
             } else {
                 val intermediateStop = intermediateStopForStep(directions, found.route, stepIndex)
                 if (intermediateStop != null && progress.toNextStep < ARRIVED_METERS) {
                     GuidanceText("You have arrived at ${intermediateStop.name}.", null, GuidanceIcon.Arrived)
                 } else {
                     val instruction = intermediateStop?.let { "Arrive at ${it.name}." } ?: step.instruction
-                    val distance = if (progress.toNextStep < 10) "Now" else formatDistance(progress.toNextStep)
+                    val distance = if (progress.toNextStep < 10) "Now" else formatDistance(progress.toNextStep, unit)
                     GuidanceText(distance, instruction, GuidanceIcon.Step(step.turn), titleIsDistance = true)
                 }
             }
@@ -170,6 +177,7 @@ private fun transitGuidanceText(
     directions: Directions,
     placeName: String,
     now: Instant,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
 ): GuidanceText {
     val found = directions.status as? RouteStatus.TransitFound
     val trip = found?.selectedTrip
@@ -294,7 +302,7 @@ private fun transitGuidanceText(
                     .orEmpty()
             val title =
                 if (dist != null) {
-                    formatDistance(dist)
+                    formatDistance(dist, unit)
                 } else {
                     durationText((leg?.durationSeconds ?: 0L).toDouble())
                 }
@@ -393,10 +401,13 @@ private fun transitRideDetail(
 }
 
 /** "12 min · 3.4 km": the time and the way left; null before the user's place on the route is known. */
-fun guidanceLeftText(directions: Directions): String? {
+fun guidanceLeftText(
+    directions: Directions,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String? {
     val progress = directions.progress ?: return null
     if (directions.status !is RouteStatus.Found) return null
-    return "${durationText(progress.secondsLeft)} · ${formatDistance(progress.metersLeft)}"
+    return "${durationText(progress.secondsLeft)} · ${formatDistance(progress.metersLeft, unit)}"
 }
 
 /**
@@ -408,6 +419,7 @@ fun guidanceLeftText(directions: Directions): String? {
 fun guidanceBarText(
     directions: Directions,
     arrival: String?,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
 ): Pair<String, String?> {
     if (directions.status is RouteStatus.TransitFound) {
         val tProg = directions.transitProgress
@@ -429,7 +441,7 @@ fun guidanceBarText(
     if (directions.progress?.arrived == true && directions.status is RouteStatus.Found) {
         return (arrival?.let(::arrivedLine) ?: mode) to null
     }
-    val left = guidanceLeftText(directions) ?: return mode to null
+    val left = guidanceLeftText(directions, unit) ?: return mode to null
     return left to arrival?.let(::arrivalLine)
 }
 
@@ -447,7 +459,7 @@ fun GuidanceBanner(
     ui: GuidanceUi,
     modifier: Modifier = Modifier,
 ) {
-    val text = guidanceText(ui.directions, ui.placeName, ui.now ?: Clock.System.now())
+    val text = guidanceText(ui.directions, ui.placeName, ui.now ?: Clock.System.now(), currentDistanceUnit)
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -533,7 +545,7 @@ fun GuidanceBar(
         NoteWithAction(
             note = {
                 Column(Modifier.padding(end = Space.md)) {
-                    val (title, detail) = guidanceBarText(ui.directions, ui.arrival)
+                    val (title, detail) = guidanceBarText(ui.directions, ui.arrival, currentDistanceUnit)
                     Text(title, style = MaterialTheme.typography.titleLarge)
                     if (detail != null) {
                         Text(

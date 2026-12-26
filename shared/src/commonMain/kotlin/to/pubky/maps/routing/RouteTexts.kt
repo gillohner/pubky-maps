@@ -1,5 +1,6 @@
 package to.pubky.maps.routing
 
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.search.formatDistance
 import kotlin.math.roundToInt
 
@@ -69,17 +70,24 @@ fun routeTitle(
 fun chooseEndText(start: Boolean): String = if (start) "Choose start" else "Choose destination"
 
 /** "5 min · 1.4 km": a found route's or leg's time and length. */
-fun routeSummaryText(route: Route): String = "${durationText(route.seconds)} · ${formatDistance(route.meters)}"
+fun routeSummaryText(
+    route: Route,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String = "${durationText(route.seconds)} · ${formatDistance(route.meters, unit)}"
 
 /** "5 min · 1.4 km": a leg's time and length. */
-fun legSummaryText(leg: RouteLeg): String = "${durationText(leg.seconds)} · ${formatDistance(leg.meters)}"
+fun legSummaryText(
+    leg: RouteLeg,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String = "${durationText(leg.seconds)} · ${formatDistance(leg.meters, unit)}"
 
 /** "Arrive at 14:15 · 5 min · 1.4 km": a stop's arrival and leg summary. */
 fun stopArrivalAndLegText(
     leg: RouteLeg,
     arrival: String?,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
-    val summary = legSummaryText(leg)
+    val summary = legSummaryText(leg, unit)
     return if (arrival != null) "${arrivalLine(arrival)} · $summary" else summary
 }
 
@@ -94,10 +102,11 @@ fun stepPositionText(
     index: Int,
     count: Int,
     meters: Double,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
     val position = "Step ${index + 1} of $count"
     // Below 5 m the distance would read "0 m", as in the list.
-    return if (meters >= 5) "$position · ${formatDistance(meters)}" else position
+    return if (meters >= 5) "$position · ${formatDistance(meters, unit)}" else position
 }
 
 /** The one thing the route sheet offers while it has no route to show. */

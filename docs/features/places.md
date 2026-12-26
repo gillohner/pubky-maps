@@ -90,8 +90,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 
 ## What the page shows
 
-1. The name, and one line: what the place is, the distance, and whether it is open now ("Open ·
-   Closes 18:00"). While the card of an OpenStreetMap place loads, a grey bar holds the hours'
+1. The name, and one line: what the place is, the distance (in the active
+   [Distance](settings-and-servers.md#map) unit), and whether it is open now ("Open · Closes 18:00"). While the card of an OpenStreetMap place loads, a grey bar holds the hours'
    place on that line, so it does not grow when they come. A card with no hours takes the bar
    away. Places that have no hours hold no bar: a stop, a town or district, a street, an address,
    a building, or a natural feature (a peak, a pass, a lake, a river, a forest). A point's

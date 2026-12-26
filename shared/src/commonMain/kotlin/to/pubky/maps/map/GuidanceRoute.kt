@@ -42,6 +42,7 @@ import to.pubky.maps.routing.resolveTransitZone
 import to.pubky.maps.routing.speakGuidance
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.currentDistanceUnit
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -93,8 +94,9 @@ internal fun rememberGuidance(
     val speaker = if (guiding) rememberSpeaker() else null
     val currentSpeaker by rememberUpdatedState(speaker)
     val currentVoice by rememberUpdatedState(voice)
+    val currentUnit by rememberUpdatedState(currentDistanceUnit)
     LaunchedEffect(directions) {
-        speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice })
+        speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice }, { currentUnit })
     }
     LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
     var following by remember { mutableStateOf(true) }

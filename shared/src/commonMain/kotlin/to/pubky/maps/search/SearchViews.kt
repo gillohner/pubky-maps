@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.filterNotNull
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.OpeningLine
 import to.pubky.maps.place.OpeningSchedule
@@ -96,6 +97,7 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.placeBoundsKey
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -832,7 +834,7 @@ private fun ResultRow(
         remember(result.event, now, place.point) {
             result.event?.let { event -> now?.let { eventTimeText(event, it.now, it.zoneAt(place.point)) } }
         }
-    val facts = resultFacts(result, distanceText(userLocation, place.point), eventLine)
+    val facts = resultFacts(result, distanceText(userLocation, place.point, currentDistanceUnit), eventLine)
     ListRow(
         icon = result.kind.icon,
         title = place.title,
@@ -1039,7 +1041,7 @@ private fun RecentRow(
                     },
         ) {
             if (place != null) {
-                listOfNotNull(place.category, distanceText(userLocation, place.point))
+                listOfNotNull(place.category, distanceText(userLocation, place.point, currentDistanceUnit))
                     .joinToString(" · ")
                     .takeIf { it.isNotEmpty() }
                     ?.let { RowLine(it) }
@@ -1094,8 +1096,9 @@ internal fun resultAddress(result: SearchResult): String? {
     }
 }
 
-/** How far [to] is from [from] ("1.2 km"), null when either is unknown. */
+/** How far [to] is from [from] ("1.2 km", "0.7 mi"), null when either is unknown. */
 fun distanceText(
     from: GeoPoint?,
     to: GeoPoint?,
-): String? = if (from != null && to != null) formatDistance(distanceMeters(from, to)) else null
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String? = if (from != null && to != null) formatDistance(distanceMeters(from, to), unit) else null

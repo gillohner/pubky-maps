@@ -102,6 +102,7 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.reorderAccessibilityActions
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -862,7 +863,7 @@ private fun RouteSummary(
             Column(Modifier.heightIn(min = TouchTarget).padding(end = Space.sm), verticalArrangement = Arrangement.Center) {
                 // A new route's time is read out; the arrival under it moves on with the clock, unread.
                 Text(
-                    routeSummaryText(route),
+                    routeSummaryText(route, currentDistanceUnit),
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
@@ -1028,7 +1029,7 @@ private fun StepPreview(
                 Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                     Text(shownStep.instruction, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        stepPositionText(shownIndex, count, shownStep.meters),
+                        stepPositionText(shownIndex, count, shownStep.meters, currentDistanceUnit),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1117,7 +1118,7 @@ fun RouteStepList(
                     Column(Modifier.weight(1f)) {
                         Text(targetName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            stopArrivalAndLegText(leg, legArrivals.getOrNull(legIndex)),
+                            stopArrivalAndLegText(leg, legArrivals.getOrNull(legIndex), currentDistanceUnit),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1128,7 +1129,7 @@ fun RouteStepList(
                 val isIntermediate = legIndex < directions.stops.size
                 val targetName = if (isIntermediate) directions.stops[legIndex].name else ends.to
                 SectionHeader(
-                    "To $targetName · ${legSummaryText(leg)}",
+                    "To $targetName · ${legSummaryText(leg, currentDistanceUnit)}",
                     padding = PaddingValues(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.xs),
                 )
                 for (i in leg.stepRange) {
@@ -1178,7 +1179,7 @@ private fun RouteStepRow(
             // Below 5 m the distance would read "0 m".
             if (step.meters >= 5) {
                 Text(
-                    formatDistance(step.meters),
+                    formatDistance(step.meters, currentDistanceUnit),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

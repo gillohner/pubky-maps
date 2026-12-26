@@ -30,6 +30,8 @@ import to.pubky.maps.AppInfo
 import to.pubky.maps.account.AccountSettingsRow
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DistanceChoice
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.OpenInApp
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
@@ -55,7 +57,7 @@ private const val SOURCE_URL = ServerDefaults.APP_SOURCE_URL
 private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
 
 /**
- * Settings: six groups. Account (the [account] where there is one); Map (Theme, Zoom buttons, the
+ * Settings: six groups. Account (the [account] where there is one); Map (Theme, Distance, Zoom buttons, the
  * offline maps where there are ([offlineMaps], their line, not null), Open in other apps and Map
  * data, which opens the map's own Map data sheet); Privacy (What is stored online, "Clear search
  * history" where search keeps one ([recentSearchCount] not null) and the notes to OpenStreetMap
@@ -80,6 +82,8 @@ fun SettingsScreen(
     onThemeChange: (ThemeChoice) -> Unit,
     onOpenLicences: () -> Unit,
     onBack: () -> Unit,
+    onDistanceChange: (DistanceChoice) -> Unit = {},
+    phoneDistanceUnit: DistanceUnit = DistanceUnit.Kilometres,
     updates: UpdatesUiState? = null,
     onCheckForUpdates: () -> Unit = {},
     onAutoCheckUpdatesChange: (Boolean) -> Unit = {},
@@ -121,6 +125,7 @@ fun SettingsScreen(
         }
     }
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
+    var choosingDistance by rememberSaveable { mutableStateOf(false) }
     var showingMapData by rememberSaveable { mutableStateOf(false) }
     val withSynonym = Service.listed.count { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }
     val appsOn = OpenInApp.entries.count { settings.isOpenInEnabled(it) }
@@ -156,6 +161,16 @@ fun SettingsScreen(
                         end = RowEnd.None,
                         icon = AppIcons.Palette,
                         onClick = { choosingTheme = true },
+                        onClickLabel = "Change",
+                    )
+                }
+                item {
+                    ListRow(
+                        title = "Distance",
+                        summary = settings.distance.rowSummary(phoneDistanceUnit),
+                        end = RowEnd.None,
+                        icon = AppIcons.Straighten,
+                        onClick = { choosingDistance = true },
                         onClickLabel = "Change",
                     )
                 }
@@ -289,6 +304,17 @@ fun SettingsScreen(
             onDismiss = { choosingTheme = false },
         )
     }
+    if (choosingDistance) {
+        DistanceChoiceDialog(
+            selected = settings.distance,
+            phoneUnit = phoneDistanceUnit,
+            onSelect = { choice ->
+                choosingDistance = false
+                onDistanceChange(choice)
+            },
+            onDismiss = { choosingDistance = false },
+        )
+    }
     if (confirmReset && settingsStored && onUpdateSettings != null) {
         ResetSettingsDialog(
             toReset = toReset,
@@ -393,6 +419,40 @@ private fun ThemeChoiceDialog(
             Column(Modifier.selectableGroup()) {
                 for (choice in ThemeChoice.entries) {
                     RadioRow(selected = choice == selected, title = choice.title, onSelect = { onSelect(choice) })
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Distance units for the map, search, places, routes and guidance; a tap picks one and closes the dialog. */
+@Composable
+private fun DistanceChoiceDialog(
+    selected: DistanceChoice,
+    phoneUnit: DistanceUnit,
+    onSelect: (DistanceChoice) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Distance") },
+        text = {
+            Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
+                for (choice in DistanceChoice.entries) {
+                    val summary =
+                        when (choice) {
+                            DistanceChoice.Automatic -> "From the phone's region (${phoneUnit.label})"
+                            DistanceChoice.Kilometres -> "Kilometres and metres"
+                            DistanceChoice.Miles -> if (phoneUnit == DistanceUnit.MilesYards) "Miles and yards" else "Miles and feet"
+                        }
+                    RadioRow(
+                        selected = choice == selected,
+                        title = choice.title,
+                        summary = summary,
+                        onSelect = { onSelect(choice) },
+                    )
                 }
             }
         },

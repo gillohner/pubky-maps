@@ -30,6 +30,7 @@ class AppSettingsTest {
                 flowOf(
                     defaults,
                     defaults.copy(theme = ThemeChoice.Dark),
+                    defaults.copy(distance = DistanceChoice.Miles),
                     defaults.added(Service.Photon, "https://photon.example.org"),
                     added,
                     added.copy(theme = ThemeChoice.Light),
@@ -52,6 +53,13 @@ class AppSettingsTest {
             assertEquals(ServerDefaults.lists[service], defaults.servers[service])
             assertTrue(defaults.isDefaultServerList(service))
         }
+    }
+
+    @Test
+    fun distanceFollowsPhoneRegionUntilPicked() {
+        assertEquals(DistanceChoice.Automatic, defaults.distance)
+        assertEquals(DistanceUnit.Kilometres, defaults.distance.resolve(DistanceUnit.Kilometres))
+        assertEquals(DistanceUnit.MilesFeet, DistanceChoice.Miles.resolve(DistanceUnit.Kilometres))
     }
 
     @Test
