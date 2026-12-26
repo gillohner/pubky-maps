@@ -47,6 +47,8 @@ import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.TimedWheelchairPlaces
 import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.expandedForSiteProximity
+import to.pubky.maps.place.filterTimedMotorhomes
 import to.pubky.maps.place.hasBitcoinFromFacts
 import to.pubky.maps.place.isPoiDetailsKind
 import to.pubky.maps.place.isWheelchairPlaceKind
@@ -556,9 +558,10 @@ class SqlOfflineDetails(
         }
 
     override fun timedMotorhomeIn(box: GeoBox): List<TimedMotorhome> {
+        val expanded = box.expandedForSiteProximity()
         val seen = HashSet<OsmId>()
-        val found = ArrayList<TimedMotorhome>()
-        for (row in queries.motorhomePlacesInBox(box.south, box.north, box.west, box.east).executeAsList()) {
+        val candidates = ArrayList<Pair<TimedMotorhome, to.pubky.maps.place.MotorhomePlace>>()
+        for (row in queries.motorhomePlacesInBox(expanded.south, expanded.north, expanded.west, expanded.east).executeAsList()) {
             val type = OsmType.entries.firstOrNull { it.name == row.osm_type } ?: continue
             val osm = OsmId(type, row.osm_id)
             if (!seen.add(osm)) continue
@@ -571,10 +574,10 @@ class SqlOfflineDetails(
                     tagKey = row.tag_key,
                     tagValue = row.tag_value,
                     factsJson = row.facts,
-                )
-            if (place != null) found += TimedMotorhome(osm, place, row.fetched_at)
+                ) ?: continue
+            candidates += TimedMotorhome(osm, place, row.fetched_at) to place
         }
-        return found
+        return filterTimedMotorhomes(candidates, box)
     }
 
     private inline fun <T> newestDetailsIn(

@@ -41,7 +41,8 @@ import kotlin.time.Duration.Companion.minutes
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MotorhomePlacesTest {
-    private val cell = GridCell(546, 3031)
+    private val cell = gridCellOf(47.365, 8.538, MotorhomeLayer.CELL_STEP)
+    private val cellBox = cell.box(MotorhomeLayer.CELL_STEP)
 
     @BeforeTest
     fun setUp() {
@@ -49,46 +50,98 @@ class MotorhomePlacesTest {
     }
 
     @Test
-    fun queryAsksForCaravanCampDumpAndWaterWithDetailsAndProbe() {
+    fun queryAsksForCaravanCampDumpAndVehicleFilteredWaterPointsOnEighthDegreeCell() {
+        assertEquals(0.125, cellBox.north - cellBox.south, 1e-9)
+        assertEquals(0.125, cellBox.east - cellBox.west, 1e-9)
+        assertEquals(GeoBox(west = 8.5, south = 47.25, east = 8.625, north = 47.375), cellBox)
         val extraCols = MOTORHOME_LAYER_FACT_KEYS.joinToString(",") { "\"$it\"" }
+        assertTrue("caravans" in MOTORHOME_LAYER_FACT_KEYS)
         assertEquals(
             "[out:csv(::type,::id,::lat,::lon,name,tourism,amenity,$extraCols;false)][timeout:20]" +
-                "[bbox:47.359375,8.531250,47.375000,8.546875];" +
-                "(nwr[\"tourism\"~\"^(caravan_site|camp_site)$\"];" +
-                "nwr[\"amenity\"~\"^(sanitary_dump_station|water_point)$\"];);" +
+                "[bbox:47.250000,8.500000,47.375000,8.625000];" +
+                "nwr[\"tourism\"~\"^(caravan_site|camp_site)$\"]->.sites;" +
+                "nwr[\"amenity\"=\"sanitary_dump_station\"]->.dumps;" +
+                "(.sites;.dumps;)->.sd;" +
+                "(.sd;" +
+                "nwr[\"amenity\"=\"water_point\"][\"motorhome\"][\"motorhome\"!=\"no\"];" +
+                "nwr[\"amenity\"=\"water_point\"][\"caravans\"][\"caravans\"!=\"no\"];" +
+                "nwr[\"amenity\"=\"water_point\"][\"caravan\"][\"caravan\"!=\"no\"];" +
+                "nwr[\"amenity\"=\"water_point\"](around.sd:50););" +
                 "out center qt 3000;way[highway];make probe name=count(ways);out;make end;out;",
-            overpassMotorhomeQuery(cell.box),
+            overpassMotorhomeQuery(cellBox),
         )
     }
 
     @Test
-    fun parsesCaravanCampDumpWaterUnnamedAndFiltersEdges() {
+    fun parsesCaravanCampDumpWaterUnnamedAndFiltersEdgesAndNoVehicleWater() {
         val tabs = "\t".repeat(MOTORHOME_LAYER_FACT_KEYS.size)
+        val mhIdx = MOTORHOME_LAYER_FACT_KEYS.indexOf("motorhome")
+        val dwIdx = MOTORHOME_LAYER_FACT_KEYS.indexOf("drinking_water")
+
+        fun factCols(overrides: Map<String, String>): String = MOTORHOME_LAYER_FACT_KEYS.joinToString("\t") { overrides[it].orEmpty() }
         val row1 =
             "node\t101\t47.365\t8.538\tStellplatz Limmat\tcaravan_site\t\t" +
-                "yes\t\tcee_blue\tyes\tyes\tyes\tyes\tyes\t9\tApr-Oct\tyes\t15 EUR\n"
+                factCols(
+                    mapOf(
+                        "motorhome" to "yes",
+                        "caravans" to "yes",
+                        "power_supply" to "cee_blue",
+                        "water_point" to "yes",
+                        "sanitary_dump_station" to "yes",
+                        "sanitary_dump_station:grey_water" to "yes",
+                        "sanitary_dump_station:chemical_toilet" to "yes",
+                        "maxlength" to "9",
+                        "seasonal" to "Apr-Oct",
+                        "drinking_water" to "yes",
+                        "charge" to "15 EUR",
+                    ),
+                ) + "\n"
+        val row2 =
+            "way\t202\t47.368\t8.540\tCamping Fischers Fritz\tcamp_site\t\t" +
+                factCols(mapOf("motorhome" to "yes", "caravan" to "yes", "power_supply" to "no", "drinking_water" to "no")) + "\n"
+        val row3 =
+            "node\t303\t47.369\t8.542\t\t\tsanitary_dump_station\t" +
+                factCols(
+                    mapOf(
+                        "water_point" to "yes",
+                        "sanitary_dump_station" to "yes",
+                        "sanitary_dump_station:grey_water" to "yes",
+                        "sanitary_dump_station:chemical_toilet" to "yes",
+                        "drinking_water" to "no",
+                    ),
+                ) +
+                "\n"
+        val row4 =
+            "node\t404\t47.370\t8.543\t\t\twater_point\t" +
+                factCols(mapOf("water_point" to "yes", "drinking_water" to "no")) + "\n"
+        val row5ForbiddenWater =
+            "node\t405\t47.371\t8.544\t\t\twater_point\t" +
+                factCols(mapOf("motorhome" to "no", "caravans" to "no", "water_point" to "yes")) + "\n"
+        assertTrue(mhIdx >= 0 && dwIdx >= 0)
         val raw =
             row1 +
-                "way\t202\t47.368\t8.540\tCamping Fischers Fritz\tcamp_site\t\tyes\tyes\tno\t\t\t\t\t\t\t\tno\t\n" +
-                "node\t303\t47.369\t8.542\t\t\tsanitary_dump_station\t\t\t\tyes\t\tyes\tyes\tyes\t\t\tno\t\n" +
-                "node\t404\t47.370\t8.543\t\t\twater_point\t\t\t\tyes\tno\t\t\t\t\t\tno\t\n" +
+                row2 +
+                row3 +
+                row4 +
+                row5ForbiddenWater +
                 // On north/east excluded boundary or outside west/south -> ignored.
                 "node\t505\t47.375\t8.540\tNorth Edge\tcaravan_site\t$tabs\n" +
-                "node\t506\t47.365\t8.546875\tEast Edge\tcamp_site\t$tabs\n" +
-                "node\t507\t47.359\t8.540\tSouth Out\tcamp_site\t$tabs\n" +
+                "node\t506\t47.365\t8.625\tEast Edge\tcamp_site\t$tabs\n" +
+                "node\t507\t47.249\t8.540\tSouth Out\tcamp_site\t$tabs\n" +
                 // Invalid coordinates or unrelated tags -> ignored.
                 "node\t508\tNaN\t8.540\tBad Lat\tcamp_site\t$tabs\n" +
                 "node\t509\t47.365\t8.540\tHotel Only\thotel\t$tabs\n" +
                 "probe\t0\t0\t0\t120\t\t$tabs\n" +
                 "end\t0\t0\t0\t\t\t$tabs\n"
 
-        val parsed = assertNotNull(parseOverpassMotorhomes(raw, cell.box))
+        val parsed = assertNotNull(parseOverpassMotorhomes(raw, cellBox))
         assertTrue(parsed.mapped)
         assertEquals(4, parsed.places.size)
 
         val caravan = parsed.places[0]
         assertEquals(MotorhomeKind.CaravanSite, caravan.kind)
         assertEquals("Stellplatz Limmat", caravan.name)
+        assertEquals("yes", caravan.facts["caravans"])
         assertEquals("9", caravan.facts["maxlength"])
         assertEquals("Apr-Oct", caravan.facts["seasonal"])
         assertEquals("15 EUR", caravan.facts["charge"])
@@ -107,8 +160,8 @@ class MotorhomePlacesTest {
         assertEquals("no", water.facts["drinking_water"])
         assertEquals("Water point", water.toPlaceRef().title)
 
-        assertNull(parseOverpassMotorhomes(raw.substringBefore("end"), cell.box))
-        assertNull(parseOverpassMotorhomes(raw.substringBefore("probe"), cell.box))
+        assertNull(parseOverpassMotorhomes(raw.substringBefore("end"), cellBox))
+        assertNull(parseOverpassMotorhomes(raw.substringBefore("probe"), cellBox))
     }
 
     @Test
@@ -132,16 +185,16 @@ class MotorhomePlacesTest {
                 assertIs<SourceAnswer.Answered<List<MotorhomePlace>>>(
                     OverpassMotorhomes(HttpClient(engine)).placesIn(
                         listOf("https://down.example/api/interpreter", "https://good.example/api/interpreter"),
-                        cell.box,
+                        cellBox,
                     ),
                 )
             assertEquals(1, got.value.size)
             assertEquals("Aire du Lac", got.value.single().name)
-            assertEquals(overpassMotorhomeQuery(cell.box), queries.first()?.replace('+', ' ')?.decodeURLQueryComponent())
+            assertEquals(overpassMotorhomeQuery(cellBox), queries.first()?.replace('+', ' ')?.decodeURLQueryComponent())
         }
 
     @Test
-    fun layerShowsOfflineDrawsAtZoom14ExposesDetailsAndTriggersHealthOnTwoFailures() =
+    fun layerShowsOfflineDrawsAtZoom11ExposesDetailsAndTriggersHealthOnTwoFailures() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val source = FakeMotorhomeSource()
@@ -165,19 +218,19 @@ class MotorhomePlacesTest {
                     io = dispatcher,
                 )
 
-            // Below zoom 14: layer stays hidden without querying Overpass.
-            layer.onCameraIdle(cell.box, zoom = 13.0, servers = listOf("https://ovp.example"), online = true)
+            // Below zoom 11: layer stays hidden without querying Overpass.
+            layer.onCameraIdle(cellBox, zoom = 10.5, servers = listOf("https://ovp.example"), online = true)
             runCurrent()
             assertEquals(MotorhomeLayerState(zoomedOut = true), layer.state.value)
             assertEquals(0, source.calls.size)
 
-            // Offline mode skips Overpass and draws kept offline places before cells load.
-            layer.onCameraIdle(cell.box, zoom = 14.0, servers = listOf("https://ovp.example"), online = false)
+            // Offline mode skips Overpass and draws kept offline places from zoom 11.
+            layer.onCameraIdle(cellBox, zoom = 11.0, servers = listOf("https://ovp.example"), online = false)
             runCurrent()
             assertEquals(listOf(offlinePlace), layer.state.value.places)
             assertEquals(0, source.calls.size)
 
-            // At zoom 14 online: online answer replaces offline places and populates detailsOf.
+            // At zoom 11 online: online answer replaces offline places and populates detailsOf.
             val onlinePlace =
                 MotorhomePlace(
                     osm = OsmId(OsmType.Node, 101),
@@ -188,19 +241,19 @@ class MotorhomePlacesTest {
                     facts = mapOf("tourism" to "caravan_site", "water_point" to "yes", "sanitary_dump_station" to "yes"),
                 )
             source.answer = SourceAnswer.Answered(listOf(onlinePlace), "https://ovp.example")
-            layer.onCameraIdle(cell.box, zoom = 14.0, servers = listOf("https://ovp.example"), online = true)
+            layer.onCameraIdle(cellBox, zoom = 11.0, servers = listOf("https://ovp.example"), online = true)
             runCurrent()
             assertEquals(listOf(onlinePlace), layer.state.value.places)
             assertEquals("yes", layer.detailsOf(onlinePlace.osm)?.facts?.get("water_point"))
 
             // First failed cell does not raise outage; second failed cell raises ServicePart.Motorhomes; tryAgain clears it.
-            val cell2 = GridCell(547, 3031)
-            val cell3 = GridCell(548, 3031)
+            val cell2 = gridCellOf(47.40, 8.54, MotorhomeLayer.CELL_STEP)
+            val cell3 = gridCellOf(47.55, 8.54, MotorhomeLayer.CELL_STEP)
             source.answer = SourceAnswer.Unreachable
-            layer.onCameraIdle(cell2.box, zoom = 14.0, servers = listOf("https://ovp.example"), online = true)
+            layer.onCameraIdle(cell2.box(MotorhomeLayer.CELL_STEP), zoom = 11.0, servers = listOf("https://ovp.example"), online = true)
             runCurrent()
             assertEquals(emptySet(), health.missing.value)
-            layer.onCameraIdle(cell3.box, zoom = 14.0, servers = listOf("https://ovp.example"), online = true)
+            layer.onCameraIdle(cell3.box(MotorhomeLayer.CELL_STEP), zoom = 11.0, servers = listOf("https://ovp.example"), online = true)
             runCurrent()
             assertEquals(setOf(ServicePart.Motorhomes), health.missing.value)
 
@@ -212,7 +265,7 @@ class MotorhomePlacesTest {
 
             // Going offline again on the cached cell keeps cached online data without calling Overpass.
             val callsBeforeOffline = source.calls.size
-            layer.onCameraIdle(cell.box, zoom = 14.0, servers = listOf("https://ovp.example"), online = false)
+            layer.onCameraIdle(cellBox, zoom = 11.0, servers = listOf("https://ovp.example"), online = false)
             runCurrent()
             assertEquals(callsBeforeOffline, source.calls.size)
 

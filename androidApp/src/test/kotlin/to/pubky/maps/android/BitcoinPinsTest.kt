@@ -29,12 +29,17 @@ import to.pubky.maps.map.BITCOIN_OSM_LAYER_ID
 import to.pubky.maps.map.BITCOIN_PLACES_LAYER_ID
 import to.pubky.maps.map.BitcoinOsmPins
 import to.pubky.maps.map.BitcoinPins
+import to.pubky.maps.map.MotorhomePins
 import to.pubky.maps.map.VeganPins
 import to.pubky.maps.map.WheelchairPins
+import to.pubky.maps.map.motorhomeBadgeLayers
 import to.pubky.maps.map.veganBadgeLayers
 import to.pubky.maps.map.wheelchairBadgeLayers
 import to.pubky.maps.place.BitcoinLayer
 import to.pubky.maps.place.BitcoinPlace
+import to.pubky.maps.place.MotorhomeKind
+import to.pubky.maps.place.MotorhomeLayer
+import to.pubky.maps.place.MotorhomePlace
 import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.VeganLayer
 import to.pubky.maps.place.VeganPlace
@@ -126,6 +131,26 @@ class BitcoinPinsTest {
             val badge = veganLayers.requireLayer(layer.id)
             assertEquals("symbol", badge.getString("type"))
             assertEquals(VeganLayer.BADGE_MIN_ZOOM, badge.getDouble("minzoom"), 0.0)
+        }
+    }
+
+    @Test
+    fun motorhomePinsDrawDotsFromElevenAndBadgesFromFourteen() {
+        val motorhomePlaces =
+            listOf(MotorhomePlace(OsmId(OsmType.Node, 3), 48.40, 9.98, "Stellplatz", MotorhomeKind.CaravanSite))
+        val motorhomeLayers =
+            composeLayerMap(waitForNonEmpty = true) {
+                MotorhomePins(places = motorhomePlaces, under = null, onSelect = {})
+            }
+        for (layer in motorhomeBadgeLayers) {
+            val dot = motorhomeLayers.requireLayer(layer.dotId)
+            assertEquals("circle", dot.getString("type"))
+            assertEquals(MotorhomeLayer.MIN_ZOOM, dot.getDouble("minzoom"), 0.0)
+            assertEquals(MotorhomeLayer.BADGE_MIN_ZOOM, dot.getDouble("maxzoom"), 0.0)
+
+            val badge = motorhomeLayers.requireLayer(layer.id)
+            assertEquals("symbol", badge.getString("type"))
+            assertEquals(MotorhomeLayer.BADGE_MIN_ZOOM, badge.getDouble("minzoom"), 0.0)
         }
     }
 

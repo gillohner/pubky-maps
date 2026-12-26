@@ -4355,4 +4355,50 @@ class SearchControllerTest {
                     .map { it.place.title },
             )
         }
+
+    @Test
+    fun offlineLpgSearchWithoutFuelLpgDetailsExplainsGapInsteadOfClaimingZeroMatches() =
+        runTest {
+            val search =
+                FakeSearch().apply {
+                    photonDown = true
+                    pinakesDown = true
+                    overpassResult = SourceAnswer.Unreachable
+                }
+            val ulmArea = SearchArea(GeoPoint(48.401, 9.987), zoom = 14.0, halfDiagonalMeters = 1_500.0)
+            val offlineWithoutLpg =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ): List<OfflinePlace> = emptyList()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ): List<OfflinePlace> = emptyList()
+
+                    override suspend fun hasFactKeys(
+                        keys: Set<String>,
+                        area: SearchArea,
+                    ): Boolean = false
+                }
+            val controller =
+                SearchController(
+                    search,
+                    recents,
+                    this,
+                    offline = offlineWithoutLpg,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+            controller.startEditing()
+            controller.onQueryChange("LPG", ulmArea)
+            controller.submit(ulmArea)
+            advanceUntilIdle()
+
+            assertTrue(controller.state.value.offline)
+            assertTrue(controller.state.value.offlineMissingFactKeys)
+            assertEquals("Your offline maps don't say who sells LPG", statusLine(controller.state.value))
+        }
 }

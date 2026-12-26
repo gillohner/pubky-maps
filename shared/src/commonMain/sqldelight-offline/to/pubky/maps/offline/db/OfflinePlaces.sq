@@ -176,6 +176,11 @@ WHERE tag_key = 'place' AND lat BETWEEN :south AND :north AND lon BETWEEN :west 
 detailsAreas:
 SELECT id, fetched_at FROM details_area;
 
+hasDetailKey:
+SELECT 1 FROM details
+WHERE facts LIKE :factPattern
+LIMIT 1;
+
 putDetailsArea:
 INSERT OR REPLACE INTO details_area(id, fetched_at, asked_plugs) VALUES (?, ?, ?);
 

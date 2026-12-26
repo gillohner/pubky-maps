@@ -696,7 +696,13 @@ internal fun statusLine(
 
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.listed.isEmpty() && state.resultsAreCurrent) {
-                if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
+                if (state.offlineMissingFactKeys) {
+                    if ("fuel:lpg" in state.resolvedCategory()?.requiredFacts.orEmpty()) {
+                        "Your offline maps don't say who sells LPG"
+                    } else {
+                        "Your offline maps don't hold those details"
+                    }
+                } else if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
                     "Nothing in this area of your offline maps matches “$text”"
                 } else {
                     "Nothing in your offline maps matches “$text”"

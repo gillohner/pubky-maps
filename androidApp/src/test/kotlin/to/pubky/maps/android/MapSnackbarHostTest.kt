@@ -738,7 +738,8 @@ class MapSnackbarHostTest {
         compose.onNodeWithContentDescription("Map layers").performClick()
         compose.waitForIdle()
         showSnackbar()
-        assertSnackbarOnceAbovePane("Map layers")
+        // On an 800 dp tablet height the 4-row Map layers sheet reaches topSpace, so MapSheet places the snackbar inside its bottom edge.
+        assertSnackbarOnceInsidePane("Map layers")
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
 

@@ -166,9 +166,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    DKV, UTA, Bitcoin/Lightning), EV charging sockets with plug counts and output power in kW
    (showing **"Plug not known"** on a charging station when socket tags are missing and the active
    source queried plug tags), fuel types
-   (diesel, petrol grades, LPG, CNG, AdBlue, E85), motorhome facts (motorhome/caravan access,
-   power hookup, fresh or drinking water on motorhome/camping/service sites, dump station and grey
-   water / chemical toilet support, max length and seasonal opening), and trail difficulty (`sac_scale`), trail visibility and surface when the
+   (diesel, petrol grades, LPG, CNG, AdBlue, E85), motorhome facts (`caravans`/`motorhome` and
+   caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
+   station and grey water / chemical toilet support, max length and seasonal opening), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
    `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
    reads it on demand (`GET /v1/resources/by-uri`, else `POST /v1/resolve` on servers listing

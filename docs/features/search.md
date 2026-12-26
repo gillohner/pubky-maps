@@ -104,7 +104,7 @@ With an empty field the page shows, in this order:
   | Neither answers, your offline maps do | "Search is offline: places from your offline maps" |
   | Photon does not answer | "Search is not answering: no addresses or streets", or with your offline maps "Search is not answering: places from your offline maps" |
   | Pinakes does not answer | "Pubky places are not answering" |
-  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
+  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", in offline maps that lack the required tag (such as `LPG`) "Your offline maps don't say who sells LPG" (or "Your offline maps don't hold those details"), for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
   | A search for events | Pinakes not answering: "Events are not answering. Check the server lists in Settings.", without a connection "Events need a connection. Check your connection.", in Offline mode "Events need a connection: Offline mode is on"; none found: "No upcoming events nearby", in **This area** "No upcoming events in this area" |
   | A `#tag` search | Pinakes not answering: "Pubky tags are not answering. Check the server lists in Settings.", without a connection "Pubky tags need a connection. Check your connection.", in Offline mode "Pubky tags need a connection: Offline mode is on"; none found: "No results for “…”" or "Nothing in this area matches “…”" |
 
@@ -215,13 +215,17 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   **Plug** chip (clearing the chip keeps all plugs until you clear or change the query); if a fuel
   type is saved there, fuel station searches rank matching stations higher without hiding others.
 - Motorhome searches (`tourism=caravan_site`, `tourism=camp_site`, `amenity=sanitary_dump_station`,
-  `amenity=water_point`) match common European terms (`Stellplatz`, `Wohnmobilstellplatz`, `aire`,
-  `area sosta`, `area autocaravanas`, `camping`, `campsite`, `dump station`, `water point`,
-  `campervan`, `motorhome`) and carry motorhome access, power supply, fresh/drinking water, dump
-  station, max length, season and fee into search result rows and opened place pages. Searching for
-  `LPG` (`autogas`, `GPL`, `GLP`) narrows `amenity=fuel` queries in Overpass and offline regions/areas
-  by `fuel:lpg=yes|only`, skips asking Pinakes for all petrol stations by category, and hides
-  base-map tile fuel badges that lack LPG tags.
+  `amenity=water_point`) match specific motorhome and campervan terms (`Stellplatz`, `Wohnmobilstellplatz`,
+  `aire de camping car`, `aire de service`, `area sosta`, `area autocaravanas`, `camper stop`,
+  `rv park`, `rv site`, `dump station`, `camper service`, `campervan`, `motorhome`, plus `aire`/`aires`
+  when the phone or map language is French, and `campsite`/`camping` for campsites) while leaving
+  general words such as `caravan`, `camper` or `fresh water` as plain name searches, and carry
+  motorhome access, power supply, fresh/drinking water, dump station, max length, season and fee
+  into search result rows and opened place pages. Searching for `LPG` (`autogas`, `GPL`, `GLP`)
+  narrows `amenity=fuel` queries in Overpass and offline regions/areas by `fuel:lpg=yes|only`,
+  skips asking Pinakes for all petrol stations by category, hides base-map tile fuel badges that
+  lack LPG tags, and reports `"Your offline maps don't say who sells LPG"` when offline maps lack
+  kept `fuel:lpg` details.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
   `sanitary_dump_station`, `water_point`, `shelter`,

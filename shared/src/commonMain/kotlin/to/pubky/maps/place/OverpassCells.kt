@@ -44,14 +44,15 @@ data class GridCell(
     val x: Int,
     val y: Int,
 ) {
-    val box: GeoBox
-        get() =
-            GeoBox(
-                west = (x * STEP).coerceAtLeast(-180.0),
-                south = (y * STEP).coerceAtLeast(-90.0),
-                east = ((x + 1) * STEP).coerceAtMost(180.0),
-                north = ((y + 1) * STEP).coerceAtMost(90.0),
-            )
+    val box: GeoBox get() = box(STEP)
+
+    fun box(step: Double): GeoBox =
+        GeoBox(
+            west = (x * step).coerceAtLeast(-180.0),
+            south = (y * step).coerceAtLeast(-90.0),
+            east = ((x + 1) * step).coerceAtMost(180.0),
+            north = ((y + 1) * step).coerceAtMost(90.0),
+        )
 
     companion object {
         /** 1/64°: an exact binary fraction, so a cell's edges are written without rounding. */
@@ -59,9 +60,11 @@ data class GridCell(
     }
 }
 
-/** The grid cells [view] touches, the one nearest its centre first. */
-internal fun cellsOf(view: GeoBox): List<GridCell> {
-    val step = GridCell.STEP
+/** The grid cells [view] touches at [step]-degree spacing, the one nearest its centre first. */
+internal fun cellsOf(
+    view: GeoBox,
+    step: Double = GridCell.STEP,
+): List<GridCell> {
     val west = floor(view.west / step).toInt()
     // An edge exactly on the grid touches no cell beyond it.
     val east = (kotlin.math.ceil(view.east / step).toInt() - 1).coerceAtLeast(west)
@@ -78,19 +81,23 @@ internal fun cellsOf(view: GeoBox): List<GridCell> {
         }
 }
 
-/** The 1/64° grid cell that holds ([lat], [lon]), matching [cellsOf]. */
+/** The [step]-degree grid cell that holds ([lat], [lon]), matching [cellsOf]. */
 internal fun gridCellOf(
     lat: Double,
     lon: Double,
-): GridCell = GridCell(floor(lon / GridCell.STEP).toInt(), floor(lat / GridCell.STEP).toInt())
+    step: Double = GridCell.STEP,
+): GridCell = GridCell(floor(lon / step).toInt(), floor(lat / step).toInt())
 
-/** The smallest box that holds every cell in [cells] (non-empty). */
-internal fun boxOf(cells: List<GridCell>): GeoBox =
+/** The smallest box that holds every cell in [cells] at [step]-degree spacing (non-empty). */
+internal fun boxOf(
+    cells: List<GridCell>,
+    step: Double = GridCell.STEP,
+): GeoBox =
     GeoBox(
-        west = cells.minOf { it.box.west },
-        south = cells.minOf { it.box.south },
-        east = cells.maxOf { it.box.east },
-        north = cells.maxOf { it.box.north },
+        west = cells.minOf { it.box(step).west },
+        south = cells.minOf { it.box(step).south },
+        east = cells.maxOf { it.box(step).east },
+        north = cells.maxOf { it.box(step).north },
     )
 
 /**
@@ -213,6 +220,7 @@ internal class OverpassCellLayer<P : Any>(
     private val maxCells: Int = DEFAULT_MAX_CELLS,
     private val minZoom: Double = DEFAULT_MIN_ZOOM,
     private val maxViewCells: Int = DEFAULT_MAX_VIEW_CELLS,
+    private val cellStep: Double = GridCell.STEP,
     private val minFailuresForNotice: Int = 1,
     private val offline: (suspend (GeoBox) -> List<P>)? = null,
     private val diskCache: OverpassCellCache<P>? = null,
@@ -332,7 +340,7 @@ internal class OverpassCellLayer<P : Any>(
                     hasFailedCellInView = false,
                 )
         } else {
-            inView = cellsOf(view).take(maxViewCells)
+            inView = cellsOf(view, cellStep).take(maxViewCells)
             val now = clock.now()
             val missing = inView.filter { freshKept(it, now) == null }
             if (inView.isNotEmpty() && missing.isEmpty()) consecutiveFailures = 0
@@ -402,7 +410,7 @@ internal class OverpassCellLayer<P : Any>(
             return
         }
         val cells = missing.toSet()
-        val box = boxOf(missing)
+        val box = boxOf(missing, cellStep)
         readingOffline = true
         offlineJob =
             scope.launch {
@@ -418,7 +426,7 @@ internal class OverpassCellLayer<P : Any>(
                             }
                         }
                     if (!shown || offlineToken != token) return@launch
-                    offlineInView = loaded.groupBy { gridCellOf(latOf(it), lonOf(it)) }.filterKeys { it in cells }
+                    offlineInView = loaded.groupBy { gridCellOf(latOf(it), lonOf(it), cellStep) }.filterKeys { it in cells }
                 } finally {
                     if (offlineToken == token) {
                         readingOffline = false
@@ -511,7 +519,7 @@ internal class OverpassCellLayer<P : Any>(
                     SourceAnswer.Unreachable
                 } else {
                     try {
-                        requestMutex?.withLock { fetch(servers, cell.box) } ?: fetch(servers, cell.box)
+                        requestMutex?.withLock { fetch(servers, cell.box(cellStep)) } ?: fetch(servers, cell.box(cellStep))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

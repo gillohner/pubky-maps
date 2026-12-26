@@ -215,6 +215,27 @@ class RegionSearch(
             ordered(found, typed = "", area = area)
         }
 
+    override suspend fun hasFactKeys(
+        keys: Set<String>,
+        area: SearchArea,
+    ): Boolean? =
+        withContext(io) {
+            val files = files()
+            if (files.isEmpty()) return@withContext null
+            if (keys.isEmpty()) return@withContext true
+            val covering = files.filter { it.file?.covers(area.centre) == true }.ifEmpty { files }
+            covering.any { open ->
+                val file = open.file ?: return@any false
+                try {
+                    keys.any { key -> file.hasDetailKey(key) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false
+                }
+            }
+        }
+
     /** The details of [osm] from the region with the newest data that has any. */
     override fun detailsOf(osm: OsmId): KeptDetails? =
         files()
@@ -395,6 +416,23 @@ class OfflineSources(
             }
         if (fromRegions == null && fromAreas == null) return null
         return ordered((fromRegions.orEmpty() + fromAreas.orEmpty()), typed = "", area = area)
+    }
+
+    override suspend fun hasFactKeys(
+        keys: Set<String>,
+        area: SearchArea,
+    ): Boolean? {
+        val fromRegions = regions.hasFactKeys(keys, area)
+        val fromAreas =
+            try {
+                areas.hasFactKeys(keys, area)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        if (fromRegions == null && fromAreas == null) return null
+        return fromRegions == true || fromAreas == true
     }
 
     override fun detailsOf(osm: OsmId): KeptDetails? {

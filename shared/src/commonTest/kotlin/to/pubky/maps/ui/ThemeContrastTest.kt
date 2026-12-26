@@ -184,6 +184,7 @@ class ThemeContrastTest {
             }
         }
     }
+
     @Test
     fun motorhomesLayerAndBadgesMeetAaWithWhiteGlyphs() {
         for (color in listOf(MapColors.MotorhomesLayer, MapColors.MotorhomeSite, MapColors.MotorhomeCamp, MapColors.MotorhomeService)) {

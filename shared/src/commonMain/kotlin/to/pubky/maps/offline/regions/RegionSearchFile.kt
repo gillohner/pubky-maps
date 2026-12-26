@@ -20,6 +20,8 @@ import to.pubky.maps.place.TimedVegan
 import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.expandedForSiteProximity
+import to.pubky.maps.place.filterTimedMotorhomes
 import to.pubky.maps.place.hasBitcoinFromFacts
 import to.pubky.maps.place.isPoiDetailsKind
 import to.pubky.maps.place.isWheelchairPlaceKind
@@ -194,6 +196,13 @@ internal class RegionSearchFile private constructor(
     private val terms = Kept<Long>()
     private val countsFrom = Kept<Long>()
     private val counts = Kept<Long>()
+    private val detailKeys = Kept<Boolean>()
+
+    /** Whether any row in this file's `details` table contains JSON key [key]. */
+    fun hasDetailKey(key: String): Boolean =
+        detailKeys.of(key) {
+            db.query("SELECT 1 FROM details WHERE facts LIKE ? LIMIT 1", listOf("%\"$key\"%")) { it.long(0) }.isNotEmpty()
+        }
 
     /** The kinds whose name has a word that starts with [word] (or is [word] itself): "cafe" finds every café. */
     private fun kindsFor(
@@ -1008,29 +1017,32 @@ internal class RegionSearchFile private constructor(
         val motorhomeKinds =
             kinds.filterValues { (it.key to it.value) in MOTORHOME_TAG_PAIRS && !it.line }.keys.sorted()
         if (motorhomeKinds.isEmpty()) return emptyList()
-        val cells = Cells.of(box, this) ?: return emptyList()
-        val southE7 = e7(box.south)
-        val northE7 = e7(box.north)
-        val westE7 = e7(box.west)
-        val eastE7 = e7(box.east)
-        return db
-            .query(
-                "$BAND SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.kind, d.facts " +
-                    "FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
-                    "LEFT JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type " +
-                    "WHERE p.kind IN (${motorhomeKinds.joinToString(",")}) " +
-                    "AND p.lat >= ? AND p.lat < ? AND p.lon >= ? AND p.lon < ?",
-                cells.args + listOf(southE7, northE7, westE7, eastE7),
-            ) { row ->
-                val osm = osmOf(row.long(0), row.long(1)) ?: return@query null
-                val lat = (row.long(2) ?: return@query null) / E7
-                val lon = (row.long(3) ?: return@query null) / E7
-                val name = row.text(4)?.trim()?.ifEmpty { null }
-                val kind = kinds[row.long(5)] ?: return@query null
-                val place = motorhomePlaceFromFacts(osm, lat, lon, name, kind.key, kind.value, row.text(6)) ?: return@query null
-                TimedMotorhome(osm, place, fetchedAt)
-            }.filterNotNull()
-            .distinctBy { it.osm }
+        val expanded = box.expandedForSiteProximity()
+        val cells = Cells.of(expanded, this) ?: return emptyList()
+        val southE7 = e7(expanded.south)
+        val northE7 = e7(expanded.north)
+        val westE7 = e7(expanded.west)
+        val eastE7 = e7(expanded.east)
+        val candidates =
+            db
+                .query(
+                    "$BAND SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.kind, d.facts " +
+                        "FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
+                        "LEFT JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type " +
+                        "WHERE p.kind IN (${motorhomeKinds.joinToString(",")}) " +
+                        "AND p.lat >= ? AND p.lat < ? AND p.lon >= ? AND p.lon < ?",
+                    cells.args + listOf(southE7, northE7, westE7, eastE7),
+                ) { row ->
+                    val osm = osmOf(row.long(0), row.long(1)) ?: return@query null
+                    val lat = (row.long(2) ?: return@query null) / E7
+                    val lon = (row.long(3) ?: return@query null) / E7
+                    val name = row.text(4)?.trim()?.ifEmpty { null }
+                    val kind = kinds[row.long(5)] ?: return@query null
+                    val place = motorhomePlaceFromFacts(osm, lat, lon, name, kind.key, kind.value, row.text(6)) ?: return@query null
+                    TimedMotorhome(osm, place, fetchedAt) to place
+                }.filterNotNull()
+                .distinctBy { it.first.osm }
+        return filterTimedMotorhomes(candidates, box)
     }
 
     // SQLite filters the JSON string in C and leaves non-matching rows as NULL so large detail

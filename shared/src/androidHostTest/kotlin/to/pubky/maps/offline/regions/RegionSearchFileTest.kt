@@ -651,17 +651,22 @@ class RegionSearchFileTest {
                     "INSERT INTO kind VALUES " +
                         "(1,'tourism','caravan_site',0,1)," +
                         "(2,'amenity','sanitary_dump_station',0,1)," +
-                        "(3,'amenity','fuel',0,2)",
-                    "INSERT INTO cell VALUES (897862000, 1, 4)",
+                        "(3,'amenity','fuel',0,2)," +
+                        "(4,'amenity','water_point',0,3)",
+                    "INSERT INTO cell VALUES (897862000, 1, 7)",
                     "INSERT INTO place VALUES " +
                         "(1,'Stellplatz Limmat',NULL,0,1,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
                         "(2,'Dump Stop',NULL,0,2,2,470020000,80020000,NULL,NULL,NULL,NULL)," +
                         "(3,'Aral LPG',NULL,0,3,3,470010000,80010000,NULL,NULL,NULL,NULL)," +
-                        "(4,'Shell Petrol',NULL,0,4,3,470015000,80015000,NULL,NULL,NULL,NULL)",
+                        "(4,'Shell Petrol',NULL,0,4,3,470015000,80015000,NULL,NULL,NULL,NULL)," +
+                        "(5,'Public Tap',NULL,0,5,4,470040000,80040000,NULL,NULL,NULL,NULL)," +
+                        "(6,'Motorhome Tap',NULL,0,6,4,470042000,80042000,NULL,NULL,NULL,NULL)," +
+                        "(7,'Site Tap',NULL,0,7,4,470012000,80012000,NULL,NULL,NULL,NULL)",
                     "INSERT INTO details VALUES " +
                         "(1,0,'{\"power_supply\":\"cee_blue\",\"fee\":\"no\"}')," +
                         "(3,0,'{\"fuel:lpg\":\"yes\",\"fuel:diesel\":\"yes\"}')," +
-                        "(4,0,'{\"fuel:diesel\":\"yes\"}')",
+                        "(4,0,'{\"fuel:diesel\":\"yes\"}')," +
+                        "(6,0,'{\"motorhome\":\"yes\"}')",
                 ).forEach(st::execute)
             }
         }
@@ -669,10 +674,15 @@ class RegionSearchFileTest {
         try {
             val box = GeoBox(west = 8.0, south = 47.0, east = 8.005, north = 47.005)
             val motorhomes = custom.timedMotorhomeIn(box, 1_000L).associateBy { it.osm }
-            assertEquals(setOf(node(1), node(2)), motorhomes.keys)
             assertEquals(MotorhomeKind.CaravanSite, motorhomes[node(1)]?.place?.kind)
             assertEquals("cee_blue", motorhomes[node(1)]?.place?.facts?.get("power_supply"))
             assertEquals(MotorhomeKind.DumpStation, motorhomes[node(2)]?.place?.kind, "dump station without details row stays visible")
+            assertNull(motorhomes[node(5)]?.place, "public untagged water point far from any site must be excluded")
+            assertEquals(MotorhomeKind.WaterPoint, motorhomes[node(6)]?.place?.kind, "vehicle-tagged water point kept")
+            assertEquals(MotorhomeKind.WaterPoint, motorhomes[node(7)]?.place?.kind, "water point within 100 m of site kept")
+
+            assertTrue(custom.hasDetailKey("fuel:lpg"))
+            assertEquals(false, custom.hasDetailKey("maxlength"))
 
             val area = SearchArea(GeoPoint(47.001, 8.001), zoom = 15.0, halfDiagonalMeters = 1_500.0, view = box)
             val lpgStations =

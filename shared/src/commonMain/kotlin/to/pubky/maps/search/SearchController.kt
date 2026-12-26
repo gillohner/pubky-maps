@@ -57,6 +57,8 @@ data class SearchState(
     val overpass: SourceState = SourceState.Idle,
     /** The offline maps' places: asked on failure or category search; Idle when unused. */
     val offlineMaps: SourceState = SourceState.Idle,
+    /** Offline maps were searched for a category with required facts (such as `"fuel:lpg"`) that their details lack. */
+    val offlineMissingFactKeys: Boolean = false,
     /** The category resolved for [resultsCategoryQuery] (using phone, English, or local country languages). */
     val resultsCategory: SearchCategory? = null,
     val resultsCategoryQuery: String = "",
@@ -1125,6 +1127,7 @@ class SearchController(
             pinakes = SourceState.Idle,
             overpass = SourceState.Idle,
             offlineMaps = SourceState.Idle,
+            offlineMissingFactKeys = false,
             resultsCategory = null,
             resultsCategoryQuery = "",
             farLeftOut = false,
@@ -1157,6 +1160,7 @@ class SearchController(
         pinakes = SourceState.Idle,
         overpass = SourceState.Idle,
         offlineMaps = SourceState.Idle,
+        offlineMissingFactKeys = false,
         resultsCategory = null,
         resultsCategoryQuery = "",
         farLeftOut = false,
@@ -1290,6 +1294,7 @@ class SearchController(
                     pinakes = SourceState.Loading,
                     overpass = overpassState,
                     filters = nextFilters,
+                    offlineMissingFactKeys = false,
                     mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
                     markedArea = if (nextFilters.pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
@@ -1326,6 +1331,7 @@ class SearchController(
                         pinakes = a.pinakes.state,
                         overpass = a.overpassState,
                         offlineMaps = a.offlineState,
+                        offlineMissingFactKeys = a.offlineMissingFactKeys,
                         resultsViewKnown = area.view != null,
                     )
                 next.copy(
@@ -1444,19 +1450,26 @@ class SearchController(
                 if (category != null && offline != null) {
                     launch {
                         val places = searchOfflineCategory(category.tags, area, category.requiredFacts)
-                        if (!places.isNullOrEmpty()) {
-                            val kept = keptDetails(places.map { it.osm })
-                            publish(
-                                answers.updateAndGet {
-                                    it.copy(
-                                        offline = mergeOfflinePlaces(it.offline, places),
-                                        offlineState = SourceState.Answered,
-                                        hours = it.hours + kept.hours,
-                                        facts = it.facts + kept.facts,
-                                        askedPlugs = it.askedPlugs + kept.askedPlugs,
-                                    )
-                                },
-                            )
+                        if (places != null) {
+                            val missingFactKeys =
+                                places.isEmpty() &&
+                                    category.requiredFacts.isNotEmpty() &&
+                                    hasOfflineFactKeys(category.requiredFacts.keys, area) == false
+                            if (places.isNotEmpty() || missingFactKeys) {
+                                val kept = if (places.isNotEmpty()) keptDetails(places.map { it.osm }) else KeptData()
+                                publish(
+                                    answers.updateAndGet {
+                                        it.copy(
+                                            offline = if (places.isNotEmpty()) mergeOfflinePlaces(it.offline, places) else it.offline,
+                                            offlineState = SourceState.Answered,
+                                            offlineMissingFactKeys = it.offlineMissingFactKeys || missingFactKeys,
+                                            hours = it.hours + kept.hours,
+                                            facts = it.facts + kept.facts,
+                                            askedPlugs = it.askedPlugs + kept.askedPlugs,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 } else {
@@ -1582,6 +1595,19 @@ class SearchController(
             null
         }
 
+    /** Whether offline maps hold any row for [keys]; false when they exist but lack all of [keys]. */
+    private suspend fun hasOfflineFactKeys(
+        keys: Set<String>,
+        area: SearchArea,
+    ): Boolean? =
+        try {
+            offline?.hasFactKeys(keys, area)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+
     /** The offline maps' places for [text]; null when there are none to search or they cannot be read. */
     private suspend fun searchOffline(
         text: String,
@@ -1620,6 +1646,7 @@ class SearchController(
         val overpassState: SourceState = SourceState.Idle,
         val offline: List<OfflinePlace> = emptyList(),
         val offlineState: SourceState = SourceState.Idle,
+        val offlineMissingFactKeys: Boolean = false,
         /** The opening hours kept for the answers' elements. */
         val hours: Map<OsmId, String> = emptyMap(),
         /** The full OSM tags kept for the answers' elements. */

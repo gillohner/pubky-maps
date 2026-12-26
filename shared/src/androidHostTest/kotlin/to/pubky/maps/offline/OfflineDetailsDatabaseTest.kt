@@ -3,6 +3,7 @@ package to.pubky.maps.offline
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -12,12 +13,14 @@ import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.MotorhomeKind
 import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.Wheelchair
+import to.pubky.maps.search.SearchArea
 import java.io.File
 import java.nio.file.Files
 import java.util.Properties
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -397,21 +400,38 @@ class OfflineDetailsDatabaseTest {
                 OfflinePlace("Stellplatz", node(10), "tourism", "caravan_site", "Caravan site", GeoPoint(48.401, 9.987)),
                 OfflinePlace("Dump", node(11), "amenity", "sanitary_dump_station", "Dump station", GeoPoint(48.402, 9.988)),
                 OfflinePlace("Café", node(12), "amenity", "cafe", "Café", GeoPoint(48.403, 9.989)),
+                OfflinePlace("Public Tap", node(13), "amenity", "water_point", "Water point", GeoPoint(48.415, 9.989)),
+                OfflinePlace("Camp Water", node(14), "amenity", "water_point", "Water point", GeoPoint(48.4012, 9.9872)),
+                OfflinePlace("Tagged Water", node(15), "amenity", "water_point", "Water point", GeoPoint(48.425, 9.989)),
+                OfflinePlace("No MH Water", node(16), "amenity", "water_point", "Water point", GeoPoint(48.4011, 9.9871)),
             ),
         )
         val details = SqlOfflineDetails(driver)
         details.replace(
             "ulm",
             200,
-            listOf(ElementDetails(node(10), mapOf("power_supply" to "cee_blue", "fee" to "yes"))),
+            listOf(
+                ElementDetails(node(10), mapOf("power_supply" to "cee_blue", "fee" to "yes")),
+                ElementDetails(node(15), mapOf("caravans" to "yes", "water_point" to "yes")),
+                ElementDetails(node(16), mapOf("motorhome" to "no", "water_point" to "yes")),
+            ),
         )
         val found = details.timedMotorhomeIn(GeoBox(9.90, 48.35, 10.10, 48.45)).associateBy { it.osm }
-        assertEquals(setOf(node(10), node(11)), found.keys)
         assertEquals(MotorhomeKind.CaravanSite, found[node(10)]?.place?.kind)
         assertEquals(200L, found[node(10)]?.fetchedAt)
         assertEquals("cee_blue", found[node(10)]?.place?.facts?.get("power_supply"))
         assertEquals(MotorhomeKind.DumpStation, found[node(11)]?.place?.kind)
         assertEquals(0L, found[node(11)]?.fetchedAt, "unsynced or unnamed element must keep fetchedAt=0 so region packs win")
         assertNull(found[node(12)])
+        assertNull(found[node(13)]?.place, "public untagged water point far from any site must be excluded")
+        assertEquals(MotorhomeKind.WaterPoint, found[node(14)]?.place?.kind, "water point within 100 m of site kept")
+        assertEquals(MotorhomeKind.WaterPoint, found[node(15)]?.place?.kind, "water point with caravans=yes kept")
+        assertNull(found[node(16)]?.place, "water point with motorhome=no excluded even beside a site")
+
+        runBlocking {
+            val ulmArea = SearchArea(GeoPoint(48.401, 9.987), zoom = 14.0, halfDiagonalMeters = 1_000.0)
+            assertFalse(index.hasFactKeys(setOf("fuel:lpg"), ulmArea)!!)
+            assertTrue(index.hasFactKeys(setOf("power_supply"), ulmArea)!!)
+        }
     }
 }

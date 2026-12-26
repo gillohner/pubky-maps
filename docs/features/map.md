@@ -290,7 +290,7 @@ sheet:
 | Vegan | Dark green, green and yellow dots from zoom 14, badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Wheelchair access | Green, yellow and red dots from zoom 14, badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
-| Motorhomes | Slate-teal, pine and brown badges from zoom 14 ([below](#motorhomes)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Motorhomes | Small slate-teal, pine and brown dots from zoom 11, badges from zoom 14 ([below](#motorhomes)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Foraging (in season) | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
 
 - The choice is kept in the settings, and the map opens with it the next time (an older saved
@@ -450,20 +450,11 @@ zoom 16, named places that cater for vegans as OpenStreetMap says it (`diet:vega
 
 ### Motorhomes
 
-Turn on **Motorhomes** to see, from zoom 14, caravan and motorhome sites (`tourism=caravan_site`,
-slate-teal badge), campsites (`tourism=camp_site`, pine badge), sanitary dump stations
-(`amenity=sanitary_dump_station`, brown RV badge) and motorhome water points (`amenity=water_point`,
-brown water-drop badge), including unnamed sites and service points.
+Turn on **Motorhomes** to see, as small coloured dots from zoom 11 and badges from zoom 14, caravan and motorhome sites (`tourism=caravan_site`, slate-teal), campsites (`tourism=camp_site`, pine), sanitary dump stations (`amenity=sanitary_dump_station`, brown RV badge) and motorhome water points (`amenity=water_point`, brown water-drop badge), including unnamed sites and service points online. Public taps and agricultural `amenity=water_point` nodes are left out unless tagged for vehicles (`motorhome`, `caravans` or `caravan` other than `no`) or located next to a caravan site, campsite or dump station (within 50 m in Overpass, or 100 m from their centre offline).
 
-- Online with Offline mode off, the layer asks Overpass per 1/64° grid cell in view from zoom 14,
-  caching up to 128 cells in memory and 256 across Overpass layers on disk for 7 days, and falls back
-  to the regions' search files and custom offline areas while cells load or fail (newest fetch
-  winning per element, including sites without extra detail tags). In Offline mode and without a
-  connection it draws only those kept places without asking Overpass or reporting an outage.
-- Where badges meet, caravan sites win over campsites, dump stations and water points; street names
-  and Pubky highlights stay above them. **Map data** credits OpenStreetMap while drawn.
-- Tapping a badge opens the place's page with motorhome/caravan access, fee, power supply,
-  fresh/drinking water, dump station features, max length and season under Details.
+- Online with Offline mode off, the layer asks Overpass per 1/8° grid cell in view from zoom 11 (up to 12 cells nearest the centre), caching up to 128 cells in memory and 256 across Overpass layers on disk for 7 days, and falls back to the regions' search files and custom offline areas while cells load or fail (newest fetch winning per element, including sites without extra detail tags; current region files hold named places until region packs add unnamed service points and full motorhome tags). In Offline mode and without a connection it draws only those kept places without asking Overpass or reporting an outage.
+- Where badges meet at zoom 14+, caravan sites win over campsites, dump stations and water points; street names and Pubky highlights stay above them. **Map data** credits OpenStreetMap while drawn.
+- Tapping a dot or badge opens the place's page with motorhome/caravan access, fee, power supply, fresh/drinking water, dump station features, max length and season under Details.
 - After two failed cell fetches in a row while a failed cell remains in view online, the map's notice
   says "Can't reach the motorhomes layer" and the panel says the same with **Try again**.
 

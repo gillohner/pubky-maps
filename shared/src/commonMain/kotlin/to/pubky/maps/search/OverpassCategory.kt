@@ -308,6 +308,7 @@ private val MOTORHOME_SEARCH_TAGS: Set<Pair<String, String>> =
 private val MOTORHOME_DETAIL_KEYS: List<String> =
     listOf(
         "motorhome",
+        "caravans",
         "caravan",
         "power_supply",
         "water_point",

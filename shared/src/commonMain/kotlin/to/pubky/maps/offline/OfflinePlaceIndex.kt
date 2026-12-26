@@ -45,6 +45,16 @@ fun interface OfflinePlaceSearch {
         area: SearchArea,
         requiredFacts: Map<String, Set<String>> = emptyMap(),
     ): List<OfflinePlace>? = null
+
+    /**
+     * Whether any downloaded area or region stores at least one of [keys] in its `details` table;
+     * false tells category search with [requiredFacts] (such as `"LPG"`) that offline maps lack
+     * those tags rather than claiming zero matching places exist; null when no areas/regions apply.
+     */
+    suspend fun hasFactKeys(
+        keys: Set<String>,
+        area: SearchArea,
+    ): Boolean? = null
 }
 
 /**
@@ -260,6 +270,16 @@ class SqlOfflinePlaceIndex internal constructor(
             if (view == null) return@withContext unique.take(WordSearch.RESULTS)
             val (inside, outside) = unique.partition { view.contains(it.point) }
             inside.take(WordSearch.RESULTS) + outside.take(WordSearch.RESULTS)
+        }
+
+    override suspend fun hasFactKeys(
+        keys: Set<String>,
+        area: SearchArea,
+    ): Boolean? =
+        withContext(io) {
+            if (queries.areas().executeAsList().isEmpty()) return@withContext null
+            if (keys.isEmpty()) return@withContext true
+            keys.any { key -> queries.hasDetailKey("%\"$key\"%").executeAsOneOrNull() != null }
         }
 
     /** [WordSearch.named] in the areas' places, for the tests of how a common word is read. */

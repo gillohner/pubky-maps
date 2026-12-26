@@ -13,15 +13,17 @@ import kotlinx.serialization.builtins.serializer
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.degrees
 import to.pubky.maps.offline.overpassRecords
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
+import kotlin.math.cos
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -104,6 +106,7 @@ interface TimedMotorhomePlaces : KeptMotorhomePlaces {
 internal val MOTORHOME_LAYER_FACT_KEYS: List<String> =
     listOf(
         "motorhome",
+        "caravans",
         "caravan",
         "power_supply",
         "water_point",
@@ -118,22 +121,28 @@ internal val MOTORHOME_LAYER_FACT_KEYS: List<String> =
     )
 
 /**
- * Overpass CSV query for one 1/64° cell's motorhome places (caravan sites, camp sites, dump
- * stations, water points) plus motorhome details and a road probe ([PROBES]) to tell empty ocean
- * from mapped land.
+ * Overpass CSV query for one 1/8° cell's motorhome places (caravan sites, camp sites, dump
+ * stations, and water points tagged for vehicles or within 50 m of a site or dump station) plus
+ * motorhome details and a road probe ([PROBES]) to tell empty ocean from mapped land.
  */
 internal fun overpassMotorhomeQuery(box: GeoBox): String {
     val bbox =
         listOf(
-            coord(box.south, up = false),
-            coord(box.west, up = false),
-            coord(box.north, up = true),
-            coord(box.east, up = true),
+            degrees(box.south, up = false),
+            degrees(box.west, up = false),
+            degrees(box.north, up = true),
+            degrees(box.east, up = true),
         ).joinToString(",")
     val extraCols = MOTORHOME_LAYER_FACT_KEYS.joinToString(",") { "\"$it\"" }
     return "[out:csv(::type,::id,::lat,::lon,name,tourism,amenity,$extraCols;false)][timeout:$QUERY_TIMEOUT_S][bbox:$bbox];" +
-        "(nwr[\"tourism\"~\"^(caravan_site|camp_site)$\"];" +
-        "nwr[\"amenity\"~\"^(sanitary_dump_station|water_point)$\"];);" +
+        "nwr[\"tourism\"~\"^(caravan_site|camp_site)$\"]->.sites;" +
+        "nwr[\"amenity\"=\"sanitary_dump_station\"]->.dumps;" +
+        "(.sites;.dumps;)->.sd;" +
+        "(.sd;" +
+        "nwr[\"amenity\"=\"water_point\"][\"motorhome\"][\"motorhome\"!=\"no\"];" +
+        "nwr[\"amenity\"=\"water_point\"][\"caravans\"][\"caravans\"!=\"no\"];" +
+        "nwr[\"amenity\"=\"water_point\"][\"caravan\"][\"caravan\"!=\"no\"];" +
+        "nwr[\"amenity\"=\"water_point\"](around.sd:50););" +
         "out center qt $MAX_PLACES;way[highway];make $PROBE_LINE name=count(ways);out;make $END_LINE;out;"
 }
 
@@ -189,7 +198,9 @@ internal fun parseOverpassMotorhomes(
                 }
             }
         seen.add(osm)
-        places += MotorhomePlace(osm = osm, lat = lat, lon = lon, name = name, kind = kind, facts = facts)
+        val place = MotorhomePlace(osm = osm, lat = lat, lon = lon, name = name, kind = kind, facts = facts)
+        if (kind == MotorhomeKind.WaterPoint && forbidsVehicleWaterPoint(facts)) continue
+        places += place
     }
     val probed = roads ?: return null
     if (!complete) return null
@@ -245,6 +256,64 @@ internal fun motorhomePlaceFromFacts(
     return MotorhomePlace(osm = osm, lat = lat, lon = lon, name = name, kind = kind, facts = facts)
 }
 
+/** Maximum distance from a campsite/caravan site/dump station centroid for an offline water point. */
+internal const val OFFLINE_WATER_POINT_SITE_METERS = 100.0
+private const val METERS_PER_DEGREE = 111_320.0
+
+/**
+ * Expands [this] bounding box by [OFFLINE_WATER_POINT_SITE_METERS] on all four sides so offline
+ * proximity queries for water points near a border still see sites just outside the box.
+ */
+internal fun GeoBox.expandedForSiteProximity(): GeoBox {
+    val dLat = OFFLINE_WATER_POINT_SITE_METERS / METERS_PER_DEGREE
+    val edgeLat = maxOf(abs(south), abs(north)).coerceAtMost(89.0)
+    val dLon = dLat / cos(edgeLat * PI / 180.0).coerceAtLeast(0.01)
+    return GeoBox(
+        west = (west - dLon).coerceAtLeast(-180.0),
+        south = (south - dLat).coerceAtLeast(-90.0),
+        east = (east + dLon).coerceAtMost(180.0),
+        north = (north + dLat).coerceAtMost(90.0),
+    )
+}
+
+/**
+ * Keeps timed motorhome sites, campsites, dump stations, and qualifying water points inside [box].
+ * Candidates from the surrounding proximity halo supply centroids for [isVehicleWaterPoint], while
+ * non-qualifying water points inside [box] become `TimedMotorhome(osm, null, fetchedAt)` so a newer
+ * source suppresses older tags for that element.
+ */
+internal fun filterTimedMotorhomes(
+    candidates: List<Pair<TimedMotorhome, MotorhomePlace>>,
+    box: GeoBox,
+): List<TimedMotorhome> {
+    val sites = candidates.mapNotNull { (_, place) -> place.takeIf { it.kind != MotorhomeKind.WaterPoint } }
+    return candidates.mapNotNull { (timed, place) ->
+        if (place.lat < box.south || place.lat >= box.north || place.lon < box.west || place.lon >= box.east) {
+            return@mapNotNull null
+        }
+        if (isVehicleWaterPoint(place, sites)) timed else TimedMotorhome(timed.osm, null, timed.fetchedAt)
+    }
+}
+
+/**
+ * Keeps a water point on the offline Motorhomes layer only when its tags mention vehicles
+ * (`motorhome`, `caravans`, `caravan` != `no`) or when it lies within [OFFLINE_WATER_POINT_SITE_METERS]
+ * of a caravan site, campsite or dump station in [sites].
+ */
+internal fun isVehicleWaterPoint(
+    place: MotorhomePlace,
+    sites: List<MotorhomePlace>,
+): Boolean {
+    if (place.kind != MotorhomeKind.WaterPoint) return true
+    if (hasVehicleWaterPointTags(place.facts)) return true
+    if (forbidsVehicleWaterPoint(place.facts)) return false
+    val pt = GeoPoint(place.lat, place.lon)
+    return sites.any { site ->
+        site.kind != MotorhomeKind.WaterPoint &&
+            distanceMeters(pt, GeoPoint(site.lat, site.lon)) <= OFFLINE_WATER_POINT_SITE_METERS
+    }
+}
+
 /** Reads [overpassMotorhomeQuery] from [servers], failing over across the Overpass list. */
 class OverpassMotorhomes(
     private val client: HttpClient,
@@ -269,9 +338,10 @@ class OverpassMotorhomes(
 typealias MotorhomeLayerState = CellLayerState<MotorhomePlace>
 
 /**
- * Runs the map's Motorhomes layer: asks Overpass per 1/64° cell at [MIN_ZOOM] or closer online,
- * and draws kept regions and custom offline areas offline or while cells load/fail. The places
- * kept also answer [detailsOf], so tapping a badge immediately populates motorhome details.
+ * Runs the map's Motorhomes layer: asks Overpass per 1/8° cell at [MIN_ZOOM] or closer online,
+ * drawing small dots from [MIN_ZOOM] and badges from [BADGE_MIN_ZOOM], and draws kept regions
+ * and custom offline areas offline or while cells load/fail. The places kept also answer
+ * [detailsOf], so tapping a dot or badge immediately populates motorhome details.
  */
 class MotorhomeLayer internal constructor(
     private val source: MotorhomeSource,
@@ -326,6 +396,7 @@ class MotorhomeLayer internal constructor(
             maxCells = maxCells,
             minZoom = MIN_ZOOM,
             maxViewCells = MAX_VIEW_CELLS,
+            cellStep = CELL_STEP,
             minFailuresForNotice = 2,
             offline = offline?.let { kept -> { box -> kept.motorhomeIn(box) } },
             diskCache = diskCache,
@@ -354,24 +425,19 @@ class MotorhomeLayer internal constructor(
     override fun detailsOf(osm: OsmId): KeptDetails? = runner.detailsOf(osm)
 
     companion object {
-        const val MIN_ZOOM = 14.0
+        /** 1/8° cell (~14 km × 9–10 km in Europe): sparse sites need far wider cells than 1/64° city layers. */
+        const val CELL_STEP = 1.0 / 8
+
+        /** From this zoom the layer asks Overpass and draws small coloured dots. */
+        const val MIN_ZOOM = 11.0
+
+        /** From this zoom the small dots switch to full 20 dp motorhome badges. */
+        const val BADGE_MIN_ZOOM = 14.0
         const val MAX_CELLS = OverpassCellLayer.DEFAULT_MAX_CELLS
-        const val MAX_VIEW_CELLS = OverpassCellLayer.DEFAULT_MAX_VIEW_CELLS
+        const val MAX_VIEW_CELLS = 12
     }
 }
 
-private fun coord(
-    value: Double,
-    up: Boolean,
-): String {
-    val scaled = value * 1_000_000
-    val micro = (if (up) ceil(scaled - ROUNDING_SLACK) else floor(scaled + ROUNDING_SLACK)).toLong()
-    val sign = if (micro < 0) "-" else ""
-    val whole = abs(micro)
-    return "$sign${whole / 1_000_000}.${(whole % 1_000_000).toString().padStart(6, '0')}"
-}
-
-private const val ROUNDING_SLACK = 0.001
 private const val END_LINE = "end"
 private const val PROBE_LINE = "probe"
 private const val BASE_COLS = 7

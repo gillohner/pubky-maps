@@ -15,6 +15,7 @@ import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.eq
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.dsl.image
+import org.maplibre.compose.interaction.ClickEvent
 import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.layers.Anchor
 import org.maplibre.compose.layers.SymbolLayer
@@ -62,12 +63,13 @@ internal fun MotorhomeKind.badgeStyle(): Triple<Color, Color, String> =
     }
 
 /**
- * The Motorhomes layer: a badge on each caravan site, camp site, sanitary dump station and water
- * point in view from [MotorhomeLayer.MIN_ZOOM]. Badges yield cleanly to street names and to each
- * other in priority order (`CaravanSite`, `CampSite`, `DumpStation`, `WaterPoint`). Tapping opens the place.
+ * The Motorhomes layer: small coloured dots from [MotorhomeLayer.MIN_ZOOM] and 20 dp badges from
+ * [MotorhomeLayer.BADGE_MIN_ZOOM] on each caravan site, camp site, sanitary dump station and
+ * vehicle water point in view. Badges yield cleanly to street names and to each other in priority
+ * order (`CaravanSite`, `CampSite`, `DumpStation`, `WaterPoint`). Tapping a dot or badge opens the place.
  */
 @Composable
-internal fun MotorhomePins(
+fun MotorhomePins(
     places: List<MotorhomePlace>,
     under: String?,
     onSelect: (MotorhomePlace) -> Unit,
@@ -79,15 +81,16 @@ internal fun MotorhomePins(
     }
 }
 
-internal data class MotorhomeBadgeLayer(
+data class MotorhomeBadgeLayer(
     val kind: MotorhomeKind,
 ) {
     val id: String get() = "${APP_LAYER_PREFIX}motorhome-${kind.name.lowercase()}"
+    val dotId: String get() = "${APP_LAYER_PREFIX}motorhome-dots-${kind.name.lowercase()}"
     val ignorePlacement: Boolean get() = false
     val allowOverlap: Boolean get() = false
 }
 
-internal val motorhomeBadgeLayers: List<MotorhomeBadgeLayer> =
+val motorhomeBadgeLayers: List<MotorhomeBadgeLayer> =
     MotorhomeKind.entries.asReversed().map(::MotorhomeBadgeLayer)
 
 @Composable
@@ -96,27 +99,38 @@ private fun MotorhomeLayers(
     onSelect: (MotorhomePlace) -> Unit,
 ) {
     val source = rememberGeoJsonSource(GeoJsonData.Features(remember(places) { motorhomePinFeatures(places) }))
+    val onClick: ClickEvent.(List<Feature<*, JsonObject?>>) -> ClickResult = { clicked ->
+        val place = motorhomePlaceOfPin(clicked.map { it.properties }, places)
+        if (place != null) {
+            onSelect(place)
+            ClickResult.Consume
+        } else {
+            ClickResult.Pass
+        }
+    }
     for (layer in motorhomeBadgeLayers) {
         val kind = layer.kind
         key(kind) {
+            val (fill, _, _) = remember(kind) { kind.badgeStyle() }
             val painter = rememberVectorPainter(remember(kind) { motorhomeBadge(kind) })
+            PlaceDotLayer(
+                id = layer.dotId,
+                source = source,
+                minZoom = MotorhomeLayer.MIN_ZOOM.toFloat(),
+                maxZoom = MotorhomeLayer.BADGE_MIN_ZOOM.toFloat(),
+                filter = feature[KIND].asString() eq const(kind.name),
+                color = fill,
+                onClick = onClick,
+            )
             SymbolLayer(
                 id = layer.id,
                 source = source,
-                minZoom = MotorhomeLayer.MIN_ZOOM.toFloat(),
+                minZoom = MotorhomeLayer.BADGE_MIN_ZOOM.toFloat(),
                 filter = feature[KIND].asString() eq const(kind.name),
                 iconImage = image(painter, MotorhomePinSize),
                 iconAllowOverlap = const(layer.allowOverlap),
                 iconIgnorePlacement = const(layer.ignorePlacement),
-                onClick = { clicked ->
-                    val place = motorhomePlaceOfPin(clicked.map { it.properties }, places)
-                    if (place != null) {
-                        onSelect(place)
-                        ClickResult.Consume
-                    } else {
-                        ClickResult.Pass
-                    }
-                },
+                onClick = onClick,
             )
         }
     }

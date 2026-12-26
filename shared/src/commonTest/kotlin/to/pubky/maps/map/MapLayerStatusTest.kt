@@ -45,6 +45,9 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptVeganPlaces
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.MapPlacesPage
+import to.pubky.maps.place.MotorhomeKind
+import to.pubky.maps.place.MotorhomeLayer
+import to.pubky.maps.place.MotorhomePlace
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlacePerson
@@ -168,8 +171,11 @@ class MapLayerStatusTest {
         }
         assertEquals(14.0, WheelchairLayer.MIN_ZOOM)
         assertEquals(14.0, VeganLayer.MIN_ZOOM)
+        assertEquals(11.0, MotorhomeLayer.MIN_ZOOM)
+        assertEquals(14.0, MotorhomeLayer.BADGE_MIN_ZOOM)
         assertEquals(14.1, MapDetail.Wheelchair.nearestTargetZoom(12.0))
         assertEquals(14.1, MapDetail.Vegan.nearestTargetZoom(12.0))
+        assertEquals(11.1, MapDetail.Motorhomes.nearestTargetZoom(8.0))
         val bitcoinOfflineNeedsList =
             MapDetailStatusSignals(
                 choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Bitcoin), usable = false),
@@ -1004,6 +1010,7 @@ class MapLayerStatusTest {
             MapDetail.Outdoor -> OUTDOOR_MIN_ZOOM
             MapDetail.Wheelchair -> WheelchairLayer.MIN_ZOOM
             MapDetail.Vegan -> VeganLayer.MIN_ZOOM
+            MapDetail.Motorhomes -> MotorhomeLayer.MIN_ZOOM
             MapDetail.Foraging -> ForagingLayer.MIN_ZOOM
             MapDetail.Bookmarks, MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking, MapDetail.Bitcoin -> 0.0
         }
@@ -1025,6 +1032,7 @@ class MapLayerStatusTest {
             poiBaseReady = false,
             wheelchair = CellLayerState(zoomedOut = false, loading = true),
             vegan = CellLayerState(zoomedOut = false, loading = true),
+            motorhomes = CellLayerState(zoomedOut = false, loading = true),
             trailConditions = CellLayerState(zoomedOut = false, loading = true),
             foraging = ForagingLayerState(zoomedOut = false, loading = true),
         )
@@ -1077,6 +1085,11 @@ class MapLayerStatusTest {
             vegan =
                 CellLayerState(
                     places = listOf(VeganPlace(OsmId(OsmType.Node, 1), point.lat, point.lon, "V", Vegan.Yes)),
+                    zoomedOut = false,
+                ),
+            motorhomes =
+                CellLayerState(
+                    places = listOf(MotorhomePlace(OsmId(OsmType.Node, 1), point.lat, point.lon, "M", MotorhomeKind.CaravanSite)),
                     zoomedOut = false,
                 ),
             trailConditions =
@@ -1143,6 +1156,7 @@ class MapLayerStatusTest {
             outdoorDrawn = false,
             wheelchair = CellLayerState(places = emptyList(), zoomedOut = false),
             vegan = CellLayerState(places = emptyList(), zoomedOut = false),
+            motorhomes = CellLayerState(places = emptyList(), zoomedOut = false),
             trailConditions = CellLayerState(places = emptyList(), zoomedOut = false),
             foraging = ForagingLayerState(cells = emptyList(), zoomedOut = false),
         )
@@ -1163,6 +1177,7 @@ class MapLayerStatusTest {
             bitcoin = BitcoinLayerState.Unreachable,
             wheelchair = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
             vegan = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
+            motorhomes = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
             trailConditions = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
             foraging = ForagingLayerState(cells = emptyList(), zoomedOut = false, unreachable = true),
             foragingUnreachable = true,

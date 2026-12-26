@@ -387,10 +387,11 @@ named places are indexed on the phone. See
 
 A place page shows the OpenStreetMap details of its place without a connection: opening hours,
 phone, website, email, wheelchair access, cuisine, vegan options, operator, floor, fee/payment tags,
-EV charging socket counts and power outputs, fuel types (including LPG and AdBlue), motorhome and
-camping tags (`motorhome`, `caravan`, `power_supply`, `water_point`, `drinking_water`,
-`sanitary_dump_station*`, `maxlength`, `seasonal`), and bitcoin
-payments (the tags a place page shows).
+EV charging socket counts and power outputs (`socket:*`), fuel types (including `fuel:lpg` and
+`fuel:adblue`), and motorhome/camping tags (`motorhome`, `caravans`, `caravan`, `power_supply`,
+`water_point`, `drinking_water`, `sanitary_dump_station*`, `maxlength`, `seasonal`) are fetched
+in custom areas and online, while region search files will add them once region packs are rebuilt
+with those keys, alongside bitcoin payments (the tags a place page shows).
 
 ### Of a region
 
@@ -437,7 +438,8 @@ How the details are kept:
 Search results use the kept opening hours too (see [Search](search.md#results)), the
 [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) and
 [Motorhomes](map.md#motorhomes) layers draw the kept
-places and tags of your regions and areas when offline or while Overpass cannot
+places (with offline water points restricted to vehicle-tagged taps or those within 100 m of a
+site or dump station) and tags of your regions and areas when offline or while Overpass cannot
 be reached, and the [Bitcoin layer](map.md#bitcoin) draws their kept `currency:XBT`, `payment:lightning`,
 `payment:lightning_contactless` and `payment:onchain` places that BTC Map lacks.
 
