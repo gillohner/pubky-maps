@@ -15,6 +15,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.VehicleKind
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.place.PlaceRef
@@ -355,4 +357,27 @@ class RouteScreenshotTest {
         capture("place-add-stop", Device.Phone, dark = false, largeFont = true) {
             RouteScreen(route = null, onAddStopToRoute = {})
         }
+
+    private val tallVehicleRoute =
+        RouteFixtures.ui(
+            RouteFixtures
+                .directions(mode = TravelMode.Car)
+                .copy(vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2)),
+        )
+
+    @Test
+    fun vehicleLimitsPhoneLight() = capture("route-plan-vehicle", Device.Phone, dark = false) { RouteScreen(tallVehicleRoute) }
+
+    @Test
+    fun vehicleLimitsPhoneDark() = capture("route-plan-vehicle", Device.Phone, dark = true) { RouteScreen(tallVehicleRoute) }
+
+    @Test
+    fun vehicleLimitsTabletLight() = capture("route-plan-vehicle", Device.Tablet, dark = false) { RouteScreen(tallVehicleRoute) }
+
+    @Test
+    fun vehicleLimitsTabletDark() = capture("route-plan-vehicle", Device.Tablet, dark = true) { RouteScreen(tallVehicleRoute) }
+
+    @Test
+    fun vehicleLimitsLargeFontPhoneLight() =
+        capture("route-plan-vehicle", Device.Phone, dark = false, largeFont = true) { RouteScreen(tallVehicleRoute) }
 }

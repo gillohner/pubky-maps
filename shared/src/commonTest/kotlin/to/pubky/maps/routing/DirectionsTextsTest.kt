@@ -1,5 +1,7 @@
 package to.pubky.maps.routing
 
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -114,6 +116,19 @@ class DirectionsTextsTest {
                 assertTrue('\n' !in text && !text.endsWith('.'), text)
             }
         }
+        val vehicleRefusal =
+            routeNotice(
+                Directions(
+                    "osm:node/1",
+                    GeoPoint(47.0, 8.0),
+                    TravelMode.Car,
+                    null,
+                    RouteStatus.NoRoute(NoRouteReason.NotConnected),
+                    vehicle = VehicleProfile(heightMeters = 3.2),
+                ),
+            )!!.text
+        assertTrue(vehicleRefusal.length <= 40, "$vehicleRefusal is ${vehicleRefusal.length} characters")
+        assertTrue('\n' !in vehicleRefusal && !vehicleRefusal.endsWith('.'), vehicleRefusal)
     }
 
     @Test
@@ -190,5 +205,58 @@ class DirectionsTextsTest {
         assertEquals("5 min · 1.4 km", legSummaryText(leg))
         assertEquals("Arrive at 14:15 · 5 min · 1.4 km", stopArrivalAndLegText(leg, "14:15"))
         assertEquals("5 min · 1.4 km", stopArrivalAndLegText(leg, null))
+    }
+
+    @Test
+    fun vehicleSummaryAndLimitRefusalNoticeRespectActiveUnits() {
+        assertNull(routeVehicleSummary(null))
+        assertNull(routeVehicleSummary(VehicleProfile.Default))
+
+        val tall = VehicleProfile(heightMeters = 3.2)
+        assertEquals("Checked for 3.2 m", routeVehicleSummary(tall, DistanceUnit.Kilometres))
+        assertEquals("Checked for 10.5 ft", routeVehicleSummary(tall, DistanceUnit.MilesFeet))
+
+        val full =
+            VehicleProfile(
+                heightMeters = 3.2,
+                widthMeters = 2.3,
+                lengthMeters = 7.4,
+                weightTonnes = 3.5,
+                avoidTolls = true,
+                avoidFerries = true,
+            )
+        assertEquals(
+            "Checked for 3.2 m · 2.3 m wide · 7.4 m long · 3.5 t · avoids tolls and ferries",
+            routeVehicleSummary(full, DistanceUnit.Kilometres),
+        )
+        assertEquals("Avoids tolls and ferries", routeVehicleSummary(VehicleProfile(avoidTolls = true, avoidFerries = true)))
+
+        assertEquals(
+            RouteNotice("No car route within your vehicle limits"),
+            routeNotice(
+                Directions(
+                    "osm:node/1",
+                    GeoPoint(47.0, 8.0),
+                    TravelMode.Car,
+                    null,
+                    RouteStatus.NoRoute(NoRouteReason.NotConnected),
+                    vehicle = tall,
+                ),
+            ),
+        )
+        // Bike and avoid-only car routes keep the generic not-connected message.
+        assertEquals(
+            RouteNotice("No route by car between these places"),
+            routeNotice(
+                Directions(
+                    "osm:node/1",
+                    GeoPoint(47.0, 8.0),
+                    TravelMode.Car,
+                    null,
+                    RouteStatus.NoRoute(NoRouteReason.NotConnected),
+                    vehicle = VehicleProfile(avoidTolls = true),
+                ),
+            ),
+        )
     }
 }

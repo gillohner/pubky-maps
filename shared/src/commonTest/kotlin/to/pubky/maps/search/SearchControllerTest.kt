@@ -4210,4 +4210,148 @@ class SearchControllerTest {
             assertEquals(3, controller.state.value.unknownChargerCount)
             assertFalse(controller.state.value.showUnknownChargers)
         }
+
+    @Test
+    fun vehiclePlugPreselectsChargerFilterAndVehicleFuelBoostsMatchingStations() =
+        runTest {
+            val area =
+                SearchArea(
+                    GeoPoint(47.372, 8.54),
+                    zoom = 14.0,
+                    halfDiagonalMeters = 5_000.0,
+                    view = GeoBox(47.36, 8.53, 47.38, 8.55),
+                )
+            val places =
+                listOf(
+                    OfflinePlace(
+                        name = "CCS Bay",
+                        osm = OsmId(OsmType.Node, 2001),
+                        key = "amenity",
+                        value = "charging_station",
+                        category = "Charging station",
+                        point = GeoPoint(47.3725, 8.5400),
+                        facts = mapOf("amenity" to "charging_station", "socket:type2_combo" to "2"),
+                    ),
+                    OfflinePlace(
+                        name = "Type2 Only Bay",
+                        osm = OsmId(OsmType.Node, 2002),
+                        key = "amenity",
+                        value = "charging_station",
+                        category = "Charging station",
+                        point = GeoPoint(47.3720, 8.5400),
+                        facts = mapOf("amenity" to "charging_station", "socket:type2" to "2"),
+                    ),
+                    OfflinePlace(
+                        name = "Petrol Pump",
+                        osm = OsmId(OsmType.Node, 2003),
+                        key = "amenity",
+                        value = "fuel",
+                        category = "Fuel station",
+                        point = GeoPoint(47.3720, 8.5400),
+                        facts = mapOf("amenity" to "fuel", "fuel:octane_95" to "yes"),
+                    ),
+                    OfflinePlace(
+                        name = "Diesel Pump",
+                        osm = OsmId(OsmType.Node, 2004),
+                        key = "amenity",
+                        value = "fuel",
+                        category = "Fuel station",
+                        point = GeoPoint(47.37205, 8.5400),
+                        facts = mapOf("amenity" to "fuel", "fuel:diesel" to "yes"),
+                    ),
+                )
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Unreachable
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(
+                        places.filter { p -> category.tags.any { it.key == p.key && it.value == p.value } },
+                        "https://ovp.example",
+                    )
+                }
+            var defaultPlug: String? = "type2_combo"
+            var preferredFuel: String? = "fuel:diesel"
+            val controller =
+                SearchController(
+                    search,
+                    recents,
+                    this,
+                    defaultChargerPlug = { defaultPlug },
+                    preferredFuel = { preferredFuel },
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+
+            // EV charging search pre-selects My vehicle's EV plug and filters to matching stations.
+            controller.startEditing()
+            controller.onQueryChange("charging", area)
+            controller.submit(area)
+            advanceUntilIdle()
+            assertEquals("type2_combo", controller.state.value.filters.chargerPlug)
+            assertEquals(
+                listOf("CCS Bay"),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Clearing the plug chip keeps it cleared across re-searches on the same query.
+            controller.setChargerPlug(null)
+            assertNull(controller.state.value.filters.chargerPlug)
+            assertEquals(
+                listOf("Type2 Only Bay", "CCS Bay"),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
+            controller.searchThisArea(area)
+            advanceUntilIdle()
+            assertNull(controller.state.value.filters.chargerPlug)
+
+            // Picking a recent text search starts a fresh query lifecycle and re-applies defaultChargerPlug.
+            controller.selectRecent(RecentSearch("charging"), area)
+            advanceUntilIdle()
+            assertEquals("type2_combo", controller.state.value.filters.chargerPlug)
+
+            // Toggling a Pinakes type filter over an open charging search keeps the auto-selected chargerPlug.
+            controller.setTypeFilter(SearchTypeFilter.Places)
+            advanceUntilIdle()
+            assertEquals("type2_combo", controller.state.value.filters.chargerPlug)
+
+            // Fuel search boosts stations selling My vehicle's preferred fuel while keeping others visible,
+            // and drops any auto-applied charger plug filter when leaving charging searches.
+            defaultPlug = null
+            controller.onQueryChange("fuel", area)
+            controller.submit(area)
+            advanceUntilIdle()
+            assertNull(controller.state.value.filters.chargerPlug)
+            assertEquals(
+                listOf("Diesel Pump", "Petrol Pump"),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Without fuel preference, the slightly closer Petrol Pump ranks first.
+            preferredFuel = null
+            controller.onQueryChange("fuel", area)
+            controller.submit(area)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Petrol Pump", "Diesel Pump"),
+                controller.state.value.listed
+                    .map { it.place.title },
+            )
+        }
 }

@@ -211,6 +211,9 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   without plug or power data"`) shows how many were hidden, and tapping it appends them after the
   matching results (empty filter messages appear before `"Pubky places are not answering"` when
   Overpass or offline maps answered).
+- If an EV plug is saved in **Settings → My vehicle**, charging station searches pre-select its
+  **Plug** chip (clearing the chip keeps all plugs until you clear or change the query); if a fuel
+  type is saved there, fuel station searches rank matching stations higher without hiding others.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `shelter`,
   `picnic_site`, `information`, `viewpoint`) include unnamed nodes, ways and relations, naming them
@@ -362,8 +365,9 @@ recent searches**; only TalkBack's action removes it at once.
 
 ## Ranking
 
-`SearchRanking` ranks the merged answers by text match, distance, each source's order, prominence
-and Pubky collections. The ranking is checked against a fixed Zürich query set with recorded answers
+`SearchRanking` ranks the merged answers by text match, distance, each source's order, prominence,
+preferred fuel from **Settings → My vehicle** on `amenity=fuel` searches, and Pubky collections. The
+ranking is checked against a fixed Zürich query set with recorded answers
 (`shared/src/commonTest/fixtures/search/`, refreshed by `scripts/search/record-fixtures.py`).
 
 ## Search without a connection

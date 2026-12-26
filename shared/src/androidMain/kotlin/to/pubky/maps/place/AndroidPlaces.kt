@@ -277,10 +277,12 @@ fun androidPlaceServices(
                     routingHttpClient(appVersion),
                     servers = { servers(Service.Valhalla) },
                     units = { (settings.settings.value ?: AppSettings()).distance.resolve(phoneDistanceUnit()) },
+                    vehicle = { (settings.settings.value ?: AppSettings()).vehicle },
                 ),
                 main,
                 health = health,
                 transit = transitRouting,
+                vehicle = { (settings.settings.value ?: AppSettings()).vehicle },
             ),
         notes =
             settingsNoteController(

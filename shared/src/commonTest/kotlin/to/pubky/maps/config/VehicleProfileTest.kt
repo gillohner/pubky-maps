@@ -1,0 +1,125 @@
+package to.pubky.maps.config
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class VehicleProfileTest {
+    @Test
+    fun kindKeysRoundTrip() {
+        for (kind in VehicleKind.entries) {
+            assertEquals(kind, VehicleKind.fromKey(kind.key))
+        }
+        assertNull(VehicleKind.fromKey("submarine"))
+    }
+
+    @Test
+    fun plugKeyAndFuelKeySeparateSocketsFromFuels() {
+        val ccs = VehicleProfile(fuelOrPlug = "socket:type2_combo")
+        assertEquals("type2_combo", ccs.plugKey())
+        assertNull(ccs.fuelKey())
+
+        val diesel = VehicleProfile(fuelOrPlug = "fuel:diesel")
+        assertNull(diesel.plugKey())
+        assertEquals("fuel:diesel", diesel.fuelKey())
+
+        val unknown = VehicleProfile(fuelOrPlug = "socket:unknown_plug")
+        assertNull(unknown.plugKey())
+        assertNull(unknown.fuelKey())
+    }
+
+    @Test
+    fun sanitizedDropsInvalidDimensionsAndUnknownFuelOrPlug() {
+        val dirty =
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                heightMeters = Double.NaN,
+                widthMeters = 9.0,
+                lengthMeters = 0.2,
+                weightTonnes = Double.POSITIVE_INFINITY,
+                fuelOrPlug = "fuel:nuclear",
+                avoidTolls = true,
+            )
+        val clean = dirty.sanitized()
+        assertEquals(VehicleKind.Motorhome, clean.kind)
+        assertNull(clean.heightMeters)
+        assertNull(clean.widthMeters)
+        assertNull(clean.lengthMeters)
+        assertNull(clean.weightTonnes)
+        assertNull(clean.fuelOrPlug)
+        assertTrue(clean.avoidTolls)
+    }
+
+    @Test
+    fun dimensionsFormatAndParseInMetricAndImperial() {
+        assertEquals("3.2 m", formatVehicleDimension(3.2, VehicleDimension.Height, DistanceUnit.Kilometres))
+        assertEquals("2.35 m", formatVehicleDimension(2.35, VehicleDimension.Width, DistanceUnit.Kilometres))
+        assertEquals("3.5 t", formatVehicleDimension(3.5, VehicleDimension.Weight, DistanceUnit.Kilometres))
+        assertEquals(
+            "In metres (0.5–10). Leave blank to clear.",
+            vehicleDimensionRangeHint(VehicleDimension.Height, DistanceUnit.Kilometres),
+        )
+        assertEquals(
+            "In tonnes (0.1–100). Leave blank to clear.",
+            vehicleDimensionRangeHint(VehicleDimension.Weight, DistanceUnit.Kilometres),
+        )
+
+        // US imperial converts metres -> feet and metric tonnes -> short tons.
+        assertEquals("10.5 ft", formatVehicleDimension(3.2, VehicleDimension.Height, DistanceUnit.MilesFeet))
+        assertEquals("3.9 tons", formatVehicleDimension(3.5, VehicleDimension.Weight, DistanceUnit.MilesFeet))
+        assertEquals(
+            "In feet (1.7–32.8). Leave blank to clear.",
+            vehicleDimensionRangeHint(VehicleDimension.Height, DistanceUnit.MilesFeet),
+        )
+        assertEquals(
+            "In short tons (0.2–110.2). Leave blank to clear.",
+            vehicleDimensionRangeHint(VehicleDimension.Weight, DistanceUnit.MilesFeet),
+        )
+        // Advertised imperial boundary values themselves parse validly without rounding rejection.
+        assertIs<ParseDimensionResult.Valid>(parseVehicleDimension("1.7", VehicleDimension.Height, DistanceUnit.MilesFeet))
+        assertIs<ParseDimensionResult.Valid>(parseVehicleDimension("32.8", VehicleDimension.Height, DistanceUnit.MilesFeet))
+        assertIs<ParseDimensionResult.Valid>(parseVehicleDimension("0.2", VehicleDimension.Weight, DistanceUnit.MilesFeet))
+        assertIs<ParseDimensionResult.Valid>(parseVehicleDimension("110.2", VehicleDimension.Weight, DistanceUnit.MilesFeet))
+        val invalidImperial =
+            assertIs<ParseDimensionResult.Invalid>(parseVehicleDimension("1.6", VehicleDimension.Height, DistanceUnit.MilesFeet))
+        assertEquals("Enter between 1.7 ft and 32.8 ft", invalidImperial.reason)
+
+        // Parsing accepts blank (clear), comma or dot decimals, and imperial inputs.
+        assertIs<ParseDimensionResult.Cleared>(parseVehicleDimension("  ", VehicleDimension.Height, DistanceUnit.Kilometres))
+        val comma = assertIs<ParseDimensionResult.Valid>(parseVehicleDimension("3,2", VehicleDimension.Height, DistanceUnit.Kilometres))
+        assertEquals(3.2, comma.canonicalValue, 0.001)
+
+        val feet = assertIs<ParseDimensionResult.Valid>(parseVehicleDimension("10.5", VehicleDimension.Height, DistanceUnit.MilesFeet))
+        assertEquals(3.2, feet.canonicalValue, 0.01)
+
+        assertIs<ParseDimensionResult.Invalid>(parseVehicleDimension("abc", VehicleDimension.Height, DistanceUnit.Kilometres))
+        assertIs<ParseDimensionResult.Invalid>(parseVehicleDimension("50", VehicleDimension.Height, DistanceUnit.Kilometres))
+    }
+
+    @Test
+    fun settingsSummaryAndAvoidPhraseCoverOptionsUniformly() {
+        val defaults = VehicleProfile.Default
+        assertTrue(defaults.isDefault)
+        assertFalse(defaults.hasRoutingOptions)
+        assertEquals("Car", vehicleSettingsSummary(defaults))
+
+        val motorhome =
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                heightMeters = 3.2,
+                widthMeters = 2.3,
+                fuelOrPlug = "fuel:diesel",
+                avoidTolls = true,
+                avoidFerries = true,
+            )
+        assertTrue(motorhome.hasRoutingOptions)
+        assertEquals("Motorhome · 3.2 m high · 2.3 m wide · Diesel · Avoids tolls and ferries", vehicleSettingsSummary(motorhome))
+        assertEquals(
+            "Avoids tolls, ferries and motorways",
+            avoidPhrase(VehicleProfile(avoidTolls = true, avoidFerries = true, avoidMotorways = true)),
+        )
+    }
+}

@@ -17,6 +17,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Map | Theme | Same as the phone, Light or Dark (a dialog) | [Map](#map) |
 | Map | Distance | Automatic (from the phone's region), Kilometres or Miles (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
+| Map | My vehicle | Vehicle type, height/width/length/weight, fuel or EV plug, and avoid toggles, on this phone only | [Map](#map) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
 | Map | Open in other apps | Choose which apps **Open in** and which sites **Look it up on** offer | [Open in other apps](#open-in-other-apps) |
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
@@ -199,6 +200,13 @@ and sights (`place/PlaceLookUp.kt`).
 **Zoom buttons**: zoom in and out buttons over Layers on the map. Off by default; they show anyway
 while TalkBack, Switch Access or Voice Access is on (see [Map](map.md#controls)).
 
+**My vehicle**: Car (default), Motorhome or Van, plus optional height, width, length and weight
+limits (edited in the active Distance unit), preferred fuel or EV plug, and Avoid tolls, Avoid
+ferries and Avoid motorways switches, stored on this phone only. Car routing checks the active sizes
+and avoids against mapped OpenStreetMap limits (`costing_options.auto`), an EV plug pre-selects the
+matching **Plug** filter on charging station searches, and a fuel preference ranks stations offering
+that fuel higher without hiding others.
+
 **Theme**: Same as the phone (the default), Light or Dark. It sets the app, its map style and the
 system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in daylight.
 
@@ -237,7 +245,7 @@ phone. Its line says how many settings you changed ("3 settings changed"); when 
 its default, or while the settings file could not be read from the phone, it says so and takes no
 tap.
 
-A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Distance, Zoom buttons, the map's type and layers, Offline mode, Download on Wi-Fi only,
+A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Distance, Zoom buttons, My vehicle, the map's type and layers, Offline mode, Download on Wi-Fi only,
 Keep new regions on the SD card, Open in other apps, What is stored online (naming where each kind
 goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:
@@ -278,12 +286,12 @@ Settings are one JSON file with a schema version, written by AndroidX DataStore
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `settings/SettingsScreen.kt`, `settings/SettingsReset.kt`, `settings/MushroomPickingBansScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
+- `settings/SettingsScreen.kt`, `settings/MyVehicleScreen.kt`, `settings/SettingsReset.kt`, `settings/MushroomPickingBansScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
   `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`,
   `settings/ExperimentalScreen.kt`.
 - `ui/ListParts.kt` (the rows, group titles, intro paragraphs, badges and radio rows of every list
   page), `ui/ScreenTransitions.kt` (how one screen gives way to the next).
-- `config/ServerDefaults.kt`, `config/ServerUrl.kt`, `config/SynonymHosts.kt`.
+- `config/AppSettings.kt`, `config/VehicleProfile.kt`, `config/SettingsCodec.kt`, `config/ServerDefaults.kt`, `config/ServerUrl.kt`, `config/SynonymHosts.kt`.
 - `config/ServerCheck.kt` (asking an address before it is added), `search/PinakesInfo.kt` (Pinakes'
   `/v1/info`), `search/PinakesCardShapes.kt` (the list's servers in another card shape, left out).
 - `status/ServiceHealth.kt`.

@@ -6,6 +6,7 @@ import to.pubky.maps.config.DistanceChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.ThemeChoice
+import to.pubky.maps.config.VehicleProfile
 
 /**
  * The settings after Settings' Reset settings: every setting at its default, as on a new phone.
@@ -30,6 +31,7 @@ internal fun settingsToReset(
         if (settings.theme != ThemeChoice.System) add("Theme")
         if (settings.distance != DistanceChoice.Automatic) add("Distance")
         if (settings.zoomButtons) add("Zoom buttons")
+        if (settings.vehicle != VehicleProfile.Default) add("My vehicle")
         if (settings.mapType != MapType.Default || settings.mapDetails.isNotEmpty() || settings.streetPhotosLayer) {
             add("The map's type and layers")
         }

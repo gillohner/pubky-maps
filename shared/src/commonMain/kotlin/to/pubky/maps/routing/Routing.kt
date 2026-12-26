@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.net.ResponseLimits
@@ -74,6 +75,21 @@ interface OptimizedRouting {
         points: List<GeoPoint>,
         mode: TravelMode,
     ): OptimizedRouteAnswer
+
+    suspend fun optimizeRoute(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
+    ): OptimizedRouteAnswer = optimizeRoute(points, mode)
+}
+
+/** Routes through [points] with an explicit [VehicleProfile] for [TravelMode.Car]. */
+interface VehicleRouting {
+    suspend fun route(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
+    ): RouteAnswer
 }
 
 /** Routes through [points] in order (start, any stops, end), through the routing servers of the user's list. */
@@ -156,7 +172,9 @@ class HttpRouting(
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val spacing: Duration = 1.seconds,
     private val units: () -> DistanceUnit = { DistanceUnit.Kilometres },
+    private val vehicle: () -> VehicleProfile = { VehicleProfile.Default },
 ) : Routing,
+    VehicleRouting,
     MatrixRouting,
     OptimizedRouting {
     private val fallback = ServerFallback(clock)
@@ -166,10 +184,17 @@ class HttpRouting(
     override suspend fun route(
         points: List<GeoPoint>,
         mode: TravelMode,
+    ): RouteAnswer = route(points, mode, vehicle())
+
+    override suspend fun route(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
     ): RouteAnswer =
         executeRouteRequest(
             points = points,
             mode = mode,
+            vehicle = vehicle,
             urlFor = ::valhallaRouteUrl,
             onSuccess = { text, routeUnits, server ->
                 val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
@@ -182,10 +207,17 @@ class HttpRouting(
     override suspend fun optimizeRoute(
         points: List<GeoPoint>,
         mode: TravelMode,
+    ): OptimizedRouteAnswer = optimizeRoute(points, mode, vehicle())
+
+    override suspend fun optimizeRoute(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
     ): OptimizedRouteAnswer =
         executeRouteRequest(
             points = points,
             mode = mode,
+            vehicle = vehicle,
             urlFor = ::valhallaOptimizedRouteUrl,
             onSuccess = { text, routeUnits, server ->
                 val optimized = withContext(Dispatchers.Default) { parseValhallaOptimizedRoute(text, routeUnits) }
@@ -200,13 +232,14 @@ class HttpRouting(
     private suspend fun <T> executeRouteRequest(
         points: List<GeoPoint>,
         mode: TravelMode,
+        vehicle: VehicleProfile,
         urlFor: (String) -> String,
         onSuccess: suspend (text: String, routeUnits: DistanceUnit, server: String) -> T,
         onRefusal: (NoRouteReason) -> T,
         onUnreachable: () -> T,
     ): T {
         val routeUnits = units()
-        val body = valhallaRouteBody(points, mode, routeUnits)
+        val body = valhallaRouteBody(points, mode, routeUnits, vehicle)
         var refusal: NoRouteReason? = null
         val answer =
             fallback.first(servers()) { server ->
@@ -250,8 +283,9 @@ class HttpRouting(
         mode: TravelMode,
     ): List<Double?> {
         if (candidates.isEmpty()) return emptyList()
-        val fromOriginBody = valhallaMatrixBody(listOf(origin), listOf(nextTarget) + candidates, mode)
-        val toTargetBody = valhallaMatrixBody(candidates, listOf(nextTarget), mode)
+        val currentVehicle = vehicle()
+        val fromOriginBody = valhallaMatrixBody(listOf(origin), listOf(nextTarget) + candidates, mode, currentVehicle)
+        val toTargetBody = valhallaMatrixBody(candidates, listOf(nextTarget), mode, currentVehicle)
         var matrixRejected = false
         val answer =
             fallback.first(servers()) { server ->

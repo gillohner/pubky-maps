@@ -7,6 +7,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.METERS_PER_MILE
+import to.pubky.maps.config.VehicleKind
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.Fixtures
 import kotlin.math.round
@@ -300,6 +302,77 @@ class ValhallaTest {
         assertNull(noRouteReason(420))
         assertNull(noRouteReason(424))
         assertNull(noRouteReason(500))
+    }
+
+    @Test
+    fun carRouteAndMatrixBodiesIncludeVehicleLimitsAndAvoidsAndOtherModesOmitThem() {
+        val motorhome =
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                heightMeters = 3.2,
+                widthMeters = 2.3,
+                lengthMeters = 7.4,
+                weightTonnes = 3.5,
+                avoidTolls = true,
+                avoidFerries = true,
+                avoidMotorways = true,
+            )
+        val carBody =
+            Json
+                .parseToJsonElement(
+                    valhallaRouteBody(
+                        listOf(GeoPoint(47.37, 8.54), GeoPoint(47.38, 8.55)),
+                        TravelMode.Car,
+                        DistanceUnit.Kilometres,
+                        motorhome,
+                    ),
+                ).jsonObject
+        val autoOptions = carBody["costing_options"]!!.jsonObject["auto"]!!.jsonObject
+        assertEquals(3.2, autoOptions["height"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(2.3, autoOptions["width"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(7.4, autoOptions["length"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(3.5, autoOptions["weight"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(0.0, autoOptions["use_tolls"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(0.0, autoOptions["use_ferry"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(0.0, autoOptions["use_highways"]!!.jsonPrimitive.double, 0.001)
+
+        // Default car profile emits no costing_options block at all.
+        val defaultCarBody =
+            Json
+                .parseToJsonElement(
+                    valhallaRouteBody(GeoPoint(47.37, 8.54), GeoPoint(47.38, 8.55), TravelMode.Car),
+                ).jsonObject
+        assertNull(defaultCarBody["costing_options"])
+
+        // Bike and Walk never send car dimensions or car avoid toggles.
+        for (mode in listOf(TravelMode.Bike, TravelMode.Walk)) {
+            val nonCarBody =
+                Json
+                    .parseToJsonElement(
+                        valhallaRouteBody(
+                            listOf(GeoPoint(47.37, 8.54), GeoPoint(47.38, 8.55)),
+                            mode,
+                            DistanceUnit.Kilometres,
+                            motorhome,
+                        ),
+                    ).jsonObject
+            assertNull(nonCarBody["costing_options"])
+        }
+
+        // Time/distance matrix shares the same vehicle costing_options for car routes.
+        val matrixCar =
+            Json
+                .parseToJsonElement(
+                    valhallaMatrixBody(
+                        listOf(GeoPoint(47.37, 8.54)),
+                        listOf(GeoPoint(47.38, 8.55)),
+                        TravelMode.Car,
+                        motorhome,
+                    ),
+                ).jsonObject
+        val matrixAuto = matrixCar["costing_options"]!!.jsonObject["auto"]!!.jsonObject
+        assertEquals(3.2, matrixAuto["height"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(0.0, matrixAuto["use_ferry"]!!.jsonPrimitive.double, 0.001)
     }
 
     private fun encode(vararg points: GeoPoint): String {

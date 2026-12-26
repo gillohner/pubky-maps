@@ -31,6 +31,9 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.AppInfo
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DistanceChoice
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.osm.OsmAccountState
 import to.pubky.maps.osm.OsmUser
 import to.pubky.maps.settings.SettingsScreen
@@ -69,6 +72,7 @@ class SettingsRowsTest {
                 onThemeChange = {},
                 onOpenLicences = { opened += "licences" },
                 onBack = {},
+                onOpenMyVehicle = { opened += "my vehicle" },
                 onOpenMushroomPickingBans = { opened += "mushroom picking bans" },
                 updates =
                     UpdatesUiState(
@@ -116,11 +120,13 @@ class SettingsRowsTest {
     fun aPageRowOpensItsPage() {
         compose.setContent { Settings() }
         assertEquals("Open", clickLabel("Offline maps"))
+        assertEquals("Open", clickLabel("My vehicle"))
         assertEquals("Open", clickLabel("Mushroom picking bans"))
         compose.onNodeWithText("Offline maps").performClick()
+        compose.onNodeWithText("My vehicle").performClick()
         compose.onNodeWithText("Mushroom picking bans").performClick()
         compose.onNodeWithText("Server lists").performClick()
-        assertEquals(listOf("offline maps", "mushroom picking bans", "servers"), opened)
+        assertEquals(listOf("offline maps", "my vehicle", "mushroom picking bans", "servers"), opened)
     }
 
     @Test
@@ -156,6 +162,26 @@ class SettingsRowsTest {
             }
         }
         compose.onNodeWithText("Off: only show the rule.").assertExists()
+    }
+
+    @Test
+    fun myVehicleSummaryUsesResolvedDistanceSetting() {
+        compose.setContent {
+            PubkyMapsTheme {
+                SettingsScreen(
+                    appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
+                    settings = AppSettings(distance = DistanceChoice.Miles, vehicle = VehicleProfile(heightMeters = 3.2)),
+                    phoneDistanceUnit = DistanceUnit.Kilometres,
+                    onOpenServers = {},
+                    onOpenStoredOnline = {},
+                    onOpenOpenIn = {},
+                    onThemeChange = {},
+                    onOpenLicences = {},
+                    onBack = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Car · 10.5 ft high").assertExists()
     }
 
     @Test

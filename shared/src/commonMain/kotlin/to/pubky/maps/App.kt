@@ -115,6 +115,7 @@ import to.pubky.maps.settings.AddServerScreen
 import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.LicencesRoute
 import to.pubky.maps.settings.MushroomPickingBansScreen
+import to.pubky.maps.settings.MyVehicleScreen
 import to.pubky.maps.settings.OpenInAppsScreen
 import to.pubky.maps.settings.ServerListScreen
 import to.pubky.maps.settings.ServersScreen
@@ -126,6 +127,7 @@ import to.pubky.maps.tracks.AppTracks
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.ScreenTransitions
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.update.UpdateController
 import to.pubky.maps.update.UpdateDialogHost
@@ -174,6 +176,9 @@ internal data object MushroomPickingBansDestination
 
 @Serializable
 internal data object OpenInAppsDestination
+
+@Serializable
+internal data object MyVehicleDestination
 
 @Serializable
 internal data object LicencesDestination
@@ -557,6 +562,9 @@ fun AppNavigation(
                 osmAccount.accountShown()
             }
         }
+    }
+    LaunchedEffect(settings.vehicle, places?.directions) {
+        places?.directions?.onVehicleChanged(settings.vehicle)
     }
 
     var shownCollectionUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1052,6 +1060,7 @@ fun AppNavigation(
                 onOpenNotesWaiting = { navController.open(NotesWaitingDestination) },
                 onOpenExperimental = { navController.open(ExperimentalDestination) },
                 onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
+                onOpenMyVehicle = { navController.open(MyVehicleDestination) },
                 onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
                 onUpdateSettings = { transform, afterStored ->
                     val result = CompletableDeferred<Boolean>()
@@ -1511,6 +1520,14 @@ fun AppNavigation(
         }
         composable<OpenInAppsDestination> {
             OpenInAppsScreen(settings = settings, onUpdate = update, onBack = back)
+        }
+        composable<MyVehicleDestination> {
+            MyVehicleScreen(
+                vehicle = settings.vehicle,
+                distanceUnit = currentDistanceUnit,
+                onVehicleChange = { next -> update { it.copy(vehicle = next) } },
+                onBack = back,
+            )
         }
         composable<LicencesDestination> {
             LicencesRoute(loadLicences = loadLicences, onBack = back)

@@ -33,7 +33,8 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 - what you chose to keep on the phone only (`phone-data.db`, kept at sign-out);
 - the GPX file of the track shown, until you close it (`open-track.txt`; see [Tracks](tracks.md));
 - planned routes and GPX tracks you saved on the phone (`saved-routes/`, kept at sign-out; see [You](you.md#what-you-shows));
-- the names, points and summaries of your Bookmarked places (never sent).
+- the names, points and summaries of your Bookmarked places (never sent);
+- your **My vehicle** profile (kind, dimensions, weight, fuel or EV plug, and avoid toggles in `settings.preferences_pb`, never synced online).
 
 A file you share (a route's GPX, your Bookmarks, a Collection, the track shown) is copied to the app's
 cache (`shared/`, not in an Android backup) for the app you picked to read; copies over a day old are
@@ -63,7 +64,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | Nexus | The places you open; which places are in your downloaded areas |
 | Overpass | Which areas you keep; the kind of place you search for and the part of the map around it; online, from zoom 14, with the Wheelchair access, Vegan, Hiking (`sac_scale` trail conditions) or Foraging (forest leaf types) layer on, the map's view (widened to a 1/64° grid) |
 | Offline regions (and the servers its list names) | That you opened Offline maps, at most once a day, and which regions you download and update |
-| Valhalla | The start and end of each route |
+| Valhalla | The start and end of each route, travel mode, unit preference, and — for car routes when set in **My vehicle** — vehicle height, width, length, weight and road avoid flags (`use_tolls`, `use_ferry`, `use_highways`) |
 | Transit routes (Transitous) and, in Switzerland, Departures (`/v1/connections`) | The start and end coordinates and the chosen departure or arrival time of each public transport search |
 | Departures | The point of each public transport stop opened (Opendata.ch only inside the Swiss box; Transitous / MOTIS worldwide), never your position; when you tap a departure, its trip ID (or stop, line, direction and planned minute on MOTIS for a Swiss departure) to load its vehicle run; off in Offline mode |
 | OpenStreetMap API | The notes you send (public, anonymous unless signed in to OpenStreetMap with Stay anonymous off), the OpenStreetMap places you open in **Correct this place**, the pin box (`/api/0.6/map?bbox=...`) checked in **Add a missing place**, the edits, new nodes and changesets you send (public under your OpenStreetMap name), and `/api/0.6/user/details.json` at sign-in or Refresh |

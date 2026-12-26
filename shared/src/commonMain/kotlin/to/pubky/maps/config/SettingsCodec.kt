@@ -10,7 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** The settings file's format version. Raise it, and add a migration, whenever a stored field changes meaning. */
-const val SETTINGS_SCHEMA_VERSION = 3
+const val SETTINGS_SCHEMA_VERSION = 4
 
 /**
  * Default migrations applied on read when opening older settings files.
@@ -19,6 +19,7 @@ const val SETTINGS_SCHEMA_VERSION = 3
  * choice stays off for mushroom picking only and never disables future local-rule switches.
  * v2 -> v3: carries a saved `trail_conditions` choice over into `hiking` after trail conditions
  * merged into the Hiking layer.
+ * v3 -> v4: adds optional `vehicle` settings (omitted when default).
  */
 internal val DEFAULT_SETTINGS_MIGRATIONS: Map<Int, SettingsMigration> =
     mapOf(
@@ -52,6 +53,7 @@ internal val DEFAULT_SETTINGS_MIGRATIONS: Map<Int, SettingsMigration> =
                     JsonObject(document + ("mapDetails" to nextDetails))
                 }
             },
+        3 to SettingsMigration { it },
     )
 
 /** Turns a settings file written by an older version into the shape of the next version. */
@@ -131,6 +133,45 @@ private data class StoredServer(
     val clientId: String? = null,
 )
 
+@Serializable
+private data class StoredVehicle(
+    val kind: String? = null,
+    val heightMeters: Double? = null,
+    val widthMeters: Double? = null,
+    val lengthMeters: Double? = null,
+    val weightTonnes: Double? = null,
+    val fuelOrPlug: String? = null,
+    val avoidTolls: Boolean? = null,
+    val avoidFerries: Boolean? = null,
+    val avoidMotorways: Boolean? = null,
+) {
+    fun toVehicle(): VehicleProfile =
+        VehicleProfile(
+            kind = kind?.let(VehicleKind::fromKey) ?: VehicleKind.Car,
+            heightMeters = heightMeters,
+            widthMeters = widthMeters,
+            lengthMeters = lengthMeters,
+            weightTonnes = weightTonnes,
+            fuelOrPlug = fuelOrPlug,
+            avoidTolls = avoidTolls ?: false,
+            avoidFerries = avoidFerries ?: false,
+            avoidMotorways = avoidMotorways ?: false,
+        ).sanitized()
+}
+
+private fun VehicleProfile.toStored(): StoredVehicle =
+    StoredVehicle(
+        kind = kind.takeUnless { it == VehicleKind.Car }?.key,
+        heightMeters = heightMeters,
+        widthMeters = widthMeters,
+        lengthMeters = lengthMeters,
+        weightTonnes = weightTonnes,
+        fuelOrPlug = fuelOrPlug,
+        avoidTolls = if (avoidTolls) true else null,
+        avoidFerries = if (avoidFerries) true else null,
+        avoidMotorways = if (avoidMotorways) true else null,
+    )
+
 /** The file format. Maps are keyed by the stable keys of [Service], [DataKind] and [OpenInApp]. */
 @Serializable
 private data class StoredSettings(
@@ -149,6 +190,8 @@ private data class StoredSettings(
     val theme: String? = null,
     /** A [DistanceChoice] key, written only when not [DistanceChoice.Automatic]; an unknown key reads as it. */
     val distance: String? = null,
+    /** Vehicle profile for car routing and fuel/plug search, written only when not default. */
+    val vehicle: StoredVehicle? = null,
     /** Written only when on (its default is off), as [streetPhotosLayer]. */
     val typedPosts: Boolean? = null,
     /** Written only when off, as [mushroomPickingBans]. */
@@ -189,6 +232,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
         streetPhotosLayer = if (streetPhotosLayer) true else null,
         theme = theme.takeUnless { it == ThemeChoice.System }?.key,
         distance = distance.takeUnless { it == DistanceChoice.Automatic }?.key,
+        vehicle = vehicle.takeUnless { it.isDefault }?.toStored(),
         typedPosts = if (typedPosts) true else null,
         regionsWifiOnly = if (regionsWifiOnly) null else false,
         regionsOnRemovable = if (regionsOnRemovable) true else null,
@@ -263,6 +307,7 @@ private fun StoredSettings.toSettings(): AppSettings {
         streetPhotosLayer ?: false,
         theme?.let { ThemeChoice.fromKey(it) } ?: ThemeChoice.System,
         distance?.let { DistanceChoice.fromKey(it) } ?: DistanceChoice.Automatic,
+        vehicle?.toVehicle() ?: VehicleProfile.Default,
         typedPosts ?: false,
         regionsWifiOnly ?: true,
         regionsOnRemovable ?: false,

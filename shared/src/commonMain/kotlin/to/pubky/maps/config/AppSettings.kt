@@ -174,6 +174,8 @@ data class AppSettings(
     val theme: ThemeChoice = ThemeChoice.System,
     /** Distance unit for search, places, scale bar, routes, guidance, voice prompts and tracks; follows the phone's region by default. */
     val distance: DistanceChoice = DistanceChoice.Automatic,
+    /** Vehicle type, sizes, fuel/plug and road avoid options for car routing; kept on this phone only. */
+    val vehicle: VehicleProfile = VehicleProfile.Default,
     /**
      * Typed posts (experimental): place pages offer and show them, the sign-in asks for their folder,
      * and the app index and the Experimental Nexus list are read. Off until the user turns it on in
