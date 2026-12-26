@@ -94,12 +94,6 @@ interface PubkyWrites {
     /** Deletes the user's typed post [uri] with every version of it; one that is gone is no error. */
     suspend fun deleteTypedPost(uri: String)
 
-    /**
-     * The signed-in user's own social `rating` posts under `/pub/social/v1/posts/`, newest first
-     * (at most [limit]). Reads nothing under `/pub/maps/v1/posts/`.
-     */
-    suspend fun ownRatings(limit: Int = 200): List<OwnTypedPost> = emptyList()
-
     /** Writes a built object to the user's homeserver. */
     suspend fun put(
         path: String,
@@ -186,7 +180,7 @@ data class BuiltPhoto(
     val post: BuiltWrite,
 )
 
-/** The lists and place posts found in one root, and the posts read that are neither (pass them as `skip` next time). */
+/** The lists, place posts and place ratings found in one root, and the posts read that are none of them (pass as `skip`). */
 data class ListScan(
     val lists: List<OwnList>,
     val otherPostIds: List<String>,
@@ -194,6 +188,8 @@ data class ListScan(
     val unreadPostIds: List<String> = emptyList(),
     /** Public `note` and `image` posts about places, newest first. */
     val posts: List<CachedOwnPost> = emptyList(),
+    /** Public social `rating` posts about places, newest first. */
+    val ratings: List<OwnTypedPost> = emptyList(),
     /** True when the listing reached the end without stopping at the scan cap. */
     val complete: Boolean = true,
     /** Oldest post id in the scanned batch, when any post folder was scanned; older cached items stay when ![complete]. */

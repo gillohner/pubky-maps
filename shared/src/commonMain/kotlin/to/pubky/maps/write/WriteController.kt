@@ -205,16 +205,13 @@ class WriteController(
     /** The lists were read once since the account came online (a failed read is retried only when asked). */
     private var listsTried = false
 
-    /** The user's own social ratings were read once since the account came online. */
-    private var ratingsTried = false
-
     /** Lists written while a scan runs, kept over its result. */
     private var listsSinceScan: Map<String, OwnList> = emptyMap()
 
     /** Place posts written while a scan runs, kept over its result. */
     private var postsSinceScan: Map<String, CachedOwnPost> = emptyMap()
 
-    /** Ratings written while a ratings scan runs, kept over its result. */
+    /** Ratings written while a scan runs, kept over its result. */
     private var ratingsSinceScan: Map<String, OwnTypedPost> = emptyMap()
 
     /** The outbox entry being sent, until its result is applied. */
@@ -238,7 +235,6 @@ class WriteController(
     private var sendJob: Job? = null
     private var retryJob: Job? = null
     private var listsJob: Job? = null
-    private var ratingsJob: Job? = null
 
     /**
      * The web pages in the homeserver lists that Pinakes knows as no place ([checkListPages]); [own]
@@ -756,6 +752,10 @@ class WriteController(
                         .map { it.place }
                         .filter { it !in own.names } +
                     (mine.posts + mine.photos)
+                        .map { it.place }
+                        .filter { it !in own.names } +
+                    mine.typedPosts
+                        .filter { it.draft is TypedDraft.Rating }
                         .map { it.place }
                         .filter { it !in own.names }
             if (name != null) {
@@ -1358,9 +1358,6 @@ class WriteController(
     /** Reads the user's lists from the homeserver again (the "Add to collection" page asks when it opens). */
     fun refreshLists() = enqueue { loadLists() }
 
-    /** Reads the user's own social ratings from the homeserver again (the You page asks when it opens). */
-    fun refreshRatings() = enqueue { loadRatings() }
-
     /** Tries to send what waits now (the phone came online, the app came to the front). */
     fun flush() =
         enqueue {
@@ -1482,8 +1479,6 @@ class WriteController(
             retryJob = null
             listsJob?.cancel()
             listsJob = null
-            ratingsJob?.cancel()
-            ratingsJob = null
             pagesJob?.cancel()
             pagesJob = null
             pagesChecks++
@@ -1500,7 +1495,6 @@ class WriteController(
             unsaveBatches.clear()
             listsLoaded = false
             listsTried = false
-            ratingsTried = false
             listsSinceScan = emptyMap()
             postsLoaded = false
             postsTried = false
@@ -1554,7 +1548,6 @@ class WriteController(
         if (canSend()) {
             send()
             if (!listsTried) loadLists()
-            if (!ratingsTried) loadRatings()
             nameMissing()
         }
     }
@@ -1814,14 +1807,14 @@ class WriteController(
                     val rating = OwnTypedPost(normalize(op.place), op.draft, op.at, uri)
                     io { store.putRating(rating) }
                     ratings = (ratings.filterNot { it.uri == uri } + rating).sortedByDescending { it.at }
-                    if (ratingsJob?.isActive == true) ratingsSinceScan = ratingsSinceScan + (uri to rating)
+                    if (listsLoading) ratingsSinceScan = ratingsSinceScan + (uri to rating)
                 }
             }
 
             is WriteOp.DeleteTypedPost -> {
                 io { store.deleteRating(op.uri) }
                 ratings = ratings.filterNot { it.uri == op.uri }
-                if (ratingsJob?.isActive == true) ratingsSinceScan = ratingsSinceScan - op.uri
+                if (listsLoading) ratingsSinceScan = ratingsSinceScan - op.uri
             }
 
             is WriteOp.RetiredTypedPost -> {}
@@ -1853,6 +1846,7 @@ class WriteController(
         listsLoading = true
         listsSinceScan = emptyMap()
         postsSinceScan = emptyMap()
+        ratingsSinceScan = emptyMap()
         publish()
         listsJob =
             scope.launch {
@@ -1916,6 +1910,33 @@ class WriteController(
             postsScannedAt = startedAt
             postsTried = true
             postsLoaded = scan.complete && scan.unreadPostIds.isEmpty()
+
+            val deletedRatings =
+                confirmed
+                    .map { it.op }
+                    .filterIsInstance<WriteOp.DeleteTypedPost>()
+                    .map { it.uri }
+                    .toSet()
+            val scannedRatings =
+                scan.ratings.mapNotNull { rating ->
+                    val uri = rating.uri ?: return@mapNotNull null
+                    if (uri in deletedRatings) return@mapNotNull null
+                    rating.copy(place = normalize(rating.place))
+                }
+            val unreadRatings =
+                ratings.filter { known ->
+                    val uri = known.uri ?: return@filter false
+                    if (uri in deletedRatings) return@filter false
+                    val id = listAddress(uri)?.second ?: uri.substringAfterLast('/')
+                    id in scan.unreadPostIds || isBeyondScan(id, scan)
+                }
+            val writtenRatings = ratingsSinceScan.values.filter { it.uri != null && it.uri !in deletedRatings }
+            val foundRatings = scannedRatings + unreadRatings.filterNot { kept -> scannedRatings.any { it.uri == kept.uri } }
+            val mergedRatings =
+                (foundRatings.filterNot { rating -> writtenRatings.any { it.uri == rating.uri } } + writtenRatings)
+                    .sortedByDescending { it.at }
+            io { store.replaceRatings(mergedRatings) }
+            ratings = mergedRatings
         }
         if (scans.any { (_, scan) -> scan != null }) {
             // A root that could not be read keeps its edited lists shown.
@@ -1937,50 +1958,6 @@ class WriteController(
         if (scan.complete || id == null) return false
         val oldest = scan.oldestScannedId ?: return true
         return id < oldest
-    }
-
-    // --- Own ratings ------------------------------------------------------------------------
-
-    private fun loadRatings() {
-        if (ratingsJob?.isActive == true || !canSend()) return
-        val made = generation
-        ratingsTried = true
-        ratingsSinceScan = emptyMap()
-        ratingsJob =
-            scope.launch {
-                val core = attempt { coreWrites() }.getOrNull()
-                val loaded = core?.let { c -> attempt { c.ownRatings() } }
-                enqueue { ratingsLoaded(loaded, made) }
-            }
-    }
-
-    private suspend fun ratingsLoaded(
-        loaded: Result<List<OwnTypedPost>>?,
-        made: Int,
-    ) {
-        if (made != generation) return
-        ratingsJob = null
-        val scan = loaded?.getOrNull() ?: return
-        val deleted =
-            confirmed
-                .map { it.op }
-                .filterIsInstance<WriteOp.DeleteTypedPost>()
-                .map { it.uri }
-                .toSet()
-        val normalizedScan =
-            scan.mapNotNull { post ->
-                val uri = post.uri ?: return@mapNotNull null
-                if (uri in deleted) return@mapNotNull null
-                post.copy(place = normalize(post.place))
-            }
-        val written = ratingsSinceScan.values.filter { it.uri != null && it.uri !in deleted }
-        val merged =
-            (normalizedScan.filterNot { post -> written.any { it.uri == post.uri } } + written)
-                .sortedByDescending { it.at }
-        io { store.replaceRatings(merged) }
-        ratings = merged
-        publish()
-        nameMissing()
     }
 
     /**

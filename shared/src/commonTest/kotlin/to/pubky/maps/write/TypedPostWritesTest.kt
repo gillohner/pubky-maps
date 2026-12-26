@@ -36,7 +36,7 @@ class TypedPostWritesTest {
         account.value = AccountState.SignedIn(AccountUser(ME, "Ada"), CachedAccount(ME, "Ada", 500, emptyList(), emptyList()), connection)
     }
 
-    private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") || it.startsWith("ownRatings(") }
+    private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") }
 
     private fun TestScope.controller(typedPosts: Boolean = true): WriteController {
         val controller =
@@ -262,13 +262,14 @@ class TypedPostWritesTest {
             runCurrent()
             assertEquals(listOf(rating), restartedOffline.own.value.typedPosts)
 
-            // Online restart with empty local store still lists it from /pub/social/v1/posts/ via ownRatings.
+            // Online restart with empty local store still lists it from the single /pub/social/v1/posts/ lists scan.
             store.replaceRatings(emptyList())
-            writes.ownRatings = listOf(rating)
+            writes.scans =
+                mapOf(true to ListScan(emptyList(), emptyList()), false to ListScan(emptyList(), emptyList(), ratings = listOf(rating)))
             writes.calls.clear()
             val restartedOnline = controller(typedPosts = false)
             assertEquals(listOf(rating), restartedOnline.own.value.typedPosts)
-            assertTrue(writes.calls.any { it.startsWith("ownRatings(") })
+            assertEquals(1, writes.calls.count { it == "lists(private=false)" }, "only the one public scan runs")
 
             restartedOnline.deleteTypedPost(target, uri)
             runCurrent()
@@ -278,6 +279,267 @@ class TypedPostWritesTest {
             )
             assertTrue(store.ratings().isEmpty())
             assertTrue("deleteTyped($uri)" in writes.calls)
+        }
+
+    @Test
+    fun ratingScanSkips250OrdinaryPostsOnSecondRunAndKeepsUnreadOrBeyondCapRatingsAndRemovesRemoteDeletes() =
+        runTest {
+            val ratingId = "0034A00000000"
+            val ratingUri = "pubky://$ME/pub/social/v1/posts/$ratingId"
+            val rating = OwnTypedPost(OSM, TypedDraft.Rating(9, "Espresso"), at = 100L, uri = ratingUri)
+            val ordinaryIds = (1..250).map { index -> "0034A00001${index.toString().padStart(3, '0')}" }
+            var ratingPresent = true
+            var unreadRating = false
+            var completeScan = true
+            var oldestScannedId: String? = null
+            var readFolders = 0
+
+            val scanWrites =
+                object : PubkyWrites by writes {
+                    override suspend fun lists(
+                        private: Boolean,
+                        skip: List<String>,
+                    ): ListScan {
+                        writes.calls += "lists(private=$private)"
+                        if (private) return ListScan(emptyList(), emptyList())
+                        val skipSet = skip.toSet()
+                        val unskippedOrdinary = ordinaryIds.filterNot { it in skipSet }
+                        readFolders += unskippedOrdinary.size
+                        val ratings =
+                            if (!unreadRating && ratingPresent && completeScan && ratingId !in skipSet) {
+                                readFolders++
+                                listOf(rating)
+                            } else {
+                                emptyList()
+                            }
+                        return ListScan(
+                            lists = emptyList(),
+                            otherPostIds = unskippedOrdinary,
+                            unreadPostIds = if (unreadRating) listOf(ratingId) else emptyList(),
+                            ratings = ratings,
+                            complete = completeScan,
+                            oldestScannedId = oldestScannedId,
+                        )
+                    }
+                }
+
+            fun TestScope.startController(typedPosts: Boolean = false): WriteController {
+                val c =
+                    WriteController(
+                        writes = { scanWrites },
+                        store = store,
+                        phone = MemoryPhoneStore(),
+                        files = MemoryOutboxFiles(),
+                        account = account,
+                        updateAccount = {},
+                        refreshAccount = {},
+                        settings = { AppSettings(typedPosts = typedPosts) },
+                        scope = backgroundScope,
+                        io = StandardTestDispatcher(testScheduler),
+                        now = { 2_000L },
+                        webPages = NoWebPages,
+                        pinakesServers = MutableStateFlow(emptyList()),
+                    )
+                runCurrent()
+                return c
+            }
+
+            // 1. First scan reads the 250 ordinary posts + 1 older rating and remembers the 250 ordinary IDs.
+            signedIn()
+            val first = startController()
+            assertEquals(251, readFolders)
+            assertEquals(listOf(rating), first.own.value.typedPosts)
+            assertEquals(ordinaryIds.toSet(), store.otherPosts(false).toSet())
+            assertFalse(ratingId in store.otherPosts(false))
+
+            // 2. Restart and run a second scan: 0 ordinary posts are read again; rating stays on You.
+            readFolders = 0
+            val second = startController()
+            assertEquals(1, readFolders, "second scan reads only the rating folder, 0 ordinary posts")
+            assertEquals(listOf(rating), second.own.value.typedPosts)
+
+            // 3. Unread rating folder keeps the cached rating.
+            unreadRating = true
+            second.refreshLists()
+            runCurrent()
+            assertEquals(listOf(rating), second.own.value.typedPosts)
+
+            // 4. Incomplete (capped) scan stopping newer than the rating keeps the older cached rating.
+            unreadRating = false
+            completeScan = false
+            oldestScannedId = "0034A00001001"
+            second.refreshLists()
+            runCurrent()
+            assertEquals(listOf(rating), second.own.value.typedPosts)
+
+            // 5. Complete scan when rating was deleted on another device removes it from You and the cache.
+            completeScan = true
+            oldestScannedId = null
+            ratingPresent = false
+            second.refreshLists()
+            runCurrent()
+            assertTrue(
+                second.own.value.typedPosts
+                    .isEmpty(),
+            )
+            assertTrue(store.ratings().isEmpty())
+        }
+
+    @Test
+    fun ratingWrittenOrDeletedWhileScanRunsIsKeptOrStaysGone() =
+        runTest {
+            val existingUri = "pubky://$ME/pub/social/v1/posts/0034A00000000"
+            val existing = OwnTypedPost(OSM, TypedDraft.Rating(8, "Old"), at = 100L, uri = existingUri)
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            writes.listGate = gate
+            writes.scans =
+                mapOf(
+                    true to ListScan(emptyList(), emptyList()),
+                    false to ListScan(emptyList(), emptyList(), ratings = listOf(existing)),
+                )
+            signedIn()
+            val writer = controller(typedPosts = true)
+            assertTrue(writer.own.value.listsLoading)
+
+            // Write a new rating and delete the existing rating while the scan is in flight.
+            writer.typedPost(target, TypedDraft.Rating(10, "New"))
+            writer.deleteTypedPost(target, existingUri)
+            runCurrent()
+            val writtenUri = "pubky://$ME/pub/social/v1/posts/T1"
+            assertEquals(
+                listOf(writtenUri),
+                writer.own.value.typedPosts
+                    .map { it.uri },
+            )
+
+            // Scan finishes with stale result containing `existing` and lacking `writtenUri`.
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(
+                listOf(writtenUri),
+                writer.own.value.typedPosts
+                    .map { it.uri },
+            )
+            assertEquals(listOf(writtenUri), store.ratings().map { it.uri })
+
+            // Also: a rating written and then deleted while the next scan runs stays gone.
+            val gate2 = kotlinx.coroutines.CompletableDeferred<Unit>()
+            writes.listGate = gate2
+            writes.scans =
+                mapOf(
+                    true to ListScan(emptyList(), emptyList()),
+                    false to ListScan(emptyList(), emptyList(), ratings = listOf(existing)),
+                )
+            writer.refreshLists()
+            runCurrent()
+            writer.typedPost(target, TypedDraft.Rating(6, "Transient"))
+            runCurrent()
+            val transientUri = "pubky://$ME/pub/social/v1/posts/T2"
+            writer.deleteTypedPost(target, transientUri)
+            runCurrent()
+            gate2.complete(Unit)
+            runCurrent()
+            assertFalse(
+                writer.own.value.typedPosts
+                    .any { it.uri == transientUri },
+            )
+            assertFalse(store.ratings().any { it.uri == transientUri })
+        }
+
+    @Test
+    fun sameSessionWrittenRatingDeletedRemotelyLeavesAfterCompleteScanAndQueuedDeleteKeepsCacheUntilConfirmed() =
+        runTest {
+            var nowMs = 1_000L
+            signedIn()
+            val writer =
+                WriteController(
+                    writes = { writes },
+                    store = store,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { nowMs },
+                    webPages = NoWebPages,
+                    pinakesServers = MutableStateFlow(emptyList()),
+                )
+            runCurrent()
+
+            // Write a rating in this session, then simulate remote deletion before a later complete scan.
+            writer.typedPost(target, TypedDraft.Rating(9, "Great"))
+            runCurrent()
+            val uri =
+                writer.own.value.typedPosts
+                    .single()
+                    .uri!!
+            assertEquals(listOf(uri), store.ratings().map { it.uri })
+
+            nowMs = 2_000L
+            writes.scans = mapOf(true to ListScan(emptyList(), emptyList()), false to ListScan(emptyList(), emptyList()))
+            writer.refreshLists()
+            runCurrent()
+            assertTrue(
+                writer.own.value.typedPosts
+                    .isEmpty(),
+                "remote delete must clear same-session rating",
+            )
+            assertTrue(store.ratings().isEmpty())
+
+            // Offline queued delete of a cached rating hides it in ownData() while keeping store.ratings() until confirmed.
+            val cached = OwnTypedPost(OSM, TypedDraft.Rating(7, "Cached"), at = 500L, uri = "pubky://$ME/pub/social/v1/posts/C1")
+            store.putRating(cached)
+            val restarted =
+                WriteController(
+                    writes = { writes },
+                    store = store,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = false) },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { nowMs },
+                    webPages = NoWebPages,
+                    pinakesServers = MutableStateFlow(emptyList()),
+                )
+            runCurrent()
+            writes.scans =
+                mapOf(
+                    true to ListScan(emptyList(), emptyList()),
+                    false to ListScan(emptyList(), emptyList(), ratings = listOf(cached)),
+                )
+            restarted.refreshLists()
+            runCurrent()
+            assertEquals(listOf(cached), restarted.own.value.typedPosts)
+
+            // Opening the rated place populates its missing name into store.labels() too.
+            restarted.remember(target, setOf(OSM))
+            runCurrent()
+            assertEquals("Conditorei Schober", store.labels()[OSM])
+
+            writes.failures += CoreFailure.Network("offline")
+            restarted.deleteTypedPost(target, cached.uri!!)
+            runCurrent()
+            assertTrue(
+                restarted.own.value.typedPosts
+                    .isEmpty(),
+                "queued delete hides cached rating immediately",
+            )
+            assertEquals(listOf(cached), store.ratings(), "cache stays until the homeserver confirms delete")
+
+            restarted.flush()
+            runCurrent()
+            assertTrue(store.ratings().isEmpty())
+            assertTrue(
+                restarted.own.value.typedPosts
+                    .isEmpty(),
+            )
         }
 
     @Test

@@ -456,17 +456,12 @@ fun YouScreen(
 
     val deletingPost = deletingPostUri?.let { uri -> state.posts.firstOrNull { it.uri == uri && it.canDelete } }
     if (deletingPost != null && deletePost != null) {
-        AlertDialog(
-            onDismissRequest = { deletingPostUri = null },
-            title = { Text("Delete this rating?") },
-            text = { Text("It is deleted from your homeserver. Apps and indexers that read it may still show it for a while.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    deletingPostUri = null
-                    deletePost(deletingPost)
-                }) { Text("Delete") }
+        DeleteRatingDialog(
+            onConfirm = {
+                deletingPostUri = null
+                deletePost(deletingPost)
             },
-            dismissButton = { TextButton(onClick = { deletingPostUri = null }) { Text("Cancel") } },
+            onDismiss = { deletingPostUri = null },
         )
     }
 
@@ -1001,4 +996,18 @@ internal fun KeptAndPendingRow(
         kept != null -> KeptBadge(kept)
         else -> text()
     }
+}
+
+@Composable
+internal fun DeleteRatingDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete this rating?") },
+        text = { Text("It is deleted from your homeserver. Apps and indexers that read it may still show it for a while.") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

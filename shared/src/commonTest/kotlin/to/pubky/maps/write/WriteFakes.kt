@@ -32,7 +32,6 @@ class FakePubkyWrites : PubkyWrites {
 
     /** Thrown when the private lists are read (a homeserver refusing /priv). */
     var privateListsFailure: Throwable? = null
-    var ownRatings: List<OwnTypedPost> = emptyList()
     var scans: Map<Boolean, ListScan> =
         mapOf(
             true to ListScan(emptyList(), emptyList()),
@@ -140,11 +139,6 @@ class FakePubkyWrites : PubkyWrites {
     ) = call("putTyped($path)")
 
     override suspend fun deleteTypedPost(uri: String) = call("deleteTyped($uri)")
-
-    override suspend fun ownRatings(limit: Int): List<OwnTypedPost> {
-        call("ownRatings($limit)")
-        return ownRatings.take(limit)
-    }
 
     override suspend fun put(
         path: String,

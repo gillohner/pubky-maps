@@ -162,15 +162,36 @@ pub struct ScannedPost {
     pub attachments: Vec<String>,
 }
 
-/// The lists and place posts found among the user's posts in one root.
+/// One of the signed-in user's social `rating` posts about a place, as its newest version holds it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ScannedRating {
+    /// The post id (a timestamp id).
+    pub id: String,
+    /// The newest version's id.
+    pub edit_id: String,
+    /// The versionless reference, `pubky://<me>/pub/social/v1/posts/{id}`.
+    pub uri: String,
+    /// Normalized place URI (`parent`).
+    pub place: String,
+    /// Half-star rating (`1..=10`).
+    pub rating: u8,
+    /// Optional rating text.
+    pub text: Option<String>,
+    /// Creation time decoded from the post's `TimestampId` (epoch ms).
+    pub at: i64,
+}
+
+/// The lists, place posts and place ratings found among the user's posts in one root.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CollectionScan {
     /// Newest first.
     pub collections: Vec<OwnCollection>,
     /// Public `note` and `image` posts about places, newest first.
     pub posts: Vec<ScannedPost>,
-    /// Posts that were read and are neither lists nor place posts. A post never changes its kind,
-    /// so passing these back as `skip` saves reading them again.
+    /// Public social `rating` posts about places, newest first.
+    pub ratings: Vec<ScannedRating>,
+    /// Posts that were read and are neither lists, place posts nor place ratings. A post never
+    /// changes its kind, so passing these back as `skip` saves reading them again.
     pub other_post_ids: Vec<String>,
     /// Posts whose folder could not be read now (a timeout, a busy homeserver): the app keeps
     /// what it knew of them, and the next scan reads them again.
@@ -759,6 +780,7 @@ fn collection_scan(
 ) -> Result<CollectionScan, CoreError> {
     let mut collections = Vec::new();
     let mut posts = Vec::new();
+    let mut ratings = Vec::new();
     let mut other_post_ids = Vec::new();
     let mut unread_post_ids = Vec::new();
     for (id, read) in reads {
@@ -780,9 +802,13 @@ fn collection_scan(
             Some(list) => collections.push(list),
             None => {
                 if root == Root::Pub
-                    && let Some(post) = own_place_post(root, author, &id, edit_id, &json)
+                    && let Some(post) = own_place_post(root, author, &id, edit_id.clone(), &json)
                 {
                     posts.push(post);
+                } else if root == Root::Pub
+                    && let Some(rating) = crate::maps::rating_post_of(author, &id, &edit_id, &json)
+                {
+                    ratings.push(rating);
                 } else if objects::post_kind_of(&json).is_some() {
                     other_post_ids.push(id);
                 }
@@ -791,11 +817,13 @@ fn collection_scan(
     }
     collections.sort_by(|a, b| b.id.cmp(&a.id));
     posts.sort_by(|a, b| b.id.cmp(&a.id));
+    ratings.sort_by(|a, b| b.id.cmp(&a.id));
     other_post_ids.sort();
     unread_post_ids.sort();
     Ok(CollectionScan {
         collections,
         posts,
+        ratings,
         other_post_ids,
         unread_post_ids,
         complete,
@@ -1493,11 +1521,12 @@ impl PubkyMapsCore {
         .await
     }
 
-    /// The user's lists in `/pub` (or with `private`, `/priv`): every post folder is read
-    /// (newest version only), newest posts first, except those in `skip`, at most 2000 posts. A folder whose
-    /// newest version cannot be read as a post is left out of both results. Each list holds only
-    /// its items that can be places on a map, the others counted (`other_items`); a list whose
-    /// items are all other apps' objects is left out, a list without items is kept.
+    /// The user's lists, place posts (`note`/`image`) and place `rating` posts in `/pub` (or
+    /// with `private`, lists in `/priv`): every post folder is read (newest version only), newest
+    /// posts first, except those in `skip`, at most 2000 posts. A folder whose newest version cannot
+    /// be read as a post is kept in `unread_post_ids` or skipped cleanly. Each list holds only its
+    /// items that can be places on a map, the others counted (`other_items`); a list whose items
+    /// are all other apps' objects is left out, a list without items is kept.
     pub async fn list_collections(
         &self,
         private: bool,
@@ -1659,8 +1688,161 @@ mod tests {
         assert_eq!(scan.posts.len(), 1);
         assert_eq!(scan.posts[0].id, review.id);
         assert_eq!(scan.posts[0].place, "https://www.openstreetmap.org/node/1");
+        assert!(scan.ratings.is_empty());
         assert_eq!(scan.other_post_ids, vec![non_place_id]);
         assert_eq!(scan.unread_post_ids, vec!["0034A0000001".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn collection_scan_keeps_place_ratings_and_skips_known_ordinary_posts_on_next_scan() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let make_rating = |place: &str, rating: i64, text: Option<&str>| {
+            let content = serde_json::to_string(&pubky_social_specs::PubkySocialRatingContent {
+                rating,
+                text: text.map(str::to_string),
+                extra: Default::default(),
+            })
+            .unwrap();
+            let post = pubky_social_specs::PubkySocialPost::new(
+                content,
+                pubky_social_specs::PubkySocialPostKind::Rating,
+                Some(place.to_string()),
+                None,
+                vec![],
+            );
+            serde_json::to_string(&post).unwrap()
+        };
+
+        // 1 valid place rating (non-canonical osm.org parent to check normalization) older than 250 ordinary posts.
+        let rating_json = make_rating("https://osm.org/node/42", 9, Some("Great espresso"));
+        let mut all_posts: Vec<(String, String, String)> = Vec::new();
+        let rating_id = "0034A00000000".to_string();
+        all_posts.push((rating_id.clone(), rating_id.clone(), rating_json));
+
+        // 250 newer ordinary non-place posts (ordered newest-first below).
+        let alphabet = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+        for i in 1..=250usize {
+            let c0 = alphabet[(i / 512) % 32] as char;
+            let c1 = alphabet[(i / 16) % 32] as char;
+            let c2 = alphabet[2 * (i % 16)] as char;
+            let id = format!("0034A00000{c0}{c1}{c2}");
+            assert!(
+                post_folder_id(Root::Pub, &format!("/pub/social/v1/posts/{id}/")).is_some(),
+                "valid id: {id}"
+            );
+            let note = pubky_social_specs::PubkySocialPost::new(
+                format!("Ordinary post {i}"),
+                pubky_social_specs::PubkySocialPostKind::Note,
+                None,
+                None,
+                vec![],
+            );
+            all_posts.push((id.clone(), id, serde_json::to_string(&note).unwrap()));
+        }
+        // Also one non-place social rating (rating another post) -> must be skipped into other_post_ids.
+        let non_place_rating_json = make_rating(
+            &format!("pubky://{SCAN_AUTHOR}/pub/social/v1/posts/{rating_id}"),
+            8,
+            None,
+        );
+        let non_place_rating_id = "0034A0000ZZZY".to_string();
+        all_posts.push((
+            non_place_rating_id.clone(),
+            non_place_rating_id.clone(),
+            non_place_rating_json,
+        ));
+        all_posts.sort_by(|a, b| b.0.cmp(&a.0));
+
+        let by_id: std::collections::HashMap<String, (String, String)> = all_posts
+            .iter()
+            .map(|(id, edit, json)| (id.clone(), (edit.clone(), json.clone())))
+            .collect();
+
+        let run_scan = |skip: &std::collections::HashSet<String>| {
+            let entries: Vec<ListEntry> = all_posts
+                .iter()
+                .map(|(id, _, _)| ListEntry {
+                    uri: format!("pubky://{SCAN_AUTHOR}/pub/social/v1/posts/{id}/"),
+                    path: format!("/pub/social/v1/posts/{id}/"),
+                })
+                .collect();
+            let by_id = by_id.clone();
+            let skip = skip.clone();
+            async move {
+                let reads_count = AtomicUsize::new(0);
+                let scanned =
+                    collect_post_ids_to_scan(Root::Pub, &skip, MAX_SCANNED_POSTS, |opts| {
+                        let start = opts
+                            .cursor
+                            .as_deref()
+                            .and_then(|c| c.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        let end = (start + usize::from(opts.limit)).min(entries.len());
+                        let page_entries = entries[start..end].to_vec();
+                        let next_cursor = (end < entries.len()).then(|| end.to_string());
+                        std::future::ready(Ok(ListPage {
+                            entries: page_entries,
+                            next_cursor,
+                        }))
+                    })
+                    .await
+                    .unwrap();
+                let reads = scanned
+                    .ids
+                    .iter()
+                    .map(|id| {
+                        reads_count.fetch_add(1, Ordering::SeqCst);
+                        (id.clone(), Ok(by_id.get(id).cloned()))
+                    })
+                    .collect();
+                let scan = collection_scan(
+                    Root::Pub,
+                    SCAN_AUTHOR,
+                    false,
+                    reads,
+                    scanned.complete,
+                    scanned.oldest_scanned_id,
+                )
+                .unwrap();
+                (scan, reads_count.load(Ordering::SeqCst))
+            }
+        };
+
+        let (first, first_reads) = run_scan(&std::collections::HashSet::new()).await;
+        assert!(first.complete);
+        assert_eq!(first_reads, 252);
+        assert_eq!(first.ratings.len(), 1);
+        assert_eq!(first.ratings[0].id, rating_id);
+        assert_eq!(
+            first.ratings[0].place,
+            "https://www.openstreetmap.org/node/42"
+        );
+        assert_eq!(first.ratings[0].rating, 9);
+        assert_eq!(first.ratings[0].text.as_deref(), Some("Great espresso"));
+        assert!(!first.other_post_ids.contains(&rating_id));
+        assert!(first.other_post_ids.contains(&non_place_rating_id));
+        assert_eq!(first.other_post_ids.len(), 251);
+
+        let skip: std::collections::HashSet<String> = first.other_post_ids.into_iter().collect();
+        let (second, second_reads) = run_scan(&skip).await;
+        assert!(second.complete);
+        assert_eq!(second_reads, 1, "only the rating folder is read again");
+        assert_eq!(second.ratings.len(), 1);
+        assert_eq!(second.ratings[0].id, rating_id);
+
+        // Private root never treats a rating as a public place rating.
+        let priv_scan = collection_scan(
+            Root::Priv,
+            SCAN_AUTHOR,
+            true,
+            vec![(rating_id.clone(), Ok(by_id.get(&rating_id).cloned()))],
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(priv_scan.ratings.is_empty());
+        assert_eq!(priv_scan.other_post_ids, vec![rating_id]);
     }
 
     /// A read of a list at post `id` holding `uris`.

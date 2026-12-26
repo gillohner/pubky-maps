@@ -56,7 +56,6 @@ fun YouRoute(
         account?.controller?.refresh()
         writes?.controller?.refreshLists()
         savedRoutes?.load()
-        writes?.controller?.refreshRatings()
     }
     val controller = writes?.controller
     val names = own.names

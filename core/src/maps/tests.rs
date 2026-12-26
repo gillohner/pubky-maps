@@ -800,9 +800,8 @@ fn only_exact_typed_post_version_addresses_are_read() {
     }
 }
 
-#[tokio::test]
-async fn scan_own_ratings_reads_only_social_ratings_and_skips_maps_and_other_social_posts() {
-    let folder = FakeFolder::default();
+#[test]
+fn rating_post_of_reads_only_valid_place_ratings_and_normalizes_place() {
     let payment = build_typed_post(
         AUTHOR.into(),
         PLACE.into(),
@@ -813,18 +812,36 @@ async fn scan_own_ratings_reads_only_social_ratings_and_skips_maps_and_other_soc
         },
     )
     .unwrap();
-    folder.put(&payment);
+    assert!(
+        rating_post_of(
+            AUTHOR,
+            &payment.id,
+            payment.edit_id.as_deref().unwrap(),
+            &payment.json
+        )
+        .is_none()
+    );
 
     let rating = build_typed_post(
         AUTHOR.into(),
-        PLACE.into(),
+        "https://osm.org/node/42".into(),
         TypedPostDraft::Rating {
             rating: 8,
             text: Some("Great espresso".into()),
         },
     )
     .unwrap();
-    folder.put(&rating);
+    let parsed = rating_post_of(
+        AUTHOR,
+        &rating.id,
+        rating.edit_id.as_deref().unwrap(),
+        &rating.json,
+    )
+    .unwrap();
+    assert_eq!(parsed.uri, rating.uri);
+    assert_eq!(parsed.place, "https://www.openstreetmap.org/node/42");
+    assert_eq!(parsed.rating, 8);
+    assert_eq!(parsed.text.as_deref(), Some("Great espresso"));
 
     let note = PubkySocialPost::new(
         "Hello".into(),
@@ -836,16 +853,13 @@ async fn scan_own_ratings_reads_only_social_ratings_and_skips_maps_and_other_soc
     let note_mint = note
         .create_version(Root::Pub, &PubkyId::try_from(AUTHOR).unwrap(), None)
         .unwrap();
-    folder.put_raw(note_mint.path, &serde_json::to_string(&note).unwrap());
-
-    let ratings = scan_own_ratings(folder, AUTHOR, 50).await.unwrap();
-    assert_eq!(ratings.len(), 1);
-    assert_eq!(ratings[0].uri, rating.uri);
-    assert!(matches!(
-        ratings[0].content,
-        TypedPostContent::Rating {
-            rating: 8,
-            ref text
-        } if text.as_deref() == Some("Great espresso")
-    ));
+    assert!(
+        rating_post_of(
+            AUTHOR,
+            &note_mint.id,
+            &note_mint.edit_id,
+            &serde_json::to_string(&note).unwrap()
+        )
+        .is_none()
+    );
 }

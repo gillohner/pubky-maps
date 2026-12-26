@@ -896,7 +896,7 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
         .collect();
     assert_eq!(after, expected);
 
-    // Own ratings are listed via list_own_ratings and can be deleted (removing every version)
+    // Own ratings are listed via list_collections and can be deleted (removing every version)
     // even by a session signed in without /pub/maps/v1/posts/:rw.
     let rating_v1 = build_typed_post(
         author.clone(),
@@ -942,18 +942,24 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
 
     let social_only_core = core_for(&testnet).await;
     sign_in(&social_only_core, &ring).await;
-    let listed = social_only_core.list_own_ratings(100).await.unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].uri, rating_v1.uri);
+    let scan = social_only_core
+        .list_collections(false, vec![])
+        .await
+        .unwrap();
+    assert_eq!(scan.ratings.len(), 1);
+    assert_eq!(scan.ratings[0].uri, rating_v1.uri);
+    assert_eq!(scan.ratings[0].rating, 10);
+    assert!(!scan.other_post_ids.contains(&rating_v1.id));
     social_only_core
         .delete_typed_post(rating_v1.uri.clone())
         .await
         .unwrap();
     assert!(
         social_only_core
-            .list_own_ratings(100)
+            .list_collections(false, vec![])
             .await
             .unwrap()
+            .ratings
             .is_empty()
     );
     assert!(

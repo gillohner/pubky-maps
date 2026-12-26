@@ -38,12 +38,12 @@ Sections appear in this order:
    empty collection on your phone or homeserver (Title, optional Description, and where it is kept
    with a plain sentence); tapping a collection opens its page directly (Back returns to **You**).
    Past 3 collections, **See all `N` collections** opens the collections overview.
-4. **Posts (`N`):** your public posts and photos about places read from your homeserver (newest
-   first, up to 2000 unskipped posts per scan with older cached collections and posts kept until a
-   full scan completes, cached on the phone in `account-cache.db` so they show offline and at start,
-   and merged by post address with waiting and just-sent writes plus typed posts written in this
-   session), plus your own place ratings kept across restarts (read from `/pub/social/v1/posts/`
-   even when typed posts are switched off, each with **Delete** to remove every version). The count
+4. **Posts (`N`):** your public posts, photos and place ratings read from `/pub/social/v1/posts/`
+   on your homeserver in one scan (newest first, up to 2000 unskipped posts per scan with older
+   cached collections, posts and ratings kept until a full scan completes, cached on the phone in
+   `account-cache.db` so they show offline and at start, and merged by post address with waiting
+   and just-sent writes plus typed posts written in this session); place ratings stay listed even
+   when typed posts are switched off, each with **Delete** to remove every version. The count
    appears once the homeserver scan runs; each preview row shows the place name, date, text and a
    photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens **Posts** (re-scanning on
    open only when the earlier scan is not yet complete), which shows each post in full with its photo

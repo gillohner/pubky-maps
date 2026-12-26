@@ -16,8 +16,6 @@ import to.pubky.maps.core.OwnCollection
 import to.pubky.maps.core.PaymentMethod
 import to.pubky.maps.core.PhotoAttachment
 import to.pubky.maps.core.PubkyMapsCore
-import to.pubky.maps.core.TypedPost
-import to.pubky.maps.core.TypedPostContent
 import to.pubky.maps.core.TypedPostDraft
 import to.pubky.maps.core.buildPhotoFile
 import to.pubky.maps.core.buildPhotoPost
@@ -96,11 +94,6 @@ class UniffiPubkyWrites(
     ) = mapped { core().putTypedPost(path, json) }
 
     override suspend fun deleteTypedPost(uri: String) = mapped { core().deleteTypedPost(uri) }
-
-    override suspend fun ownRatings(limit: Int): List<OwnTypedPost> =
-        mapped {
-            core().listOwnRatings(limit.toUInt()).mapNotNull { post -> post.toOwnRating(::normalize) }
-        }
 
     override suspend fun put(
         path: String,
@@ -195,6 +188,15 @@ class UniffiPubkyWrites(
                             attachments = post.attachments,
                         )
                     },
+                ratings =
+                    scan.ratings.map { rating ->
+                        OwnTypedPost(
+                            place = rating.place,
+                            draft = TypedDraft.Rating(rating.rating.toInt(), rating.text),
+                            at = rating.at,
+                            uri = rating.uri,
+                        )
+                    },
                 complete = scan.complete,
                 oldestScannedId = scan.oldestScannedId,
             )
@@ -276,16 +278,6 @@ internal fun TypedDraft.toCore(): TypedPostDraft =
             )
         }
     }
-
-internal fun TypedPost.toOwnRating(normalize: (String) -> String): OwnTypedPost? {
-    val content = content as? TypedPostContent.Rating ?: return null
-    return OwnTypedPost(
-        place = normalize(parent),
-        draft = TypedDraft.Rating(content.rating.toInt(), content.text),
-        at = createdAtMs,
-        uri = uri,
-    )
-}
 
 internal fun PaidHow.toCore(): PaymentMethod =
     when (this) {

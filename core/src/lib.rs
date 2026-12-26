@@ -25,7 +25,8 @@ pub use crate::auth::{
 pub use crate::config::{CoreConfig, DEFAULT_REQUEST_TIMEOUT_MS, default_core_config};
 pub use crate::core::{
     CollectionScan, ListEntry, ListOptions, ListPage, NewPhoto, OwnCollection, PhotoPost,
-    PhotoPosts, PubkyMapsCore, SavedPlace, SavedPlacePage, SessionInfo, SignedIn,
+    PhotoPosts, PubkyMapsCore, SavedPlace, SavedPlacePage, ScannedPost, ScannedRating, SessionInfo,
+    SignedIn,
 };
 pub use crate::error::CoreError;
 pub use crate::follows::{

@@ -330,6 +330,7 @@ class SqlWriteStoreTest {
     fun aVersionEightCacheGainsOwnRatingsAndSignOutClearsThem() {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v8.db").path}", Properties())
         CacheDatabase.Schema.create(driver)
+        driver.execute(null, "DROP TABLE own_post", 0)
         driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "INSERT INTO account VALUES ('$USER', 'Ada', 7)", 0)
 
@@ -353,6 +354,23 @@ class SqlWriteStoreTest {
         assertEquals(listOf(rating), store.ratings())
         SqlAccountCache(driver).clear()
         assertEquals(emptyList(), store.ratings(), "sign-out clears own ratings")
+        driver.close()
+    }
+
+    @Test
+    fun aVersionNineCacheGainsOwnRatingsAndClearsPublicOtherPostsOnce() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v9-ratings.db").path}", Properties())
+        CacheDatabase.Schema.create(driver)
+        driver.execute(null, "DROP TABLE own_rating", 0)
+        driver.execute(null, "INSERT INTO other_post VALUES (0, 'pub-old-rating')", 0)
+        driver.execute(null, "INSERT INTO other_post VALUES (1, 'priv-old-other')", 0)
+
+        CacheDatabase.Schema.migrate(driver, 9, CacheDatabase.Schema.version)
+
+        val store = SqlWriteStore(driver)
+        assertEquals(emptyList(), store.otherPosts(false), "public other_post rows clear once so earlier ratings are scanned")
+        assertEquals(listOf("priv-old-other"), store.otherPosts(true))
+        assertEquals(emptyList(), store.ratings())
         driver.close()
     }
 

@@ -328,6 +328,12 @@ class WritePageActionTest {
                     remove: Boolean,
                 ) = OwnList(listUri, to.pubky.maps.write.Kept.Public, "L", emptyList())
 
+                override suspend fun editListMany(
+                    listUri: String,
+                    places: List<String>,
+                    remove: Boolean,
+                ) = OwnList(listUri, to.pubky.maps.write.Kept.Public, "L", emptyList())
+
                 override suspend fun reviseList(
                     listUri: String,
                     revision: CollectionRevision,

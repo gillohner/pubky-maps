@@ -345,7 +345,9 @@ internal fun ownData(
                 }
 
                 op is WriteOp.TypedPost -> {
-                    typedPosts += OwnTypedPost(normalize(op.place), op.draft, op.at, done.uri)
+                    if (op.draft !is TypedDraft.Rating || !postScanned) {
+                        typedPosts += OwnTypedPost(normalize(op.place), op.draft, op.at, done.uri)
+                    }
                 }
 
                 op is WriteOp.DeleteTypedPost -> {
