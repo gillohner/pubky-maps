@@ -99,6 +99,9 @@ import kotlin.time.Clock
 /** How many items each section of the You page shows before a "See all" / "Show all" control. */
 internal const val YOU_PREVIEW_ITEMS = 3
 
+/** How many tags the You page's tag cloud shows before "Show all N tags". */
+internal const val YOU_TAG_CLOUD_PREVIEW = 12
+
 /** Sign-in value proposition shown on You while signed out. */
 const val SIGN_IN_ADDS_LINE =
     "Keep bookmarks, collections, posts and tags on your homeserver across devices."
@@ -114,8 +117,8 @@ const val EARLIER_POSTS_ON_PLACES_LINE =
 private val ACCOUNT_AVATAR_SIZE = 48.dp
 private val ROUTE_PREVIEW_SIZE = 48.dp
 private val POST_PREVIEW_THUMB_SIZE = 48.dp
-private val PENDING_ICON_SIZE = 16.sp
-private const val SUPPORTING_MAX_LINES = 3
+internal val PENDING_ICON_SIZE = 16.sp
+internal const val SUPPORTING_MAX_LINES = 3
 
 /** One bookmarked place shown on the You page. */
 data class YouBookmarkItem(
@@ -149,6 +152,24 @@ data class YouTagItem(
     val pending: Boolean = false,
 )
 
+/** One tagged place shown inside a [YouTagGroup]'s places page. */
+data class YouTagPlace(
+    val place: String,
+    val placeName: String,
+    val supporting: String?,
+    val pending: Boolean = false,
+)
+
+/** One tag in the You page's tag cloud, grouping every place the user gave [label]. */
+data class YouTagGroup(
+    val label: String,
+    val places: List<YouTagPlace>,
+    val hasPending: Boolean = places.any { it.pending },
+) {
+    /** How many places carry this tag. */
+    val count: Int get() = places.size
+}
+
 /** Everything shown on the You page: Profile, Bookmarks, Collections, Posts, Routes and Tags. */
 data class YouUiState(
     val account: AccountState = AccountState.SignedOut(),
@@ -161,6 +182,8 @@ data class YouUiState(
     val busy: Boolean = false,
     val routes: List<SavedRoute> = emptyList(),
     val tags: List<YouTagItem> = emptyList(),
+    val tagCloud: List<YouTagGroup> = emptyList(),
+    val tagsKnown: Boolean = true,
     val pendingWrites: Int = 0,
     val refreshing: Boolean = false,
     val keptChoices: List<Kept> = Kept.entries.toList(),
@@ -259,20 +282,52 @@ fun youUiState(
                     }
             ).sortedByDescending { it.at }
         }
-    val tags =
+    val orderedTags =
         if (signedOutOrEnding) {
             emptyList()
         } else {
             val pending = own.tags.filter { it.pending }.asReversed()
             val synced = own.tags.filterNot { it.pending }
-            (pending + synced).map { tag ->
-                YouTagItem(
-                    place = tag.place,
-                    placeName = placeLabel(tag.place),
-                    label = tag.label,
-                    pending = tag.pending,
-                )
-            }
+            (pending + synced).distinctBy { it.place to it.label }
+        }
+    val tags =
+        orderedTags.map { tag ->
+            YouTagItem(
+                place = tag.place,
+                placeName = placeLabel(tag.place),
+                label = tag.label,
+                pending = tag.pending,
+            )
+        }
+    val tagCloud =
+        orderedTags
+            .groupBy { it.label }
+            .map { (label, groupTags) ->
+                val groupRows =
+                    groupTags.map { tag ->
+                        RowText(tag.place, own.names[tag.place], own.summaries[tag.place])
+                    }
+                val groupToTellApart = rowsToTellApart(groupRows)
+                val places =
+                    groupTags.zip(groupRows).map { (tag, rowText) ->
+                        val title = own.names[tag.place] ?: placeLabel(tag.place)
+                        val where =
+                            whereText(tag.place, own.points[tag.place])
+                                .takeIf { rowText.key() in groupToTellApart }
+                        YouTagPlace(
+                            place = tag.place,
+                            placeName = title,
+                            supporting = savedLine(own.summaries[tag.place], where),
+                            pending = tag.pending,
+                        )
+                    }
+                YouTagGroup(label = label, places = places)
+            }.sortedWith(compareByDescending<YouTagGroup> { it.count }.thenByDescending { it.hasPending })
+    val tagsKnown =
+        when (account) {
+            AccountState.Loading -> false
+            is AccountState.SignedIn -> account.signingOut || own.known
+            is AccountState.SignedOut, is AccountState.SigningIn, is AccountState.Unavailable -> true
         }
     val keptChoices = listStorageChoices(settings, signedIn = !signedOutOrEnding)
     val preferred = settings?.let { Kept.of(it.storage(DataKind.Lists)) } ?: Kept.Private
@@ -293,6 +348,8 @@ fun youUiState(
         busy = !signedOutOrEnding && own.busy,
         routes = savedRoutes,
         tags = tags,
+        tagCloud = tagCloud,
+        tagsKnown = tagsKnown,
         pendingWrites = if (signedOutOrEnding) 0 else own.pending,
         refreshing = refreshing,
         keptChoices = keptChoices,
@@ -329,13 +386,22 @@ fun YouScreen(
 ) {
     val account = state.account
     val signedIn = account as? AccountState.SignedIn
-    val isSignedInActive = signedIn != null && !signedIn.signingOut
-    val openPlace = onOpenPlace.takeUnless { signedIn?.signingOut == true }
+    val signingOut = signedIn?.signingOut == true
+    val isSignedInActive = signedIn != null && !signingOut
+    val openPlace = onOpenPlace.takeUnless { signingOut }
     var showAllPosts by rememberSaveable { mutableStateOf(false) }
     var showAllTags by rememberSaveable { mutableStateOf(false) }
+    var selectedTagLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var newCollectionOpen by rememberSaveable { mutableStateOf(false) }
     var focusNewRow by remember { mutableStateOf(false) }
     val scroll = rememberLazyListState()
+    val tagCloud = state.tagCloud
+    val selectedTag = if (signingOut) null else selectedTagLabel?.let { label -> tagCloud.firstOrNull { it.label == label } }
+    LaunchedEffect(tagCloud, selectedTagLabel, state.tagsKnown, signingOut) {
+        if (signingOut || (state.tagsKnown && selectedTagLabel != null && tagCloud.none { it.label == selectedTagLabel })) {
+            selectedTagLabel = null
+        }
+    }
     val showSpinner = state.refreshing || signedIn?.refreshing == true || signedIn?.signingOut == true
     val snackbars = remember { SnackbarHostState() }
     LaunchedEffect(writeMessages) {
@@ -366,6 +432,14 @@ fun YouScreen(
                 focusNewRow = true
                 newCollectionOpen = false
             },
+        )
+        return
+    }
+    if (selectedTag != null) {
+        TagPlacesPage(
+            group = selectedTag,
+            onOpenPlace = openPlace,
+            onBack = { selectedTagLabel = null },
         )
         return
     }
@@ -592,28 +666,29 @@ fun YouScreen(
                     }
                 }
 
-                item(key = "tags-header") { SectionHeader("Tags (${state.tags.size})") }
-                if (state.tags.isEmpty()) {
+                item(key = "tags-header") { SectionHeader("Tags (${tagCloud.size})") }
+                if (tagCloud.isEmpty()) {
                     item(key = "tags-empty") {
                         PageIntro(
                             if (isSignedInActive) "No tags yet." else "Sign in to tag places on Pubky.",
                         )
                     }
                 } else {
-                    val shownTags = if (showAllTags) state.tags else state.tags.take(YOU_PREVIEW_ITEMS)
-                    items(shownTags, key = { "tag:${it.place}:${it.label}" }) { item ->
-                        TagPreviewRow(
-                            item = item,
-                            onClick = openPlace?.let { open -> { open(item.place) } },
+                    val shownTags = if (showAllTags) tagCloud else tagCloud.take(YOU_TAG_CLOUD_PREVIEW)
+                    item(key = "tags-cloud") {
+                        TagCloud(
+                            groups = shownTags,
+                            maxCount = tagCloud.maxOf { it.count },
+                            onSelectTag = { selectedTagLabel = it },
                         )
                     }
-                    if (state.tags.size > YOU_PREVIEW_ITEMS) {
+                    if (tagCloud.size > YOU_TAG_CLOUD_PREVIEW) {
                         item(key = "tags-more") {
                             TextButton(
                                 onClick = { showAllTags = !showAllTags },
                                 modifier = Modifier.padding(horizontal = Space.lg),
                             ) {
-                                Text(if (showAllTags) "Show fewer" else "Show all ${state.tags.size} tags")
+                                Text(if (showAllTags) "Show fewer" else "Show all ${tagCloud.size} tags")
                             }
                         }
                     }
@@ -866,25 +941,7 @@ private fun RoutePreviewRow(
 }
 
 @Composable
-private fun TagPreviewRow(
-    item: YouTagItem,
-    onClick: (() -> Unit)?,
-) {
-    ListItem(
-        headlineContent = { Text(item.placeName, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Column {
-                Text(item.label, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis)
-                if (item.pending) KeptAndPendingRow(facts = null, kept = null, pending = true)
-            }
-        },
-        leadingContent = { Icon(AppIcons.Tag, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
-    )
-}
-
-@Composable
-private fun KeptAndPendingRow(
+internal fun KeptAndPendingRow(
     facts: String?,
     kept: Kept?,
     pending: Boolean,
