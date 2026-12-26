@@ -615,11 +615,23 @@ class AccountControllerTest {
         assertEquals(2, core.loads, "nothing started while the queue was busy")
         gate = CompletableDeferred()
         core.listGate = gate
+        val refreshing = mutableListOf<Boolean>()
+        val collect =
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                account.state.collect { state ->
+                    (state as? AccountState.SignedIn)?.let { refreshing += it.refreshing }
+                }
+            }
         io.release()
         runCurrent()
-        assertEquals(3, core.loads, "B started before A's result ran")
+        collect.cancel()
+        assertEquals(3, core.loads, "B started")
+        assertTrue(
+            refreshing.isNotEmpty() && refreshing.all { it },
+            "B started before A's result ran, so refreshing stayed true: $refreshing",
+        )
         val afterA = assertIs<AccountState.SignedIn>(account.state.value)
-        if (aEnds == null) assertEquals(listOf("coffee"), afterA.cached.tags.map { it.label }, "A's result ran after B started")
+        if (aEnds == null) assertEquals(listOf("coffee"), afterA.cached.tags.map { it.label }, "A's result ran")
         assertEquals(true, afterA.refreshing, "B still reads, so the Account page shows it refreshing")
         assertEquals(Connection.Online, afterA.connection, "B's answer, not A's, tells whether the homeserver is reachable")
         assertEquals(emptySet(), health.missing.value)
