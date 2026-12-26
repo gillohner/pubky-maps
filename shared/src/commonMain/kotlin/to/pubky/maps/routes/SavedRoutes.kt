@@ -10,6 +10,7 @@ import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.durationText
 import to.pubky.maps.routing.hasGpxLine
 import to.pubky.maps.routing.routeGpxName
+import to.pubky.maps.routing.routeGpxWaypoints
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.GPX_MIME_TYPE
 import to.pubky.maps.tracks.GpxWaypoint
@@ -104,8 +105,7 @@ fun savedRouteGpxForDirections(
     if (!directions.hasGpxLine) return null
     val route = (directions.status as? RouteStatus.Found)?.route ?: return null
     val name = normalizeSavedRouteName(routeGpxName(placeName, directions)).ifEmpty { "Route" }
-    val waypoints = directions.stops.map { GpxWaypoint(name = it.name, point = it.point) }
-    val text = GpxWriter.track(name, route.points, GpxWriter.OpenStreetMap, waypoints = waypoints)
+    val text = GpxWriter.track(name, route.points, GpxWriter.OpenStreetMap, waypoints = routeGpxWaypoints(directions))
     return SharedFile(name = gpxFileName(name), mimeType = GPX_MIME_TYPE, text = text)
 }
 

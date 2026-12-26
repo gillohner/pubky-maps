@@ -509,7 +509,9 @@ class TrackFilesTest {
             val kept = FakeKept()
             val files = files(kept) { TrackFile.Unreadable }
             files.openText(name = "Custom saved title", text = gpx, preferName = true)
+            assertTrue(files.opening.value)
             runCurrent()
+            assertFalse(files.opening.value)
             val open = assertNotNull(files.state.value)
             assertEquals("Custom saved title", open.title)
             assertNotNull(open.gpxHash)

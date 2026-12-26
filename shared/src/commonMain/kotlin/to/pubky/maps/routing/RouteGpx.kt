@@ -29,6 +29,16 @@ fun routeGpxName(
 /** The directions have a found route with a line of two points or more, which [routeGpxFile] writes. */
 val Directions.hasGpxLine: Boolean get() = ((status as? RouteStatus.Found)?.route?.points?.size ?: 0) >= 2
 
+/** GPX waypoints (`<wpt>`) for the intermediate stops of [directions], in route order. */
+fun routeGpxWaypoints(directions: Directions): List<GpxWaypoint> =
+    directions.stops.map { stop ->
+        GpxWaypoint(
+            name = stop.name,
+            point = stop.point,
+            link = stop.osm?.url ?: stop.placeUri.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+        )
+    }
+
 /**
  * The found route of [directions] to the place [placeName] as a GPX file ([GpxWriter.track]) for
  * another app: a watch's or a bike computer's, another map app, a message. Intermediate stops
@@ -41,17 +51,9 @@ fun routeGpxFile(
     if (!directions.hasGpxLine) return null
     val route = (directions.status as RouteStatus.Found).route
     val name = routeGpxName(placeName, directions)
-    val waypoints =
-        directions.stops.map { stop ->
-            GpxWaypoint(
-                name = stop.name,
-                point = stop.point,
-                link = stop.osm?.url ?: stop.placeUri.takeIf { it.startsWith("https://") || it.startsWith("http://") },
-            )
-        }
     return SharedFile(
         name = gpxFileName(name),
         mimeType = GPX_MIME_TYPE,
-        text = GpxWriter.track(name, route.points, GpxWriter.OpenStreetMap, waypoints),
+        text = GpxWriter.track(name, route.points, GpxWriter.OpenStreetMap, routeGpxWaypoints(directions)),
     )
 }
