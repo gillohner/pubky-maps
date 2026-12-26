@@ -1791,6 +1791,7 @@ internal fun TransitTripRunView(
                     listOfNotNull(
                         "${stops.size} stops",
                         fullLeg.agencyName?.takeIf { it.isNotBlank() },
+                        if (fullLeg.points.size < 2) "Stops only" else null,
                     ).joinToString(" · ")
                 Text(
                     summary,

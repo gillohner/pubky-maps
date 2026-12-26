@@ -13,9 +13,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -45,6 +43,7 @@ import to.pubky.maps.routing.TransitTimeChoice
 import to.pubky.maps.routing.TransitTripRun
 import to.pubky.maps.routing.TransitTripRunAnswer
 import to.pubky.maps.routing.fromStopToEndBounds
+import to.pubky.maps.routing.parseMotisTrip
 import to.pubky.maps.schedulerClock
 import to.pubky.maps.ui.SheetStop
 import kotlin.test.Test
@@ -749,5 +748,202 @@ class DepartureRunTest {
             // Single-stop passList cannot form a route leg.
             val singlePass = Departure("3", "Klusplatz", 1000L, passList = listOf(stopPoints.first()))
             assertNull(passListToTransitLeg(singlePass))
+        }
+
+    @Test
+    fun parseMotisTripWithoutGeometryReturnsNoPointsAndDrawsNoLine() {
+        val noGeom =
+            """{
+              "startTime": "2026-12-26T22:50:00Z",
+              "endTime": "2026-12-26T23:18:00Z",
+              "duration": 1680,
+              "transfers": 0,
+              "legs": [{
+                "mode": "TRAM",
+                "routeShortName": "17",
+                "headsign": "Centraal Station",
+                "from": {"name": "Osdorp", "lat": 52.356, "lon": 4.789, "departure": "2026-12-26T22:50:00Z"},
+                "to": {"name": "Centraal Station", "lat": 52.3791, "lon": 4.9003, "arrival": "2026-12-26T23:18:00Z"},
+                "intermediateStops": [
+                  {"name": "Amsterdam, Dam", "lat": 52.3731, "lon": 4.8926, "departure": "2026-12-26T23:11:00Z"}
+                ],
+                "duration": 1680
+              }]
+            }"""
+        val emptyGeom =
+            """{
+              "startTime": "2026-12-26T22:50:00Z",
+              "endTime": "2026-12-26T23:18:00Z",
+              "duration": 1680,
+              "transfers": 0,
+              "legs": [{
+                "mode": "TRAM",
+                "routeShortName": "17",
+                "headsign": "Centraal Station",
+                "from": {"name": "Osdorp", "lat": 52.356, "lon": 4.789, "departure": "2026-12-26T22:50:00Z"},
+                "to": {"name": "Centraal Station", "lat": 52.3791, "lon": 4.9003, "arrival": "2026-12-26T23:18:00Z"},
+                "duration": 1680,
+                "legGeometry": {"points": "", "precision": 6}
+              }]
+            }"""
+        val parsedNoGeom = parseMotisTrip(noGeom, "trip-no-geom", "https://motis.test")
+        val parsedEmptyGeom = parseMotisTrip(emptyGeom, "trip-empty-geom", "https://motis.test")
+        assertNotNull(parsedNoGeom)
+        assertNotNull(parsedEmptyGeom)
+        val leg1 = parsedNoGeom.leg
+        val leg2 = parsedEmptyGeom.leg
+        assertNotNull(leg1)
+        assertNotNull(leg2)
+        assertTrue(leg1.points.isEmpty())
+        assertTrue(leg2.points.isEmpty())
+        assertEquals(0, transitLegFeatures(parsedNoGeom.itinerary).features.size)
+        assertEquals(0, transitLegFeatures(parsedEmptyGeom.itinerary).features.size)
+    }
+
+    @Test
+    fun openNullClosesBoardWithoutClosingActiveRun() =
+        runTest {
+            val dep = Departure("17", "Centraal Station", 1_798_283_460L, mode = TransitLegMode.Tram, tripId = "nl-17")
+            val board = StopBoard("Amsterdam, Dam", listOf(dep), api = DeparturesApi.Motis)
+            val leg =
+                TransitLeg(
+                    mode = TransitLegMode.Tram,
+                    routeShortName = "17",
+                    routeLongName = null,
+                    routeColorHex = null,
+                    routeTextColorHex = null,
+                    headsign = "Centraal Station",
+                    agencyName = "GVB",
+                    from = TransitStopPoint("Osdorp", GeoPoint(52.356, 4.789), time = Instant.fromEpochSeconds(1_798_283_000L)),
+                    to =
+                        TransitStopPoint(
+                            "Centraal Station",
+                            GeoPoint(52.3791, 4.9003),
+                            arrivalTime = Instant.fromEpochSeconds(1_798_284_000L),
+                        ),
+                    durationSeconds = 1000L,
+                    distanceMeters = null,
+                    points = listOf(GeoPoint(52.356, 4.789), GeoPoint(52.3791, 4.9003)),
+                    intermediateStops = emptyList(),
+                    realTime = false,
+                    cancelled = false,
+                    tripId = "nl-17",
+                )
+            val controller =
+                DeparturesController(
+                    source = Departures { DeparturesAnswer.Found(board) },
+                    scope = backgroundScope,
+                    transit =
+                        object : TransitRouting {
+                            override suspend fun plan(
+                                from: GeoPoint,
+                                to: GeoPoint,
+                                time: TransitTimeChoice,
+                                pageCursor: String?,
+                            ) = TransitPlanAnswer.Unreachable
+
+                            override suspend fun trip(
+                                tripId: String,
+                                preferredServer: String?,
+                                bypassCache: Boolean,
+                            ) = TransitTripRunAnswer.Found(
+                                TransitTripRun(
+                                    tripId,
+                                    TransitItinerary(tripId, leg.from.time!!, leg.to.arrivalTime!!, 1000L, 0, listOf(leg)),
+                                    "https://motis.test",
+                                ),
+                            )
+                        },
+                    offlineMode = { false },
+                )
+            controller.open(damStop)
+            runCurrent()
+            controller.selectDeparture(damStop, board, dep)
+            runCurrent()
+            assertNotNull(controller.runState.value)
+
+            controller.open(null)
+            assertNull(controller.state.value)
+            assertNotNull(controller.runState.value)
+        }
+
+    @Test
+    fun swissPassListRunRefreshesViaOpenBoardOncePerMinuteAndOmitsNotUpdatedAfterDeparture() =
+        runTest {
+            val zhPoint = GeoPoint(47.37717, 8.53951)
+            val zhStop = TransitStop("Bahnhofplatz/HB", zhPoint, StopKind.Rail)
+            val planned = 1_798_283_460L // minute = 29971391
+            val pass1 =
+                listOf(
+                    TransitStopPoint("Bahnhofplatz/HB", zhPoint, time = Instant.fromEpochSeconds(planned)),
+                    TransitStopPoint("Klusplatz", GeoPoint(47.3672, 8.5671), arrivalTime = Instant.fromEpochSeconds(planned + 600L)),
+                )
+            val pass2 =
+                listOf(
+                    TransitStopPoint(
+                        "Bahnhofplatz/HB",
+                        zhPoint,
+                        time = Instant.fromEpochSeconds(planned + 120L),
+                        scheduledTime = Instant.fromEpochSeconds(planned),
+                        delayMinutes = 2,
+                    ),
+                    TransitStopPoint("Klusplatz", GeoPoint(47.3672, 8.5671), arrivalTime = Instant.fromEpochSeconds(planned + 720L)),
+                )
+            val dep1 = Departure("Tram 3", "Klusplatz", planned, mode = TransitLegMode.Tram, passList = pass1)
+            val dep2 = Departure("Tram 3", "Klusplatz", planned, delay = 2, live = true, mode = TransitLegMode.Tram, passList = pass2)
+            val laterDep = Departure("Tram 3", "Klusplatz", planned + 600L, mode = TransitLegMode.Tram, passList = pass1)
+            var currentEpochSec = planned - 90L
+            var asks = 0
+            var boardToServe = StopBoard("Zürich, Bahnhofplatz/HB", listOf(dep1), api = DeparturesApi.TransportApi)
+            val controller =
+                DeparturesController(
+                    source =
+                        Departures {
+                            asks += 1
+                            DeparturesAnswer.Found(boardToServe)
+                        },
+                    scope = backgroundScope,
+                    clock =
+                        object : kotlin.time.Clock {
+                            override fun now(): Instant = Instant.fromEpochSeconds(currentEpochSec)
+                        },
+                    findMotisTrip = { _, _, _ -> MotisTripMatch.NotFound },
+                    offlineMode = { false },
+                )
+            val stateJob = backgroundScope.launch { controller.state.collect {} }
+            val runJob = backgroundScope.launch { controller.runState.collect {} }
+
+            controller.open(zhStop)
+            runCurrent()
+            assertEquals(1, asks)
+
+            controller.selectDeparture(zhStop, boardToServe, dep1)
+            runCurrent()
+            assertNotNull(controller.runState.value)
+
+            // Next 60 s refresh: board updates with live delay; source.from asked only ONCE more (2 total, not 3).
+            boardToServe = StopBoard("Zürich, Bahnhofplatz/HB", listOf(dep2), api = DeparturesApi.TransportApi)
+            currentEpochSec = planned - 30L
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(2, asks)
+            assertEquals(
+                2,
+                controller.runState.value
+                    ?.departure
+                    ?.delay,
+            )
+            assertFalse(controller.runState.value?.notUpdated ?: true)
+
+            // Once the departure has left (expected = planned + 120s), the stationboard drops it; note must stay hidden.
+            boardToServe = StopBoard("Zürich, Bahnhofplatz/HB", listOf(laterDep), api = DeparturesApi.TransportApi)
+            currentEpochSec = planned + 240L
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(3, asks)
+            assertFalse(controller.runState.value?.notUpdated ?: true)
+
+            stateJob.cancel()
+            runJob.cancel()
         }
 }

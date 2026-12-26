@@ -26,6 +26,7 @@ import to.pubky.maps.place.DepartureRunState
 import to.pubky.maps.place.DepartureRunUi
 import to.pubky.maps.place.DeparturesController
 import to.pubky.maps.place.DeparturesState
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceRefSaver
 import to.pubky.maps.place.PlaceServices
@@ -40,7 +41,7 @@ import to.pubky.maps.ui.SheetStop
 import kotlin.time.Instant
 
 /** Camera snapshot saved before opening a departure run or a stop from the run so Back restores it. */
-internal data class SavedCameraView(
+data class SavedCameraView(
     val lat: Double,
     val lon: Double,
     val zoom: Double,
@@ -68,7 +69,7 @@ internal data class SavedCameraView(
 }
 
 /** Saved state for the stop page that opened the active departure run. */
-internal data class DepartureActiveHost(
+data class DepartureActiveHost(
     val hostPlaceUri: String,
     val hostSheetStop: SheetStop,
     val hostScrollOffset: Int,
@@ -76,7 +77,7 @@ internal data class DepartureActiveHost(
 )
 
 /** One stop-browsing hop pushed onto the Back stack when tapping a stop's arrow inside a departure run. */
-internal data class DepartureBackEntry(
+data class DepartureBackEntry(
     val stopPlace: PlaceRef,
     val hostPlace: PlaceRef,
     val restore: DepartureRunRestore,
@@ -88,15 +89,38 @@ internal data class DepartureBackEntry(
 )
 
 /** Pending scroll offset to restore once a stop's page returns from a departure run or deeper stop. */
-internal data class DeparturePendingScroll(
+data class DeparturePendingScroll(
     val placeUri: String,
     val offset: Int,
     val nonce: Int,
 )
 
+/** Map camera operations required by [rememberDepartureRunSlotConfig] and [DepartureRunMapEffects]. */
+interface DepartureRunMapBridge {
+    fun currentCamera(): SavedCameraView
+
+    suspend fun fitRun(
+        bounds: GeoBox,
+        rooms: Flow<PageRoom?>,
+    )
+
+    suspend fun moveToStep(
+        point: GeoPoint,
+        rooms: Flow<PageRoom?>,
+    )
+
+    suspend fun moveToBrowsedStop(
+        point: GeoPoint,
+        zoom: Double,
+        rooms: Flow<androidx.compose.ui.unit.DpRect?>,
+    )
+
+    suspend fun restoreCamera(camera: SavedCameraView)
+}
+
 /** Departure run callbacks and saved restore state passed from overlays into [rememberPlacePage]. */
 @Stable
-internal class DepartureRunSlotConfig(
+class DepartureRunSlotConfig(
     val onSelectDeparture: ((DeparturesState, Departure) -> Unit)?,
     val rowNotice: DepartureRowNotice?,
     val runUi: DepartureRunUi?,
@@ -111,7 +135,7 @@ internal class DepartureRunSlotConfig(
 )
 
 @Composable
-internal fun rememberDepartureRunSlotConfig(
+fun rememberDepartureRunSlotConfig(
     places: PlaceServices?,
     shown: ShownPlace?,
     linkOpening: Boolean,
@@ -119,6 +143,59 @@ internal fun rememberDepartureRunSlotConfig(
     ui: MapRouteUiState,
     mapState: MapState,
     moves: CameraMoves,
+    onOpenLink: (String) -> Unit,
+): DepartureRunSlotConfig? {
+    val bridge =
+        remember(mapState, moves) {
+            object : DepartureRunMapBridge {
+                override fun currentCamera(): SavedCameraView = SavedCameraView.of(mapState.cameraPosition)
+
+                override suspend fun fitRun(
+                    bounds: GeoBox,
+                    rooms: Flow<PageRoom?>,
+                ) {
+                    val room = routeRoom(rooms)
+                    val box =
+                        org.maplibre.spatialk.geojson.BoundingBox(
+                            west = bounds.west,
+                            south = bounds.south,
+                            east = bounds.east,
+                            north = bounds.north,
+                        )
+                    moves.toFit(box, CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
+                }
+
+                override suspend fun moveToStep(
+                    point: GeoPoint,
+                    rooms: Flow<PageRoom?>,
+                ) {
+                    mapState.moveToStep(moves, point, rooms)
+                }
+
+                override suspend fun moveToBrowsedStop(
+                    point: GeoPoint,
+                    zoom: Double,
+                    rooms: Flow<androidx.compose.ui.unit.DpRect?>,
+                ) {
+                    mapState.moveToPlaceForDepartureStop(moves, point, zoom, rooms)
+                }
+
+                override suspend fun restoreCamera(camera: SavedCameraView) {
+                    moves.step(camera.toCameraUpdate())
+                }
+            }
+        }
+    return rememberDepartureRunSlotConfig(places, shown, linkOpening, hasDirections, ui, bridge, onOpenLink)
+}
+
+@Composable
+fun rememberDepartureRunSlotConfig(
+    places: PlaceServices?,
+    shown: ShownPlace?,
+    linkOpening: Boolean,
+    hasDirections: Boolean,
+    ui: MapRouteUiState,
+    bridge: DepartureRunMapBridge,
     onOpenLink: (String) -> Unit,
 ): DepartureRunSlotConfig? {
     val departures = places?.departures ?: return null
@@ -139,8 +216,7 @@ internal fun rememberDepartureRunSlotConfig(
         shownPlaceUri = shown?.place?.uri,
         linkOpening = linkOpening,
         ui = ui,
-        mapState = mapState,
-        moves = moves,
+        bridge = bridge,
     )
 
     val onBackFromRun: () -> Unit = {
@@ -179,8 +255,8 @@ internal fun rememberDepartureRunSlotConfig(
                             restore = run.toRestore(),
                             hostSheetStop = host?.hostSheetStop ?: currentShown?.initialStop ?: SheetStop.Lowest,
                             hostScrollOffset = host?.hostScrollOffset ?: 0,
-                            hostCamera = host?.hostCamera ?: SavedCameraView.of(mapState.cameraPosition),
-                            runCamera = SavedCameraView.of(mapState.cameraPosition),
+                            hostCamera = host?.hostCamera ?: bridge.currentCamera(),
+                            runCamera = bridge.currentCamera(),
                             runSheetStop = ui.departureRunSheetStopState.value ?: SheetStop.Half,
                         )
                     ui.departureBackStackState.value = ui.departureBackStackState.value + entry
@@ -225,7 +301,7 @@ internal fun rememberDepartureRunSlotConfig(
                         hostPlaceUri = hostUri,
                         hostSheetStop = hostStop,
                         hostScrollOffset = scrollOffset,
-                        hostCamera = SavedCameraView.of(mapState.cameraPosition),
+                        hostCamera = bridge.currentCamera(),
                     )
                 departures.selectDeparture(depState.stop, board, departure)
             },
@@ -243,7 +319,7 @@ internal fun rememberDepartureRunSlotConfig(
     }
 }
 
-internal fun popDepartureBackStack(
+fun popDepartureBackStack(
     ui: MapRouteUiState,
     departures: DeparturesController?,
 ) {
@@ -288,16 +364,40 @@ internal fun DepartureRunState.toRestore(): DepartureRunRestore =
         focusedName = focusedStop?.name,
     )
 
+/**
+ * Clears departure-run navigation when directions open; when directions target the stop currently
+ * being browsed from a run, promotes that stop into [MapRouteUiState.tappedState] and closes search
+ * and linked places first so the sheet stays on that stop with its route open.
+ */
+@Composable
+fun DepartureRunDirectionsSyncEffect(
+    directionsPlaceUri: String?,
+    ui: MapRouteUiState,
+    closeSearch: () -> Unit,
+    closeLinkedPlace: () -> Unit,
+    departures: DeparturesController?,
+) {
+    LaunchedEffect(directionsPlaceUri) {
+        val dirUri = directionsPlaceUri ?: return@LaunchedEffect
+        val browsed = ui.browsingDepartureStopState.value
+        if (browsed != null && browsed.uri == dirUri) {
+            closeSearch()
+            closeLinkedPlace()
+            ui.tappedState.value = browsed
+        }
+        clearDepartureRunNavigation(ui, departures)
+    }
+}
+
 /** Keeps an open departure run restored across process death and drives its fit, stop focus and camera restoration. */
 @Composable
-internal fun DepartureRunMapEffects(
+fun DepartureRunMapEffects(
     departures: DeparturesController?,
     activeRun: DepartureRunState?,
     shownPlaceUri: String?,
     linkOpening: Boolean,
     ui: MapRouteUiState,
-    mapState: MapState,
-    moves: CameraMoves,
+    bridge: DepartureRunMapBridge,
 ) {
     LaunchedEffect(shownPlaceUri, linkOpening) {
         if (shownPlaceUri == null && !linkOpening) {
@@ -325,10 +425,16 @@ internal fun DepartureRunMapEffects(
         if (run.fittedRunKey == run.mapKey) return@LaunchedEffect
         val hostUri = shownPlaceUri ?: return@LaunchedEffect
         val bounds = fromStopToEndBounds(run.leg, run.leg.allStops(), run.boardStopIndex) ?: return@LaunchedEffect
-        val room = routeRoom(ui.pageRoomsOf(hostUri))
         if (ctrl.runState.value?.mapKey != run.mapKey) return@LaunchedEffect
+        val box =
+            GeoBox(
+                west = bounds.southwest.longitude,
+                south = bounds.southwest.latitude,
+                east = bounds.northeast.longitude,
+                north = bounds.northeast.latitude,
+            )
         ctrl.markRunFitted(run.mapKey)
-        moves.toFit(bounds, CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
+        bridge.fitRun(box, ui.pageRoomsOf(hostUri))
     }
 
     LaunchedEffect(activeRun?.focusedStop?.tapCount) {
@@ -338,7 +444,7 @@ internal fun DepartureRunMapEffects(
         if (focus.tapCount == run.focusedMovedForTap) return@LaunchedEffect
         val hostUri = shownPlaceUri ?: return@LaunchedEffect
         ctrl.markRunFocusMoved(focus.tapCount)
-        mapState.moveToStep(moves, focus.point, ui.pageRoomsOf(hostUri))
+        bridge.moveToStep(focus.point, ui.pageRoomsOf(hostUri))
     }
 
     LaunchedEffect(ui.browsingDepartureStopState.value, ui.departureBackStackState.value.size) {
@@ -348,13 +454,13 @@ internal fun DepartureRunMapEffects(
         ui.centeredBrowsedStopKeyState.value = key
         val point = browsed.point ?: return@LaunchedEffect
         if (ui.pendingCameraRestoreState.value != null) return@LaunchedEffect
-        mapState.moveToPlaceForDepartureStop(moves, point, browsed.zoom ?: STEP_ZOOM, ui.roomsOf(browsed.uri))
+        bridge.moveToBrowsedStop(point, browsed.zoom ?: STEP_ZOOM, ui.roomsOf(browsed.uri))
     }
 
     LaunchedEffect(ui.pendingCameraRestoreState.value) {
         val cam = ui.pendingCameraRestoreState.value ?: return@LaunchedEffect
         ui.pendingCameraRestoreState.value = null
-        moves.step(cam.toCameraUpdate())
+        bridge.restoreCamera(cam)
     }
 }
 
@@ -375,7 +481,7 @@ private suspend fun MapState.moveToPlaceForDepartureStop(
     moves.toPlace(Position(longitude = centre.lon, latitude = centre.lat), zoom)
 }
 
-internal fun clearDepartureRunNavigation(
+fun clearDepartureRunNavigation(
     ui: MapRouteUiState,
     departures: DeparturesController?,
 ) {
@@ -445,6 +551,7 @@ private fun saveStopPoint(stop: TransitStopPoint): List<Any?> =
     )
 
 private fun restoreStopPoint(raw: Any?): TransitStopPoint? {
+    // listSaver encodes each stop as a positional List<Any?>.
     @Suppress("UNCHECKED_CAST")
     val list = raw as? List<Any?> ?: return null
     if (list.size < 13) return null
@@ -495,6 +602,7 @@ private fun saveTransitLeg(leg: TransitLeg): List<Any?> {
 }
 
 private fun restoreTransitLeg(raw: Any?): TransitLeg? {
+    // listSaver encodes the leg as a positional List<Any?>.
     @Suppress("UNCHECKED_CAST")
     val list = raw as? List<Any?> ?: return null
     if (list.size < 15) return null
@@ -671,15 +779,18 @@ internal val DepartureBackStackSaver: Saver<List<DepartureBackEntry>, Any> =
                 val stopPlace = with(PlaceRefSaver) { restore(row[0]!!) } ?: return@mapNotNull null
                 val hostPlace = with(PlaceRefSaver) { restore(row[1]!!) } ?: return@mapNotNull null
 
+                // listSaver encodes nested restore fields as positional List<Any?>.
                 @Suppress("UNCHECKED_CAST")
                 val restoreData = (row[2] as? List<Any?>)?.let(::restoreRunRestoreData) ?: return@mapNotNull null
                 val hostStopName = row[3] as? String ?: return@mapNotNull null
                 val hostStop = SheetStop.entries.firstOrNull { it.name == hostStopName } ?: SheetStop.Lowest
                 val hostScroll = row[4] as? Int ?: 0
 
+                // listSaver encodes camera snapshots as positional List<Any?>.
                 @Suppress("UNCHECKED_CAST")
                 val hostCam = (row[5] as? List<Any?>)?.let(::restoreCamera) ?: return@mapNotNull null
 
+                // listSaver encodes camera snapshots as positional List<Any?>.
                 @Suppress("UNCHECKED_CAST")
                 val runCam = (row[6] as? List<Any?>)?.let(::restoreCamera) ?: return@mapNotNull null
                 val runStopName = row[7] as? String ?: return@mapNotNull null

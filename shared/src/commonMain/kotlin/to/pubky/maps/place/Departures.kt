@@ -1705,9 +1705,9 @@ class DeparturesController(
     private var runSelectionSeq = 0L
     private var focusTaps = 0
 
-    /** Shows the departures of [stop]; null closes them. */
+    /** Shows the departures of [stop]; null closes the board without closing an open vehicle run. */
     fun open(stop: TransitStop?) {
-        if (stop == null) return close()
+        if (stop == null) return closeBoard()
         val existingNotice = mutableRowNotice.value
         if (existingNotice != null && existingNotice.stop != stop) {
             runFetchJob?.cancel()
@@ -2017,7 +2017,10 @@ class DeparturesController(
                     val current = mutableRunState.value ?: return@launch
                     if (current.key != initial.key || current.hostStop != initial.hostStop) return@launch
                     if (offlineMode()) {
-                        mutableRunState.value = current.copy(notUpdated = true)
+                        val hasLeft =
+                            current.tripId == null &&
+                                clock.now().epochSeconds.floorDiv(60) > current.departure.expected.floorDiv(60)
+                        mutableRunState.value = current.copy(notUpdated = !hasLeft)
                         lastFetchedAt = clock.now()
                         continue
                     }
@@ -2060,6 +2063,10 @@ class DeparturesController(
                             }
                         }
                     } else {
+                        if (job?.isActive == true && mutableState.value?.stop == current.hostStop) {
+                            lastFetchedAt = clock.now()
+                            continue
+                        }
                         val boardAnswer =
                             try {
                                 source.from(current.hostStop)
@@ -2072,43 +2079,7 @@ class DeparturesController(
                         val nowRun = mutableRunState.value ?: return@launch
                         if (nowRun.key != current.key || nowRun.hostStop != current.hostStop) return@launch
                         lastFetchedAt = clock.now()
-                        val freshBoard = (boardAnswer as? DeparturesAnswer.Found)?.board
-                        val freshDep =
-                            freshBoard
-                                ?.departures
-                                ?.firstOrNull {
-                                    it.line == nowRun.departure.line &&
-                                        it.to == nowRun.departure.to &&
-                                        it.planned == nowRun.departure.planned
-                                }
-                        val freshLeg =
-                            if (freshBoard != null && freshDep != null && freshDep.passList.size >= 2) {
-                                passListToTransitLeg(freshDep)
-                            } else {
-                                null
-                            }
-                        if (freshBoard != null && freshLeg != null && freshDep != null) {
-                            val firstTime = freshLeg.from.plannedTime ?: Instant.fromEpochSeconds(freshDep.planned)
-                            val lastTime = freshLeg.to.plannedArrivalTime ?: freshLeg.to.plannedTime ?: firstTime
-                            mutableRunState.value =
-                                nowRun.copy(
-                                    hostBoard = freshBoard,
-                                    departure = freshDep,
-                                    itinerary =
-                                        nowRun.itinerary.copy(
-                                            startTime = firstTime,
-                                            endTime = lastTime,
-                                            durationSeconds = freshLeg.durationSeconds,
-                                            legs = listOf(freshLeg),
-                                        ),
-                                    leg = freshLeg,
-                                    boardStopIndex =
-                                        findBoardStopIndex(freshLeg.allStops(), nowRun.hostStop, freshBoard, freshDep),
-                                    notUpdated = false,
-                                )
-                        } else {
-                            mutableRunState.value = nowRun.copy(notUpdated = true)
-                        }
+                        syncPassListRunFromBoard(current.hostStop, boardAnswer)
                     }
                 }
             }
@@ -2180,6 +2151,7 @@ class DeparturesController(
                     mutableState.value = next
                     putCache(stop, CachedBoard(key, clock.now(), next))
                     health?.recovered(ServicePart.Departures)
+                    syncPassListRunFromBoard(stop, answer)
                     // A place with no stop in the timetable stays without one.
                     if (answer.board == null) return
                 }
@@ -2191,12 +2163,14 @@ class DeparturesController(
                     cached.remove(stop)
                     mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.NoStop)
                     health?.recovered(ServicePart.Departures)
+                    syncPassListRunFromBoard(stop, answer)
                 }
 
                 else -> {
                     cached.remove(stop)
                     mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.Unreachable)
                     health?.failed(ServicePart.Departures)
+                    syncPassListRunFromBoard(stop, answer)
                 }
             }
             delay(REFRESH)
@@ -2218,10 +2192,60 @@ class DeparturesController(
         }
     }
 
-    fun close() {
+    private fun syncPassListRunFromBoard(
+        stop: TransitStop,
+        answer: DeparturesAnswer,
+    ) {
+        val nowRun = mutableRunState.value ?: return
+        if (nowRun.tripId != null || nowRun.hostStop != stop) return
+        val hasLeft = clock.now().epochSeconds.floorDiv(60) > nowRun.departure.expected.floorDiv(60)
+        val freshBoard = (answer as? DeparturesAnswer.Found)?.board
+        val freshDep =
+            freshBoard
+                ?.departures
+                ?.firstOrNull {
+                    it.line == nowRun.departure.line &&
+                        it.to == nowRun.departure.to &&
+                        it.planned == nowRun.departure.planned
+                }
+        val freshLeg =
+            if (freshBoard != null && freshDep != null && freshDep.passList.size >= 2) {
+                passListToTransitLeg(freshDep)
+            } else {
+                null
+            }
+        if (freshBoard != null && freshLeg != null && freshDep != null) {
+            val firstTime = freshLeg.from.plannedTime ?: Instant.fromEpochSeconds(freshDep.planned)
+            val lastTime = freshLeg.to.plannedArrivalTime ?: freshLeg.to.plannedTime ?: firstTime
+            mutableRunState.value =
+                nowRun.copy(
+                    hostBoard = freshBoard,
+                    departure = freshDep,
+                    itinerary =
+                        nowRun.itinerary.copy(
+                            startTime = firstTime,
+                            endTime = lastTime,
+                            durationSeconds = freshLeg.durationSeconds,
+                            legs = listOf(freshLeg),
+                        ),
+                    leg = freshLeg,
+                    boardStopIndex = findBoardStopIndex(freshLeg.allStops(), nowRun.hostStop, freshBoard, freshDep),
+                    notUpdated = false,
+                )
+        } else {
+            mutableRunState.value = nowRun.copy(notUpdated = !hasLeft)
+        }
+    }
+
+    /** Closes the open departures board without touching an open vehicle run. */
+    fun closeBoard() {
         job?.cancel()
         job = null
         mutableState.value = null
+    }
+
+    fun close() {
+        closeBoard()
         closeRun()
     }
 

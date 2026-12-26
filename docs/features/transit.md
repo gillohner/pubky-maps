@@ -51,8 +51,9 @@ a chosen start to any place.
   map to that stop and highlights it on the line; tapping the arrow beside any stop opens that
   stop's place page.
 - Tapping a transit leg's line and train name loads the whole run of that train or line from
-  `/api/v5/trip` (cached in memory for two minutes), draws its full route on the map, and marks
-  **Board** and **Get off** around the segment you ride. The same `/api/v5/trip` reader and full-run
+  `/api/v5/trip` (cached in memory for two minutes), draws its full route on the map (or
+  `"Stops only"` with no invented line when `/api/v5/trip` omits geometry), and marks **Board**
+  and **Get off** around the segment you ride. The same `/api/v5/trip` reader and full-run
   timeline also serve vehicle runs opened from a stop's [Departures](departures.md#viewing-a-departures-route-and-stops).
 
 ## Following a trip

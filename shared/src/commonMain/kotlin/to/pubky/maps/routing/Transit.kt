@@ -435,7 +435,7 @@ fun parseMotisTrip(
     server: String,
 ): TransitTripRun? {
     val root = TransitJson.parseToJsonElement(json).jsonObject
-    val itinerary = parseMotisItinerary(root) ?: return null
+    val itinerary = parseMotisItinerary(root, fallbackToEndpoints = false) ?: return null
     return TransitTripRun(tripId = tripId, itinerary = itinerary, server = server)
 }
 
@@ -485,7 +485,10 @@ private fun findMatchingStopIndex(
     return if (byName >= 0) searchFrom + byName else null
 }
 
-private fun parseMotisItinerary(obj: JsonObject): TransitItinerary? {
+private fun parseMotisItinerary(
+    obj: JsonObject,
+    fallbackToEndpoints: Boolean = true,
+): TransitItinerary? {
     val startTime = obj.str("startTime")?.let(::parseInstantOrNull) ?: return null
     val endTime = obj.str("endTime")?.let(::parseInstantOrNull) ?: return null
     val duration = obj.long("duration") ?: (endTime - startTime).inWholeSeconds.coerceAtLeast(0L)
@@ -493,7 +496,7 @@ private fun parseMotisItinerary(obj: JsonObject): TransitItinerary? {
     val legs =
         obj["legs"]
             ?.jsonArray
-            ?.mapNotNull { (it as? JsonObject)?.let(::parseMotisLeg) }
+            ?.mapNotNull { (it as? JsonObject)?.let { legObj -> parseMotisLeg(legObj, fallbackToEndpoints) } }
             .orEmpty()
     if (legs.isEmpty()) return null
     val id = buildItineraryId(startTime, endTime, legs)
@@ -507,7 +510,10 @@ private fun parseMotisItinerary(obj: JsonObject): TransitItinerary? {
     )
 }
 
-private fun parseMotisLeg(obj: JsonObject): TransitLeg? {
+private fun parseMotisLeg(
+    obj: JsonObject,
+    fallbackToEndpoints: Boolean = true,
+): TransitLeg? {
     val mode = parseMotisLegMode(obj.str("mode"))
     val from = (obj["from"] as? JsonObject)?.let(::parseMotisPlace) ?: return null
     val to = (obj["to"] as? JsonObject)?.let(::parseMotisPlace) ?: return null
@@ -516,11 +522,12 @@ private fun parseMotisLeg(obj: JsonObject): TransitLeg? {
     val geomObj = obj["legGeometry"] as? JsonObject
     val geomPoints = geomObj?.str("points")?.takeIf { it.isNotEmpty() }
     val precision = geomObj?.int("precision") ?: 6
+    val decoded = geomPoints?.let { decodePolyline(it, precision) }.orEmpty()
     val points =
-        if (geomPoints != null) {
-            decodePolyline(geomPoints, precision).ifEmpty { listOfNotNull(from.point, to.point) }
-        } else {
-            listOfNotNull(from.point, to.point)
+        when {
+            decoded.isNotEmpty() -> decoded
+            fallbackToEndpoints -> listOfNotNull(from.point, to.point)
+            else -> emptyList()
         }
     val stops =
         obj["intermediateStops"]

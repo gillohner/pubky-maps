@@ -292,7 +292,7 @@ private val ROUTE_MIN_ROOM = 24.dp
 private val ROUTE_ROOM_AT_TOP = ROUTE_MARGIN * 2 + 96.dp
 
 /** The map a place page leaves in view ([room]), and whether the phone sheet is at its top stop ([sheetAtTop]). */
-internal data class PageRoom(
+data class PageRoom(
     val room: DpRect,
     val sheetAtTop: Boolean,
 ) {

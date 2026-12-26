@@ -472,7 +472,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
 
 /** Mutable UI states for [MapRoute] and [MapRouteOverlaysAndScreen], remembered once per map route. */
 @Stable
-internal class MapRouteUiState(
+class MapRouteUiState(
     val tappedState: MutableState<PlaceRef?>,
     val routeHostPlaceState: MutableState<PlaceRef?>,
     val choosingEndState: MutableState<RouteEndChoice?>,
@@ -516,7 +516,7 @@ internal class MapRouteUiState(
 }
 
 @Composable
-internal fun rememberMapRouteUiState(): MapRouteUiState {
+fun rememberMapRouteUiState(): MapRouteUiState {
     val tappedState = rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
     val routeHostPlaceState = rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
     val choosingEndState = rememberSaveable(stateSaver = RouteEndChoiceSaver) { mutableStateOf<RouteEndChoice?>(null) }
@@ -729,9 +729,13 @@ internal fun MapRouteOverlaysAndScreen(
     val startDirections = session.mapDirections.startDirections
     val directionsUi = session.directionsUi
     val openLink = rememberSafeLinkOpener()
-    LaunchedEffect(directionsState != null) {
-        if (directionsState != null) clearDepartureRunNavigation(ui, places?.departures)
-    }
+    DepartureRunDirectionsSyncEffect(
+        directionsPlaceUri = directionsState?.placeUri,
+        ui = ui,
+        closeSearch = { search?.controller?.close() },
+        closeLinkedPlace = links.onClosePlace,
+        departures = places?.departures,
+    )
     val departureRunConfig =
         rememberDepartureRunSlotConfig(
             places = places,

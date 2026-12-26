@@ -71,24 +71,26 @@ with its next departures, as Google Maps lists them on a stop's page.
 - Tapping a departure on a MOTIS board asks `/api/v5/trip` once for that row (never for rows only
   shown, reusing the 2-minute cache in [Transit routing](transit.md#servers-and-caching)) and opens
   the vehicle's run in the same sheet (resting halfway up on a phone so map and stop list show
-  together).
+  together); when `/api/v5/trip` omits `legGeometry`, only the stops are drawn with `"Stops only"`.
 - On the map, the view fits the part of the route from this stop to the end (walking sequentially
   along the shape so loop lines that pass the same stop twice split at the tapped departure), draws
   the line in its feed colour or mode fallback, dims stops already passed before this stop, and
   marks this stop; stops earlier on the timeline are muted too, with `"This stop"` on the tapped
   stop and `"Cancelled"` in red when a run or stop is cancelled.
 - Tapping a stop in the timeline or on the map line moves the map there; tapping a stop's arrow
-  opens that stop's place page with its departures. Pressing **Back** returns to the run, and
-  pressing **Back** again returns to the first stop's page at the same scroll position with the map
-  camera restored as it was (kept across process death).
+  opens that stop's place page with its departures (where **Directions** targets that stop).
+  Pressing **Back** returns to the run, and pressing **Back** again returns to the first stop's
+  page at the same scroll position with the map camera restored as it was (kept across process
+  death).
 - In Switzerland, Opendata.ch's `stationboard` provides `passList` stops without a `tripId` or route
   shape: the app looks up the departure on configured MOTIS servers (Transitous) by stop, line,
   direction and planned minute, using the full shape only on a single unambiguous match; when two
   or more trips fit, or when MOTIS cannot be reached or is offline, the sheet shows the `passList`
   stops and dots on the map with `"Stops only"` and no invented line between them.
 - While a departure run is open on screen, it refreshes every 60 seconds (via `/api/v5/trip` or
-  the board's `passList`), pausing whenever the screen goes to the background or while browsing
-  another stop's page.
+  the open board's own refresh for `passList` runs, without showing `"Not updated"` once the
+  departure has left), pausing whenever the screen goes to the background or while browsing another
+  stop's page.
 - When no trip or stop list is available (`"Route not available"`), Offline mode is on (`"Needs a
   connection"`) or the server is unreachable (`"Can't reach the timetable"`), the board stays on
   screen and that row states the reason inline.
