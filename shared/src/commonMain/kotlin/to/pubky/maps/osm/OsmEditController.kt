@@ -363,6 +363,14 @@ class OsmEditController(
             }
         outboxLock.withLock {
             val existing = kept.firstOrNull { it.id == id } ?: return@withLock
+            val sameSignIn =
+                auth != null &&
+                    existing.serverUrl != null &&
+                    ServerUrl.parse(auth.serverUrl) == ServerUrl.parse(existing.serverUrl) &&
+                    (
+                        (auth.signInId != null && auth.signInId == existing.signInId) ||
+                            (auth.userId != null && auth.userId == existing.userId)
+                    )
             val updated =
                 existing.copy(
                     target = target,
@@ -371,8 +379,18 @@ class OsmEditController(
                     surveyed = surveyed,
                     onItsWay = false,
                     serverUrl = auth?.serverUrl ?: existing.serverUrl,
-                    userId = auth?.userId ?: existing.userId,
-                    signInId = auth?.signInId ?: existing.signInId,
+                    userId =
+                        when {
+                            auth == null -> existing.userId
+                            sameSignIn -> auth.userId ?: existing.userId
+                            else -> auth.userId
+                        },
+                    signInId =
+                        when {
+                            auth == null -> existing.signInId
+                            sameSignIn -> auth.signInId ?: existing.signInId
+                            else -> auth.signInId
+                        },
                     status = newStatus,
                     errorReason = reasonFor(answer),
                     conflict = (answer as? OsmEditAnswer.Conflict)?.let(StoredOsmConflict::from),

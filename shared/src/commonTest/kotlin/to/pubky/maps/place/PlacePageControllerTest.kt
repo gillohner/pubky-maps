@@ -3,6 +3,7 @@ package to.pubky.maps.place
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -18,6 +19,8 @@ import to.pubky.maps.map.DROPPED_PIN
 import to.pubky.maps.map.droppedPin
 import to.pubky.maps.map.savedPointPlace
 import to.pubky.maps.map.toPlaceRef
+import to.pubky.maps.osm.LocalOsmEdit
+import to.pubky.maps.osm.OsmEditPatch
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
@@ -2747,5 +2750,60 @@ class PlacePageControllerTest {
             advanceUntilIdle()
             val newState = assertNotNull(newPages.state.value)
             assertTrue(newState.askedPlugs)
+        }
+
+    @Test
+    fun chargerFromSearchWithWaitingOpeningHoursCorrectionShowsPlugsAndCorrectedHours() =
+        runTest {
+            val osmId = OsmId(OsmType.Node, 270803095)
+            val data = FakePlaceData().apply { schoberFacts = mapOf("wikidata" to "Q999999") }
+            val localEdits =
+                MutableStateFlow(
+                    mapOf(
+                        osmId to
+                            LocalOsmEdit(
+                                osm = osmId,
+                                patch = OsmEditPatch(setTags = mapOf("opening_hours" to "Mo-Fr 07:00-22:00")),
+                                sent = false,
+                                editedAt = 500L,
+                            ),
+                    ),
+                )
+            val pages =
+                PlacePageController(
+                    data,
+                    null,
+                    backgroundScope,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    localOsmEdits = localEdits,
+                )
+            pages.open(
+                PlaceRef(
+                    uri = FakePlaceData.SCHOBER,
+                    name = "Fastned Charger",
+                    point = GeoPoint(47.3722, 8.5446),
+                    osm = osmId,
+                    source = PlaceSource.Map,
+                    category = "Charging station",
+                    facts =
+                        mapOf(
+                            "amenity" to "charging_station",
+                            "opening_hours" to "24/7",
+                            "operator" to "Fastned",
+                            "socket:type2_combo" to "2",
+                            "socket:type2_combo:output" to "300 kW",
+                        ),
+                ),
+            )
+            advanceUntilIdle()
+            val state = assertNotNull(pages.state.value)
+            val osm = assertNotNull(state.osm)
+            assertEquals(listOf("2× CCS 300 kW"), osm.sockets.map { it.displayText() })
+            assertEquals("Mo-Fr 07:00-22:00", osm.openingHours)
+            assertEquals("Mo-Fr 07:00-22:00", state.osmFacts?.get("opening_hours"))
+            assertEquals("300 kW", state.osmFacts?.get("socket:type2_combo:output"))
+            assertEquals("Fastned", osm.operator)
+            assertTrue(state.askedPlugs)
+            assertEquals(false, state.localOsmEdit?.sent)
         }
 }

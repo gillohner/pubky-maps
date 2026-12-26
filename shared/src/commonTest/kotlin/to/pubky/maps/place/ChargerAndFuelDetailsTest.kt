@@ -217,4 +217,42 @@ class ChargerAndFuelDetailsTest {
         assertEquals("Paid (0.69 EUR/kWh)", OsmDetails.feeText(mapOf("fee" to "yes", "charge" to "0.69 EUR/kWh")))
         assertEquals("Free", OsmDetails.feeText(mapOf("fee" to "no", "charge" to "free")))
     }
+
+    @Test
+    fun osmDetailsFromCountsVegetarianSocketsFuelsFeeAndPaymentsAsNonEmpty() {
+        val vegOnly = assertNotNull(OsmDetails.from(mapOf("diet:vegetarian" to "yes")))
+        assertEquals(Vegetarian.Yes, vegOnly.vegetarian)
+        assertTrue(vegOnly.hasDetailRows)
+        assertFalse(vegOnly.isEmpty)
+
+        val socketOnly = assertNotNull(OsmDetails.from(mapOf("socket:type2" to "2")))
+        assertEquals(1, socketOnly.sockets.size)
+        assertTrue(socketOnly.hasDetailRows)
+        assertFalse(socketOnly.isEmpty)
+
+        val fuelOnly = assertNotNull(OsmDetails.from(mapOf("fuel:lpg" to "yes")))
+        assertEquals(listOf("LPG"), fuelOnly.fuels)
+        assertTrue(fuelOnly.hasDetailRows)
+        assertFalse(fuelOnly.isEmpty)
+
+        val feeOnly = assertNotNull(OsmDetails.from(mapOf("fee" to "no")))
+        assertEquals("Free", feeOnly.fee)
+        assertTrue(feeOnly.hasDetailRows)
+        assertFalse(feeOnly.isEmpty)
+
+        val paymentOnly =
+            assertNotNull(
+                OsmDetails.from(
+                    mapOf(
+                        "payment:cash" to "yes",
+                        "payment:credit_cards" to "yes",
+                        "payment:debit_cards" to "yes",
+                        "payment:contactless" to "yes",
+                    ),
+                ),
+            )
+        assertEquals(listOf("Cash", "Credit cards", "Debit cards", "Contactless"), paymentOnly.payments)
+        assertTrue(paymentOnly.hasDetailRows)
+        assertFalse(paymentOnly.isEmpty)
+    }
 }

@@ -579,4 +579,43 @@ class ChargerAndFuelUiTest {
         compose.onNodeWithText("Run by Stadtwerke").assertIsDisplayed()
         compose.onNodeWithText("Plug not known").assertDoesNotExist()
     }
+
+    @Test
+    fun placePageShowsVegetarianAndFeeRowsTogether() {
+        val placeWithVegAndFee =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/703",
+                        name = "Green Stop",
+                        point = berlin,
+                        osm = OsmId(OsmType.Node, 703),
+                        source = PlaceSource.Map,
+                        facts = mapOf("diet:vegetarian" to "yes", "fee" to "yes", "payment:cash" to "yes"),
+                    ),
+                loading = emptySet(),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(placeWithVegAndFee, stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+
+        compose.onNodeWithText("Vegetarian options").assertIsDisplayed()
+        compose.onNodeWithText("Paid").assertIsDisplayed()
+        compose.onNodeWithText("Accepts Cash").assertIsDisplayed()
+    }
 }
