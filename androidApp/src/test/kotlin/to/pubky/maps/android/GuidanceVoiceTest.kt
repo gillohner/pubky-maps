@@ -1,8 +1,12 @@
 package to.pubky.maps.android
 
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ResolveInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +40,7 @@ import to.pubky.maps.map.MapScreen
 import to.pubky.maps.routing.AndroidSpeaker
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.Speaker
+import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.ui.PubkyMapsTheme
 import java.io.File
 import java.util.Locale
@@ -129,6 +134,35 @@ class GuidanceVoiceTest {
                     (0 until children.length).map { (children.item(it) as Element).getAttribute("android:name") }
                 }
         assertTrue(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE in names)
+        assertTrue(RecognizerIntent.ACTION_RECOGNIZE_SPEECH in names)
+    }
+
+    @Test
+    fun androidVoiceQueryInputIgnoresActivityNotFoundWhenLaunching() {
+        val pm = shadowOf(context.packageManager)
+        val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        val info =
+            ResolveInfo().apply {
+                activityInfo =
+                    ActivityInfo().apply {
+                        packageName = "com.example.speech"
+                        name = "com.example.speech.RecognizerActivity"
+                    }
+            }
+        pm.addResolveInfoForIntent(recognizerIntent, info)
+        var voiceInput: VoiceQueryInput? = null
+        compose.setContent {
+            voiceInput = rememberAndroidVoiceQueryInput()
+        }
+        compose.waitForIdle()
+        assertNotNull(voiceInput)
+        val input = voiceInput!!
+        // Enable activity checking and drop the recognizer after resolution so launch throws ActivityNotFoundException.
+        shadowOf(context).checkActivities(true)
+        pm.removeResolveInfosForIntent(recognizerIntent, "com.example.speech")
+        var called = false
+        input.launch { called = true }
+        assertEquals(false, called)
     }
 
     private fun show(ui: GuidanceUi) {

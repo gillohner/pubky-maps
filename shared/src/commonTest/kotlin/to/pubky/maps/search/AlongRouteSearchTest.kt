@@ -141,12 +141,12 @@ class AlongRouteSearchTest {
 
                     override suspend fun overpassCorridor(
                         category: SearchCategory,
-                        corridor: List<GeoPoint>,
+                        bands: List<CorridorBand>,
                         radiusMeters: Int,
                         box: GeoBox,
                         centre: GeoPoint,
                     ): SourceAnswer<List<OfflinePlace>> {
-                        askedCorridor = corridor
+                        askedCorridor = bands.flatMap { it.points }
                         askedRadius = radiusMeters
                         return SourceAnswer.Answered(listOf(slightlyOffRoute, onRouteNear, farOutsideCorridor), "overpass")
                     }
@@ -266,7 +266,7 @@ class AlongRouteSearchTest {
 
                     override suspend fun overpassCorridor(
                         category: SearchCategory,
-                        corridor: List<GeoPoint>,
+                        bands: List<CorridorBand>,
                         radiusMeters: Int,
                         box: GeoBox,
                         centre: GeoPoint,
@@ -286,5 +286,116 @@ class AlongRouteSearchTest {
             controller.searchText("bakery", directions)
             advanceUntilIdle()
             assertTrue(controller.state.value.unreachable)
+        }
+
+    @Test
+    fun corridorBandsSplitLongRoutesNearToFarAndStaySingleForShortRoutes() {
+        val shortBands = corridorBands(listOf(mid, end))
+        assertEquals(1, shortBands.size)
+        assertEquals(150, shortBands.single().limit)
+
+        val longPoints = (0..30).map { i -> GeoPoint(47.37 + i * 0.01, 8.54) }
+        val longAhead = routePointsAhead(Route(longPoints, seconds = 2400.0, meters = 34_000.0), null, longPoints.first())
+        val longBands = corridorBands(longAhead)
+        assertEquals(3, longBands.size)
+        assertEquals(listOf(150, 100, 100), longBands.map { it.limit })
+        assertEquals(longAhead.first(), longBands.first().points.first())
+    }
+
+    @Test
+    fun rankingGroupsDetoursWithin300mAndOrdersEqualMinutesByDistanceAhead() =
+        runTest {
+            // Straight north route of 20 km along lon 8.5400.
+            val origin = GeoPoint(52.5000, 13.4000)
+            val dest = GeoPoint(52.6800, 13.4000)
+            val straightRoute = Route(listOf(origin, dest), seconds = 1800.0, meters = 20_000.0)
+            val straightDirs =
+                Directions(
+                    placeUri = "osm:node/900",
+                    place = dest,
+                    mode = TravelMode.Car,
+                    position = origin,
+                    status = RouteStatus.Found(straightRoute, "https://valhalla.test"),
+                    guiding = true,
+                )
+            // 1) 74 m off route, 16.7 km ahead; 2) 102 m off route, 500 m ahead; 3) 700 m off route, 200 m ahead.
+            val farNearLine =
+                OfflinePlace(
+                    name = "Far On-Line Café",
+                    osm = OsmId(OsmType.Node, 101),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(52.6500, 13.4011),
+                )
+            val nearSlightlyOff =
+                OfflinePlace(
+                    name = "Near Café",
+                    osm = OsmId(OsmType.Node, 102),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(52.5045, 13.4015),
+                )
+            val veryNearFarOff =
+                OfflinePlace(
+                    name = "Side Street Café",
+                    osm = OsmId(OsmType.Node, 103),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(52.5018, 13.4103),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        radiusMeters: Int,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> =
+                        SourceAnswer.Answered(listOf(farNearLine, veryNearFarOff, nearSlightlyOff), "overpass")
+                }
+            val gate = CompletableDeferred<List<Double?>>()
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch),
+                    detourSeconds = { gate.await() },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Coffee, straightDirs)
+            runCurrent()
+
+            // Initial ranking: both <= 300 m rank before 700 m off route, and 500 m ahead beats 16.7 km ahead.
+            assertEquals(
+                listOf("Near Café", "Far On-Line Café", "Side Street Café"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+
+            // Equal rounded minutes (+3 min for Near Café 190 s and Far On-Line Café 165 s) still order nearer ahead first.
+            gate.complete(listOf(190.0, 165.0, 300.0))
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Near Café", "Far On-Line Café", "Side Street Café"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
         }
 }

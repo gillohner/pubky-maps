@@ -410,10 +410,41 @@ class OverpassCategoryTest {
             val areaRes = assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(search.search(cafe, area))
             val corrRes =
                 assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(
-                    search.searchCorridor(cafe, listOf(centre, GeoPoint(47.378, 8.542)), 500, box, centre),
+                    search.searchCorridor(cafe, listOf(CorridorBand(listOf(centre, GeoPoint(47.378, 8.542)), 150)), 500, box, centre),
                 )
             assertEquals(2, hits)
             assertEquals("Area Cafe", areaRes.value.single().name)
             assertEquals("Corridor Cafe", corrRes.value.single().name)
+        }
+
+    @Test
+    fun corridorQueryAsksPartsNearToFarInOneRequestAndDeduplicatesAcrossParts() =
+        runTest {
+            val cafe = assertNotNull(searchCategoryOf("cafe"))
+            val p1 = GeoPoint(52.5200, 13.4000)
+            val p2 = GeoPoint(52.5400, 13.4200)
+            val p3 = GeoPoint(52.5800, 13.4600)
+            val bands =
+                listOf(
+                    CorridorBand(listOf(p1, p2), 150),
+                    CorridorBand(listOf(p2, p3), 100),
+                )
+            val box = GeoBox(13.38, 52.50, 13.48, 52.60)
+            val query = overpassCorridorQuery(cafe, bands, 2500, box, p1)
+            assertTrue("""nwr["amenity"="cafe"][name](around:2500,52.52,13.4,52.54,13.42);out center qt 150;""" in query, query)
+            assertTrue("""nwr["amenity"="cafe"][name](around:2500,52.54,13.42,52.58,13.46);out center qt 100;""" in query, query)
+
+            // Duplicate OSM ID returned in both parts is emitted once and >200 unique rows are kept.
+            val rows = ArrayList<String>()
+            for (i in 1..220) {
+                val lat = 52.52 + i * 0.0002
+                rows += "node\t$i\t$lat\t13.4000\tCafe $i\t\t\t\t\t\t\t\tcafe"
+            }
+            rows += "node\t1\t52.5202\t13.4000\tCafe 1\t\t\t\t\t\t\t\tcafe"
+            rows += "probe\t\t\t\t40\t\t\t\t\t\t\t\t"
+            rows += "end\t\t\t\t\t\t\t\t\t\t\t\t"
+            val parsed = assertNotNull(parseOverpassCategory(rows.joinToString("\n"), cafe, p1, maxPlaces = Int.MAX_VALUE))
+            assertEquals(220, parsed.places.size)
+            assertEquals(1, parsed.places.count { it.osm == OsmId(OsmType.Node, 1) })
         }
 }

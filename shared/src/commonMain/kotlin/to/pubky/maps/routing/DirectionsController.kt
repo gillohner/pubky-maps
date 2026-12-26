@@ -738,6 +738,8 @@ class DirectionsController(
         rerouted = null
         measured = null
         transitAutoReplannedFor = null
+        rebuildingForStopChange = false
+        pendingStops = null
         val started =
             current.copy(
                 guiding = true,
@@ -782,6 +784,10 @@ class DirectionsController(
         accuracy = accuracyMeters
         val progress = routeProgress(route, position, current.progress?.onRouteAlong ?: 0.0, accuracyMeters)
         val reachedStops = reachedStopCount(route, current.stops, position, progress, current.reachedStops)
+        if (reachedStops > current.reachedStops) {
+            val newlyReached = current.stops.subList(current.reachedStops, reachedStops.coerceAtMost(current.stops.size))
+            pendingStops = pendingStops?.let { dropReachedStops(it, newlyReached) }
+        }
         if (!progress.offRoute) {
             offFixes = 0
             if (current.rerouting && !rebuildingForStopChange) {
@@ -1518,6 +1524,7 @@ class DirectionsController(
         lastTransitAnswerMark = null
         asking = null
         rebuildingForStopChange = false
+        pendingStops = null
         locating?.cancel()
         locating = null
         state.value = null
@@ -1630,6 +1637,31 @@ class DirectionsController(
                 val status = statusOf(routing.route(points, asked.mode))
                 val now = state.value
                 if (asking !== asked || now == null) return@launch
+                val reachedMeanwhile =
+                    if (now.guiding && now.reachedStops > asked.reachedStops) {
+                        now.stops.subList(asked.reachedStops, now.reachedStops.coerceAtMost(now.stops.size))
+                    } else {
+                        emptyList()
+                    }
+                val adjustedTarget =
+                    if (forStopChange && reachedMeanwhile.isNotEmpty()) {
+                        dropReachedStops(targetRemaining, reachedMeanwhile)
+                    } else {
+                        targetRemaining
+                    }
+                if (forStopChange && status is RouteStatus.Found && adjustedTarget.size != targetRemaining.size) {
+                    pendingStops = adjustedTarget
+                    reroute(
+                        directions = now,
+                        targetRemaining = adjustedTarget,
+                        preserveNewlyReached = false,
+                        announcementText = announcementText,
+                        failureLabel = failureLabel,
+                        bypassThrottle = true,
+                        forStopChange = true,
+                    )
+                    return@launch
+                }
                 rebuildingForStopChange = false
                 pendingStops = null
                 state.value =
@@ -1707,5 +1739,20 @@ class DirectionsController(
             }
         if (status == RouteStatus.Unreachable) health?.failed(ServicePart.Routing) else health?.recovered(ServicePart.Routing)
         return status
+    }
+
+    private fun dropReachedStops(
+        target: List<RouteStop>,
+        reached: List<RouteStop>,
+    ): List<RouteStop> {
+        if (reached.isEmpty() || target.isEmpty()) return target
+        val counts = HashMap<RouteStop, Int>(reached.size)
+        for (stop in reached) counts[stop] = (counts[stop] ?: 0) + 1
+        return buildList(target.size) {
+            for (stop in target) {
+                val left = counts[stop] ?: 0
+                if (left > 0) counts[stop] = left - 1 else add(stop)
+            }
+        }
     }
 }

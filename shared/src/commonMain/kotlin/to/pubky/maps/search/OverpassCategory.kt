@@ -82,16 +82,16 @@ internal class OverpassCategorySearch(
         return fetchAndCache(key, orderedServers, query, category, area.centre)
     }
 
-    /** Queries [category] in a [radiusMeters] corridor around [corridor] points inside [box]. */
+    /** Queries [category] in near-to-far [bands] of [radiusMeters] around the route inside [box]. */
     suspend fun searchCorridor(
         category: SearchCategory,
-        corridor: List<GeoPoint>,
+        bands: List<CorridorBand>,
         radiusMeters: Int,
         box: GeoBox,
         centre: GeoPoint,
     ): SourceAnswer<List<OfflinePlace>> {
         val list = servers()
-        if (list.isEmpty() || corridor.isEmpty()) return SourceAnswer.Unreachable
+        if (list.isEmpty() || bands.isEmpty()) return SourceAnswer.Unreachable
         val key =
             CacheKey(
                 tags = category.tags,
@@ -103,9 +103,12 @@ internal class OverpassCategorySearch(
                 northE2 = floor(box.north * 100.0).roundToLong(),
                 corridorRadiusMeters = radiusMeters,
                 corridorHash =
-                    corridor.fold(1L) { acc, point ->
-                        var next = acc * 31L + floor(point.lat * 1000.0).roundToLong()
-                        next = next * 31L + floor(point.lon * 1000.0).roundToLong()
+                    bands.fold(1L) { acc, band ->
+                        var next = acc * 31L + band.limit
+                        for (point in band.points) {
+                            next = next * 31L + floor(point.lat * 1000.0).roundToLong()
+                            next = next * 31L + floor(point.lon * 1000.0).roundToLong()
+                        }
                         next
                     },
             )
@@ -116,8 +119,8 @@ internal class OverpassCategorySearch(
             }
         }
         val orderedServers = serversForBox(list, box)
-        val query = overpassCorridorQuery(category, corridor, radiusMeters, box, centre)
-        return fetchAndCache(key, orderedServers, query, category, centre)
+        val query = overpassCorridorQuery(category, bands, radiusMeters, box, centre)
+        return fetchAndCache(key, orderedServers, query, category, centre, maxPlaces = Int.MAX_VALUE)
     }
 
     private suspend fun fetchAndCache(
@@ -136,12 +139,17 @@ internal class OverpassCategorySearch(
                 servers = orderedServers,
                 query = query,
                 timeoutSeconds = QUERY_TIMEOUT_S,
+<<<<<<< HEAD
             ) { text ->
                 val parsed = parseOverpassCategoryResult(text, category, centre, maxPlaces = maxPlaces)
                 outcome.complete = parsed?.complete == true
                 parsed?.answer
             }
         if (answer is SourceAnswer.Answered && outcome.complete) {
+=======
+            ) { text -> parseOverpassCategory(text, category, centre, maxPlaces = maxPlaces) }
+        if (answer is SourceAnswer.Answered) {
+>>>>>>> 15c3249 (fix(directions): rank along-route stops near-to-far, fix voice queries, landscape bar, reached rebuilds, and emulator check)
             cacheMutex.withLock {
                 if (cache.size >= MAX_CACHE_ENTRIES) {
                     val oldest = cache.entries.minByOrNull { it.value.at }?.key
@@ -239,17 +247,19 @@ internal fun overpassCategoryQuery(
 
 internal fun overpassCorridorQuery(
     category: SearchCategory,
-    corridor: List<GeoPoint>,
+    bands: List<CorridorBand>,
     radiusMeters: Int,
     box: GeoBox,
     centre: GeoPoint,
 ): String {
     val filter = if (category.allowsUnnamed) "" else "[name]"
-    val poly = corridor.joinToString(",") { "${formatCoord(it.lat)},${formatCoord(it.lon)}" }
     val filters =
         category.tags.joinToString("") { tag ->
             val selector = "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter"
-            "$selector(around:$radiusMeters,$poly);out center qt ${OverpassCategorySearch.MAX_PLACES};"
+            bands.joinToString("") { band ->
+                val poly = band.points.joinToString(",") { "${formatCoord(it.lat)},${formatCoord(it.lon)}" }
+                "$selector(around:$radiusMeters,$poly);out center qt ${band.limit};"
+            }
         } + "make $END_LINE;out;"
     return buildOverpassCsvQuery(category, box, centre, filters)
 }

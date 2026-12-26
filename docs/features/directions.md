@@ -252,10 +252,14 @@ planning fades out under them; when it ends they slide out again and route plann
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
   **Groceries**) without opening the keyboard first, plus a search bar with voice input where
   supported.
-- Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,
-  Pinakes, Photon and kept offline places. Results show how far off the route they sit immediately,
-  and the routing server adds extra minutes (`+4 min`, nearest detour first) within its 1 request
-  per second limit.
+- Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km, asked near to
+  far in 0–3 km, 3–10 km and 10–30 km parts) using Overpass, Pinakes, Photon and kept offline
+  places. Results are grouped by detour distance (places within 300 m rank equally, then nearest
+  ahead) and show how far ahead (`1.2 km ahead`) and off route they sit immediately, before the
+  routing server adds extra minutes (`+4 min`, ordered by minutes then distance ahead) within its
+  1 request per second limit.
+- While the along-route search is open, the guidance bar hides any open place card and upcoming-stop
+  row so it never overlaps the search panel on landscape phones.
 - Tapping any result—or tapping **Add stop** on a place tapped on the map—inserts it as the next
   stop, rebuilds the route from your position, and speaks a confirmation.
 - **Skip stop** or removing a stop in the **Stops ahead** sheet rebuilds the route from your

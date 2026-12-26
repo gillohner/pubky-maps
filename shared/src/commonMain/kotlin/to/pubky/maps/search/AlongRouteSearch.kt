@@ -28,6 +28,7 @@ import to.pubky.maps.routing.metersBetween
 import to.pubky.maps.ui.AppIcons
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 
 /** Maximum distance ahead along the remaining route searched for along-route stops (30 km). */
 internal const val CORRIDOR_LOOKAHEAD_METERS = 30_000.0
@@ -42,6 +43,21 @@ private const val CORRIDOR_SAMPLES = 10
 private const val MAX_ALONG_RESULTS = 12
 internal const val MAX_DETOUR_CANDIDATES = 6
 private const val METERS_PER_DEGREE_LAT = 111_000.0
+internal const val DETOUR_STEP_METERS = 300.0
+private const val BAND_NEAR_END_METERS = 3_000.0
+private const val BAND_MID_END_METERS = 10_000.0
+private const val BAND_NEAR_LIMIT = 150
+private const val BAND_MID_LIMIT = 100
+private const val BAND_FAR_LIMIT = 100
+private const val BAND_NEAR_SAMPLES = 6
+private const val BAND_MID_SAMPLES = 6
+private const val BAND_FAR_SAMPLES = 8
+
+/** One distance band of a route corridor with its sampled polyline and Overpass result limit. */
+data class CorridorBand(
+    val points: List<GeoPoint>,
+    val limit: Int,
+)
 
 /** Big one-tap category tiles offered when searching along the route during guidance. */
 enum class AlongRouteTile(
@@ -170,9 +186,9 @@ class AlongRouteController(
                 listOfNotNull(directions.position, directions.place)
             }
         if (ahead.isEmpty()) return
-        val sampled = samplePolyline(ahead, CORRIDOR_SAMPLES)
-        val box = corridorBox(sampled, CORRIDOR_RADIUS_METERS)
-        val centre = sampled[sampled.size / 2]
+        val bands = corridorBands(ahead)
+        val box = corridorBox(ahead, CORRIDOR_RADIUS_METERS)
+        val centre = ahead.first()
         val halfDiag =
             maxOf(
                 distanceMeters(centre, GeoPoint(box.north, box.east)),
@@ -206,7 +222,7 @@ class AlongRouteController(
                                 async {
                                     sources.placeSearch.overpassCorridor(
                                         category,
-                                        sampled,
+                                        bands,
                                         CORRIDOR_RADIUS_METERS.toInt(),
                                         box,
                                         centre,
@@ -274,9 +290,12 @@ class AlongRouteController(
                             val sec = if (index < extraSeconds.size) extraSeconds[index] else null
                             if (sec != null) place.copy(detourSeconds = sec) else place
                         }.sortedWith(
-                            compareBy<AlongRoutePlace> { it.detourSeconds ?: Double.MAX_VALUE }
-                                .thenBy { it.detourMeters }
-                                .thenBy { it.alongMeters },
+                            compareBy<AlongRoutePlace>(
+                                { detourMinutes(it.detourSeconds) ?: Int.MAX_VALUE },
+                                { if (it.detourSeconds != null) 0 else detourStep(it.detourMeters) },
+                                { it.alongMeters },
+                                { it.detourMeters },
+                            ),
                         )
                 _state.value =
                     _state.value.copy(
@@ -410,7 +429,74 @@ internal fun distanceToPolylineMeters(
     return bestDist to bestAlong
 }
 
-/** Filters [candidates] to the corridor around [ahead] and orders nearest-detour first. */
+/**
+ * Splits [ahead] into near-to-far bands (0–3 km, 3–10 km, 10–30 km) so Overpass returns places
+ * near the user first instead of cutting in tile order across the whole 30 km corridor.
+ */
+internal fun corridorBands(ahead: List<GeoPoint>): List<CorridorBand> {
+    if (ahead.isEmpty()) return emptyList()
+    if (ahead.size == 1) return listOf(CorridorBand(ahead, BAND_NEAR_LIMIT))
+    val along = cumulativeMeters(ahead)
+    val total = along.last()
+    if (total <= 0.0) return listOf(CorridorBand(listOf(ahead.first()), BAND_NEAR_LIMIT))
+    val specs =
+        listOf(
+            Triple(0.0, BAND_NEAR_END_METERS, BAND_NEAR_SAMPLES to BAND_NEAR_LIMIT),
+            Triple(BAND_NEAR_END_METERS, BAND_MID_END_METERS, BAND_MID_SAMPLES to BAND_MID_LIMIT),
+            Triple(BAND_MID_END_METERS, CORRIDOR_LOOKAHEAD_METERS, BAND_FAR_SAMPLES to BAND_FAR_LIMIT),
+        )
+    return specs.mapNotNull { (startM, endM, sampleAndLimit) ->
+        if (startM >= total) return@mapNotNull null
+        val sliced = slicePolyline(ahead, along, startM, minOf(endM, total))
+        if (sliced.isEmpty()) return@mapNotNull null
+        CorridorBand(samplePolyline(sliced, sampleAndLimit.first), sampleAndLimit.second)
+    }
+}
+
+private fun slicePolyline(
+    points: List<GeoPoint>,
+    along: DoubleArray,
+    startMeters: Double,
+    endMeters: Double,
+): List<GeoPoint> {
+    if (points.size < 2 || startMeters >= endMeters) return emptyList()
+    val out = ArrayList<GeoPoint>()
+
+    fun addUnique(pt: GeoPoint) {
+        if (out.isEmpty() || out.last() != pt) out += pt
+    }
+    addUnique(pointAtDistance(points, along, startMeters))
+    for (i in 1 until points.lastIndex) {
+        if (along[i] > startMeters && along[i] < endMeters) addUnique(points[i])
+    }
+    addUnique(pointAtDistance(points, along, endMeters))
+    return out
+}
+
+private fun pointAtDistance(
+    points: List<GeoPoint>,
+    along: DoubleArray,
+    targetMeters: Double,
+): GeoPoint {
+    val total = along.last()
+    if (targetMeters <= 0.0 || total <= 0.0) return points.first()
+    if (targetMeters >= total) return points.last()
+    var i = 0
+    while (i < along.size - 2 && along[i + 1] < targetMeters) i++
+    val seg = along[i + 1] - along[i]
+    val t = if (seg <= 0.0) 0.0 else ((targetMeters - along[i]) / seg).coerceIn(0.0, 1.0)
+    val a = points[i]
+    val b = points[i + 1]
+    return GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+}
+
+/** Groups perpendicular detours into steps where places within [DETOUR_STEP_METERS] rank equally. */
+internal fun detourStep(detourMeters: Double): Int =
+    if (detourMeters <= DETOUR_STEP_METERS) 0 else ((detourMeters - 1e-6) / DETOUR_STEP_METERS).toInt()
+
+private fun detourMinutes(detourSeconds: Double?): Int? = detourSeconds?.let { (it / 60.0).roundToInt() }
+
+/** Filters [candidates] to the corridor around [ahead] and orders by detour step then distance ahead. */
 internal fun rankCorridorCandidates(
     candidates: List<SearchResult>,
     ahead: List<GeoPoint>,
@@ -423,5 +509,11 @@ internal fun rankCorridorCandidates(
         }
     val tight = measured.filter { it.detourMeters <= CORRIDOR_RADIUS_METERS }
     val pool = tight.ifEmpty { measured.filter { it.detourMeters <= MAX_CORRIDOR_RADIUS_METERS } }
-    return pool.sortedWith(compareBy<AlongRoutePlace> { it.detourMeters }.thenBy { it.alongMeters })
+    return pool.sortedWith(
+        compareBy<AlongRoutePlace>(
+            { detourStep(it.detourMeters) },
+            { it.alongMeters },
+            { it.detourMeters },
+        ),
+    )
 }

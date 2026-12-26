@@ -1413,4 +1413,87 @@ class DirectionsControllerTest {
             assertEquals(listOf(here, stop1.point, kunsthaus), routing.askedPoints.last().first)
 >>>>>>> 71b88d74 (feat(directions): add along-route stops search and editing in guidance)
         }
+
+    @Test
+    fun addNextStopAndSkipNextStopDropStopsReachedWhileRebuilding() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "Conditorei Schober")
+            val coffee = RouteStop("osm:node/22", GeoPoint(47.3765, 8.5410), "Café Odeon")
+            val initialRoute =
+                Route(
+                    points = listOf(here, stop1.point, stop2.point, kunsthaus),
+                    seconds = 400.0,
+                    meters = 1_800.0,
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 140.0, meters = 600.0, endPointIndex = 1),
+                            RouteLeg(seconds = 130.0, meters = 600.0, endPointIndex = 2),
+                            RouteLeg(seconds = 130.0, meters = 600.0, endPointIndex = 3),
+                        ),
+                )
+            val routing = FakeRouting { RouteAnswer.Found(initialRoute, "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            // 1) addNextStop(coffee) while stop1 is reached in flight drops stop1 and rebuilds [coffee, stop2].
+            val gate1 = CompletableDeferred<Unit>()
+            routing.gate = gate1
+            routing.answer = {
+                RouteAnswer.Found(Route(listOf(stop1.point, coffee.point, stop2.point, kunsthaus), seconds = 300.0, meters = 1_400.0), "s")
+            }
+            c.addNextStop(coffee)
+            runCurrent()
+            c.guide(stop1.point)
+            assertEquals(1, c.directions.value?.reachedStops)
+            gate1.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf(coffee, stop2), c.directions.value?.stops)
+            assertEquals(0, c.directions.value?.reachedStops)
+            assertEquals(listOf(stop1.point, coffee.point, stop2.point, kunsthaus), routing.askedPoints.last().first)
+
+            // 2) skipNextStop() (skipping coffee) while stop2 is reached in flight drops stop2 too.
+            val midRoute =
+                Route(
+                    points = listOf(stop1.point, coffee.point, stop2.point, kunsthaus),
+                    seconds = 320.0,
+                    meters = 1_500.0,
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 100.0, meters = 500.0, endPointIndex = 1),
+                            RouteLeg(seconds = 110.0, meters = 500.0, endPointIndex = 2),
+                            RouteLeg(seconds = 110.0, meters = 500.0, endPointIndex = 3),
+                        ),
+                )
+            c.start("osm:node/1", kunsthaus, stop1.point, stops = listOf(coffee, stop2))
+            routing.gate = null
+            routing.answer = { RouteAnswer.Found(midRoute, "s") }
+            advanceUntilIdle()
+            c.startGuidance(stop1.point)
+
+            val gate2 = CompletableDeferred<Unit>()
+            routing.gate = gate2
+            routing.answer = {
+                RouteAnswer.Found(Route(listOf(stop2.point, kunsthaus), seconds = 200.0, meters = 900.0), "s")
+            }
+            c.skipNextStop()
+            runCurrent()
+            // Reach coffee (already skipped) and stop2 while the skip rebuild is in flight.
+            c.guide(coffee.point)
+            c.guide(stop2.point)
+            gate2.complete(Unit)
+            advanceUntilIdle()
+
+            assertTrue(
+                c.directions.value
+                    ?.stops
+                    .orEmpty()
+                    .isEmpty(),
+            )
+            assertEquals(0, c.directions.value?.reachedStops)
+            assertEquals(listOf(stop2.point, kunsthaus), routing.askedPoints.last().first)
+        }
 }

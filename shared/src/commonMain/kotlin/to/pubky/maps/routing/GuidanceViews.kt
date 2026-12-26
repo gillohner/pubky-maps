@@ -585,12 +585,15 @@ fun GuidanceBanner(
 fun GuidanceBar(
     ui: GuidanceUi,
     modifier: Modifier = Modifier,
+    showStops: Boolean = true,
 ) {
     val stopsAhead = ui.directions.stopsAhead
     val firstStopNumber = ui.directions.reachedStops + 1
     var stopsExpanded by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(stopsAhead.isEmpty()) { if (stopsAhead.isEmpty()) stopsExpanded = false }
-    if (stopsExpanded && stopsAhead.isNotEmpty()) {
+    LaunchedEffect(stopsAhead.isEmpty(), showStops) {
+        if (stopsAhead.isEmpty() || !showStops) stopsExpanded = false
+    }
+    if (showStops && stopsExpanded && stopsAhead.isNotEmpty()) {
         SystemBack { stopsExpanded = false }
     }
     Surface(
@@ -601,7 +604,7 @@ fun GuidanceBar(
         shadowElevation = Elevation.raised,
     ) {
         Column(Modifier.fillMaxWidth()) {
-            if (stopsExpanded && stopsAhead.isNotEmpty()) {
+            if (showStops && stopsExpanded && stopsAhead.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, top = Space.xs),
                     verticalAlignment = Alignment.CenterVertically,
@@ -700,7 +703,7 @@ fun GuidanceBar(
                 action = { FilledTonalButton(onClick = ui.onEnd) { Text("End") } },
                 modifier = Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md),
             )
-            if (!stopsExpanded && stopsAhead.isNotEmpty()) {
+            if (showStops && !stopsExpanded && stopsAhead.isNotEmpty()) {
                 HorizontalDivider()
                 val more = if (stopsAhead.size > 1) " (+${stopsAhead.size - 1})" else ""
                 NoteWithAction(

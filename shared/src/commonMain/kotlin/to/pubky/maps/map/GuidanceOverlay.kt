@@ -127,11 +127,13 @@ internal fun GuidanceOverlay(
                 if (wide) {
                     // The bar at the start, the credits beside it on the screen's bottom line, the buttons at the end.
                     Column(Modifier.fillMaxWidth()) {
-                        ui.guidedPlace?.let { place ->
-                            GuidedPlaceCard(place, width.padding(bottom = MapButtonGap))
+                        if (!searchOpen) {
+                            ui.guidedPlace?.let { place ->
+                                GuidedPlaceCard(place, width.padding(bottom = MapButtonGap))
+                            }
                         }
                         Row(verticalAlignment = Alignment.Bottom) {
-                            GuidanceBar(ui, width)
+                            GuidanceBar(ui, width, showStops = !searchOpen)
                             Spacer(Modifier.width(MapControlMargin))
                             credits()
                             Spacer(Modifier.weight(1f))
@@ -144,10 +146,12 @@ internal fun GuidanceOverlay(
                         Spacer(Modifier.width(MapButtonGap))
                         buttons()
                     }
-                    ui.guidedPlace?.let { place ->
-                        GuidedPlaceCard(place, Modifier.padding(bottom = MapButtonGap))
+                    if (!searchOpen) {
+                        ui.guidedPlace?.let { place ->
+                            GuidedPlaceCard(place, Modifier.padding(bottom = MapButtonGap))
+                        }
                     }
-                    GuidanceBar(ui)
+                    GuidanceBar(ui, showStops = !searchOpen)
                 }
             }
         }

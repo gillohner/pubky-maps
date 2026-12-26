@@ -73,10 +73,10 @@ interface PlaceSearch {
         area: SearchArea,
     ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
 
-    /** Queries Overpass for [category] in a [radiusMeters] corridor around [corridor] inside [box]. */
+    /** Queries Overpass for [category] in near-to-far [bands] with [radiusMeters] inside [box]. */
     suspend fun overpassCorridor(
         category: SearchCategory,
-        corridor: List<GeoPoint>,
+        bands: List<CorridorBand>,
         radiusMeters: Int,
         box: GeoBox,
         centre: GeoPoint,
@@ -129,11 +129,11 @@ class HttpPlaceSearch(
 
     override suspend fun overpassCorridor(
         category: SearchCategory,
-        corridor: List<GeoPoint>,
+        bands: List<CorridorBand>,
         radiusMeters: Int,
         box: GeoBox,
         centre: GeoPoint,
-    ): SourceAnswer<List<OfflinePlace>> = overpassCategorySearch.searchCorridor(category, corridor, radiusMeters, box, centre)
+    ): SourceAnswer<List<OfflinePlace>> = overpassCategorySearch.searchCorridor(category, bands, radiusMeters, box, centre)
 
     override suspend fun photon(
         query: String,

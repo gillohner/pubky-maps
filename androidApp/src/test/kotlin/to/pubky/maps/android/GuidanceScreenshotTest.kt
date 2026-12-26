@@ -25,7 +25,6 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
-import to.pubky.maps.map.routeCredits
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.Directions
@@ -61,6 +60,7 @@ class GuidanceScreenshotTest {
         val heightDp: Int,
     ) {
         Phone(412, 915),
+        PhoneLandscape(915, 412),
         Tablet(1280, 800),
     }
 
@@ -73,8 +73,14 @@ class GuidanceScreenshotTest {
     ) {
         val theme = if (dark) "dark" else "light"
         val variant = if (largeFont) "-large-font" else ""
+        val deviceName =
+            when (device) {
+                Device.Phone -> "phone"
+                Device.PhoneLandscape -> "landscape-phone"
+                Device.Tablet -> "tablet"
+            }
         captureRoboImage(
-            filePath = "screenshots/$name$variant-${device.name.lowercase()}-$theme.png",
+            filePath = "screenshots/$name$variant-$deviceName-$theme.png",
             roborazziComposeOptions =
                 RoborazziComposeOptions {
                     size(widthDp = device.widthDp, heightDp = device.heightDp)
@@ -444,6 +450,26 @@ class GuidanceScreenshotTest {
 
     @Test
     fun guidanceSearchResultsTabletDark() = capture("guidance-search-results", Device.Tablet, dark = true) { Guiding(searchResultsUi) }
+
+    @Test
+    fun guidanceSearchTilesLandscapePhoneLight() =
+        capture("guidance-search-tiles", Device.PhoneLandscape, dark = false) {
+            Guiding(
+                searchTilesUi.copy(
+                    directions = searchTilesUi.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)),
+                    onSkipNextStop = {},
+                    onRemoveStop = {},
+                    guidedPlace =
+                        GuidedPlaceCardUi(
+                            name = "Migros Central",
+                            detail = "Supermarket · 180 m",
+                            canAddStop = true,
+                            onAddStop = {},
+                            onClose = {},
+                        ),
+                ),
+            )
+        }
 
     private val tappedPlaceUi =
         guidance(onTheWay).copy(

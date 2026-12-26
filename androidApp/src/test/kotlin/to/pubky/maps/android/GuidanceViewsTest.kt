@@ -40,7 +40,6 @@ import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteState
-import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.status.ServicePart
@@ -405,10 +404,51 @@ class GuidanceViewsTest {
         compose.onNodeWithText("Coffee").performClick()
         compose.onNodeWithText("Coffee along route").assertIsDisplayed()
         compose.onNodeWithText("Café Odeon").assertIsDisplayed()
+        compose.onNodeWithText("800 m ahead").assertIsDisplayed()
         compose.onNodeWithText("+4 min").assertIsDisplayed()
         compose.onNodeWithText("210 m off route").assertIsDisplayed()
         compose.onNodeWithText("Café Odeon").performClick()
         assertEquals(listOf("tile:Coffee", "pick:Café Odeon"), tapped)
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-notnight-mdpi")
+    fun landscapeSearchHidesStopRowAndPlaceCardWithoutOverlappingBar() {
+        val ui =
+            GuidanceFixtures.ui(
+                tapped = tapped,
+                onSearchAlongRoute = {},
+                onSkipNextStop = {},
+                onRemoveStop = {},
+                guidedPlace =
+                    GuidedPlaceCardUi(
+                        name = "Migros Central",
+                        detail = "Supermarket · 180 m",
+                        canAddStop = true,
+                        onAddStop = {},
+                        onClose = {},
+                    ),
+                alongRouteSearch =
+                    GuidanceSearchUi(
+                        state = AlongRouteState(open = true),
+                        onClose = {},
+                        onBackToTiles = {},
+                        onPickTile = {},
+                        onSubmitQuery = {},
+                        onPickPlace = {},
+                    ),
+            )
+        guiding(ui.copy(directions = ui.directions.copy(stops = listOf(RouteFixtures.stop1))))
+        compose.onNodeWithText("Add a stop along your route").assertIsDisplayed()
+        compose.onNodeWithText("Migros Central").assertDoesNotExist()
+        compose.onNodeWithText("Next: Central").assertDoesNotExist()
+        val barBounds = compose.onNodeWithText("End").getUnclippedBoundsInRoot()
+        val searchColumn = checkNotNull(compose.onNodeWithText("Add a stop along your route").fetchSemanticsNode().parent)
+        val searchBottom = with(compose.density) { searchColumn.boundsInRoot.bottom.toDp() }
+        assertTrue(
+            "Search panel overlaps guidance bar on landscape phone: bottom=$searchBottom vs barTop=${barBounds.top}",
+            searchBottom <= barBounds.top,
+        )
     }
 
     @Test

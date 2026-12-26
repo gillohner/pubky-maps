@@ -272,6 +272,8 @@ private fun AlongRouteResultRow(
         } else {
             "${formatDistance(item.detourMeters)} off route"
         }
+    val aheadLabel = "${formatDistance(item.alongMeters)} ahead"
+    val largeFont = LocalDensity.current.fontScale >= 1.5f
     val detailText =
         listOfNotNull(
             place.category?.takeIf { it.isNotBlank() && it != place.title },
@@ -321,19 +323,30 @@ private fun AlongRouteResultRow(
         }
         Spacer(Modifier.width(Space.sm))
         Column(horizontalAlignment = Alignment.End) {
-            detourMinutesLabel(item.detourSeconds)?.let { badge ->
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer,
+            val badge = detourMinutesLabel(item.detourSeconds)
+            if (badge != null && !largeFont) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
                 ) {
                     Text(
-                        badge,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = Space.sm, vertical = 2.dp),
+                        aheadLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    DetourMinutesBadge(badge)
                 }
                 Spacer(Modifier.height(2.dp))
+            } else {
+                if (badge != null) {
+                    DetourMinutesBadge(badge)
+                    Spacer(Modifier.height(2.dp))
+                }
+                Text(
+                    aheadLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Text(
                 offsetLabel,
@@ -341,5 +354,20 @@ private fun AlongRouteResultRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun DetourMinutesBadge(badge: String) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Text(
+            badge,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = Space.sm, vertical = 2.dp),
+        )
     }
 }

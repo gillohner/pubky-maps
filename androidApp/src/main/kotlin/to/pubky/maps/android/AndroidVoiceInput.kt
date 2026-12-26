@@ -1,6 +1,7 @@
 package to.pubky.maps.android
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,7 +48,11 @@ internal fun rememberAndroidVoiceQueryInput(): VoiceQueryInput? {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_PROMPT, "Search along route")
                 }
-            launcher.launch(intent)
+            try {
+                launcher.launch(intent)
+            } catch (_: ActivityNotFoundException) {
+                pendingCallback = null
+            }
         }
     }
 }

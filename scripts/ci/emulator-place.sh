@@ -538,13 +538,15 @@ done
 [ -n "$followed" ] || fail "the map does not follow the user (stored view: $(cat "$out/map-view-guidance.json" 2> /dev/null))"
 screenshot guidance-bahnhofquai
 check_alive "guidance on Bahnhofquai"
-# A touch on the map while guiding opens no place, which would end the guidance: a long-press (that
-# drops a pin anywhere else) leaves the banner and End.
+# While guiding, a long-press drops a pin and opens the compact Add stop card over the bar without
+# ending guidance; tapping the empty map closes it again.
 adb shell input swipe 540 1400 540 1400 1500
-sleep 2
-if wait_for_start "Dropped pin" 2 > /dev/null; then fail "a long-press while guiding dropped a pin"; fi
+wait_for_start "Dropped pin" 10 > /dev/null || fail "a long-press while guiding did not open the Add stop card"
+wait_for "Add stop" 5 > /dev/null || fail "the guided place card did not offer Add stop"
 wait_for "End" 5 > /dev/null || fail "a long-press while guiding ended the guidance"
 wait_for "Turn left onto Rudolf-Brun-Brücke." 5 > /dev/null || fail "the guidance banner went after a long-press"
+adb shell input tap 540 1400  # not tap_to: tapping the empty map closes the guided place card
+wait_gone "Add stop" 5 || fail "a tap on the empty map did not close the guided place card"
 check_alive "long-press while guiding"
 geo_loop 8.543611 47.377685
 wait_routes 7 || fail "150 m off the route no new route was asked for by itself ($(routes_asked) routes)"
