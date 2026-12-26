@@ -1115,6 +1115,61 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aFullPlusCodeWithASpaceInAGeoLinkOpensItsPointAndSendsNothingWhileTyped() =
+        runTest {
+            val c = controller()
+            val expectedPoint = (parseGeoInput("8FVC9G8F+6X") as GeoInput.Point).point
+            for ((typed, expectedLabel) in listOf(
+                "geo:0,0?q=8FVC9G8F 6X" to null,
+                "geo:0,0?q=8FVC9G8F 6X (Home)" to "Home",
+                "geo:0,0?q=8FVC9G8F%206X" to null,
+                "geo:0,0?q=8FVC9G8F 6X Zürich" to null,
+            )) {
+                for (i in "geo:0,0?q=".length + 1..typed.length) {
+                    c.onQueryChange(typed.take(i), area)
+                    advanceTimeBy(1_000)
+                }
+                advanceUntilIdle()
+                assertEquals(emptyList<String>(), search.photonQueries, typed)
+                assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries, typed)
+                assertEquals(emptyList<String>(), offlineQueries, typed)
+                val shown =
+                    c.state.value.results
+                        .single()
+                        .place
+                assertEquals(expectedPoint, shown.point, typed)
+                assertEquals(expectedLabel, shown.name, typed)
+            }
+            // Town-first with a space inside the full code (`Zürich 8FVC9G8F 6X`): nothing sent from the code's 4th char on.
+            val townFirst = "geo:0,0?q=Zürich 8FVC9G8F 6X"
+            val codeStart = townFirst.indexOf("8FVC")
+            for (i in codeStart + 4..townFirst.length) {
+                c.onQueryChange(townFirst.take(i), area)
+                advanceTimeBy(1_000)
+            }
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries)
+            assertEquals(
+                expectedPoint,
+                c.state.value.results
+                    .single()
+                    .place.point,
+            )
+            // Past its space with only one character (`8FVC9G8F 6`), it waits for Search instead of sending.
+            c.onQueryChange("geo:0,0?q=8FVC9G8F 6", area)
+            advanceTimeBy(1_000)
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertTrue(c.state.value.waitsForSearch)
+            // UK postcodes with OLC letters (`WC2H 9JQ`) still search as text.
+            c.onQueryChange("geo:0,0?q=WC2H 9JQ", area)
+            advanceTimeBy(1_000)
+            advanceUntilIdle()
+            assertEquals(listOf("WC2H 9JQ"), search.photonQueries)
+        }
+
+    @Test
     fun searchKeyAsksAtOnceEvenForShortTextAndShowsTheResultsOnTheMap() =
         runTest {
             val c = controller()

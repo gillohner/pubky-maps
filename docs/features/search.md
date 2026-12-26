@@ -57,7 +57,7 @@ With an empty field the page shows, in this order:
   OpenStreetMap tag (`category=amenity/cafe`), not for the word: "cafes" finds the Pubky cafés
   whatever their name, and Pinakes no longer looks for the word in names. A kind of several tags
   ("bars": bars and pubs) asks once per tag and lists up to 10 places of each.
-- Words starting with `#` and a letter (`#coffee`, `#coffee #cake`, up to three) ask Pinakes alone
+- Words starting with `#` and containing a letter (`#coffee`, `#24h`, `#coffee #cake`, up to three) ask Pinakes alone
   for places and upcoming events with all of those Pubky tags (`tags=`, `match=all` when several,
   `type=Place,Event`, or `type=Event&from=now-1d&sort=start` with `events`), keeping any other words
   or category as the text or OSM tag filter; digits-only `#4` stays plain text.
@@ -272,7 +272,9 @@ Coordinates (`47.37, 8.54`, `47°22'N 8°32'E`), `geo:` URIs and plus codes open
 request. A `geo:` URI whose `q=` holds coordinates in any of these forms or a plus code is that
 point too, also with a label after it in brackets (`q=8FVC9G8F+6X(Home)`, `q=47.37N+8.54E(Home)`),
 which names the pin. A full plus code keeps its `+` there (`geo:0,0?q=8FVC9G8F+6X`, also
-`q=8FVC9G8F+` with nothing after it, as in the bar: its area of about 275 m). In a short one write the
+`q=8FVC9G8F+` with nothing after it, as in the bar: its area of about 275 m), or may carry a
+space in place of `+` (`q=8FVC9G8F 6X`, `q=8FVC9G8F%206X`, when its first eight characters include
+a letter). In a short one write the
 `+` as `%2B` (`q=9G8F%2B6X`): a URI's `+` is a space, and `q=3584+CX` is a postcode, searched when
 you press Search.
 
@@ -328,7 +330,8 @@ character (`Zürich 9G8F`) until it is whole (`Zürich 9G8F+6X`), also with a co
 and the code's first 3 characters are searched as you type until then, as house numbers and the end
 of a postcode look the same (`Musterstraße 23c`, `London EC1V 9HX`). In a `geo:` URI's `q=` a short
 code with a town and its `+` as typed (`q=Zürich+9G8F+6X`, `q=9G8F+6X+Zürich`,
-`q=Zürich+9G8F+6X+Switzerland`) waits for Search, as the code does alone. The same holds for the text after `q=` in a `geo:` URI you type, also
+`q=Zürich+9G8F+6X+Switzerland`) waits for Search, as the code does alone, and a full code typed
+past a space (`q=8FVC9G8F 6`, `q=8FVC9G8F%206`, `q=Zürich 8FVC9G8F 6`) waits too. The same holds for the text after `q=` in a `geo:` URI you type, also
 while a percent escape is not typed to its end (`q=47.37%2`, the start of `%2C`, a comma, or
 `q=47%C2`, the start of `%C2%B0`, a degree sign) and while a label is typed after it: a short plus
 code with its `+` as typed (`q=9G8F+6X(Ho`) or any start of a point before the `(` (or `%28`) waits for Search

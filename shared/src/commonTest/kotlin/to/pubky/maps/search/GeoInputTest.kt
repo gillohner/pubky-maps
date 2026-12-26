@@ -757,4 +757,78 @@ class GeoInputTest {
             assertFalse(mayBePointBeingTyped(text), text)
         }
     }
+
+    @Test
+    fun aFullPlusCodeWithASpaceInAGeoUriIsReadAndHeldWhileTyped() {
+        val zurich = assertNotNull(point("8FVC9G8F+6X"))
+        for ((uri, expectedLabel, expectedZoom) in listOf(
+            Triple("geo:0,0?q=8FVC9G8F 6X", null, 18.0),
+            Triple("geo:0,0?q=8FVC9G8F%206X", null, 18.0),
+            Triple("geo:0,0?q=8fvc9g8f 6x", null, 18.0),
+            Triple("geo:0,0?q=8FVC9G8F 6X(Home)", "Home", 18.0),
+            Triple("geo:0,0?q=8FVC9G8F 6X (Home)", "Home", 18.0),
+            Triple("geo:0,0?q=8FVC9G8F 6X%28Home%29", "Home", 18.0),
+            Triple("geo:0,0?q=8FVC9G8F 6X(Ho", "Ho", 18.0),
+            Triple("geo:0,0?q=8FVC9G8F 6X Zürich", null, 18.0),
+            Triple("geo:0,0?q=8FVC9G8F 6X, Zürich, Switzerland", null, 18.0),
+            Triple("geo:0,0?q=8FVC9G8F 6X 8001", null, 18.0),
+            Triple("geo:0,0?q=Zürich 8FVC9G8F 6X", null, 18.0),
+            Triple("geo:0,0?q=Zürich, Switzerland, 8FVC9G8F 6X", null, 18.0),
+            Triple("geo:0,0?q=8FVC9G8F 6X+Zürich", null, 18.0),
+            Triple("geo:0,0?q=8FVC9G8F 6X&z=15", null, 15.0),
+        )) {
+            val read = assertIs<GeoInput.Point>(parseGeoInput(uri, GeoPoint(10.0, 10.0)), uri)
+            assertEquals(zurich, read.point, uri)
+            assertEquals(expectedLabel, read.label, uri)
+            assertEquals(expectedZoom, read.zoom, uri)
+        }
+        // Typing past the space (1 character after, comma, label, percent escape or town + partial code) waits for Search.
+        for (typed in listOf(
+            "geo:0,0?q=8FVC9G8F 6",
+            "geo:0,0?q=8FVC9G8F%206",
+            "geo:0,0?q=8FVC9G8F 6(Ho",
+            "geo:0,0?q=8FVC9G8F 6 (Home)",
+            "geo:0,0?q=8FVC9G8F 6%28Ho",
+            "geo:0,0?q=8FVC9G8F 6 Zürich",
+            "geo:0,0?q=Zürich 8FVC9G8F 6",
+            "geo:0,0?q=8FVC9G8F 6X,",
+            "geo:0,0?q=8FVC9G8F 6%2",
+            "geo:0,0?q=8FVC9G8F 6X%2",
+        )) {
+            assertTrue(mayBePointBeingTyped(typed), typed)
+        }
+        // Typed one character at a time, nothing is ever searched.
+        for (typed in listOf(
+            "geo:0,0?q=8FVC9G8F 6X",
+            "geo:0,0?q=8FVC9G8F 6X (Home)",
+            "geo:0,0?q=8FVC9G8F%206X",
+            "geo:0,0?q=8FVC9G8F 6X Zürich",
+        )) {
+            val start = typed.indexOf("q=") + 2
+            val sent =
+                (start + 1..typed.length)
+                    .map { typed.take(it) }
+                    .filter { ((parseGeoInput(it, Fixtures.zurich.centre) as? GeoInput.Query)?.text?.length ?: 0) >= 3 }
+                    .filterNot { mayBePointBeingTyped(it) }
+            assertEquals(emptyList(), sent, typed)
+        }
+        // Short codes/postcodes with a space, invalid OLC prefixes, digits-only words, text after `)` and plain bar text stay searches.
+        for (query in listOf(
+            "geo:0,0?q=9G8F 6X",
+            "geo:0,0?q=3584 CX",
+            "geo:0,0?q=WC2H 9JQ",
+            "geo:0,0?q=CF24 4HQ",
+            "geo:0,0?q=WFVC9G8F 6X",
+            "geo:0,0?q=22222222 22",
+            "geo:0,0?q=8FVC9G8F Zürich",
+            "geo:0,0?q=8FVC9G8F Café",
+            "geo:0,0?q=8FVC9G8F 67890123",
+            "geo:0,0?q=8FVC9G8F 6W(Home) x",
+        )) {
+            assertIs<GeoInput.Query>(parseGeoInput(query, Fixtures.zurich.centre), query)
+            assertFalse(mayBePointBeingTyped(query), query)
+        }
+        assertNull(parseGeoInput("8FVC9G8F 6X", Fixtures.zurich.centre))
+        assertFalse(mayBePointBeingTyped("8FVC9G8F 6X"))
+    }
 }
