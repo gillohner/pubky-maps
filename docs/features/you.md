@@ -34,8 +34,10 @@ Sections appear in this order:
    show **Not sent yet**. When there is at least one bookmark, **All bookmarks** (or
    **See all `N` bookmarks** past 3) opens the full list directly (Back returns to **You**).
 3. **Collections (`N`):** newest collections (up to 3) with their badge (`On this phone`,
-   `Private`, `Public`) and place count; tapping opens that collection's page directly (Back returns
-   to **You**). Past 3 collections, **See all `N` collections** opens the collections overview.
+   `Private`, `Public`) and place count; **New collection** right under the heading creates an
+   empty collection on your phone or homeserver (Title, optional Description, and where it is kept
+   with a plain sentence); tapping a collection opens its page directly (Back returns to **You**).
+   Past 3 collections, **See all `N` collections** opens the collections overview.
 4. **Posts:** posts, photos and typed posts about places written in this session or waiting in the
    outbox, newest first. Past 3 posts, **Show all** expands inline. Notes state that posts and
    photos sent earlier are on their places' pages, and that only things about places show here

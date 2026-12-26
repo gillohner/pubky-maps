@@ -609,6 +609,9 @@ class WriteScreenshotTest {
                 ),
             onOpen = { _, _ -> },
             onBack = {},
+            onCreateList = { _, _, _ -> },
+            onRemoveFromList = { _, _, _ -> },
+            onDeleteList = {},
         )
     }
 
@@ -632,7 +635,12 @@ class WriteScreenshotTest {
 
     @Composable
     private fun SavedScreenEmptyShot() {
-        SavedScreen(SavedScreenState(places = emptyList(), lists = emptyList(), signedIn = false), onOpen = { _, _ -> }, onBack = {})
+        SavedScreen(
+            SavedScreenState(places = emptyList(), lists = emptyList(), signedIn = false, keptChoices = listOf(Kept.Phone)),
+            onOpen = { _, _ -> },
+            onBack = {},
+            onCreateList = { _, _, _ -> },
+        )
     }
 
     @Test

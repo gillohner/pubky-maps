@@ -83,10 +83,17 @@ data class OsmDetails(
     val instagramUrl: String? = null,
     /** An https or http link to the place's Facebook (`contact:facebook` / `facebook`). */
     val facebookUrl: String? = null,
+    /** An https or http link to the place's Tripadvisor page (`contact:tripadvisor` / `tripadvisor`). */
+    val tripadvisorUrl: String? = null,
 ) {
     val isEmpty: Boolean
         get() =
-            !hasDetailRows && bookingUrl == null && menuUrl == null && instagramUrl == null && facebookUrl == null
+            !hasDetailRows &&
+                bookingUrl == null &&
+                menuUrl == null &&
+                instagramUrl == null &&
+                facebookUrl == null &&
+                tripadvisorUrl == null
 
     /** Whether [OsmDetails] has any field shown in the Details section (booking, menu and social links live in [PlaceQuickLinksRow]). */
     val hasDetailRows: Boolean
@@ -123,6 +130,8 @@ data class OsmDetails(
                 "instagram",
                 "contact:facebook",
                 "facebook",
+                "contact:tripadvisor",
+                "tripadvisor",
             )
 
         /** The details in [facts] (OSM tag names as keys); null when there are none. */
@@ -165,6 +174,7 @@ data class OsmDetails(
                     menuUrl = first("website:menu")?.let(::webLink),
                     instagramUrl = first("contact:instagram", "instagram")?.let(::instagramLink),
                     facebookUrl = first("contact:facebook", "facebook")?.let(::facebookLink),
+                    tripadvisorUrl = first("contact:tripadvisor", "tripadvisor")?.let(::tripadvisorLink),
                 )
             return details.takeUnless { it.isEmpty }
         }
@@ -181,26 +191,18 @@ data class OsmDetails(
         /** A website as OSM has it ("www.example.ch" or "https://..."), as a link the app may open. */
         internal fun webLink(value: String): String? {
             val trimmed = value.trim()
-            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() } || trimmed.lowercase() in NON_LINK_VALUES) return null
-            if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
-                val authority =
-                    trimmed
-                        .substringAfter("://")
-                        .substringBefore('/')
-                        .substringBefore('?')
-                        .substringBefore('#')
-                if (authority.isEmpty() || '@' in authority || '\\' in authority) return null
-                val host = authority.substringBefore(':')
-                return trimmed.takeIf { host.isNotEmpty() }
+            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() } ||
+                trimmed.lowercase() in NON_LINK_VALUES
+            ) {
+                return null
             }
-            if ("://" in trimmed) return null
-            val bareAuthority = trimmed.substringBefore('/').substringBefore('?').substringBefore('#')
-            if (bareAuthority.isEmpty() || '@' in bareAuthority || '\\' in bareAuthority) return null
-            if (':' in bareAuthority) {
-                val port = bareAuthority.substringAfter(':')
-                if (port.isEmpty() || !port.all(Char::isDigit)) return null
-            }
-            return "https://$trimmed"
+            val candidate =
+                when {
+                    trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+                    "://" in trimmed || trimmed.startsWith('/') || trimmed.startsWith('?') || trimmed.startsWith('#') -> return null
+                    else -> "https://$trimmed"
+                }
+            return httpLink(candidate)
         }
 
         /** A `tel:` URI when [phone] contains at least one digit; null otherwise. */
@@ -227,6 +229,12 @@ data class OsmDetails(
                 extraPaths = FACEBOOK_PATH_PREFIXES,
                 trailingSlashForHandle = false,
             )
+
+        /** Normalizes an OSM `contact:tripadvisor` / `tripadvisor` URL to an http(s) URL on Tripadvisor; null when invalid. */
+        internal fun tripadvisorLink(value: String): String? =
+            hostCheckedLink(value) { host, path ->
+                path.isNotEmpty() && isTripadvisorHost(host)
+            }
 
         private fun socialLink(
             value: String,
@@ -332,6 +340,54 @@ private val INSTAGRAM_HOSTS = setOf("instagram.com", "www.instagram.com", "m.ins
 private val FACEBOOK_HOSTS = setOf("facebook.com", "www.facebook.com", "m.facebook.com", "fb.com", "www.fb.com", "fb.me")
 private val HANDLE_CHARS = Regex("^[A-Za-z0-9._-]+$")
 private val FACEBOOK_PATH_PREFIXES = listOf("pages/", "people/", "groups/", "events/", "p/", "profile.php?id=")
+
+internal fun hostCheckedLink(
+    value: String,
+    predicate: (host: String, path: String) -> Boolean,
+): String? {
+    val trimmed = value.trim()
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() } || trimmed.lowercase() in NON_LINK_VALUES) return null
+    val hasHttpScheme =
+        trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)
+    if (!hasHttpScheme && "://" in trimmed) return null
+    val afterScheme = if (hasHttpScheme) trimmed.substringAfter("://") else trimmed
+    val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+    if (authority.isEmpty() || '@' in authority || '\\' in authority) return null
+    val host = authority.substringBefore(':').lowercase()
+    val path =
+        afterScheme
+            .substringAfter('/', "")
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim('/')
+    if (!predicate(host, path)) return null
+    return httpLink(if (hasHttpScheme) trimmed else "https://$trimmed")
+}
+
+internal fun isTripadvisorHost(host: String): Boolean {
+    val labels = host.split('.')
+    val tldLabels =
+        when {
+            labels.size >= 2 && labels[0] == "tripadvisor" -> {
+                labels.drop(1)
+            }
+
+            labels.size >= 3 &&
+                labels[1] == "tripadvisor" &&
+                (labels[0] == "www" || labels[0] == "m" || labels[0].length == 2) -> {
+                labels.drop(2)
+            }
+
+            else -> {
+                return false
+            }
+        }
+    return when (tldLabels.size) {
+        1 -> tldLabels[0].length in 2..3 && tldLabels[0].all { it in 'a'..'z' }
+        2 -> (tldLabels[0] == "co" || tldLabels[0] == "com") && tldLabels[1].length in 2..3 && tldLabels[1].all { it in 'a'..'z' }
+        else -> false
+    }
+}
 
 private val factsMapSerializer = MapSerializer(String.serializer(), String.serializer())
 

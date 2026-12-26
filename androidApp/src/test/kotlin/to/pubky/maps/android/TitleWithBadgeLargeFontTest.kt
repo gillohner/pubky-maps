@@ -1,8 +1,17 @@
 package to.pubky.maps.android
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
@@ -10,11 +19,14 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -29,6 +41,9 @@ import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.settings.ServersScreen
 import to.pubky.maps.settings.StoredOnlineScreen
+import to.pubky.maps.settings.TitleWithBadge
+import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.BadgeTone
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
@@ -144,5 +159,104 @@ class TitleWithBadgeLargeFontTest {
         storedOnline(fontScale = 1f)
         assertBadgeOnTitleLine("Collections", "Public")
         assertDescriptionHasTheRowsWidth("Public. On your homeserver, readable by anyone, marked Public in the app.", "Public")
+    }
+
+    private fun assertRowMatchesBottom(drawn: Dp) {
+        val row = compose.onNodeWithTag("row").getUnclippedBoundsInRoot()
+        assertTrue("row ${row.bottom} covers drawn bottom $drawn", row.bottom >= drawn)
+        assertTrue("row ${row.bottom} ends where drawn content does, $drawn", row.bottom - drawn < 4.dp)
+    }
+
+    /** A parent asking for the row's intrinsic height gets the beside-title height when both fit. */
+    @Test
+    fun theIntrinsicHeightIsTheHeightBesideTheTitleWhenBothFit() {
+        show(fontScale = 1f) {
+            Row(Modifier.width(380.dp).height(IntrinsicSize.Min).testTag("row")) {
+                TitleWithBadge("Collections", "Public", badgeIcon = AppIcons.Public, badgeTone = BadgeTone.Public)
+            }
+        }
+        assertBadgeOnTitleLine("Collections", "Public")
+        assertRowMatchesBottom(maxOf(bounds("Collections").bottom, bounds("Public").bottom))
+    }
+
+    /** A parent asking for max intrinsic height also gets the beside-title height when both fit. */
+    @Test
+    fun theMaxIntrinsicHeightIsTheHeightBesideTheTitleWhenBothFit() {
+        show(fontScale = 1f) {
+            Row(Modifier.width(380.dp).height(IntrinsicSize.Max).testTag("row")) {
+                TitleWithBadge("Places", "Synonym")
+            }
+        }
+        assertBadgeOnTitleLine("Places", "Synonym")
+        assertRowMatchesBottom(maxOf(bounds("Places").bottom, bounds("Synonym").bottom))
+    }
+
+    /** When the title is too long to share the line, min and max intrinsic height match the under-title layout. */
+    @Test
+    fun theIntrinsicHeightMatchesUnderTitleWhenTheTitleDoesNotFit() {
+        show(fontScale = 2f) {
+            Row(Modifier.width(240.dp).height(IntrinsicSize.Min).testTag("row")) {
+                TitleWithBadge("Finding homeservers", "Synonym")
+            }
+        }
+        val title = bounds("Finding homeservers")
+        val badge = bounds("Synonym")
+        assertTrue("the badge is under the title (title $title, badge $badge)", badge.top >= title.bottom)
+        assertRowMatchesBottom(badge.bottom)
+    }
+
+    @Test
+    fun theMaxIntrinsicHeightMatchesUnderTitleWhenTheTitleDoesNotFit() {
+        show(fontScale = 2f) {
+            Row(Modifier.width(240.dp).height(IntrinsicSize.Max).testTag("row")) {
+                TitleWithBadge("Finding homeservers", "Synonym")
+            }
+        }
+        val title = bounds("Finding homeservers")
+        val badge = bounds("Synonym")
+        assertTrue("the badge is under the title (title $title, badge $badge)", badge.top >= title.bottom)
+        assertRowMatchesBottom(badge.bottom)
+    }
+
+    /** Without a width bound (horizontal scroll) and with intrinsic height, the badge stays beside on one line. */
+    @Test
+    fun withoutAWidthLimitTheBadgeStaysBesideTheTitleOnOneLine() {
+        show(fontScale = 1f) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).height(IntrinsicSize.Min).testTag("row")) {
+                TitleWithBadge("Places", "Synonym")
+            }
+        }
+        assertBadgeOnTitleLine("Places", "Synonym")
+        assertEquals("the title stays on one line", 1, lines("Places"))
+        assertRowMatchesBottom(maxOf(bounds("Places").bottom, bounds("Synonym").bottom))
+    }
+
+    /** A zero-width parent falls back to the under-title branch without overflowing constraints. */
+    @Test
+    fun zeroWidthFallsBackWithoutCrashing() {
+        show(fontScale = 1f) {
+            Row(Modifier.width(0.dp).height(IntrinsicSize.Min).testTag("row")) {
+                TitleWithBadge("Places", "Synonym")
+            }
+        }
+        val row = compose.onNodeWithTag("row").getUnclippedBoundsInRoot()
+        assertTrue("row has positive height (${row.bottom - row.top})", row.bottom > row.top)
+    }
+
+    /** In RTL, a fitted badge sits to the left of the title and keeps the single-line intrinsic height. */
+    @Test
+    fun inRtlTheIntrinsicHeightIsBesideTheTitle() {
+        show(fontScale = 1f) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Row(Modifier.width(380.dp).height(IntrinsicSize.Min).testTag("row")) {
+                    TitleWithBadge("Places", "Synonym")
+                }
+            }
+        }
+        val title = bounds("Places")
+        val badge = bounds("Synonym")
+        assertTrue("badge on title line in RTL (title $title, badge $badge)", badge.top < title.bottom && badge.bottom > title.top)
+        assertTrue("badge is left of title in RTL (title $title, badge $badge)", badge.right < title.left)
+        assertRowMatchesBottom(maxOf(title.bottom, badge.bottom))
     }
 }

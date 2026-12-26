@@ -433,6 +433,33 @@ class RoutePlanningTest {
     }
 
     @Test
+    fun aQuickSecondGpxShareAfterWritingIsIgnoredUntilTheCooldownEnds() {
+        var ui by mutableStateOf(RouteFixtures.ui(tapped = tapped))
+        compose.setContent { PubkyMapsTheme { RouteScreen(ui) } }
+
+        fun item(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isPopup()))
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Share as GPX file").performClick()
+        compose.waitUntil(5_000) { tapped.size == 1 }
+
+        // Updating routeFitted (as the camera fit finishes) must not reset the share cooldown.
+        ui = RouteFixtures.ui(ui.directions.copy(routeFitted = true), tapped = tapped)
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Share as GPX file").performClick()
+        // Wait for Dispatchers.Default so an unguarded second tap would have completed before asserting.
+        Thread.sleep(150)
+        compose.waitForIdle()
+        assertEquals(1, tapped.size)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Share as GPX file").performClick()
+        compose.waitUntil(5_000) { tapped.size == 2 }
+    }
+
+    @Test
     fun moreHasNoGpxFileWhereTheAppCannotShareOneOrTheRouteHasNoLine() {
         fun item(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isPopup()))
         show(RouteFixtures.ui(tapped = tapped, onShareGpx = null))

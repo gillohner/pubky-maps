@@ -81,6 +81,8 @@ import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.compose.map.StyleLoadState
 import org.maplibre.compose.map.rememberMapState
 import org.maplibre.compose.overlay.DisappearingScaleBar
+import org.maplibre.compose.overlay.ScaleBarMeasure
+import org.maplibre.compose.overlay.ScaleBarMeasures
 import org.maplibre.compose.sources.VectorTileSourceHandle
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.compose.util.DpPadding
@@ -90,6 +92,8 @@ import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
@@ -178,6 +182,7 @@ import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitMapFocus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchArea
@@ -209,6 +214,7 @@ import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.makeRoom
 import to.pubky.maps.ui.reducedMotion
@@ -397,6 +403,8 @@ fun MapRoute(
     /** A place picked from Bookmarks for [RouteEndChoice]; cleared by [onConsumeRouteBookmark]. */
     pickedRouteBookmark: Pair<RouteEndChoice, PlaceRef>? = null,
     onConsumeRouteBookmark: () -> Unit = {},
+    /** Optional device speech-recognition launcher for guidance search. */
+    voiceQueryInput: VoiceQueryInput? = null,
 ) {
     val dark = isAppDark
     val phone =
@@ -502,12 +510,13 @@ fun MapRoute(
     val markedStep by rememberUpdatedState(directionsState?.markedStep?.at)
     val visibleStops by rememberUpdatedState(visibleRouteStops(directionsState))
     val routeStart by rememberUpdatedState(directionsState?.from?.point)
-    // While a route guides the user a touch on the map opens no place: another place closes the route's
-    // directions, and at zoom 17 in a town the map is all labels and pins (Pubky places, bookmarks, the
-    // other search results), easily touched by mistake.
-    // Panning still works (it stops the map following, Re-centre follows again), as in Google Maps' and
-    // CoMaps' navigation. A place a link opens is asked for, and still ends the guidance.
+    // While a route guides the user, tapping a place opens an "Add stop" card over the bar instead
+    // of closing the active navigation route; panning stops follow-mode until Re-centre is tapped.
+    // A place a link opens is asked for, and still ends the guidance.
     val guiding by rememberUpdatedState(directionsState?.guiding == true)
+    // While the area picker or foraging square picker is open the map only frames the pick: taps and long-presses open nothing.
+    val pickingAreaState = remember { mutableStateOf(false) }
+    val pickingArea by pickingAreaState
     val shownTrack by rememberUpdatedState(tracks.track?.track)
 
     // The point marked on the track's elevation profile, on the map too; cleared when its card goes.
@@ -518,9 +527,10 @@ fun MapRoute(
     val currentLinkedPlace by rememberUpdatedState(linkedPlace)
     LaunchedEffect(linkedPlace.generation) { savedPinJob?.cancel() }
     var onMapRoutePick by remember { mutableStateOf<((PlaceRef) -> Unit)?>(null) }
+    var guidedTappedPlace by remember { mutableStateOf<PlaceRef?>(null) }
+    val transitGuiding by rememberUpdatedState(directionsState?.guiding == true && directionsState.mode == TravelMode.Transit)
 
-    fun openTapped(place: PlaceRef) {
-        if (guiding) return
+    fun openMapPlace(place: PlaceRef) {
         val pickHandler = onMapRoutePick
         if (pickHandler != null && place.point != null) {
             pickHandler(place)
@@ -530,6 +540,15 @@ fun MapRoute(
         search?.controller?.close()
         links.onClosePlace()
         tapped = place
+    }
+
+    fun openTapped(place: PlaceRef) {
+        if (pickingArea) return
+        if (guiding) {
+            if (!transitGuiding && place.point != null) guidedTappedPlace = place
+            return
+        }
+        openMapPlace(place)
     }
 
     val openStreetView by rememberUpdatedState(onOpenStreetView)
@@ -710,7 +729,8 @@ fun MapRoute(
             if (savedPins.isNotEmpty()) {
                 SavedPins(
                     savedPins,
-                    onSelect = { entry ->
+                    onSelect = select@{ entry ->
+                        if (mapTapBlocked(transitGuiding, pickingArea)) return@select
                         savedPinJob?.cancel()
                         if (entry.pointPage || osmIdFromUrl(entry.place) != null || places?.findOverturePlace == null) {
                             openTapped(entry.toPlaceRef())
@@ -731,7 +751,7 @@ fun MapRoute(
             markedStep?.let { RouteStepMark(it) }
             searchPins?.let { pins ->
                 if (search != null) {
-                    val pick = { result: SearchResult -> if (!guiding) search.controller.select(result) }
+                    val pick = { result: SearchResult -> if (!mapTapBlocked(guiding, pickingArea)) search.controller.select(result) }
                     // Under the results' pins: every other place of a category search in view.
                     val category = pins.categoryOnMap
                     if (poiBase != null && category != null) {
@@ -1236,6 +1256,11 @@ fun MapRoute(
                 voice = voiceGuidance,
                 onVoiceChange = onVoiceGuidanceChange,
                 offlineMode = regions.offlineMode,
+                alongRouteSearch = search?.alongRoute,
+                voiceInput = voiceQueryInput,
+                guidedTappedPlace = guidedTappedPlace,
+                onClearGuidedTappedPlace = { guidedTappedPlace = null },
+                snackbarHostState = snackbarHostState,
             )
         }
     // After the place page and the map's search: its Back (close the start search) is composed last.
@@ -1326,8 +1351,7 @@ fun MapRoute(
             )
         }
     }
-    // While the area picker or foraging square picker is open the map only frames the pick: a long-press drops no pin.
-    val pickingArea by rememberUpdatedState(areaPicker != null || foraging.pickingFind)
+    SideEffect { pickingAreaState.value = areaPicker != null || foraging.pickingFind }
     // Updated for the MapInteractions callback, which is remembered across recompositions.
     val currentShown by rememberUpdatedState(shown)
     val currentRouteUri by rememberUpdatedState(directionsState?.placeUri)
@@ -1364,14 +1388,17 @@ fun MapRoute(
         val cover = trackCardCover(opened.openedAt, snapshotFlow { CardLaidOut(trackCardPlacedFor, cardCover) })
         moves.toFit(trackBounds(opened.track), CameraFit(fitPadding = trackFitPadding(mapState.viewport?.size, cover)))
     }
-    // A place or an area the user opens while the fit waits takes the map instead (fittedAtAfterOpening):
-    // it would end guidance, and the waiting fit would then close it again. Each open, show or close of a
-    // link's or Bookmarks place (also an Offline maps area's) grows the generation, each search pick the picks.
-    val openings = linkedPlace.generation to searchState?.picks
+    // A link from another app opened while the fit waits takes the map instead (fittedAtAfterOpening):
+    // it would end guidance, and the waiting fit would then close it again. Each open, show or close of
+    // a link's place grows the generation.
+    val openings = linkedPlace.generation
     var openingsSeen by remember { mutableStateOf(openings) }
     LaunchedEffect(openings) {
         if (openings == openingsSeen) return@LaunchedEffect
         openingsSeen = openings
+        // Runs in the same composition where `shown` changes, while `mapTaken` is still true in this
+        // frame: `directions.close()` (above) updates `directionsState` for the next composition, so
+        // `trackFittedAt` is marked before the fit effect above sees `mapTaken = false`.
         trackFittedAt = fittedAtAfterOpening(tracks.track?.openedAt, trackFittedAt, mapTaken)
     }
     val trackSlot =
@@ -1454,7 +1481,7 @@ fun MapRoute(
                     mushroomPickingBans = mushroomPickingBans,
                     onShareHere = {
                         foraging.finishPicker()
-                        openTapped(cell.toPlaceRef())
+                        openMapPlace(cell.toPlaceRef())
                     },
                     onCancel = foraging.cancelPicker,
                 )
@@ -1515,10 +1542,10 @@ fun MapRoute(
                         callbacks {
                             click {
                                 onUnhandled { event ->
-                                    if (places != null && !guiding && !pickingArea) {
+                                    if (places != null && !mapTapBlocked(transitGuiding, pickingArea)) {
                                         // Only highlights whose base style source is drawn count on a tap.
                                         val highlighted = poiTiles.drawnHighlights(pubkyPlaces)
-                                        val coverage = detailLayers.photoTiles.value != null && onMapRoutePick == null
+                                        val coverage = !guiding && detailLayers.photoTiles.value != null && onMapRoutePick == null
                                         scope.launch {
                                             // A place at the tap opens; else street view's coverage opens street view there;
                                             // a tap on neither closes an open place sheet (outside route planning) or does nothing.
@@ -1539,18 +1566,22 @@ fun MapRoute(
                                                 }
 
                                                 MapTap.Empty -> {
-                                                    val mapPick = onMapRoutePick
-                                                    val at = event.position
-                                                    if (mapPick != null && at != null) {
-                                                        mapPick(droppedPin(at.latitude, at.longitude))
+                                                    if (guiding) {
+                                                        guidedTappedPlace = null
                                                     } else {
-                                                        val open = currentShown
-                                                        if (open != null) {
-                                                            closeOnEmptyMapTap(
-                                                                placeOpen = true,
-                                                                routeOpen = open.place.uri == currentRouteUri,
-                                                                closePlace = open.onClose,
-                                                            )
+                                                        val mapPick = onMapRoutePick
+                                                        val at = event.position
+                                                        if (mapPick != null && at != null) {
+                                                            mapPick(droppedPin(at.latitude, at.longitude))
+                                                        } else {
+                                                            val open = currentShown
+                                                            if (open != null) {
+                                                                closeOnEmptyMapTap(
+                                                                    placeOpen = true,
+                                                                    routeOpen = open.place.uri == currentRouteUri,
+                                                                    closePlace = open.onClose,
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1565,7 +1596,11 @@ fun MapRoute(
                                 onEvent { event ->
                                     // No position while the map cannot yet convert screen points.
                                     val at = event.position
-                                    if (places == null || pickingArea || guiding || at == null) return@onEvent ClickResult.Pass
+                                    if (places == null || mapTapBlocked(transitGuiding, pickingArea) ||
+                                        at == null
+                                    ) {
+                                        return@onEvent ClickResult.Pass
+                                    }
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     openTapped(droppedPin(at.latitude, at.longitude))
                                     ClickResult.Consume
@@ -2039,7 +2074,7 @@ private fun rememberPlacePage(
             nowMillis = now.toEpochMilliseconds(),
             timeZone = zone,
             language = Locale.current.language,
-            distance = distanceText(userLocation, shown.place.point ?: page.card?.point),
+            distance = distanceText(userLocation, shown.place.point ?: page.card?.point, currentDistanceUnit),
             provider = shown.provider,
             zonesVersion = tzVersion,
         )
@@ -2083,6 +2118,7 @@ private fun rememberPlacePage(
             typed = typedUi,
             onWebsitePreviewVisible = places.pages::loadWebsitePreview,
             offlineMode = offlineMode,
+            lookUpSites = openIn?.lookUpSites ?: LookUpSite.entries.toSet(),
         )
     val activeDraft = composer.activeDraft()
     return placePageSlot(
@@ -2896,7 +2932,8 @@ private fun rememberSatelliteImageryState(
             if (updated != windowState.value) windowState.value = updated
         }
     }
-    val credits by remember(satelliteServers, satelliteWinner) {
+    val density = LocalDensity.current.density
+    val credits by remember(satelliteServers, satelliteWinner, density) {
         derivedStateOf {
             if (satelliteWinner == null) return@derivedStateOf emptyList()
             val cam = mapState.cameraPosition
@@ -2905,10 +2942,11 @@ private fun rememberSatelliteImageryState(
                 winner = satelliteWinner,
                 center = mapPoint(cam.center.latitude, cam.center.longitude),
                 zoom = cam.zoom,
+                density = density,
             )
         }
     }
-    val noSharperImagery by remember(satelliteServers, satelliteWinner) {
+    val noSharperImagery by remember(satelliteServers, satelliteWinner, density) {
         derivedStateOf {
             if (satelliteWinner == null) return@derivedStateOf false
             val cam = mapState.cameraPosition
@@ -2918,6 +2956,7 @@ private fun rememberSatelliteImageryState(
                 winner = satelliteWinner,
                 center = mapPoint(cam.center.latitude, cam.center.longitude),
                 zoom = cam.zoom,
+                density = density,
             )
         }
     }
@@ -3861,15 +3900,24 @@ private fun mapControlsUi(
         bearing = { mapState.cameraPosition.bearing.toFloat() },
         onNorthUp = { scope.launch { moves.northUp() } },
         scaleBar = {
+            val scaleMeasures = scaleBarMeasures(currentDistanceUnit)
             DisappearingScaleBar(
                 metersPerDp = { mapState.viewport?.metersPerDpAtCenter ?: 0.0 },
                 zoom = { mapState.cameraPosition.zoom },
+                measures = scaleMeasures,
                 visibilityDuration = SCALE_BAR_SHOWN,
                 enterTransition = fadeIn(Motion.effects()),
                 exitTransition = fadeOut(Motion.effects()),
             )
         },
     )
+
+internal fun scaleBarMeasures(unit: DistanceUnit): ScaleBarMeasures =
+    when (unit) {
+        DistanceUnit.Kilometres -> ScaleBarMeasures(ScaleBarMeasure.Metric)
+        DistanceUnit.MilesFeet -> ScaleBarMeasures(ScaleBarMeasure.FeetAndMiles)
+        DistanceUnit.MilesYards -> ScaleBarMeasures(ScaleBarMeasure.YardsAndMiles)
+    }
 
 /**
  * The style list the map draws from: dark or light as the app's theme ([isAppDark], the user's
@@ -3895,3 +3943,12 @@ internal fun closeOnEmptyMapTap(
     closePlace()
     return true
 }
+
+/**
+ * Whether a tap on a map pin or layer opens no place: guidance keeps the map following the user,
+ * and an active area or foraging picker holds the map for its frame.
+ */
+internal fun mapTapBlocked(
+    guiding: Boolean,
+    pickingArea: Boolean,
+): Boolean = guiding || pickingArea

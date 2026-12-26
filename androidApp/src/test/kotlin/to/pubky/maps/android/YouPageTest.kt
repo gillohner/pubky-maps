@@ -18,6 +18,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
@@ -30,6 +32,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -64,6 +68,7 @@ import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
 import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.write.explanation
 import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
 import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
 import to.pubky.maps.you.SIGN_IN_ADDS_LINE
@@ -104,6 +109,7 @@ class YouPageTest {
         own: OwnData = OwnData(),
         dark: Boolean = false,
         onOpenPlace: ((String) -> Unit)? = { openedPlaces += it },
+        onCreateCollection: ((String, String, Kept) -> Unit)? = null,
     ) {
         accountState = account
         ownState = own
@@ -124,6 +130,7 @@ class YouPageTest {
                     onOpenAllBookmarks = { allBookmarksClicks++ },
                     onOpenCollection = { openedCollections += it },
                     onOpenAllCollections = { allCollectionsClicks++ },
+                    onCreateCollection = onCreateCollection,
                 )
             }
         }
@@ -437,5 +444,63 @@ class YouPageTest {
         }
         compose.waitForIdle()
         assertTrue(backs >= 1)
+    }
+
+    @Test
+    fun newCollectionOnYouRespectsSignedOutAndCreatesCollectionWhenSignedIn() {
+        var created: Triple<String, String, Kept>? = null
+        show(account = AccountState.SignedOut(), own = OwnData(), onCreateCollection = { n, d, k -> created = Triple(n, d, k) })
+
+        compose.onNodeWithText("New collection").performClick()
+        compose.onNodeWithText(Kept.Phone.explanation).assertExists()
+        compose.onAllNodesWithText(Kept.Public.explanation).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Close").performClick()
+
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        compose.runOnUiThread {
+            accountState = AccountState.SignedIn(user, cached, Connection.Online)
+            ownState = OwnData(viewer = pk, known = true)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("New collection").performClick()
+        compose.onNodeWithText("Create collection").assertIsNotEnabled()
+        compose.onNodeWithText(Kept.Public.explanation).assertExists()
+        compose.onNodeWithText("Title").performTextInput("Tea spots")
+        compose.onNodeWithText("Create collection").assertIsEnabled().performClick()
+        assertEquals(Triple("Tea spots", "", Kept.Private), created)
+    }
+
+    @Test
+    fun youScreenKeepsScrollPositionAfterClosingNewCollectionPage() {
+        val places =
+            (1..5).map { i ->
+                "https://www.openstreetmap.org/node/$i"
+            }
+        val names = places.withIndex().associate { (i, uri) -> uri to "Place ${i + 1}" }
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(
+            account = AccountState.SignedIn(user, cached, Connection.Online),
+            own =
+                OwnData(
+                    viewer = pk,
+                    known = true,
+                    saved = places.map { SavedEntry(it, Kept.Phone, names[it]) },
+                    lists = (1..5).map { i -> OwnList("phone:$i", Kept.Phone, "Collection $i", listOf(places.first())) },
+                    posts = (1..15).map { i -> OwnPost(places.first(), "Post $i", at = i.toLong(), uri = "p$i") },
+                    tags = (1..15).map { i -> OwnTag(places.first(), "tag-$i") },
+                    names = names,
+                ),
+            onCreateCollection = { _, _, _ -> },
+        )
+
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 180f) }
+        compose.onNodeWithText("New collection").assertIsDisplayed()
+        compose.onAllNodesWithText("Ada Lovelace").assertCountEquals(0)
+
+        compose.onNodeWithText("New collection").performClick()
+        compose.onNodeWithContentDescription("Close").performClick()
+        // Scroll position stays where the user was (Profile header remains scrolled off above the fold).
+        compose.onNodeWithText("New collection").assertIsDisplayed()
+        compose.onAllNodesWithText("Ada Lovelace").assertCountEquals(0)
     }
 }

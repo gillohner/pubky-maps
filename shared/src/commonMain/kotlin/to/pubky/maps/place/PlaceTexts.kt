@@ -5,6 +5,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.search.EventTime
@@ -315,8 +316,9 @@ fun savedText(at: LocalDateTime): String = "${at.date.day} ${MONTHS[at.date.mont
 /**
  * The "Also on" links worth a row: one Wikipedia (the phone's language, else English, left out
  * when [hasWikipedia] is already shown in About), one Wikivoyage (left out when [hasWikivoyage] is
- * already shown in Travel guide), every other service once, not the link the page is about, and
- * not Wikidata's "Official website" when the details already have a website row ([hasWebsite]).
+ * already shown in Travel guide), every other service once, not the link the page is about, not
+ * services handled in "Look it up on" ([excludedSites]), and not Wikidata's "Official website" when
+ * the details already have a website row ([hasWebsite]).
  */
 fun alsoOnShown(
     links: List<AlsoOnLink>,
@@ -325,12 +327,17 @@ fun alsoOnShown(
     hasWebsite: Boolean = false,
     hasWikipedia: Boolean = false,
     hasWikivoyage: Boolean = false,
+    excludedSites: Set<LookUpSite> = emptySet(),
 ): List<AlsoOnLink> {
     val safeLinks =
         links
             // Only web pages: a link from card data must never open another app's scheme.
             .mapNotNull { link -> httpLink(link.uri)?.let { link.copy(uri = it) } }
-            .filter { it.uri != pageUri && !(hasWebsite && it.site == "Official website") }
+            .filter {
+                it.uri != pageUri &&
+                    !(hasWebsite && it.site == "Official website") &&
+                    (excludedSites.isEmpty() || lookUpSiteOf(it) !in excludedSites)
+            }
     val others =
         safeLinks.filterNot {
             it.site.startsWith(WikiSite.Wikipedia.alsoOnPrefix) ||
@@ -342,15 +349,49 @@ fun alsoOnShown(
 }
 
 /**
- * [value] when it is an `http://` or `https://` address (no spaces), else null. Links that come from
- * card data (people's references, Wikidata, credits) open only as web pages, never as `intent:`,
+ * [value] when it is an `http://` or `https://` address with a non-empty host (no spaces, control
+ * characters, userinfo `@`, or invalid port), else null. Links that come from card data (people's
+ * references, Wikidata, credits, event organisers) open only as web pages, never as `intent:`,
  * `javascript:`, `file:`, `pubkyauth:` or any other scheme another app could take.
  */
 fun httpLink(value: String?): String? {
     val trimmed = value?.trim() ?: return null
-    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() }) return null
     val scheme = trimmed.substringBefore("://", "").lowercase()
-    return if ((scheme == "https" || scheme == "http") && trimmed.length > scheme.length + 3) trimmed else null
+    if (scheme != "https" && scheme != "http") return null
+    val authority =
+        trimmed
+            .drop(scheme.length + 3)
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+    // Browsers read a backslash as a slash, so what follows it is not the host that opens.
+    if (authority.isEmpty() || '@' in authority || '\\' in authority) return null
+    val hostValid =
+        if (authority.startsWith('[')) {
+            val close = authority.indexOf(']')
+            close > 1 &&
+                ipv6Host.matches(authority.substring(0, close + 1)) &&
+                (close == authority.lastIndex || validHttpPort(authority.substring(close + 1)))
+        } else {
+            val colon = authority.indexOf(':')
+            if (colon < 0) {
+                true
+            } else {
+                colon > 0 && validHttpPort(authority.substring(colon))
+            }
+        }
+    return if (hostValid) trimmed else null
+}
+
+private val ipv6Host = Regex("^\\[[0-9a-fA-F:.]+]$")
+private const val MAX_HTTP_PORT = 65535
+
+private fun validHttpPort(colonAndPort: String): Boolean {
+    if (!colonAndPort.startsWith(':')) return false
+    val digits = colonAndPort.drop(1)
+    val port = digits.takeIf { it.isNotEmpty() && it.length <= 5 && it.all { digit -> digit in '0'..'9' } }?.toIntOrNull()
+    return port != null && port in 1..MAX_HTTP_PORT
 }
 
 /** Where a credit opens: its licence, else its source, as a web page; null when it has neither. */
@@ -369,10 +410,12 @@ internal fun webUrlDisplayText(url: String): String {
 
 /**
  * How an event's organiser is shown in Details ("Organised by Bitcoin Switzerland"); uses the stripped
- * web address when the card gives only a link, or null when it has neither.
+ * web address when the card gives only a valid web link, or null when both name and link are blank.
  */
 internal fun organizerText(organizer: EventOrganizer): String? {
-    val label = organizer.name ?: organizer.url?.let(::webUrlDisplayText) ?: return null
+    val name = organizer.name?.trim()?.ifEmpty { null }
+    val urlLabel = httpLink(organizer.url)?.let(::webUrlDisplayText)?.ifEmpty { null }
+    val label = name ?: urlLabel ?: return null
     return "Organised by $label"
 }
 

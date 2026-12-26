@@ -22,7 +22,7 @@ class SettingsRowTextsTest {
 
     @Test
     fun openInSaysHowManyAppsAreOffered() {
-        assertEquals("7 of 8 apps offered for a place", openInSummary(7, 8))
+        assertEquals("10 of 11 offered for a place", openInSummary(10, 11))
     }
 
     @Test

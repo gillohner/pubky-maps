@@ -7,6 +7,7 @@ import to.pubky.maps.place.wrapLongitude
 import kotlin.math.PI
 import kotlin.math.asinh
 import kotlin.math.floor
+import kotlin.math.round
 import kotlin.math.tan
 
 /** Zoom range, tile size, and coverage boxes of a Satellite imagery entry in [Service.Satellite]. */
@@ -66,6 +67,11 @@ private val WhiteBlankAerialUrlPrefixes: List<String> =
         "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/",
         "https://service.pdok.nl/hwh/luchtfotorgb/",
         "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/",
+        "https://jounin-kartat.kapsi.fi/wmts/ortokuva/",
+        "https://openmap.stockholm.se/bios/wms/app/baggis/web/WMS_STHLM_ORTOFOTO_2018",
+        "https://au-vic-melbourne-imagery.openstreetmap.org/layer/melbourne-2020/",
+        "https://raster.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/wms",
+        "https://pgeo3.rio.rj.gov.br/arcgis/services/Imagens/Mosaico_2024/ImageServer/WMSServer",
     )
 
 /** The coverage and zoom range for [url]; custom global entries default to world-wide up to zoom [CUSTOM_SATELLITE_MAX_ZOOM]. */
@@ -86,7 +92,13 @@ fun aerialBorderColorOf(url: String): AerialBorderColor? =
     when {
         url.startsWith("https://www.ign.es/wmts/pnoa-ma?") -> AerialBorderColor.PnoaVoid
 
-        url.startsWith("https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/") -> AerialBorderColor.Black
+        url.startsWith("https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/") ||
+            url.startsWith("https://act-imagery.openstreetmap.org/layer/act_aerial_imagery_") ||
+            (
+                url.startsWith(
+                    "https://idt2-geoserver.regione.veneto.it/geoserver/",
+                ) && "ortofoto_agea_2024" in url
+            ) -> AerialBorderColor.Black
 
         WhiteBlankAerialUrlPrefixes.any { url.startsWith(it) } ||
             (url.startsWith("https://data.geopf.fr/wmts?") && "ORTHOIMAGERY.ORTHOPHOTOS" in url) -> AerialBorderColor.White
@@ -96,6 +108,37 @@ fun aerialBorderColorOf(url: String): AerialBorderColor? =
 
 /** Whether [url] belongs to a regional aerial WMTS whose border tiles may need blank-border filtering. */
 fun isBlankAerialTileCandidate(url: String): Boolean = aerialBorderColorOf(url) != null
+
+/**
+ * Whether [url] is a regional aerial tile source (Queensland's ArcGIS WMTS) that answers
+ * HTTP 400 without caching headers for missing tiles in sparse outback areas rather than 404/204.
+ */
+internal fun isMissingAs400AerialTileCandidate(url: String): Boolean =
+    url.startsWith("https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/")
+
+/** Whether [url] is a WMS `GetMap` tile request. */
+internal fun isWmsTileUrl(url: String): Boolean {
+    val lower = url.lowercase()
+    return "service=wms" in lower && "request=getmap" in lower
+}
+
+private val RasterServicePrefixes: List<String> by lazy {
+    listOf(Service.Satellite, Service.Terrain, Service.Transit, Service.Cycling, Service.Hiking)
+        .flatMap { service -> ServerDefaults.lists[service] }
+        .map { it.url.substringBefore('{') }
+        .distinct()
+}
+
+/** Whether [url] requests a raster tile whose HTTP 200 payload must be an image rather than an XML/HTML error. */
+internal fun isRasterTileUrl(url: String): Boolean {
+    if (isBlankAerialTileCandidate(url) || isWmsTileUrl(url)) return true
+    val lower = url.lowercase()
+    if ("f=image" in lower && "format=png" in lower) return true
+    val path = lower.substringBefore('?').substringBefore('#')
+    if (path.endsWith(".pbf") || path.endsWith(".mvt")) return false
+    if (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".webp")) return true
+    return RasterServicePrefixes.any { url.startsWith(it) }
+}
 
 /**
  * Rewrites a built-in Satellite tile [url] onto [fixtureOrigin] (for benchmark runs without
@@ -284,15 +327,40 @@ fun satelliteLayersToDraw(
     return layers
 }
 
+/** MapLibre's base tile zoom assumes 512 dp; 256 dp asks zoom + 1 and 128 dp asks zoom + 2. */
+internal fun tileZoomOffsetFor(tileSizeDp: Int): Int =
+    when {
+        tileSizeDp <= 128 -> 2
+        tileSizeDp <= 256 -> 1
+        else -> 0
+    }
+
 /**
- * Credits for the currently drawn Satellite layers at [center] and [zoom]: any regional source in
- * [servers] active at ([center], [zoom]) followed by the global [winner]'s credits (when drawn).
+ * Whether a regional aerial [spec] is declared and requested by MapLibre at map [zoom] on a screen
+ * of [density]: regional layers are declared from [SATELLITE_REGIONAL_DECLARE_MIN_ZOOM] and
+ * MapLibre asks tile zoom `round(zoom + tileZoomOffsetFor(spec.declaredTileSize(density)))`.
+ */
+internal fun isRegionalSatelliteDrawnAt(
+    spec: AerialSourceSpec,
+    zoom: Double,
+    density: Float = 1f,
+): Boolean {
+    if (!spec.isRegional || zoom < SATELLITE_REGIONAL_DECLARE_MIN_ZOOM) return false
+    val tileZoom = round(zoom + tileZoomOffsetFor(spec.declaredTileSize(density))).toInt()
+    return tileZoom >= spec.minZoom
+}
+
+/**
+ * Credits for the currently drawn Satellite layers at [center], map [zoom], and screen [density]:
+ * any regional source in [servers] active at ([center], [zoom], [density]) followed by the global
+ * [winner]'s credits (when drawn).
  */
 fun satelliteCreditsOf(
     servers: List<ServerEntry>,
     winner: ServerEntry?,
     center: GeoPoint?,
     zoom: Double,
+    density: Float = 1f,
 ): List<AttributionLink> {
     if (winner == null) return emptyList()
     val regional =
@@ -300,14 +368,16 @@ fun satelliteCreditsOf(
             servers
                 .filter { entry ->
                     val spec = satelliteSpecOf(entry)
-                    spec.isRegional && zoom >= spec.minZoom && spec.covers(center)
+                    isRegionalSatelliteDrawnAt(spec, zoom, density) && spec.covers(center)
                 }.flatMap { it.attribution }
         } else {
             emptyList()
         }
     val winnerSpec = satelliteSpecOf(winner)
     val base =
-        if (!winnerSpec.isRegional || (center != null && zoom >= winnerSpec.minZoom && winnerSpec.covers(center))) {
+        if (!winnerSpec.isRegional ||
+            (center != null && isRegionalSatelliteDrawnAt(winnerSpec, zoom, density) && winnerSpec.covers(center))
+        ) {
             winner.attribution
         } else {
             emptyList()
@@ -317,7 +387,7 @@ fun satelliteCreditsOf(
 
 /**
  * Whether to show [NO_SHARPER_IMAGERY_TEXT]: true while Satellite is actively drawing Sentinel-2
- * past zoom 14 and no regional aerial source in [servers] covers [center].
+ * past zoom 14 and no regional aerial source in [servers] covers [center] at [zoom] and [density].
  */
 fun showNoSharperImageryNote(
     satelliteActive: Boolean,
@@ -325,13 +395,14 @@ fun showNoSharperImageryNote(
     winner: ServerEntry?,
     center: GeoPoint?,
     zoom: Double,
+    density: Float = 1f,
 ): Boolean {
     if (!satelliteActive || winner == null || center == null) return false
     if (zoom <= SENTINEL_SHARP_LIMIT_ZOOM) return false
     if (!isSentinel2Url(winner.url)) return false
     return servers.none { entry ->
         val spec = satelliteSpecOf(entry)
-        spec.isRegional && zoom >= spec.minZoom && spec.covers(center)
+        isRegionalSatelliteDrawnAt(spec, zoom, density) && spec.covers(center)
     }
 }
 

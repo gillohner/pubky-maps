@@ -27,6 +27,10 @@ import org.maplibre.compose.resource.MapResourceRequest
 import to.pubky.maps.config.AerialBorderColor
 import to.pubky.maps.config.aerialBorderColorOf
 import to.pubky.maps.config.isBlankAerialTileCandidate
+import to.pubky.maps.config.isMissingAs400AerialTileCandidate
+import to.pubky.maps.config.isRasterTileUrl
+import to.pubky.maps.config.isWmsTileUrl
+import to.pubky.maps.map.isRasterTileContentType
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.ResponseSizeLimit
@@ -35,6 +39,7 @@ import to.pubky.maps.net.readLimitedBytes
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -44,10 +49,15 @@ import kotlin.time.Instant
  * the app's User-Agent. MapLibre's own client sends up to 20 at once and cannot be told which
  * requests are a download's before it loads them, so while a download runs this provider loads
  * every http(s) resource, the map's own without a limit. Otherwise it loads only the map's styles
- * (so an offline area's style can keep its cached copy, below) and tiles from regional aerial WMTS
+ * (so an offline area's style can keep its cached copy, below), tiles from regional aerial WMTS
  * sources ([isBlankAerialTileCandidate]) so solid edge-connected border areas are turned into
- * transparent PNGs or `NoContent` off the main thread; MapLibre loads the rest itself. A download's
- * request that gets new data from the map server is told to [fetchedNewData].
+ * transparent PNGs or `NoContent` off the main thread, WMS tile requests ([isWmsTileUrl]) so
+ * HTTP 200 non-image responses (such as XML `ServiceExceptionReport` errors) fail as
+ * [MapResourceError.Server] instead of being cached as tiles, and regional aerial sources
+ * ([isMissingAs400AerialTileCandidate]) whose HTTP 400 missing-tile responses become cached
+ * `NoContent` so they fall through to Sentinel-2 without being asked again; MapLibre loads the
+ * rest itself. A download's request that gets new data from the map server is told to
+ * [fetchedNewData].
  *
  * The style of an offline area ([keepsCopy]) whose server cannot be reached (no connection to it, a
  * timeout, a 5xx or 429 answer) keeps the copy MapLibre has cached: an expired copy MapLibre gave the
@@ -121,7 +131,15 @@ class OfflineMapResources(
                         kind == MapResourceKind.Style ||
                             downloading() ||
                             offlineMode() ||
-                            (kind == MapResourceKind.Tile && (isBlankAerialTileCandidate(url) || rewriteUrl?.invoke(url) != null))
+                            (
+                                kind == MapResourceKind.Tile &&
+                                    (
+                                        isBlankAerialTileCandidate(url) ||
+                                            isWmsTileUrl(url) ||
+                                            isMissingAs400AerialTileCandidate(url) ||
+                                            rewriteUrl?.invoke(url) != null
+                                    )
+                            )
                     )
             )
 
@@ -135,6 +153,7 @@ class OfflineMapResources(
             priorData = request.priorData,
             range = request.range,
             style = request.kind == MapResourceKind.Style,
+            tile = request.kind == MapResourceKind.Tile,
         )
 
     /**
@@ -153,6 +172,7 @@ class OfflineMapResources(
         priorData: ByteArray? = null,
         range: LongRange? = null,
         style: Boolean = true,
+        tile: Boolean = !style,
     ): MapResourceLoad {
         if (local?.holds(url) == true) return onPhone(local.read(url))
         // Offline mode: the map asks no server. A custom area's download, which the user started, still
@@ -164,18 +184,18 @@ class OfflineMapResources(
         val shortTimeout = !offline && style && priorData != null
         if (!offline) {
             if (priorExpires != null && priorExpires > clock.now()) return MapResourceLoad.NotModified(priorModified, priorExpires)
-            val result = fetch(url, priorEtag, priorModified, priorData, range, shortTimeout)
+            val result = fetch(url, priorEtag, priorModified, priorData, range, shortTimeout, tile)
             val load = result.load
             if (load !is MapResourceLoad.Failed || load.reason !in UNREACHABLE) return load
             if (keepsCopy(url)) return keptCopy(load, priorEtag, priorModified, priorExpires, priorData)
             if (shortTimeout && result.timedOut) {
-                return fetch(url, priorEtag, priorModified, priorData, range, shortTimeout = false).load
+                return fetch(url, priorEtag, priorModified, priorData, range, shortTimeout = false, tile = tile).load
             }
             return load
         }
         return downloads
             .withPermit {
-                fetch(url, priorEtag, priorModified, priorData, range, shortTimeout = false).load
+                fetch(url, priorEtag, priorModified, priorData, range, shortTimeout = false, tile = tile).load
             }.also { if (it is MapResourceLoad.Bytes) fetchedNewData() }
     }
 
@@ -226,6 +246,7 @@ class OfflineMapResources(
         priorData: ByteArray?,
         range: LongRange?,
         shortTimeout: Boolean,
+        tile: Boolean,
     ): FetchResult {
         val targetUrl = rewriteUrl?.invoke(url) ?: url
         val load =
@@ -248,6 +269,15 @@ class OfflineMapResources(
                     val mustRevalidate = response.cacheControl().any { it == "must-revalidate" }
                     when (val status = response.status.value) {
                         200, 206 -> {
+                            if (tile && isRasterTileUrl(url)) {
+                                val contentType = response.headers[HttpHeaders.ContentType].orEmpty()
+                                if (!isRasterTileContentType(contentType)) {
+                                    return@getLimited MapResourceLoad.Failed(
+                                        MapResourceError.Server,
+                                        "The map server did not return a tile ($contentType)",
+                                    )
+                                }
+                            }
                             val bytes = response.readLimitedBytes(ResponseLimits.MAP_RESOURCE_BYTES)
                             val filtered =
                                 if (isBlankAerialTileCandidate(url)) {
@@ -300,6 +330,14 @@ class OfflineMapResources(
 
                         304 -> {
                             MapResourceLoad.NotModified(modified, expires)
+                        }
+
+                        400 if tile && isMissingAs400AerialTileCandidate(url) -> {
+                            val now = clock.now()
+                            MapResourceLoad.NoContent(
+                                modified = modified,
+                                expires = expires?.takeIf { it > now } ?: (now + MISSING_AERIAL_TILE_CACHE_AGE),
+                            )
                         }
 
                         404 -> {
@@ -380,6 +418,12 @@ class OfflineMapResources(
 
         /** Failures that say nothing about the cached copy: the server did not answer for it. */
         val UNREACHABLE = setOf(MapResourceError.Connection, MapResourceError.Server, MapResourceError.RateLimit)
+
+        /**
+         * Cache duration when a regional aerial source answers HTTP 400 without caching headers for
+         * a missing outback tile, matching Queensland's 12-hour `max-age=43200`.
+         */
+        val MISSING_AERIAL_TILE_CACHE_AGE = 12.hours
     }
 }
 

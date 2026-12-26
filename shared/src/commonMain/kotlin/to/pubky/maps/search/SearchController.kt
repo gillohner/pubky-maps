@@ -366,6 +366,7 @@ class SearchController(
     private fun cancelSearch() {
         submitJob?.cancel()
         searchJob?.cancel()
+        searchText = null
     }
 
     /** The bar was tapped. */
@@ -672,9 +673,11 @@ class SearchController(
     /**
      * The user picked which places the results list ([SearchScope]): the answers already in are
      * listed again for it at once, nothing is asked again, and the map stays where it is. With the
-     * results on the map, their text counts as fitted ([SearchState.resultsToFit]): "This area" may
+     * results on the map, their text counts as fitted ([SearchState.resultsToFit]) once every
+     * source has finished or the list already held a place with a point: "This area" may
      * have listed nothing to fit, and the places listed now must not fly the map away from the area
-     * the chips are about (a tap while typing leaves the fit to Search). The pick
+     * the chips are about (while a slower source still loads with no point shown yet, its first
+     * points still frame the map; a tap while typing leaves the fit to Search). The pick
      * also holds for the texts searched next, until search closes; unpicking the This area a kind
      * of place lists by default ([SearchState.listedScope]) lists both for its results only.
      */
@@ -692,6 +695,11 @@ class SearchController(
                 listed = again
                 // The bar's text, as fitting and the chips compare it (a source may be asked a text parsed from it).
                 val text = s.resultsQuery.trim().takeIf { s.resultsAreCurrent }
+                val waitingOnCategory =
+                    s.categoryOnMap != null && s.results.none { it.inView == true } && s.overpass == SourceState.Loading
+                val settledOrHasPoint =
+                    (!s.searching && s.offlineMaps != SourceState.Loading) ||
+                        (!waitingOnCategory && s.results.any { it.place.point != null })
                 val next =
                     s.copy(
                         scope = scope,
@@ -699,7 +707,7 @@ class SearchController(
                         elsewhereLeftOut = false,
                         farLeftOut = ranked.farLeftOut,
                         // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
-                        fittedQuery = text?.takeIf { s.mode == SearchMode.Results } ?: s.fittedQuery,
+                        fittedQuery = text?.takeIf { s.mode == SearchMode.Results && settledOrHasPoint } ?: s.fittedQuery,
                         // Also for a tap while typing: these answers list the scope tapped, not This area by default.
                         scopePickedFor = s.resultsQuery.trim(),
                     )
@@ -781,6 +789,7 @@ class SearchController(
             return
         }
         cancelSearch()
+        shown = null
         val result = SearchResult(place = place)
         _state.update {
             SearchState(
@@ -796,11 +805,31 @@ class SearchController(
             )
         }
         select(result)
+        val osm = place.osm
+        if (hours != null && osm != null) {
+            searchJob =
+                scope.launch {
+                    val found = keptHours(listOf(osm))
+                    if (found.isEmpty()) return@launch
+                    _state.update { s ->
+                        if (s.mode != SearchMode.Idle && s.results.size == 1 && s.results.single().place == place) {
+                            val updated = s.results.single().withHours(found)
+                            s.copy(
+                                results = listOf(updated),
+                                selected = s.selected?.takeIf { it.place == place }?.withHours(found),
+                            )
+                        } else {
+                            s
+                        }
+                    }
+                }
+        }
     }
 
     /** Empties the bar and keeps typing. */
     fun clearQuery() {
         cancelSearch()
+        shown = null
         _state.update {
             SearchState(
                 mode = SearchMode.Editing,
@@ -816,6 +845,7 @@ class SearchController(
     /** Leaves search: the map as it was, the bar empty, and no search outage named on the map. */
     fun close() {
         cancelSearch()
+        shown = null
         health?.recovered(ServicePart.Search)
         _state.update { SearchState(textSetBySearch = it.textSetBySearch + 1, picks = it.picks, mapMovedFor = it.mapMovedFor) }
     }
@@ -851,7 +881,12 @@ class SearchController(
             }
         val updated =
             _state.updateAndGet { s ->
-                val remaining = s.results.filterNot { it.place.overtureId == ovId }
+                val remaining =
+                    if (s.results.any { it.place.overtureId == ovId }) {
+                        s.results.filterNot { it.place.overtureId == ovId }
+                    } else {
+                        s.results
+                    }
                 val clearedSelection = s.selected?.takeUnless { it.place.overtureId == ovId }
                 val nextMode =
                     when {
@@ -871,7 +906,7 @@ class SearchController(
             } else {
                 prevShown?.let { prev ->
                     prev.copy(
-                        results = prev.results.filterNot { it.place.overtureId == ovId },
+                        results = updated.results,
                         answers = prev.answers.copy(offline = prev.answers.offline.filterNot { it.overtureId == ovId }),
                     )
                 }
@@ -976,7 +1011,10 @@ class SearchController(
     /** True while [query] is still the text in the bar (spaces around it do not count). */
     private fun SearchState.stillFor(query: String) = this.query.trim() == query.trim()
 
-    private fun clearResults() = _state.update { it.cleared() }
+    private fun clearResults() {
+        shown = null
+        _state.update { it.cleared() }
+    }
 
     /**
      * [text], which may be the start of a point, is not searched as you type: no results, and once
@@ -1017,7 +1055,10 @@ class SearchController(
     private fun showOnly(
         result: SearchResult,
         query: String,
-    ) = _state.update { it.only(result, query) }
+    ) {
+        shown = null
+        _state.update { it.only(result, query) }
+    }
 
     /** The state with [result] as its only result, for [query], no source asked. */
     private fun SearchState.only(
@@ -1148,7 +1189,9 @@ class SearchController(
                 // The marks of another text's search are no places of this one.
                 val marked = if (!it.filters.pinakesOnly && it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
                 val (results, elsewhereLeftOut, farLeftOut) = rankedFor(it, query, text, area, a, marked, category)
-                val now = Shown(text, area, a, results, category)
+                // Keep the existing List reference when equal so StateFlow coalescing never desyncs shown.results.
+                val stableResults = if (results == it.results) it.results else results
+                val now = Shown(text, area, a, stableResults, category)
                 listed = now
                 val next =
                     it.copy(

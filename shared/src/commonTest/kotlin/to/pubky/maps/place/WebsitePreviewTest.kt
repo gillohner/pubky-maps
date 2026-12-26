@@ -153,6 +153,30 @@ class WebsitePreviewTest {
                 ),
             ),
         )
+
+        // Host-only www. URL keeps non-empty site name; IPv6 host keeps brackets; hostless or non-http URLs are rejected.
+        assertEquals("www.", webHostName("https://www./path"))
+        assertEquals("[2001:db8::1]", webHostName("https://[2001:db8::1]:8443/path"))
+        assertNull(websitePreviewFromCard("https:///", card(name = "Broken", site = null)))
+        assertNull(websitePreviewFromCard("https:///", card(name = "Broken", site = "Example")))
+        assertNull(websitePreviewFromCard("javascript:alert(1)", card(name = "Broken", site = "Example")))
+        assertFalse(sameWebLink("https:///", "http://"))
+        assertFalse(sameWebLink("example.com", "https://example.com"))
+        assertNull(
+            websitePreviewTarget(
+                PlacePageState(
+                    place =
+                        PlaceRef(
+                            uri = "https://www.openstreetmap.org/node/2",
+                            name = "Broken",
+                            point = GeoPoint(47.0, 8.0),
+                            osm = OsmId(OsmType.Node, 2),
+                            source = PlaceSource.Map,
+                        ),
+                    keptDetails = KeptDetails(mapOf("website" to "https:///"), fetchedAt = 1_000),
+                ),
+            ),
+        )
     }
 
     @Test

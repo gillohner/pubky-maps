@@ -24,7 +24,9 @@ my-location button does (the permission only then) and routes from there to the 
 
 - Mode: car at first, then the mode picked last.
 - Routes come from the Valhalla server list: FOSSGIS' public server by default, at most one request
-  a second, the next server taking over when one fails.
+  a second, the next server taking over when one fails. Requests ask for `kilometers` or `miles`
+  from Settings → Map → **Distance** ([Settings](settings-and-servers.md#map)), and all route, leg,
+  step and guidance distances follow that setting.
 - The map draws the route's line, from its start to its end in 600 ms, and fits it into the part
   the panel and the sheet leave in view. With Android's "Remove animations" the line is there at
   once, as it is when the map comes back with the route still open.
@@ -216,11 +218,16 @@ planning fades out under them; when it ends they slide out again and route plann
   **End**. The place's name is in the banner when you arrive, and the bar then says only when you
   did ("Arrived at 14:31").
 - Over the bar, at its start, the map's credits chip; its **Map data** names the routing server and
-  **Report a map error**. At its end, the round buttons: the voice's switch, and over it
-  **Re-centre** once you moved the map. There is no search bar, Layers button or compass.
+  **Report a map error**. At its end, the round buttons: the voice's switch, a **Search** button
+  to add a stop along the route, and over them **Re-centre** once you moved the map. There is no
+  search bar, Layers button or compass.
+- When intermediate stops lie ahead, the bar shows the next stop with **Skip stop** and expands
+  into a **Stops ahead** sheet listing each upcoming stop with **Skip stop**, remove, and **Add
+  stop**.
 - On a wide screen the banner and the bar are as wide as the side panel, at the start, with the
   credits beside the bar and the buttons at the screen's end.
-- While all goes well the screen has three tap targets: the voice, **End** and the credits.
+- While all goes well the screen has four tap targets: the voice, **Search**, **End** and the
+  credits (or three where the phone cannot speak or when eight stops already lie ahead).
 - A missing part of the app is named in the map's notice chip under the banner, but not routing:
   when a new route cannot be had, the banner says so ("No new route", "Can't reach routing").
 - At a larger font size the turn's icon grows with the distance beside it (60 dp instead of 40 dp
@@ -235,7 +242,29 @@ planning fades out under them; when it ends they slide out again and route plann
 - The map follows you at zoom 17, turned the way the route goes, with you low on the screen, until
   you move it. **Re-centre** follows again.
 - The screen stays on.
-- While it guides, a tap or long-press on the map opens no place. Panning works.
+- While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
+  over the bar with **Add stop** (keeping guidance running); tapping the empty map dismisses it.
+  Panning works.
+
+### Adding and skipping stops while guiding
+
+- Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on seven
+  one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
+  **Groceries**) without opening the keyboard first, plus a search bar with voice input where
+  supported.
+- Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,
+  Pinakes, Photon and kept offline places. Overpass asks in one request for a narrow 300 m ring in
+  front (0–1 km, 1–3 km and 3–10 km with dense route samples) followed by the wider 2.5 km bands
+  (0–3 km, 3–10 km and 10–30 km) so dense cities return nearby stops first. Results are grouped by
+  detour distance (places within 300 m rank equally, then nearest ahead) and show how far ahead
+  (`1.2 km ahead`) and off route they sit immediately, before the routing server adds extra minutes
+  (`+4 min`, ordered by minutes then distance ahead) within its 1 request per second limit.
+- While the along-route search is open, the guidance bar hides any open place card and upcoming-stop
+  row so it never overlaps the search panel on landscape phones.
+- Tapping any result—or tapping **Add stop** on a place tapped on the map—inserts it as the next
+  stop, rebuilds the route from your position, and speaks a confirmation.
+- **Skip stop** or removing a stop in the **Stops ahead** sheet rebuilds the route from your
+  position without that stop.
 
 ### Off the route
 
@@ -269,7 +298,9 @@ accuracy when that is worse.
 
 ### Voice
 
-Guidance speaks through the phone's speech engine, in US English, with Valhalla's spoken sentences.
+Guidance speaks through the phone's speech engine, in US English, with Valhalla's spoken sentences,
+and formats warning distances in the active [Distance](settings-and-servers.md#map) unit (`meters` /
+`kilometers`, `feet` / `miles`, or `yards` / `miles`).
 
 | Prompt | When | Spoken |
 | --- | --- | --- |

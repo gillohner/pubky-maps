@@ -220,21 +220,28 @@ form for a new one: title, description and where it goes.
 
 ## The Bookmarks screen
 
-The **Bookmarks** screen opens from the search page.
+The **Bookmarks** screen opens from the search page (or from **You**).
 
 - It has one **Bookmarked places** row (how many, how many not sent yet) above the collections, as
   pubky.app's collections page has its Bookmarks card first. So a long run of Bookmarks never pushes
   the collections away.
+- **New collection** under **Your collections** creates a collection directly (Title, optional
+  Description, and `On this phone`, or `Private` / `Public` when signed in, with its plain
+  sentence).
 - The row opens the Bookmarked places as their own page. It and each collection end in a chevron;
   without Bookmarks the row only says how to make one, without a chevron or a tap.
 - A page says once where its rows are kept, at its top: a badge and a sentence ("Kept on your
   homeserver, not public."), when more than half of its rows are kept there. Only a row kept
   elsewhere carries its own badge, and only a row not sent yet its clock and "Not sent yet"
   (`pageKept` in `write/SavedScreen.kt`). Where no place holds most rows (one public collection and
-  one on the phone), each row keeps its badge. A collection's own page shows its badge once, under
+  one on the phone), each row keeps its badge. A collection's own page shows its badge, its count
+  and the plain sentence explaining where it is kept (`Public`, `Private` or `On this phone`) under
   its description.
-- A collection opens as its own page with all of its description and its places. Back returns to
-  Bookmarks.
+- A collection opens as its own page with all of its description and its places. Each place row
+  has a remove button (**×**) that removes the place from the collection with **Undo** in a
+  snackbar. **Delete collection** in the top bar asks for confirmation first (noting any other
+  Pubky apps' objects in it) before deleting the collection from this phone or your homeserver;
+  bookmarked places stay bookmarked. Back returns to Bookmarks (or **You** when opened from **You**).
 - The screen shows each place's summary under its name, also for the places in collections. Two
   same-named places with the same summary (or none) are told apart by their points.
 - A place's or collection's name takes up to two lines and a summary up to three before they end in
@@ -386,8 +393,9 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start 
   opens it (`PubkyPassport.android.kt`: a Custom Tab).
 - `account/WebPagePlaces.kt`, `account/AccountPlaces.kt`: web-page checks and naming places.
 - `write/WriteController.kt`, `write/PubkyWrites.kt`: writes and the outbox.
-- `write/PlaceComposer.kt`, `write/ListPage.kt`: the place composer bottom sheet and the
-  Add to collection page (`write/TagLabels.kt`: inline tag normalisation, feedback and suggestions).
+- `write/PlaceComposer.kt`, `write/ListPage.kt`, `write/NewCollectionPage.kt`: the place composer
+  bottom sheet, the Add to collection page, and the New collection page (`write/TagLabels.kt`:
+  inline tag normalisation, feedback and suggestions).
 - `write/SavedScreen.kt`: the Bookmarks screen; `write/PlacesGpx.kt`: the Bookmarked places or a
   collection as a GPX file (`tracks/GpxWriter.kt`).
 - `androidApp/src/main/kotlin/to/pubky/maps/android/OutboxJob.kt`: the background job.

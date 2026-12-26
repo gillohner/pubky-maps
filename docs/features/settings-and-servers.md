@@ -14,9 +14,10 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | --- | --- | --- | --- |
 | Account | Your name, or **Sign in with Pubky Ring** | Sign in with Pubky Ring or Pubky Passport, see Profile and homeserver status, refresh or sign out ([You](you.md) holds your Bookmarks, Collections, Posts and Tags) | [Pubky social](pubky-social.md#the-account-page) |
 | Map | Theme | Same as the phone, Light or Dark (a dialog) | [Map](#map) |
+| Map | Distance | Automatic (from the phone's region), Kilometres or Miles (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
-| Map | Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
+| Map | Open in other apps | Choose which apps **Open in** and which sites **Look it up on** offer | [Open in other apps](#open-in-other-apps) |
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
 | Privacy | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
 | Privacy | Clear search history | Delete recent searches (asks first). With none, the row only says so | [Search](search.md#recent-searches) |
@@ -163,7 +164,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | A place page's street-level photos | Panoramax | The same way |
 | A stop's [departures](departures.md) | Departures | Each server is marked as Transport API (Switzerland; skipped outside the Swiss box) or Transitous / MOTIS (worldwide); when Transport API fails or has no stop in its border box, later MOTIS servers are asked; adding a Departures server picks its server type |
 | The [Layers panel](map.md#layers)'s Terrain, Transit, Cycling and Hiking | Terrain map, Transit layer, Cycling layer, Hiking layer | While the layer is on: the first server that serves a tile (zoom 2 over Europe) draws it for the rest of the run, or until its list changes; none answering is said in the panel with Try again |
-| The [Layers panel](map.md#layers)'s Satellite | Satellite map | Bounded regional and national aerial entries draw inside their boxes from zoom 12 (IGN France, Flanders, Berlin, NRW, Bavaria, basemap.at, swisstopo, PDOK, PNOA, Poland, Japan GSI, New South Wales, USGS) over the first global server answering zoom 2 (Sentinel-2); no request leaves the phone for a regional source outside its box, and if the global layer fails or is removed, regional sources are probed inside their own boxes |
+| The [Layers panel](map.md#layers)'s Satellite | Satellite map | Bounded regional and national aerial entries draw inside their boxes (from zoom 12, or 14 in Veneto and 16 in Hesse: IGN France, Flanders, all 16 German states, Veneto, South Tyrol, Lombardy, Finland MML, Stockholm, Gothenburg, basemap.at, swisstopo, PDOK, PNOA, Poland, Japan GSI, ACT Canberra, New South Wales, Queensland, Melbourne, Tasmania, Toronto, São Paulo, Rio de Janeiro, Curitiba, USGS) over the first global server answering zoom 2 (Sentinel-2); no request leaves the phone for a regional source outside its box, and if the global layer fails or is removed, regional sources are probed inside their own boxes |
 | The Layers panel's Bitcoin | Bitcoin layer | When the map shows the layer online and the list on the phone is a day old: the first server that answers with a list of places; none answering, with no list on the phone yet, is said in the panel with Try again |
 | The [Layers panel](map.md#foraging)'s Foraging | Foraging forecast, Place details and map layers (Overpass) | Online from zoom 10 with Offline mode off: Open-Meteo is asked once per batch of uncached 0.1° cell centres in view (up to 96), kept 6 hours; from zoom 14, Overpass is asked per 1/64° cell for forest `leaf_type`, kept 1 day; none answering is said in the panel with Try again |
 
@@ -188,8 +189,9 @@ not on the chip.
 
 ## Open in other apps
 
-A switch per app a place can be opened in from the place page's **Open in** menu.
-`links/OpenIn.kt` builds the list.
+Switches for the map apps in a place page's **Open in** menu (`links/OpenIn.kt`), and for the sites
+(**Booking.com**, **Tripadvisor**, **Google Maps**) offered under **Look it up on** for hotels, food
+and sights (`place/PlaceLookUp.kt`).
 
 ## Map
 
@@ -198,6 +200,12 @@ while TalkBack, Switch Access or Voice Access is on (see [Map](map.md#controls))
 
 **Theme**: Same as the phone (the default), Light or Dark. It sets the app, its map style and the
 system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in daylight.
+
+**Distance**: Automatic (the default), Kilometres or Miles. **Automatic** follows the phone's region:
+miles and feet in the US, miles and yards in the UK, kilometres and metres elsewhere. **Miles** uses
+miles and yards when the phone's region does, else miles and feet. It sets search rows, place pages,
+the map's scale bar, route and leg summaries, turn steps, transit walk distances, guidance, voice
+prompts, street view step labels and track lengths and heights (heights in feet when Miles is active).
 
 The app draws its theme's background under every screen. Only the blank window before the settings
 file is read at start-up is in the phone's theme.
@@ -228,7 +236,7 @@ phone. Its line says how many settings you changed ("3 settings changed"); when 
 its default, or while the settings file could not be read from the phone, it says so and takes no
 tap.
 
-A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Zoom buttons, the map's type and layers, Offline mode, Download on Wi-Fi only,
+A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Distance, Zoom buttons, the map's type and layers, Offline mode, Download on Wi-Fi only,
 Keep new regions on the SD card, Open in other apps, What is stored online (naming where each kind
 goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:

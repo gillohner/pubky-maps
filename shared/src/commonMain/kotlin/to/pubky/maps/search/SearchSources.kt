@@ -22,6 +22,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.ResponseSizeLimit
@@ -71,6 +72,27 @@ interface PlaceSearch {
         category: SearchCategory,
         area: SearchArea,
     ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+
+    /** Queries Overpass for [category] in near-to-far [bands] inside [box]. */
+    suspend fun overpassCorridor(
+        category: SearchCategory,
+        bands: List<CorridorBand>,
+        box: GeoBox,
+        centre: GeoPoint,
+    ): SourceAnswer<List<OfflinePlace>> =
+        overpassCategory(
+            category,
+            SearchArea(
+                centre = centre,
+                zoom = 13.0,
+                halfDiagonalMeters =
+                    maxOf(
+                        (bands.maxOfOrNull { it.radiusMeters } ?: 0).toDouble(),
+                        distanceMeters(centre, GeoPoint(box.north, box.east)),
+                    ),
+                view = box,
+            ),
+        )
 }
 
 /** A server answered, but not with a usable answer. */
@@ -107,6 +129,13 @@ class HttpPlaceSearch(
         category: SearchCategory,
         area: SearchArea,
     ): SourceAnswer<List<OfflinePlace>> = overpassCategorySearch.search(category, area)
+
+    override suspend fun overpassCorridor(
+        category: SearchCategory,
+        bands: List<CorridorBand>,
+        box: GeoBox,
+        centre: GeoPoint,
+    ): SourceAnswer<List<OfflinePlace>> = overpassCategorySearch.searchCorridor(category, bands, box, centre)
 
     override suspend fun photon(
         query: String,

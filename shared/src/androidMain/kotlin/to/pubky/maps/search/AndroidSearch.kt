@@ -92,5 +92,6 @@ fun androidSearchServices(
         start = controller(health = null),
         checkPinakes = ServerChecker("Pinakes") { url -> checkPinakesServer(client, url) },
         pinakesShapes = pinakesShapes,
+        alongRoute = AlongRouteSearch(search, offline, hours, viewer, phoneLanguages),
     )
 }

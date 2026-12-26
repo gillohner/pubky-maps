@@ -133,6 +133,9 @@ SELECT list FROM own_list;
 putOwnList:
 INSERT OR REPLACE INTO own_list(uri, private, list) VALUES (?, ?, ?);
 
+deleteOwnList:
+DELETE FROM own_list WHERE uri = ?;
+
 deleteOwnListsIn:
 DELETE FROM own_list WHERE private = ?;
 

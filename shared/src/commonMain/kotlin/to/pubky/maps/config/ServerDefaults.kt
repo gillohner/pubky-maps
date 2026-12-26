@@ -72,6 +72,168 @@ object ServerDefaults {
             "https://geodatenonline.bayern.de",
             chipLabel = "© Bayern",
         )
+    private val hamburgAerial =
+        AttributionLink(
+            "© LGV Hamburg (dl-de/by-2-0)",
+            "https://www.hamburg.de/bsw/landesbetrieb-geoinformation-und-vermessung",
+            chipLabel = "© LGV Hamburg",
+        )
+    private val bremenAerial =
+        AttributionLink(
+            "© Landesamt GeoInformation Bremen (CC BY 4.0)",
+            "https://www.geo.bremen.de",
+            chipLabel = "© Bremen",
+        )
+    private val bwAerial =
+        AttributionLink(
+            "© LGL-BW (dl-de/by-2-0)",
+            "https://www.lgl-bw.de/impressum",
+            chipLabel = "© LGL-BW",
+        )
+    private val hesseAerial =
+        AttributionLink(
+            "© HVBG Hessen (dl-de/zero-2-0)",
+            "https://hvbg.hessen.de",
+            chipLabel = "© HVBG",
+        )
+    private val lowerSaxonyAerial =
+        AttributionLink(
+            "© GeoBasis-DE/LGLN (CC BY 4.0)",
+            "https://ni-lgln-opengeodata.hub.arcgis.com/",
+            chipLabel = "© LGLN",
+        )
+    private val shAerial =
+        AttributionLink(
+            "© GeoBasis-DE/LVermGeo SH (CC BY 4.0)",
+            "https://www.schleswig-holstein.de/lvermgeo",
+            chipLabel = "© LVermGeo SH",
+        )
+    private val brandenburgAerial =
+        AttributionLink(
+            "© GeoBasis-DE/LGB (dl-de/by-2-0)",
+            "https://geobasis-bb.de",
+            chipLabel = "© LGB",
+        )
+    private val saxonyAerial =
+        AttributionLink(
+            "© GeoSN (dl-de/by-2-0)",
+            "https://www.geosn.sachsen.de",
+            chipLabel = "© GeoSN",
+        )
+    private val saxonyAnhaltAerial =
+        AttributionLink(
+            "© GeoBasis-DE/LVermGeo LSA (dl-de/by-2-0)",
+            "https://www.lvermgeo.sachsen-anhalt.de",
+            chipLabel = "© LVermGeo LSA",
+        )
+    private val mvAerial =
+        AttributionLink(
+            "© GeoBasis-DE/M-V (CC BY 4.0)",
+            "https://www.laiv-mv.de/",
+            chipLabel = "© GeoBasis-DE/M-V",
+        )
+    private val rlpAerial =
+        AttributionLink(
+            "© GeoBasis-DE/LVermGeoRP (dl-de/by-2-0)",
+            "https://www.lvermgeo.rlp.de/",
+            chipLabel = "© LVermGeoRP",
+        )
+    private val saarlandAerial =
+        AttributionLink(
+            "© LVGL Saarland (dl-de/by-2-0)",
+            "https://www.saarland.de/lvgl",
+            chipLabel = "© LVGL",
+        )
+    private val thuringiaAerial =
+        AttributionLink(
+            "© GDI-Th / TLBG (CC BY 4.0)",
+            "https://tlbg.thueringen.de",
+            chipLabel = "© TLBG",
+        )
+    private val venetoAerial =
+        AttributionLink(
+            "© Regione del Veneto (IODL 2.0)",
+            "https://idt2.regione.veneto.it/",
+            chipLabel = "© Veneto",
+        )
+    private val southTyrolAerial =
+        AttributionLink(
+            "© Autonome Provinz Bozen (CC BY 4.0)",
+            "https://geoservices.buergernetz.bz.it/geokatalog",
+            chipLabel = "© Bozen",
+        )
+    private val lombardyAerial =
+        AttributionLink(
+            "© Regione Lombardia (CC BY 4.0)",
+            "https://www.geoportale.regione.lombardia.it/",
+            chipLabel = "© Lombardia",
+        )
+    private val finlandAerial =
+        AttributionLink(
+            "© Maanmittauslaitos (CC BY 4.0)",
+            "https://www.maanmittauslaitos.fi/en",
+            chipLabel = "© MML Finland",
+        )
+    private val stockholmAerial =
+        AttributionLink(
+            "© Stockholms stad (CC0)",
+            "https://dataportalen.stockholm.se/",
+            chipLabel = "© Stockholm",
+        )
+    private val gothenburgAerial =
+        AttributionLink(
+            "© Göteborgs Stad (CC0)",
+            "https://catalog.goteborg.se/catalog/6/datasets/892",
+            chipLabel = "© Göteborg",
+        )
+    private val actAerial =
+        AttributionLink(
+            "© ACT Government / Aerometrex",
+            "https://www.actmapi.act.gov.au/home",
+            chipLabel = "© ACTmapi",
+        )
+    private val qldAerial =
+        AttributionLink(
+            "© State of Queensland (CC BY 4.0)",
+            "https://www.data.qld.gov.au/dataset/queensland-imagery-latest-state-program-public-basemap-service",
+            chipLabel = "© Queensland",
+        )
+    private val melbourneAerial =
+        AttributionLink(
+            "© City of Melbourne (CC BY 4.0)",
+            "https://data.melbourne.vic.gov.au/explore/dataset/2020-aerial-imagery-true-ortho/information/",
+            chipLabel = "© Melbourne",
+        )
+    private val tasmaniaAerial =
+        AttributionLink(
+            "© State of Tasmania (LISTmap)",
+            "https://www.thelist.tas.gov.au/",
+            chipLabel = "© LIST Tasmania",
+        )
+    private val torontoAerial =
+        AttributionLink(
+            "© City of Toronto (OGL)",
+            "https://open.toronto.ca/open-data-license/",
+            chipLabel = "© Toronto",
+        )
+    private val saoPauloAerial =
+        AttributionLink(
+            "© Prefeitura de São Paulo / GeoSampa (CC BY-SA 4.0)",
+            "https://geosampa.prefeitura.sp.gov.br/",
+            chipLabel = "© GeoSampa",
+        )
+    private val rioAerial =
+        AttributionLink(
+            "© Prefeitura do Rio de Janeiro (IPP)",
+            "https://www.rio.rj.gov.br/web/ipp",
+            chipLabel = "© Rio IPP",
+        )
+    private val curitibaAerial =
+        AttributionLink(
+            "© IPPUC Curitiba",
+            "https://geocuritiba.ippuc.org.br/",
+            chipLabel = "© IPPUC",
+        )
     private val flandersAerial =
         AttributionLink(
             "© Digitaal Vlaanderen",
@@ -152,6 +314,100 @@ object ServerDefaults {
         "https://geoservices.bayern.de/od/wms/dop/v1/dop20?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&" +
             "LAYERS=by_dop20c&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&" +
             "FORMAT=image/vnd.jpeg-png&TRANSPARENT=TRUE"
+    const val HAMBURG_URL =
+        "https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt?LAYERS=dop_zeitreihe_unbelaubt&" +
+            "STYLES=&FORMAT=image/png&TRANSPARENT=TRUE&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&" +
+            "BBOX={bbox-epsg-3857}&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val BREMEN_URL =
+        "https://geodienste.bremen.de/wms_dop_lb?LAYERS=dop10_2025_HB&STYLES=&CRS=EPSG:3857&" +
+            "BBOX={bbox-epsg-3857}&FORMAT=image/png&WIDTH=256&HEIGHT=256&TRANSPARENT=TRUE&" +
+            "VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val BADEN_WUERTTEMBERG_URL =
+        "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C?FORMAT=image/png&" +
+            "TRANSPARENT=TRUE&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap&LAYERS=IMAGES_DOP_20_RGB&" +
+            "STYLES=&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}"
+    const val HESSE_URL =
+        "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows?LAYERS=he_dop20_rgb&" +
+            "STYLES=default&FORMAT=image/png&TRANSPARENT=TRUE&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&" +
+            "BBOX={bbox-epsg-3857}&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val LOWER_SAXONY_URL =
+        "https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms?FORMAT=image/png&" +
+            "TRANSPARENT=TRUE&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap&LAYERS=ni_dop20&STYLES=&" +
+            "CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}"
+    const val SCHLESWIG_HOLSTEIN_URL =
+        "https://dienste.gdi-sh.de/WMS_SH_DOP20col_OpenGBD?LAYERS=sh_dop20_rgb&STYLES=&" +
+            "CRS=EPSG:3857&BBOX={bbox-epsg-3857}&FORMAT=image/png&WIDTH=256&HEIGHT=256&" +
+            "TRANSPARENT=TRUE&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val BRANDENBURG_URL =
+        "https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?FORMAT=image/png&TRANSPARENT=TRUE&" +
+            "VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap&LAYERS=bebb_dop20c&STYLES=&CRS=EPSG:3857&" +
+            "WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}"
+    const val SAXONY_URL =
+        "https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest?LAYERS=sn_dop_020&STYLES=&" +
+            "FORMAT=image/png&TRANSPARENT=TRUE&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&" +
+            "BBOX={bbox-epsg-3857}&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val SAXONY_ANHALT_URL =
+        "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest?" +
+            "FORMAT=image/png&TRANSPARENT=TRUE&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap&" +
+            "LAYERS=lsa_lvermgeo_dop20_2&STYLES=&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}"
+    const val MECKLENBURG_URL =
+        "https://www.geodaten-mv.de/dienste/adv_dop?LAYERS=mv_dop&STYLES=&CRS=EPSG:3857&" +
+            "BBOX={bbox-epsg-3857}&FORMAT=image/png&WIDTH=256&HEIGHT=256&TRANSPARENT=TRUE&" +
+            "VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val RLP_URL =
+        "https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?LAYERS=rp_dop20&STYLES=&CRS=EPSG:3857&" +
+            "BBOX={bbox-epsg-3857}&FORMAT=image/png&WIDTH=256&HEIGHT=256&TRANSPARENT=TRUE&" +
+            "VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val SAARLAND_URL =
+        "https://geoportal.saarland.de/freewms/truedop?LAYERS=sl_dop20_rgb&STYLES=&CRS=EPSG:3857&" +
+            "BBOX={bbox-epsg-3857}&FORMAT=image/png&WIDTH=256&HEIGHT=256&TRANSPARENT=TRUE&" +
+            "VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val THURINGIA_URL =
+        "https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP?LAYERS=th_dop&STYLES=&" +
+            "CRS=EPSG:3857&BBOX={bbox-epsg-3857}&FORMAT=image/png&WIDTH=256&HEIGHT=256&" +
+            "TRANSPARENT=TRUE&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val VENETO_URL =
+        "https://idt2-geoserver.regione.veneto.it/geoserver/ows?LAYERS=rv:ortofoto_agea_2024&STYLES=&" +
+            "CRS=EPSG:3857&BBOX={bbox-epsg-3857}&FORMAT=image/png&TRANSPARENT=TRUE&WIDTH=256&HEIGHT=256&" +
+            "VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val SOUTH_TYROL_URL =
+        "https://geoservices.buergernetz.bz.it/mapproxy/p_bz-Orthoimagery/wms?LAYERS=Aerial-2023-RGB&" +
+            "STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&FORMAT=image/png&TRANSPARENT=TRUE&" +
+            "WIDTH=256&HEIGHT=256&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val LOMBARDY_URL =
+        "https://www.cartografia.servizirl.it/arcgis2/rest/services/BaseMap/Ortofoto2021/ImageServer/exportImage?" +
+            "f=image&format=png32&transparent=true&bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256"
+    const val FINLAND_MML_URL =
+        "https://jounin-kartat.kapsi.fi/wmts/ortokuva/{z}/{x}/{y}.png"
+    const val STOCKHOLM_URL =
+        "https://openmap.stockholm.se/bios/wms/app/baggis/web/WMS_STHLM_ORTOFOTO_2018?" +
+            "FORMAT=image/png&TRANSPARENT=TRUE&VERSION=1.1.1&SERVICE=WMS&REQUEST=GetMap&" +
+            "LAYERS=p_1003070&STYLES=&SRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}"
+    const val GOTHENBURG_URL =
+        "https://opengeodata.goteborg.se/services/ortofoto/wms/v1?LAYERS=orto&STYLES=raster&" +
+            "FORMAT=image/png&TRANSPARENT=TRUE&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&" +
+            "BBOX={bbox-epsg-3857}&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val ACT_URL =
+        "https://act-imagery.openstreetmap.org/layer/act_aerial_imagery_202605/{z}/{x}/{y}.jpeg"
+    const val QUEENSLAND_URL =
+        "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/" +
+            "ImageServer/WMTS/tile/1.0.0/Basemaps_LatestStateProgram_AllUsers/default/GoogleMapsCompatible/{z}/{y}/{x}"
+    const val MELBOURNE_URL =
+        "https://au-vic-melbourne-imagery.openstreetmap.org/layer/melbourne-2020/{z}/{x}/{y}.webp"
+    const val TASMANIA_URL =
+        "https://services.thelist.tas.gov.au/arcgis/rest/services/Basemaps/Orthophoto/MapServer/tile/{z}/{y}/{x}"
+    const val TORONTO_URL =
+        "https://gis.toronto.ca/arcgis/rest/services/basemap/cot_ortho/MapServer/tile/{z}/{y}/{x}"
+    const val SAO_PAULO_URL =
+        "https://raster.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/wms?LAYERS=MOSAICO_ORTO_RGB_10CM_20CM&" +
+            "STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&FORMAT=image/png&TRANSPARENT=TRUE&" +
+            "WIDTH=256&HEIGHT=256&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap"
+    const val RIO_URL =
+        "https://pgeo3.rio.rj.gov.br/arcgis/services/Imagens/Mosaico_2024/ImageServer/WMSServer?" +
+            "FORMAT=image/png&TRANSPARENT=TRUE&VERSION=1.3.0&SERVICE=WMS&REQUEST=GetMap&" +
+            "LAYERS=Mosaico_2024&STYLES=&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}"
+    const val CURITIBA_URL =
+        "https://geocuritiba.ippuc.org.br/server/rest/services/Hosted/Ortofotos2019/MapServer/tile/{z}/{y}/{x}"
     const val FLANDERS_URL =
         "https://geo.api.vlaanderen.be/OMWRGBMRVL/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&" +
             "LAYER=omwrgbmrvl&STYLE=&FORMAT=image/png&TILEMATRIXSET=GoogleMapsVL&TILEMATRIX={z}&" +
@@ -359,10 +615,44 @@ object ServerDefaults {
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
                                     // Berlin city bounds (including Heiligensee and Konradshoehe; transparent
-                                    // outside Berlin; excluding Potsdam and Oranienburg).
+                                    // outside Berlin; excluding Potsdam and Oranienburg). Sits above Brandenburg.
                                     boxes =
                                         listOf(
                                             GeoBox(west = 13.08, south = 52.33, east = 13.77, north = 52.68),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Hamburg (LGV)",
+                            HAMBURG_URL,
+                            listOf(hamburgAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Hamburg (including Neuwerk; transparent outside; excluding Luebeck and Bremen).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 9.72, south = 53.39, east = 10.33, north = 53.74),
+                                            GeoBox(west = 8.48, south = 53.91, east = 8.53, north = 53.94),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Bremen",
+                            BREMEN_URL,
+                            listOf(bremenAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Bremen city and Bremerhaven (transparent outside; sits above Lower Saxony).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 8.48, south = 53.01, east = 9.00, north = 53.23),
+                                            GeoBox(west = 8.52, south = 53.49, east = 8.66, north = 53.61),
                                         ),
                                 ),
                         ),
@@ -402,6 +692,226 @@ object ServerDefaults {
                                         listOf(
                                             GeoBox(west = 9.58, south = 47.25, east = 13.86, north = 50.58),
                                             GeoBox(west = 8.95, south = 49.50, east = 9.65, north = 50.30),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Baden-Württemberg (LGL)",
+                            BADEN_WUERTTEMBERG_URL,
+                            listOf(bwAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Baden-Wuerttemberg stepped along the High Rhine and Lake Constance to keep
+                                    // Basel, Romanshorn and Bregenz outside while covering Weil am Rhein, Freiburg,
+                                    // Loerrach, Konstanz, Langenargen, Kressbronn, Stuttgart, Karlsruhe and Mannheim.
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 7.51, south = 47.60, east = 9.85, north = 49.79),
+                                            GeoBox(west = 7.60, south = 47.58, east = 7.66, north = 47.60),
+                                            GeoBox(west = 7.66, south = 47.53, east = 8.55, north = 47.60),
+                                            GeoBox(west = 9.50, south = 47.58, east = 9.65, north = 47.60),
+                                            GeoBox(west = 9.85, south = 47.62, east = 10.50, north = 49.79),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Hesse (HVBG)",
+                            HESSE_URL,
+                            listOf(hesseAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = 16,
+                                    maxZoom = 19,
+                                    // Hesse (DOP20 serves from tile zoom 16; transparent below z16 and outside Hesse).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 7.77, south = 49.39, east = 10.25, north = 51.66),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Lower Saxony (LGLN)",
+                            LOWER_SAXONY_URL,
+                            listOf(lowerSaxonyAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Lower Saxony stepped along the state borders (keeps Goettingen, Hannover,
+                                    // Osnabrueck, Oldenburg, Emden and Lueneburg inside while excluding Essen,
+                                    // Dortmund, Bielefeld, Muenster, Kassel and Luebeck).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 9.50, south = 51.29, east = 10.70, north = 51.75),
+                                            GeoBox(west = 9.15, south = 51.75, east = 10.70, north = 52.00),
+                                            GeoBox(west = 7.85, south = 52.00, east = 11.10, north = 52.25),
+                                            GeoBox(west = 6.70, south = 52.25, east = 11.10, north = 52.75),
+                                            GeoBox(west = 7.15, south = 52.75, east = 11.61, north = 53.30),
+                                            GeoBox(west = 7.00, south = 53.30, east = 10.85, north = 53.52),
+                                            GeoBox(west = 6.65, south = 53.52, east = 9.80, north = 53.90),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Schleswig-Holstein",
+                            SCHLESWIG_HOLSTEIN_URL,
+                            listOf(shAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Schleswig-Holstein stepped along the Danish border and Fehmarn Belt (keeps
+                                    // Flensburg, Suederluegum, Neukirchen, Sylt, Fehmarn and Helgoland inside
+                                    // while keeping Toender, Soenderborg, Aabenraa and Lolland outside).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 8.28, south = 53.36, east = 10.05, north = 54.85),
+                                            GeoBox(west = 10.05, south = 53.36, east = 11.32, north = 54.55),
+                                            GeoBox(west = 8.28, south = 54.85, east = 9.48, north = 54.89),
+                                            GeoBox(west = 8.28, south = 54.89, east = 8.70, north = 55.06),
+                                            GeoBox(west = 7.85, south = 54.16, east = 7.93, north = 54.21),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Brandenburg (LGB)",
+                            BRANDENBURG_URL,
+                            listOf(brandenburgAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Brandenburg stepped along the state borders (excludes Magdeburg and Halle).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 13.15, south = 51.35, east = 14.77, north = 51.75),
+                                            GeoBox(west = 12.90, south = 51.75, east = 14.77, north = 52.00),
+                                            GeoBox(west = 12.22, south = 52.00, east = 14.77, north = 52.75),
+                                            GeoBox(west = 11.88, south = 52.75, east = 14.77, north = 53.00),
+                                            GeoBox(west = 11.26, south = 53.00, east = 14.50, north = 53.30),
+                                            GeoBox(west = 13.75, south = 53.30, east = 14.30, north = 53.57),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Saxony (GeoSN)",
+                            SAXONY_URL,
+                            listOf(saxonyAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Saxony stepped along the Czech border (keeps Plauen, Chemnitz, Dresden,
+                                    // Bad Schandau and Zittau inside; keeps Karlovy Vary and Usti outside).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 11.86, south = 50.16, east = 12.60, north = 51.69),
+                                            GeoBox(west = 12.60, south = 50.40, east = 13.70, north = 51.69),
+                                            GeoBox(west = 13.70, south = 50.70, east = 15.05, north = 51.69),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Saxony-Anhalt",
+                            SAXONY_ANHALT_URL,
+                            listOf(saxonyAnhaltAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Saxony-Anhalt stepped along the state borders (excludes Berlin, Potsdam,
+                                    // Leipzig, Erfurt, Weimar and Wolfsburg).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 11.50, south = 50.93, east = 12.35, north = 51.25),
+                                            GeoBox(west = 10.90, south = 51.25, east = 12.25, north = 51.50),
+                                            GeoBox(west = 10.56, south = 51.50, east = 13.15, north = 52.00),
+                                            GeoBox(west = 10.90, south = 52.00, east = 12.25, north = 52.50),
+                                            GeoBox(west = 11.00, south = 52.50, east = 12.18, north = 53.04),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Mecklenburg-Vorpommern",
+                            MECKLENBURG_URL,
+                            listOf(mvAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 10.58, south = 53.10, east = 14.43, north = 54.70),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Rhineland-Palatinate",
+                            RLP_URL,
+                            listOf(rlpAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Rhineland-Palatinate stepped along the state borders (excludes Cologne,
+                                    // Bonn, Siegen, Karlsruhe and Wiesbaden).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 8.10, south = 48.96, east = 8.40, north = 49.02),
+                                            GeoBox(west = 7.25, south = 49.02, east = 8.51, north = 49.50),
+                                            GeoBox(west = 6.11, south = 49.50, east = 8.45, north = 50.25),
+                                            GeoBox(west = 6.45, south = 50.25, east = 8.20, north = 50.52),
+                                            GeoBox(west = 6.88, south = 50.52, east = 8.15, north = 50.61),
+                                            GeoBox(west = 7.20, south = 50.61, east = 8.20, north = 50.75),
+                                            GeoBox(west = 7.58, south = 50.75, east = 8.00, north = 50.94),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Saarland (LVGL)",
+                            SAARLAND_URL,
+                            listOf(saarlandAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 6.35, south = 49.10, east = 7.43, north = 49.65),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Thuringia (TLBG)",
+                            THURINGIA_URL,
+                            listOf(thuringiaAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Thuringia stepped along the state borders (excludes Leipzig, Halle,
+                                    // Zwickau, Plauen, Hof, Coburg and Goettingen).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 10.42, south = 50.20, east = 11.92, north = 50.50),
+                                            GeoBox(west = 9.88, south = 50.50, east = 12.32, north = 50.75),
+                                            GeoBox(west = 9.88, south = 50.75, east = 12.65, north = 51.05),
+                                            GeoBox(west = 10.10, south = 51.05, east = 12.55, north = 51.25),
+                                            GeoBox(west = 9.90, south = 51.25, east = 11.50, north = 51.50),
+                                            GeoBox(west = 10.35, south = 51.50, east = 10.90, north = 51.65),
                                         ),
                                 ),
                         ),
@@ -520,6 +1030,107 @@ object ServerDefaults {
                                 ),
                         ),
                         ServerEntry(
+                            "Veneto (AGEA 2024)",
+                            VENETO_URL,
+                            listOf(venetoAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = 14,
+                                    maxZoom = 20,
+                                    // Veneto (Venice, Verona, Padua, Belluno; solid black outside Veneto
+                                    // stripped to transparent; 2024 imagery from zoom 14).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 10.62, south = 44.78, east = 13.10, north = 46.68),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "South Tyrol",
+                            SOUTH_TYROL_URL,
+                            listOf(southTyrolAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Autonomous Province of Bolzano (Bolzano, Merano, Brixen; transparent
+                                    // outside South Tyrol).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 10.37, south = 46.21, east = 12.50, north = 47.10),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Lombardy",
+                            LOMBARDY_URL,
+                            listOf(lombardyAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    // Lombardy (Milan, Bergamo, Brescia, Como; transparent outside Lombardy
+                                    // via png32); two boxes, so a start in Lucerne does not ask it for Ticino.
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 8.49, south = 44.67, east = 11.43, north = 46.25),
+                                            GeoBox(west = 9.20, south = 46.25, east = 11.43, north = 46.64),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Finland (MML)",
+                            FINLAND_MML_URL,
+                            listOf(finlandAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 18,
+                                    // Finland including Aland and Lapland (excludes Tallinn, Murmansk and Tromso;
+                                    // solid white border wedges stripped to transparent).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 19.45, south = 59.75, east = 31.60, north = 65.50),
+                                            GeoBox(west = 20.55, south = 65.50, east = 30.10, north = 70.10),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Stockholm",
+                            STOCKHOLM_URL,
+                            listOf(stockholmAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Stockholm municipality (solid white border wedges stripped to transparent).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 17.76, south = 59.23, east = 18.20, north = 59.44),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Gothenburg",
+                            GOTHENBURG_URL,
+                            listOf(gothenburgAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 11.69, south = 57.55, east = 12.24, north = 57.87),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
                             "Japan (GSI)",
                             JAPAN_GSI_URL,
                             listOf(japanGsi),
@@ -544,6 +1155,23 @@ object ServerDefaults {
                                 ),
                         ),
                         ServerEntry(
+                            "ACT (Canberra)",
+                            ACT_URL,
+                            listOf(actAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    // Australian Capital Territory (black border tiles stripped so New South
+                                    // Wales shows seamlessly around the border).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 148.74, south = -35.93, east = 149.42, north = -35.12),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
                             "New South Wales",
                             NSW_URL,
                             listOf(nswAerial),
@@ -557,6 +1185,7 @@ object ServerDefaults {
                                     // rather than transparent ones; includes Moama, Barooga, Barham, Gol Gol,
                                     // Corowa, Albury, Deniliquin, Kosciuszko, Broken Hill and Tweed Heads while
                                     // excluding Shepparton, Wangaratta, Kerang, Brisbane, Gold Coast and Melbourne).
+                                    // Sits above Queensland so Tweed Heads keeps NSW's sharp imagery.
                                     boxes =
                                         listOf(
                                             GeoBox(west = 141.00, south = -34.22, east = 153.70, north = -28.15),
@@ -565,6 +1194,119 @@ object ServerDefaults {
                                             GeoBox(west = 144.65, south = -36.12, east = 145.00, north = -35.90),
                                             GeoBox(west = 145.60, south = -36.12, east = 150.40, north = -35.90),
                                             GeoBox(west = 148.10, south = -37.55, east = 150.20, north = -36.12),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Queensland",
+                            QUEENSLAND_URL,
+                            listOf(qldAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    // Queensland stepped along the NSW border (includes Brisbane, Gold Coast,
+                                    // Coolangatta, Currumbin Valley, Warwick, Cairns, Townsville and Goondiwindi;
+                                    // excludes Byron Bay and Lismore, where NSW sits above Queensland anyway).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 137.99, south = -28.18, east = 153.65, north = -9.50),
+                                            GeoBox(west = 140.99, south = -29.05, east = 152.35, north = -28.18),
+                                            GeoBox(west = 153.20, south = -28.24, east = 153.65, north = -28.18),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Melbourne",
+                            MELBOURNE_URL,
+                            listOf(melbourneAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    // City of Melbourne (solid white border wedges stripped to transparent).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 144.90, south = -37.85, east = 144.99, north = -37.77),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Tasmania (LISTmap)",
+                            TASMANIA_URL,
+                            listOf(tasmaniaAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 143.80, south = -43.70, east = 148.50, north = -39.55),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Toronto",
+                            TORONTO_URL,
+                            listOf(torontoAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = -79.64, south = 43.58, east = -79.11, north = 43.86),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "São Paulo (GeoSampa)",
+                            SAO_PAULO_URL,
+                            listOf(saoPauloAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    // Sao Paulo municipality (solid white outside city stripped to transparent).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = -46.83, south = -24.01, east = -46.36, north = -23.35),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Rio de Janeiro",
+                            RIO_URL,
+                            listOf(rioAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    // Rio de Janeiro municipality (solid white outside city stripped to transparent).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = -43.80, south = -23.09, east = -43.09, north = -22.74),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Curitiba (IPPUC)",
+                            CURITIBA_URL,
+                            listOf(curitibaAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = -49.40, south = -25.65, east = -49.18, north = -25.34),
                                         ),
                                 ),
                         ),

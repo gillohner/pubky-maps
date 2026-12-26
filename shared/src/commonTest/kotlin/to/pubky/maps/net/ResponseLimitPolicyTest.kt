@@ -230,6 +230,11 @@ class ResponseLimitPolicyTest {
                 )
             val routing = HttpRouting(routeClient, servers = { listOf("https://huge200.example", "https://huge400.example") })
             assertEquals(RouteAnswer.Unreachable, routing.route(listOf(point, GeoPoint(47.38, 8.55)), TravelMode.Walk))
+            val matrixRouting = HttpRouting(routeClient, servers = { listOf("https://huge200.example") })
+            assertEquals(
+                listOf<Double?>(null),
+                matrixRouting.detourSeconds(point, GeoPoint(47.38, 8.55), listOf(GeoPoint(47.378, 8.545)), TravelMode.Car),
+            )
 
             // Transit routing (plan & trip > ROUTE_BYTES, and Swiss connections > SMALL_API_BYTES ignored)
             val transitClient =

@@ -92,10 +92,7 @@ fun ListRoute(
     val own by writes.own.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { writes.refreshLists() }
     val links = remember(target, page) { links(writes, target, page) }
-    val choices =
-        DataKind.Lists.choices
-            .map(Kept::of)
-            .filter { signedIn || it == Kept.Phone }
+    val choices = listStorageChoices(settings, signedIn)
     val preferred = Kept.of(settings.storage(DataKind.Lists))
     var draft by rememberSaveable(stateSaver = NewCollectionDraft.Saver) { mutableStateOf(NewCollectionDraft()) }
     var newKept by rememberSaveable { mutableStateOf(if (preferred in choices) preferred else Kept.Phone) }
@@ -151,12 +148,17 @@ fun SavedRoute(
     initialBookmarks: Boolean = false,
     initialCollection: String? = null,
     onMissingCollection: () -> Unit = onBack,
+    settings: AppSettings? = null,
+    allowCollectionEdits: Boolean = true,
 ) {
     val own by writes.own.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         onRefresh()
         writes.refreshLists()
     }
+    val keptChoices = listStorageChoices(settings, signedIn)
+    val preferred = settings?.let { Kept.of(it.storage(DataKind.Lists)) } ?: Kept.Private
+    val defaultKept = if (preferred in keptChoices) preferred else Kept.Phone
     SavedScreen(
         state =
             SavedScreenState(
@@ -179,15 +181,51 @@ fun SavedRoute(
                 points = own.points,
                 refreshing = refreshing || own.listsLoading,
                 signedIn = signedIn,
+                keptChoices = keptChoices,
+                defaultKept = defaultKept,
             ),
         onOpen = { place, name -> onOpen(place, savedPagePoint(place, name, own)) },
         onBack = onBack,
         onShareFile = onShareFile,
         messages = messages,
+        writeMessages = if (allowCollectionEdits) writes.messages else emptyFlow(),
+        onCreateList = if (allowCollectionEdits) { name, desc, kept -> writes.createList(null, name, kept, desc) } else null,
+        onRemoveFromList =
+            if (allowCollectionEdits) {
+                { place, name, list ->
+                    val target =
+                        WriteTarget(
+                            uri = place,
+                            name = name ?: list.names[place] ?: own.names[place],
+                            point = list.points[place] ?: own.points[place],
+                            pointPage = place in own.pointPlaces,
+                            // Kept summaries already live in WriteController with their partial flag;
+                            // passing text here with summaryPartial = false would mark a partial one full.
+                            summary = null,
+                        )
+                    writes.removeFromList(target, setOf(writes.normalize(place)), list)
+                }
+            } else {
+                null
+            },
+        onDeleteList = if (allowCollectionEdits) writes::deleteList else null,
         initialBookmarks = initialBookmarks,
         initialCollection = initialCollection,
         onMissingCollection = onMissingCollection,
     )
+}
+
+internal fun listStorageChoices(
+    settings: AppSettings?,
+    signedIn: Boolean,
+): List<Kept> {
+    val all =
+        if (settings != null) {
+            DataKind.Lists.choices.map(Kept::of)
+        } else {
+            listOf(Kept.Phone, Kept.Private, Kept.Public)
+        }
+    return all.filter { signedIn || it == Kept.Phone }
 }
 
 /**

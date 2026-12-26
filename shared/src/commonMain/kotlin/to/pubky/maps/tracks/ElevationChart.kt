@@ -35,11 +35,13 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.elevationValueAndUnit
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.isAppDark
-import kotlin.math.roundToInt
 
 /**
  * How high a track is along its length: its [profile] as a filled line from its start (left) to its
@@ -63,7 +65,8 @@ internal fun ElevationChart(
     val line = if (isAppDark) MapColors.TrackProfileDark else MapColors.Track
     val edge = MaterialTheme.colorScheme.outlineVariant
     val sheet = MapSurfaces.sheet
-    val spoken = profileDescription(profile)
+    val unit = currentDistanceUnit
+    val spoken = profileDescription(profile, unit)
     val markAt = mark?.coerceIn(0.0, 1.0)
     val markHeight = markAt?.let { heightAt(profile.heights, it) }
     // Read at each move: a new action from the caller (each mark recomposes it) does not restart a drag.
@@ -74,7 +77,7 @@ internal fun ElevationChart(
             contentDescription = spoken
             // TalkBack reads the marked point after the chart's heights: "At 1.2 km, 523 m".
             if (markAt != null && markHeight != null) {
-                stateDescription = markSpoken(markAt * length, markHeight)
+                stateDescription = markSpoken(markAt * length, markHeight, unit)
             } else if (onMark != null) {
                 // Not the "0 percent" Compose would give a slider at its start.
                 stateDescription = NO_MARK_SPOKEN
@@ -141,7 +144,7 @@ internal fun ElevationChart(
             }
             if (markAt != null && markHeight != null) {
                 Text(
-                    markLabel(markAt * length, markHeight),
+                    markLabel(markAt * length, markHeight, unit),
                     style = MaterialTheme.typography.labelMedium,
                     // On the sheet's colour, so the line under it does not cross the words.
                     modifier =
@@ -158,12 +161,12 @@ internal fun ElevationChart(
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                metres(profile.highest),
+                elevationText(profile.highest, unit),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                metres(profile.lowest),
+                elevationText(profile.lowest, unit),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -199,9 +202,21 @@ private fun widthFraction(
 /** What TalkBack says of a chart that can mark a point before one is marked. */
 internal const val NO_MARK_SPOKEN = "No point marked"
 
-/** "869 m", with a no-break space so the unit stays with its number. */
-private fun metres(height: Double): String = "${height.roundToInt()} m"
+/** "869 m" or "2851 ft", with a no-break space so the unit stays with its number. */
+private fun elevationText(
+    height: Double,
+    unit: DistanceUnit,
+): String {
+    val (value, symbol) = elevationValueAndUnit(height, unit)
+    return "$value\u00A0$symbol"
+}
 
 /** What TalkBack reads for the chart: "Elevation profile, lowest 408 m, highest 869 m". */
-internal fun profileDescription(profile: ElevationProfile): String =
-    "Elevation profile, lowest ${profile.lowest.roundToInt()} m, highest ${profile.highest.roundToInt()} m"
+internal fun profileDescription(
+    profile: ElevationProfile,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String {
+    val (low, lowUnit) = elevationValueAndUnit(profile.lowest, unit)
+    val (high, highUnit) = elevationValueAndUnit(profile.highest, unit)
+    return "Elevation profile, lowest $low $lowUnit, highest $high $highUnit"
+}

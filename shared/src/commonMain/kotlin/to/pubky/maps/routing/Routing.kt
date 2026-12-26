@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.net.ResponseLimits
@@ -67,6 +68,55 @@ suspend fun Routing.route(
 ): RouteAnswer = route(listOf(from, to), mode)
 
 /**
+ * Computes extra travel time in seconds for detouring via each candidate in [candidates] between
+ * [origin] and [nextTarget] using the server's matrix endpoint when supported.
+ */
+interface MatrixRouting {
+    suspend fun detourSeconds(
+        origin: GeoPoint,
+        nextTarget: GeoPoint,
+        candidates: List<GeoPoint>,
+        mode: TravelMode,
+    ): List<Double?>
+}
+
+/**
+ * Extra travel time in seconds for each candidate in [candidates] when inserted between [origin]
+ * and [nextTarget] for [mode]; uses [MatrixRouting] when available, else falls back to routing
+ * individual candidates (capped to [MAX_FALLBACK_DETOUR_ROUTES]).
+ */
+suspend fun Routing.computeDetourSeconds(
+    origin: GeoPoint,
+    nextTarget: GeoPoint,
+    candidates: List<GeoPoint>,
+    mode: TravelMode,
+): List<Double?> {
+    if (candidates.isEmpty()) return emptyList()
+    if (this is MatrixRouting) return detourSeconds(origin, nextTarget, candidates, mode)
+    return routeDetourFallback(this, origin, nextTarget, candidates, mode)
+}
+
+internal const val MAX_FALLBACK_DETOUR_ROUTES = 5
+
+private suspend fun routeDetourFallback(
+    routing: Routing,
+    origin: GeoPoint,
+    nextTarget: GeoPoint,
+    candidates: List<GeoPoint>,
+    mode: TravelMode,
+): List<Double?> {
+    val direct = (routing.route(listOf(origin, nextTarget), mode) as? RouteAnswer.Found)?.route?.seconds
+    return candidates.mapIndexed { index, point ->
+        if (direct == null || index >= MAX_FALLBACK_DETOUR_ROUTES) {
+            null
+        } else {
+            val via = (routing.route(listOf(origin, point, nextTarget), mode) as? RouteAnswer.Found)?.route?.seconds
+            via?.let { (it - direct).coerceAtLeast(0.0) }
+        }
+    }
+}
+
+/**
  * Valhalla over HTTP: asks the servers of the list in order ([servers] is read at every route, so a
  * settings change applies to the next one) and moves to the next one when a server fails (no
  * connection, timeout, error status, an answer it cannot read; a 429 is skipped until its Retry-After
@@ -81,7 +131,9 @@ class HttpRouting(
     clock: Clock = Clock.System,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val spacing: Duration = 1.seconds,
-) : Routing {
+    private val units: () -> DistanceUnit = { DistanceUnit.Kilometres },
+) : Routing,
+    MatrixRouting {
     private val fallback = ServerFallback(clock)
     private val mutex = Mutex()
     private val lastRequest = HashMap<String, TimeMark>()
@@ -90,7 +142,8 @@ class HttpRouting(
         points: List<GeoPoint>,
         mode: TravelMode,
     ): RouteAnswer {
-        val body = valhallaRouteBody(points, mode)
+        val routeUnits = units()
+        val body = valhallaRouteBody(points, mode, routeUnits)
         var refusal: RouteAnswer.NoRoute? = null
         val answer =
             fallback.first(servers()) { server ->
@@ -103,7 +156,7 @@ class HttpRouting(
                     when {
                         response.status.isSuccess() -> {
                             val text = response.readLimitedText(ResponseLimits.ROUTE_BYTES)
-                            val route = withContext(Dispatchers.Default) { parseValhallaRoute(text) }
+                            val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
                             RouteAnswer.Found(route, server)
                         }
 
@@ -127,6 +180,85 @@ class HttpRouting(
         }
     }
 
+    override suspend fun detourSeconds(
+        origin: GeoPoint,
+        nextTarget: GeoPoint,
+        candidates: List<GeoPoint>,
+        mode: TravelMode,
+    ): List<Double?> {
+        if (candidates.isEmpty()) return emptyList()
+        val fromOriginBody = valhallaMatrixBody(listOf(origin), listOf(nextTarget) + candidates, mode)
+        val toTargetBody = valhallaMatrixBody(candidates, listOf(nextTarget), mode)
+        var matrixRejected = false
+        val answer =
+            fallback.first(servers()) { server ->
+                val fromOriginText =
+                    postValhallaJson(server, valhallaMatrixUrl(server), fromOriginBody)
+                        ?: run {
+                            matrixRejected = true
+                            throw MatrixUnsupportedException()
+                        }
+                val toTargetText =
+                    postValhallaJson(server, valhallaMatrixUrl(server), toTargetBody)
+                        ?: run {
+                            matrixRejected = true
+                            throw MatrixUnsupportedException()
+                        }
+                withContext(Dispatchers.Default) {
+                    val legOne = parseValhallaMatrixTimes(fromOriginText).firstOrNull().orEmpty()
+                    val legTwo = parseValhallaMatrixTimes(toTargetText)
+                    val direct = legOne.firstOrNull()
+                    candidates.indices.map { i ->
+                        val toCand = legOne.getOrNull(i + 1)
+                        val fromCand = legTwo.getOrNull(i)?.firstOrNull()
+                        if (direct != null && toCand != null && fromCand != null) {
+                            (toCand + fromCand - direct).coerceAtLeast(0.0)
+                        } else {
+                            null
+                        }
+                    }
+                }
+            }
+        return when (answer) {
+            is SourceAnswer.Answered -> {
+                answer.value
+            }
+
+            SourceAnswer.Unreachable -> {
+                if (matrixRejected) routeDetourFallback(this, origin, nextTarget, candidates, mode) else List(candidates.size) { null }
+            }
+        }
+    }
+
+    /** Posts [body] to [url] on [server] respecting [waitTurn]; returns null when matrix is unsupported or rejects candidates. */
+    private suspend fun postValhallaJson(
+        server: String,
+        url: String,
+        body: String,
+    ): String? {
+        waitTurn(server)
+        return client.postLimited(url, ResponseLimits.ROUTE_BYTES, block = {
+            contentType(ContentType.Application.Json)
+            header(HttpHeaders.Accept, "application/json")
+            setBody(body)
+        }) { response ->
+            when {
+                response.status.isSuccess() -> {
+                    response.readLimitedText(ResponseLimits.ROUTE_BYTES)
+                }
+
+                response.status in MATRIX_UNSUPPORTED_STATUSES -> {
+                    null
+                }
+
+                else -> {
+                    response.throwIfNotSuccess()
+                    error("Unreachable non-success status ${response.status}")
+                }
+            }
+        }
+    }
+
     /** Waits until [spacing] has passed since the last request to [server], and takes the turn. */
     private suspend fun waitTurn(server: String) {
         mutex.withLock {
@@ -140,8 +272,16 @@ class HttpRouting(
     }
 }
 
+private class MatrixUnsupportedException : Exception()
+
+private val MATRIX_UNSUPPORTED_STATUSES =
+    setOf(HttpStatusCode.BadRequest, HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed, HttpStatusCode.NotImplemented)
+
 /** Valhalla's route endpoint on [server]. */
 fun valhallaRouteUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("route") }.buildString()
+
+/** Valhalla's matrix endpoint on [server]. */
+fun valhallaMatrixUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("sources_to_targets") }.buildString()
 
 /** Timeouts of one route: a long route takes Valhalla a few seconds, longer means the server is stuck. */
 private const val CONNECT_TIMEOUT_MS = 5_000L

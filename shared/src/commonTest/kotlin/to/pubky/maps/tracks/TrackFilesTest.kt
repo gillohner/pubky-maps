@@ -1,10 +1,12 @@
 package to.pubky.maps.tracks
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.TestClock
@@ -19,6 +21,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TrackFilesTest {
     private val gpx =
         """<gpx><trk><name>Ride</name><trkseg><trkpt lat="1" lon="1"/><trkpt lat="1.01" lon="1"/></trkseg></trk></gpx>"""
@@ -454,7 +457,13 @@ class TrackFilesTest {
             kept.reading.complete(Unit)
             runCurrent()
             assertEquals(1, shared.size)
-            // Once handed over, a tap shares it again.
+            // Right after handover (within the 1 s cooldown), a second tap is still ignored.
+            files.share { shared += it }
+            runCurrent()
+            assertEquals(1, shared.size)
+            // After the cooldown, a tap shares it again.
+            advanceTimeBy(SHARE_COOLDOWN_MS)
+            runCurrent()
             files.share { shared += it }
             runCurrent()
             assertEquals(2, shared.size)

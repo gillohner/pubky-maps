@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -25,6 +26,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +49,7 @@ import kotlinx.coroutines.launch
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.tracks.SharedFile
+import to.pubky.maps.tracks.rememberShareCooldown
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
@@ -94,6 +97,10 @@ data class SavedScreenState(
     val refreshing: Boolean = false,
     /** Signed in: bookmarks and collections on the homeserver are shown too. */
     val signedIn: Boolean = false,
+    /** Storage choices offered when creating a collection from Bookmarks. */
+    val keptChoices: List<Kept> = Kept.entries.toList(),
+    /** Default storage choice when creating a collection from Bookmarks. */
+    val defaultKept: Kept = Kept.Private,
 )
 
 /**
@@ -114,6 +121,10 @@ fun SavedScreen(
     onBack: () -> Unit,
     onShareFile: ((SharedFile) -> Unit)? = null,
     messages: Flow<String> = emptyFlow(),
+    writeMessages: Flow<WriteMessage> = emptyFlow(),
+    onCreateList: ((name: String, description: String, kept: Kept) -> Unit)? = null,
+    onRemoveFromList: ((place: String, name: String?, list: OwnList) -> Unit)? = null,
+    onDeleteList: ((list: OwnList) -> Unit)? = null,
     initialBookmarks: Boolean = false,
     initialCollection: String? = null,
     onMissingCollection: () -> Unit = onBack,
@@ -123,6 +134,9 @@ fun SavedScreen(
     // The take of the account the open collection was last kept or opened for.
     var openFor by rememberSaveable(stateSaver = AccountTakeSaver) { mutableStateOf<AccountTake?>(null) }
     var bookmarksOpen by rememberSaveable { mutableStateOf(initialBookmarks && initialCollection == null) }
+    var newCollectionOpen by rememberSaveable { mutableStateOf(false) }
+    var focusNewRow by remember { mutableStateOf(false) }
+    var confirmDeleteUri by rememberSaveable { mutableStateOf<String?>(null) }
     // Read from the state each time, so the page shows the collection as it changes. A collection
     // missing from it is forgotten once all the collections are known without it (removed on another
     // device, none left, signed out); until then it is kept, as a screen restored after Android
@@ -141,6 +155,12 @@ fun SavedScreen(
             open == null && (state.listsKnown || retaken) -> openList = null
             state.take != null -> openFor = state.take
         }
+    }
+    LaunchedEffect(open, confirmDeleteUri) {
+        if (confirmDeleteUri != null && open?.uri != confirmDeleteUri) confirmDeleteUri = null
+    }
+    LaunchedEffect(onCreateList) {
+        if (onCreateList == null) newCollectionOpen = false
     }
     SystemBack(enabled = !openedDirectly && (open != null || bookmarksOpen)) {
         openList = null
@@ -168,6 +188,9 @@ fun SavedScreen(
             snackbars.showSnackbar(text, duration = SnackbarDuration.Short)
         }
     }
+    LaunchedEffect(writeMessages) {
+        writeMessages.collect { message -> launch { snackbars.showWriteMessage(message) } }
+    }
     // The open page's places as a file, and what the message after the share says; null on the
     // overview, which lists collections too, and where no place has a point.
     val share: (() -> PlacesGpx?)? =
@@ -185,6 +208,35 @@ fun SavedScreen(
             }
         }
     val shareFile = onShareFile.takeIf { share != null }
+    val shareCooldown = rememberShareCooldown(open?.uri to bookmarksOpen)
+    val deleting = open?.takeIf { confirmDeleteUri == it.uri }
+    if (deleting != null && onDeleteList != null) {
+        DeleteCollectionDialog(
+            list = deleting,
+            onConfirm = {
+                confirmDeleteUri = null
+                onDeleteList(deleting)
+                if (openedDirectly) onBack() else openList = null
+            },
+            onDismiss = { confirmDeleteUri = null },
+        )
+    }
+    if (newCollectionOpen && onCreateList != null) {
+        NewCollectionPage(
+            keptChoices = state.keptChoices,
+            defaultKept = state.defaultKept,
+            onCreate = { name, description, kept ->
+                onCreateList(name, description, kept)
+                focusNewRow = true
+                newCollectionOpen = false
+            },
+            onClose = {
+                focusNewRow = true
+                newCollectionOpen = false
+            },
+        )
+        return
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
@@ -224,23 +276,31 @@ fun SavedScreen(
                     // control is shown only when it works.
                     if (shareFile != null && share != null) {
                         IconButton(onClick = {
-                            // Written on the tap, not on each recomposition: a few hundred waypoints at most.
-                            val gpx = share() ?: return@IconButton
-                            shareFile(gpx.file)
-                            val leftOut = if (open != null) collectionLeftOutText(gpx.leftOut) else bookmarksLeftOutText(gpx.leftOut)
-                            leftOut?.let { text ->
-                                // Until dismissed: the share sheet covers it and the user may be in
-                                // the other app for a while, so a timed one would be gone unseen.
-                                scope.launch {
-                                    snackbars.currentSnackbarData?.dismiss()
-                                    snackbars.showSnackbar(text, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+                            shareCooldown.runNow {
+                                // Written on the tap, not on each recomposition: a few hundred waypoints at most.
+                                val gpx = share() ?: return@runNow false
+                                shareFile(gpx.file)
+                                val leftOut = if (open != null) collectionLeftOutText(gpx.leftOut) else bookmarksLeftOutText(gpx.leftOut)
+                                leftOut?.let { text ->
+                                    // Until dismissed: the share sheet covers it and the user may be in
+                                    // the other app for a while, so a timed one would be gone unseen.
+                                    scope.launch {
+                                        snackbars.currentSnackbarData?.dismiss()
+                                        snackbars.showSnackbar(text, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+                                    }
                                 }
+                                true
                             }
                         }) {
                             Icon(
                                 AppIcons.ExportFile,
                                 contentDescription = if (open != null) "Share collection as GPX file" else "Share bookmarks as GPX file",
                             )
+                        }
+                    }
+                    if (open != null && onDeleteList != null && (open.kept == Kept.Phone || state.signedIn)) {
+                        IconButton(onClick = { confirmDeleteUri = open.uri }) {
+                            Icon(AppIcons.Delete, contentDescription = "Delete collection")
                         }
                     }
                 },
@@ -250,7 +310,13 @@ fun SavedScreen(
         PageColumnBox(barsPadding) { padding ->
             when {
                 open != null -> {
-                    CollectionPage(open, state, padding, onOpen)
+                    CollectionPage(
+                        open,
+                        state,
+                        padding,
+                        onOpen,
+                        onRemoveFromList = onRemoveFromList,
+                    )
                 }
 
                 openedDirectly && initialCollection != null -> {
@@ -266,7 +332,16 @@ fun SavedScreen(
                 }
 
                 else -> {
-                    BookmarksOverview(state, padding, overviewScroll, openBookmarks, openCollection)
+                    BookmarksOverview(
+                        state,
+                        padding,
+                        overviewScroll,
+                        openBookmarks,
+                        openCollection,
+                        focusNewRow = focusNewRow,
+                        onNewRowFocusTaken = { focusNewRow = false },
+                        onNewList = onCreateList?.let { { newCollectionOpen = true } },
+                    )
                 }
             }
         }
@@ -326,6 +401,9 @@ private fun BookmarksOverview(
     scroll: LazyListState,
     onOpenBookmarks: () -> Unit,
     onOpenList: (uri: String) -> Unit,
+    focusNewRow: Boolean = false,
+    onNewRowFocusTaken: () -> Unit = {},
+    onNewList: (() -> Unit)? = null,
 ) {
     val listsKept = pageKept(state.lists.map { it.kept })
     LazyColumn(state = scroll, contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
@@ -344,8 +422,25 @@ private fun BookmarksOverview(
             )
         }
         item(key = "lists-title") { SectionHeader("Your collections") }
+        if (onNewList != null) {
+            item(key = "new-collection") {
+                NewCollectionRow(
+                    takeFocus = focusNewRow,
+                    onFocusTaken = onNewRowFocusTaken,
+                    onOpen = onNewList,
+                )
+            }
+        }
         if (state.lists.isEmpty()) {
-            item(key = "lists-empty") { PageIntro("Collections you make show here. Tap Add to collection on a place's page.") }
+            item(key = "lists-empty") {
+                val hint =
+                    if (onNewList != null) {
+                        "Collections you make show here."
+                    } else {
+                        "Collections you make show here. Tap Add to collection on a place's page."
+                    }
+                PageIntro(hint)
+            }
         }
         if (listsKept != null) item(key = "lists-kept") { KeptPageLine(listsKept, state.lists.any { it.kept != listsKept }) }
         items(state.lists, key = { "list:${it.uri}" }) { list ->
@@ -423,9 +518,11 @@ private fun CollectionPage(
     state: SavedScreenState,
     padding: PaddingValues,
     onOpen: (place: String, name: String?) -> Unit,
+    onRemoveFromList: ((place: String, name: String?, list: OwnList) -> Unit)? = null,
 ) {
     val names = list.items.associateWith { list.names[it] ?: state.names[it] }
     val entriesToTellApart = rowsToTellApart(list.items.map { RowText(it, names[it], state.summaries[it]) })
+    val canRemove = onRemoveFromList != null && (list.kept == Kept.Phone || state.signedIn)
     LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "about") {
@@ -454,6 +551,19 @@ private fun CollectionPage(
                 headlineContent = { Text(name ?: placeText(place), maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
                 supportingContent = line?.let { { Text(it, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis) } },
                 leadingContent = { Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                trailingContent =
+                    if (canRemove) {
+                        {
+                            IconButton(onClick = { onRemoveFromList(place, name, list) }) {
+                                Icon(
+                                    AppIcons.Close,
+                                    contentDescription = "Remove ${name ?: placeText(place)} from ${list.name}",
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 modifier = Modifier.clickable { onOpen(place, name) },
             )
         }
@@ -467,10 +577,58 @@ private fun CollectionPage(
     }
 }
 
-/** Where a collection is kept and how many places it holds ("Public · 2 places"). */
+/** Where a collection is kept (with a plain sentence) and how many places it holds ("Public · 2 places"). */
 @Composable
 private fun CollectionFacts(list: OwnList) {
-    KeptLine(list.kept) { Text(list.placesText) }
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        KeptLine(list.kept) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (list.pending) {
+                    TextIcon(AppIcons.Schedule, contentDescription = null, size = PendingIconSize)
+                    Spacer(Modifier.width(Space.xs))
+                }
+                Text(rowFactsText(list.placesText, list.pending))
+            }
+        }
+        Text(
+            list.kept.explanation,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun DeleteCollectionDialog(
+    list: OwnList,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val where =
+        if (list.kept == Kept.Phone) {
+            "This removes the collection from this phone. Bookmarked places stay bookmarked."
+        } else {
+            "This deletes the collection from your homeserver. Bookmarked places stay bookmarked."
+        }
+    val extra =
+        if (list.otherItems > 0) {
+            "\n\nIt also holds ${list.otherItemsText} from other Pubky apps, which will be removed too."
+        } else {
+            ""
+        }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete “${list.name}”?") },
+        text = { Text(where + extra) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Delete", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 /**

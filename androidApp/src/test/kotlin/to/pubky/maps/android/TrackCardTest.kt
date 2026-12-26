@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import kotlinx.datetime.TimeZone
@@ -38,8 +39,11 @@ import to.pubky.maps.tracks.ElevationProfile
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackPanel
+import to.pubky.maps.tracks.TrackSheet
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetFrame
+import to.pubky.maps.ui.SheetStop
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
@@ -81,6 +85,47 @@ class TrackCardTest {
         assertEquals(1, taps)
         shown = hike.copy(track = Track(null, emptyList(), waypoints = listOf(Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914)))))
         compose.onNodeWithContentDescription("Share waypoints as GPX file").assertExists()
+    }
+
+    @Test
+    fun aQuickDoubleTapOnShareCallsItsActionOnceAndWorksAgainAfterASecond() {
+        var taps = 0
+        compose.setContent { PubkyMapsTheme { TrackPanel(hike, onClose = {}, onShare = { taps++ }) } }
+        compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.waitForIdle()
+        assertEquals(1, taps)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.waitForIdle()
+        assertEquals(2, taps)
+    }
+
+    @Test
+    fun aQuickDoubleTapOnTrackSheetShareCallsItsActionOnceAndWorksAgainAfterASecond() {
+        var taps = 0
+        compose.setContent {
+            PubkyMapsTheme {
+                TrackSheet(
+                    hike,
+                    stop = SheetStop.Half,
+                    onStopChange = {},
+                    onClosed = {},
+                    frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp),
+                    onShare = { taps++ },
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.waitForIdle()
+        assertEquals(1, taps)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.waitForIdle()
+        assertEquals(2, taps)
     }
 
     @Test

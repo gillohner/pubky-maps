@@ -159,6 +159,13 @@ internal fun metersBetween(
 }
 
 /** How far [p] is from the segment [a]-[b], and where on it the nearest point is (0 at [a], 1 at [b]). */
+internal fun distanceToSegmentMeters(
+    p: GeoPoint,
+    a: GeoPoint,
+    b: GeoPoint,
+): Pair<Double, Double> = offSegment(p, a, b)
+
+/** How far [p] is from the segment [a]-[b], and where on it the nearest point is (0 at [a], 1 at [b]). */
 private fun offSegment(
     p: GeoPoint,
     a: GeoPoint,

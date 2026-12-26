@@ -86,6 +86,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.formatStepDistanceIn
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapButton
 import to.pubky.maps.ui.AppIcons
@@ -97,6 +99,7 @@ import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.currentDistanceUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -423,11 +426,12 @@ private fun RoadArrows(
         val behindPx = with(density) { minOf(roadY + BEHIND_BELOW, behindY).toPx() }
         val arrowPx = with(density) { TouchTarget.toPx() }
         val spacingPx = with(density) { ARROW_SPACING.toPx() }
+        val unit = currentDistanceUnit
         for (link in links) {
             key(link.id) {
                 // Only the side word follows the drag; the words are made again when it changes.
                 val side by remember(link, from) { derivedStateOf { stepSide(normalisedSigned(bearingOf(from, link.point) - yaw())) } }
-                val label = remember(link, from, side) { stepLabelOf(link, distanceM(from, link.point), side) }
+                val label = remember(link, from, side, unit) { stepLabelOf(link, distanceM(from, link.point), side, unit) }
                 Surface(
                     onClick = { onStep(link) },
                     modifier =
@@ -537,7 +541,8 @@ internal fun stepLabel(
     link: StreetLink,
     metres: Double,
     delta: Double,
-): String = stepLabelOf(link, metres, stepSide(delta))
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String = stepLabelOf(link, metres, stepSide(delta), unit)
 
 /** Which way a step [delta] degrees from the view's middle lies: "ahead", "behind", "to the left" or "to the right". */
 internal fun stepSide(delta: Double): String =
@@ -552,6 +557,7 @@ internal fun stepLabelOf(
     link: StreetLink,
     metres: Double,
     side: String,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
     val what =
         when (link.kind) {
@@ -559,7 +565,7 @@ internal fun stepLabelOf(
             StreetLinkKind.Previous -> "Previous photo"
             StreetLinkKind.Other -> "Other street"
         }
-    return "$what, ${metres.roundToInt().coerceAtLeast(1)} m $side"
+    return "$what, ${formatStepDistanceIn(metres, unit)} $side"
 }
 
 /** "Street view, photo by Koreller, Jul 2025, looking north-east": the stage for TalkBack, said again after each step. */

@@ -45,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,14 +81,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
+import to.pubky.maps.tracks.rememberShareCooldown
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.DragHandleBox
@@ -104,6 +102,7 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.reorderAccessibilityActions
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -416,7 +415,7 @@ private fun WaypointEndIcon(isUserLocation: Boolean) {
 private fun stopBadgeSize(): Dp = maxOf(STOP_BADGE_SIZE, STOP_BADGE_SIZE * (LocalDensity.current.fontScale.coerceIn(1f, 1.5f)))
 
 @Composable
-private fun StopNumberBadge(
+internal fun StopNumberBadge(
     number: Int,
     badgeSize: Dp = stopBadgeSize(),
 ) {
@@ -864,7 +863,7 @@ private fun RouteSummary(
             Column(Modifier.heightIn(min = TouchTarget).padding(end = Space.sm), verticalArrangement = Arrangement.Center) {
                 // A new route's time is read out; the arrival under it moves on with the clock, unread.
                 Text(
-                    routeSummaryText(route),
+                    routeSummaryText(route, currentDistanceUnit),
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
@@ -896,7 +895,8 @@ private fun RouteSummary(
 /**
  * **More** on a found route: Share as GPX file (a route with a line to write), Map data (the routing
  * server's credit) and Report a map error. The file is written off the main thread: a long car route
- * has tens of thousands of points; a second tap while it is written opens no second share sheet.
+ * has tens of thousands of points; a second tap while it is written or right after the share starts
+ * opens no second share sheet.
  */
 @Composable
 private fun RouteMore(
@@ -905,9 +905,8 @@ private fun RouteMore(
     placeName: String,
 ) {
     var open by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var writing by remember { mutableStateOf<Job?>(null) }
     val directions = ui.directions
+    val shareCooldown = rememberShareCooldown((directions.status as? RouteStatus.Found)?.route)
     Box {
         IconButton(onClick = { open = true }) { Icon(AppIcons.MoreVert, contentDescription = "More") }
         AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -916,11 +915,10 @@ private fun RouteMore(
                     text = { Text("Share as GPX file") },
                     onClick = {
                         open = false
-                        if (writing?.isActive != true) {
-                            writing =
-                                scope.launch {
-                                    withContext(Dispatchers.Default) { routeGpxFile(placeName, directions) }?.let(shareGpx)
-                                }
+                        shareCooldown.launch {
+                            val file = withContext(Dispatchers.Default) { routeGpxFile(placeName, directions) } ?: return@launch false
+                            shareGpx(file)
+                            true
                         }
                     },
                 )
@@ -1031,7 +1029,7 @@ private fun StepPreview(
                 Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                     Text(shownStep.instruction, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        stepPositionText(shownIndex, count, shownStep.meters),
+                        stepPositionText(shownIndex, count, shownStep.meters, currentDistanceUnit),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1120,7 +1118,7 @@ fun RouteStepList(
                     Column(Modifier.weight(1f)) {
                         Text(targetName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            stopArrivalAndLegText(leg, legArrivals.getOrNull(legIndex)),
+                            stopArrivalAndLegText(leg, legArrivals.getOrNull(legIndex), currentDistanceUnit),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1131,7 +1129,7 @@ fun RouteStepList(
                 val isIntermediate = legIndex < directions.stops.size
                 val targetName = if (isIntermediate) directions.stops[legIndex].name else ends.to
                 SectionHeader(
-                    "To $targetName · ${legSummaryText(leg)}",
+                    "To $targetName · ${legSummaryText(leg, currentDistanceUnit)}",
                     padding = PaddingValues(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.xs),
                 )
                 for (i in leg.stepRange) {
@@ -1181,7 +1179,7 @@ private fun RouteStepRow(
             // Below 5 m the distance would read "0 m".
             if (step.meters >= 5) {
                 Text(
-                    formatDistance(step.meters),
+                    formatDistance(step.meters, currentDistanceUnit),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

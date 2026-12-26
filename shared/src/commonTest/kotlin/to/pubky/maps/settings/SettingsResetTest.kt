@@ -2,6 +2,8 @@ package to.pubky.maps.settings
 
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.DistanceChoice
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.OpenInApp
@@ -31,6 +33,7 @@ class SettingsResetTest {
                 voiceGuidance = false,
                 streetPhotosLayer = true,
                 theme = ThemeChoice.Dark,
+                distance = DistanceChoice.Miles,
                 typedPosts = true,
                 regionsWifiOnly = false,
                 regionsOnRemovable = true,
@@ -81,6 +84,7 @@ class SettingsResetTest {
         assertEquals(
             listOf(
                 "Theme",
+                "Distance",
                 "Zoom buttons",
                 "The map's type and layers",
                 "Offline mode",
@@ -102,6 +106,7 @@ class SettingsResetTest {
     fun theDialogNamesOnlyWhatIsNotAtItsDefault() {
         assertEquals(emptyList(), settingsToReset(AppSettings()))
         assertEquals(listOf("Theme"), settingsToReset(AppSettings(theme = ThemeChoice.Light)))
+        assertEquals(listOf("Distance"), settingsToReset(AppSettings(distance = DistanceChoice.Kilometres)))
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings(streetPhotosLayer = true)))
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings().withDetail(MapDetail.PubkyPlaces, false)))
         // A choice equal to today's default changes nothing the user sees.
@@ -110,6 +115,11 @@ class SettingsResetTest {
             listOf("1 server list"),
             settingsToReset(AppSettings().withServerRemoved(Service.PkarrRelay, "https://pkarr.pubky.org")),
         )
+        assertEquals(
+            listOf("Open in other apps"),
+            settingsToReset(AppSettings().withLookUp(LookUpSite.Tripadvisor, false)),
+        )
+        assertTrue(AppSettings().withLookUp(LookUpSite.BookingCom, false).resetToDefaults().isLookUpEnabled(LookUpSite.BookingCom))
     }
 
     @Test

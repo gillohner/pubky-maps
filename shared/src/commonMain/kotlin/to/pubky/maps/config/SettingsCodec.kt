@@ -115,6 +115,7 @@ private data class StoredSettings(
     val servers: Map<String, List<StoredServer>> = emptyMap(),
     val storage: Map<String, String> = emptyMap(),
     val openIn: Map<String, Boolean> = emptyMap(),
+    val lookUp: Map<String, Boolean> = emptyMap(),
     /** Written only when off, so the default (on) can change for users who never touched it. */
     val mushroomPickingBans: Boolean? = null,
     /** Written only when off, as [mushroomPickingBans]. */
@@ -123,6 +124,8 @@ private data class StoredSettings(
     val streetPhotosLayer: Boolean? = null,
     /** A [ThemeChoice] key, written only when not [ThemeChoice.System]; a key this version does not know reads as it. */
     val theme: String? = null,
+    /** A [DistanceChoice] key, written only when not [DistanceChoice.Automatic]; an unknown key reads as it. */
+    val distance: String? = null,
     /** Written only when on (its default is off), as [streetPhotosLayer]. */
     val typedPosts: Boolean? = null,
     /** Written only when off, as [mushroomPickingBans]. */
@@ -156,10 +159,12 @@ private fun AppSettings.toStored(schemaVersion: Int) =
                 },
         storage = storageChoices.entries.associate { it.key.key to it.value.key },
         openIn = openInChoices.mapKeys { it.key.key },
+        lookUp = lookUpChoices.mapKeys { it.key.key },
         mushroomPickingBans = if (mushroomPickingBans) null else false,
         voiceGuidance = if (voiceGuidance) null else false,
         streetPhotosLayer = if (streetPhotosLayer) true else null,
         theme = theme.takeUnless { it == ThemeChoice.System }?.key,
+        distance = distance.takeUnless { it == DistanceChoice.Automatic }?.key,
         typedPosts = if (typedPosts) true else null,
         regionsWifiOnly = if (regionsWifiOnly) null else false,
         regionsOnRemovable = if (regionsOnRemovable) true else null,
@@ -214,14 +219,17 @@ private fun StoredSettings.toSettings(): AppSettings {
                 kind to choice
             }.toMap()
     val openInChoices = openIn.entries.mapNotNull { (key, on) -> OpenInApp.fromKey(key)?.let { it to on } }.toMap()
+    val lookUpChoices = lookUp.entries.mapNotNull { (key, on) -> LookUpSite.fromKey(key)?.let { it to on } }.toMap()
     return AppSettings(
         serverOverrides,
         storageChoices,
         openInChoices,
+        lookUpChoices,
         mushroomPickingBans ?: true,
         voiceGuidance ?: true,
         streetPhotosLayer ?: false,
         theme?.let { ThemeChoice.fromKey(it) } ?: ThemeChoice.System,
+        distance?.let { DistanceChoice.fromKey(it) } ?: DistanceChoice.Automatic,
         typedPosts ?: false,
         regionsWifiOnly ?: true,
         regionsOnRemovable ?: false,

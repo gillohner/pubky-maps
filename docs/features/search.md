@@ -77,7 +77,8 @@ With an empty field the page shows, in this order:
   meant further away follows under "Elsewhere", which keeps at least five rows when there are that
   many. A list wholly on screen, or wholly elsewhere (the map goes to those), has no title.
 - A row is the icon of the place's kind in a 40 dp tonal circle, its name, one line of facts
-  ("Café · 790 m · Open · Closes 18:00": its kind, how far it is from you, and whether it is open),
+  ("Café · 790 m · Open · Closes 18:00": its kind, how far it is from you in the active
+  [Distance](settings-and-servers.md#map) unit, and whether it is open),
   and its address. A place people referenced on Pubky has a small teal mark at the row's end, the
   badge such a place has on the map; TalkBack says "On Pubky". A name and an address take up to two
   lines each, so at Android's largest font a row still names the place and its town.

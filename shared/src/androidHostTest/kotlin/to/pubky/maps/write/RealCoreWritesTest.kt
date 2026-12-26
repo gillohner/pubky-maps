@@ -140,6 +140,11 @@ class RealCoreWritesTest {
         assertTrue(PLACE in body["content"]!!.jsonPrimitive.content, "the core spells the OSM link canonically")
         assertEquals(false to list.id, listAddress(list.uri))
         assertEquals(true to list.id, listAddress(list.uri.replace("/pub/", "/priv/")))
+
+        val empty = buildCollection(AUTHOR, "Empty", "Nothing yet", emptyList())
+        val emptyContent = json(json(empty.json)["content"]!!.jsonPrimitive.content)
+        assertEquals("Empty", emptyContent["name"]!!.jsonPrimitive.content)
+        assertEquals(0, emptyContent["items"]!!.jsonArray.size)
     }
 
     @Test

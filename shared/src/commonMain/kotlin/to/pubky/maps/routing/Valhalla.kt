@@ -7,6 +7,8 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.METERS_PER_MILE
 import to.pubky.maps.links.GeoPoint
 
 /** How the user travels: by car, by bike, on foot (Valhalla), or by public transport (MOTIS / Transitous). */
@@ -147,6 +149,7 @@ enum class NoRouteReason {
 fun valhallaRouteBody(
     points: List<GeoPoint>,
     mode: TravelMode,
+    units: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
     require(points.size >= 2) { "A route needs at least two points" }
     return buildJsonObject {
@@ -160,7 +163,7 @@ fun valhallaRouteBody(
             }
         }
         put("costing", mode.costing)
-        put("units", "kilometers")
+        put("units", units.valhallaUnit)
         put("directions_type", "instructions")
         put("language", "en-US")
         put("shape_format", "polyline6")
@@ -172,15 +175,26 @@ fun valhallaRouteBody(
     from: GeoPoint,
     to: GeoPoint,
     mode: TravelMode,
-): String = valhallaRouteBody(listOf(from, to), mode)
+    units: DistanceUnit = DistanceUnit.Kilometres,
+): String = valhallaRouteBody(listOf(from, to), mode, units)
 
 /**
  * Reads Valhalla's route answer: every leg's line, summary and steps in order (a step without a
  * sentence is left out), the trip's time and length. A step is where its maneuver begins on its
  * leg's line (`begin_shape_index`, the line's end when the index is past it).
  */
-fun parseValhallaRoute(json: String): Route {
-    val trip = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json).trip
+fun parseValhallaRoute(
+    json: String,
+    units: DistanceUnit = DistanceUnit.Kilometres,
+): Route {
+    val response = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json)
+    val trip = response.trip
+    val metersPerUnit =
+        when (trip.units ?: response.units) {
+            "miles" -> METERS_PER_MILE
+            "kilometers" -> 1_000.0
+            else -> units.valhallaMetersPerUnit
+        }
     val points = ArrayList<GeoPoint>()
     val steps = ArrayList<RouteStep>()
     val legs = ArrayList<RouteLeg>()
@@ -199,7 +213,7 @@ fun parseValhallaRoute(json: String): Route {
                 RouteStep(
                     instruction = maneuver.instruction.trim(),
                     turn = valhallaTurn(maneuver.type),
-                    meters = maneuver.length * 1_000,
+                    meters = maneuver.length * metersPerUnit,
                     at = line[index],
                     shapeIndex = offset + index,
                     seconds = maneuver.time,
@@ -210,8 +224,8 @@ fun parseValhallaRoute(json: String): Route {
             leg.summary?.time
                 ?: if (trip.legs.size == 1) trip.summary.time else leg.maneuvers.sumOf { it.time }
         val legMeters =
-            leg.summary?.length?.times(1_000)
-                ?: if (trip.legs.size == 1) trip.summary.length * 1_000 else leg.maneuvers.sumOf { it.length * 1_000 }
+            leg.summary?.length?.times(metersPerUnit)
+                ?: if (trip.legs.size == 1) trip.summary.length * metersPerUnit else leg.maneuvers.sumOf { it.length * metersPerUnit }
         legs +=
             RouteLeg(
                 seconds = legSeconds,
@@ -221,7 +235,7 @@ fun parseValhallaRoute(json: String): Route {
             )
     }
     require(points.size >= 2) { "A route needs two points" }
-    return Route(points = points, seconds = trip.summary.time, meters = trip.summary.length * 1_000, steps = steps, legs = legs)
+    return Route(points = points, seconds = trip.summary.time, meters = trip.summary.length * metersPerUnit, steps = steps, legs = legs)
 }
 
 /** Valhalla's error code of a refused request, or null when [json] is not one. */
@@ -281,17 +295,68 @@ fun decodePolyline(
     return points
 }
 
+/**
+ * Reads Valhalla's time-distance matrix answer (`sources_to_targets`): returns a 2D list of travel
+ * times in seconds `[sourceIndex][targetIndex]`, with null where a cell had no route.
+ */
+fun parseValhallaMatrixTimes(json: String): List<List<Double?>> =
+    ValhallaJson
+        .decodeFromString(ValhallaMatrixResponse.serializer(), json)
+        .sourcesToTargets
+        .map { row -> row.map { it.time } }
+
+/** Valhalla's `/sources_to_targets` matrix request from [sources] to [targets] for [mode]. */
+fun valhallaMatrixBody(
+    sources: List<GeoPoint>,
+    targets: List<GeoPoint>,
+    mode: TravelMode,
+): String {
+    require(sources.isNotEmpty() && targets.isNotEmpty()) { "A matrix needs sources and targets" }
+    return buildJsonObject {
+        putJsonArray("sources") {
+            for (point in sources) {
+                addJsonObject {
+                    put("lat", point.lat)
+                    put("lon", point.lon)
+                }
+            }
+        }
+        putJsonArray("targets") {
+            for (point in targets) {
+                addJsonObject {
+                    put("lat", point.lat)
+                    put("lon", point.lon)
+                }
+            }
+        }
+        put("costing", mode.costing)
+        put("units", "kilometers")
+    }.toString()
+}
+
 private val ValhallaJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class ValhallaMatrixResponse(
+    @SerialName("sources_to_targets") val sourcesToTargets: List<List<ValhallaMatrixCell>> = emptyList(),
+)
+
+@Serializable
+private data class ValhallaMatrixCell(
+    val time: Double? = null,
+)
 
 @Serializable
 private data class ValhallaRouteResponse(
     val trip: ValhallaTrip,
+    val units: String? = null,
 )
 
 @Serializable
 private data class ValhallaTrip(
     val legs: List<ValhallaLeg> = emptyList(),
     val summary: ValhallaSummary,
+    val units: String? = null,
 )
 
 @Serializable
@@ -305,7 +370,7 @@ private data class ValhallaLeg(
 private data class ValhallaManeuver(
     val type: Int = 0,
     val instruction: String = "",
-    /** Kilometres, as the request's units ask. */
+    /** Kilometres or miles, as the response or request units specify. */
     val length: Double = 0.0,
     /** Seconds from this maneuver to the next. */
     val time: Double = 0.0,

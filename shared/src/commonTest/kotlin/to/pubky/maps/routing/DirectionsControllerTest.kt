@@ -1262,6 +1262,7 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             val d = c.directions.value!!
             assertEquals(false, d.canAddStop)
+            assertTrue(d.stopsAhead.isEmpty())
             assertEquals(listOf(here, kunsthaus), d.pointsToFit)
 
             c.addStop(RouteStop("osm:node/12", GeoPoint(47.377, 8.544), "Stop 3"))
@@ -1274,5 +1275,225 @@ class DirectionsControllerTest {
             c.swap()
             advanceUntilIdle()
             assertEquals(listOf(kunsthaus, here), c.directions.value?.pointsToFit)
+        }
+
+    @Test
+    fun addNextStopDuringGuidanceInsertsInFrontSurvivesGpsFixAndAnnounces() =
+        runTest {
+            val existingStop = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val coffeeStop = RouteStop("osm:node/22", GeoPoint(47.3765, 8.5410), "Café Odeon")
+            val routing = FakeRouting { RouteAnswer.Found(route, "s") }
+            val gate = CompletableDeferred<Unit>()
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(existingStop))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            val rebuilt =
+                Route(
+                    points = listOf(here, coffeeStop.point, existingStop.point, kunsthaus),
+                    seconds = 360.0,
+                    meters = 1_650.0,
+                )
+            routing.gate = gate
+            routing.answer = { RouteAnswer.Found(rebuilt, "s") }
+            c.addNextStop(coffeeStop)
+            runCurrent()
+            // An on-route GPS fix arriving while the stop rebuild is in flight must not cancel it.
+            c.guide(here)
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf(here, coffeeStop.point, existingStop.point, kunsthaus), routing.askedPoints.last().first)
+            assertEquals(listOf(coffeeStop, existingStop), c.directions.value?.stops)
+            assertEquals(
+                "Added Café Odeon as your next stop.",
+                c.directions.value
+                    ?.announcement
+                    ?.text,
+            )
+        }
+
+    @Test
+    fun skipNextStopAndRemoveGuidedStopRebuildWithoutRemovedStop() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "Conditorei Schober")
+            val stop3 = RouteStop("osm:node/12", GeoPoint(47.3715, 8.5470), "Bellevue")
+            val routing = FakeRouting { RouteAnswer.Found(route, "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2, stop3))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            c.skipNextStop()
+            advanceUntilIdle()
+            assertEquals(listOf(here, stop2.point, stop3.point, kunsthaus), routing.askedPoints.last().first)
+            assertEquals(listOf(stop2, stop3), c.directions.value?.stops)
+            assertEquals(
+                "Skipped Central.",
+                c.directions.value
+                    ?.announcement
+                    ?.text,
+            )
+
+            c.removeGuidedStop(aheadIndex = 1)
+            advanceUntilIdle()
+            assertEquals(listOf(here, stop2.point, kunsthaus), routing.askedPoints.last().first)
+            assertEquals(listOf(stop2), c.directions.value?.stops)
+            assertEquals(
+                "Removed Bellevue.",
+                c.directions.value
+                    ?.announcement
+                    ?.text,
+            )
+        }
+
+    @Test
+    fun failedStopEditsKeepActiveStopsIntactAndSetStopNoticeAcrossGpsFixes() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "Bellevue")
+            val coffee = RouteStop("osm:node/22", GeoPoint(47.3765, 8.5410), "Café Odeon")
+            val routing = FakeRouting { RouteAnswer.Found(route, "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            routing.answer = { RouteAnswer.NoRoute(NoRouteReason.NotConnected) }
+            c.addNextStop(coffee)
+            advanceUntilIdle()
+            assertEquals(listOf(stop1, stop2), c.directions.value?.stops)
+            assertNull(c.directions.value?.noNewRoute)
+            val addNotice = assertNotNull(c.directions.value?.stopNotice)
+            assertTrue(addNotice.text.startsWith("Couldn't add Café Odeon:"), addNotice.text)
+
+            // An on-route GPS fix keeps the stop error notice intact instead of wiping it.
+            c.guide(here)
+            assertEquals(addNotice, c.directions.value?.stopNotice)
+
+            // A failing skip or remove leaves stops, reachedStops, and stopsAhead unchanged.
+            c.skipNextStop()
+            advanceUntilIdle()
+            assertEquals(listOf(stop1, stop2), c.directions.value?.stops)
+            assertEquals(listOf(stop1, stop2), c.directions.value?.stopsAhead)
+            assertEquals(0, c.directions.value?.reachedStops)
+            val skipNotice = assertNotNull(c.directions.value?.stopNotice)
+            assertTrue(skipNotice.text.startsWith("Couldn't skip Central:"), skipNotice.text)
+
+            c.removeGuidedStop(aheadIndex = 1)
+            advanceUntilIdle()
+            assertEquals(listOf(stop1, stop2), c.directions.value?.stops)
+            val removeNotice = assertNotNull(c.directions.value?.stopNotice)
+            assertTrue(removeNotice.text.startsWith("Couldn't remove Bellevue:"), removeNotice.text)
+        }
+
+    @Test
+    fun concurrentRemoveGuidedStopCallsUsePendingStopsSoRemovedStopIsNotReAdded() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "Conditorei Schober")
+            val stop3 = RouteStop("osm:node/12", GeoPoint(47.3715, 8.5470), "Bellevue")
+            val routing = FakeRouting { RouteAnswer.Found(route, "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2, stop3))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            val gate = CompletableDeferred<Unit>()
+            routing.gate = gate
+            c.removeGuidedStop(aheadIndex = 1)
+            runCurrent()
+            // Remove the new second ahead stop (Bellevue, now at index 1 in pendingStops [stop1, stop3]) before the first rebuild resolves.
+            c.removeGuidedStop(aheadIndex = 1)
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf(stop1), c.directions.value?.stops)
+            assertEquals(listOf(here, stop1.point, kunsthaus), routing.askedPoints.last().first)
+        }
+
+    @Test
+    fun addNextStopAndSkipNextStopDropStopsReachedWhileRebuilding() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "Conditorei Schober")
+            val coffee = RouteStop("osm:node/22", GeoPoint(47.3765, 8.5410), "Café Odeon")
+            val initialRoute =
+                Route(
+                    points = listOf(here, stop1.point, stop2.point, kunsthaus),
+                    seconds = 400.0,
+                    meters = 1_800.0,
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 140.0, meters = 600.0, endPointIndex = 1),
+                            RouteLeg(seconds = 130.0, meters = 600.0, endPointIndex = 2),
+                            RouteLeg(seconds = 130.0, meters = 600.0, endPointIndex = 3),
+                        ),
+                )
+            val routing = FakeRouting { RouteAnswer.Found(initialRoute, "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            // 1) addNextStop(coffee) while stop1 is reached in flight drops stop1 and rebuilds [coffee, stop2].
+            val gate1 = CompletableDeferred<Unit>()
+            routing.gate = gate1
+            routing.answer = {
+                RouteAnswer.Found(Route(listOf(stop1.point, coffee.point, stop2.point, kunsthaus), seconds = 300.0, meters = 1_400.0), "s")
+            }
+            c.addNextStop(coffee)
+            runCurrent()
+            c.guide(stop1.point)
+            assertEquals(1, c.directions.value?.reachedStops)
+            gate1.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf(coffee, stop2), c.directions.value?.stops)
+            assertEquals(0, c.directions.value?.reachedStops)
+            assertEquals(listOf(stop1.point, coffee.point, stop2.point, kunsthaus), routing.askedPoints.last().first)
+
+            // 2) skipNextStop() (skipping coffee) while stop2 is reached in flight drops stop2 too.
+            val midRoute =
+                Route(
+                    points = listOf(stop1.point, coffee.point, stop2.point, kunsthaus),
+                    seconds = 320.0,
+                    meters = 1_500.0,
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 100.0, meters = 500.0, endPointIndex = 1),
+                            RouteLeg(seconds = 110.0, meters = 500.0, endPointIndex = 2),
+                            RouteLeg(seconds = 110.0, meters = 500.0, endPointIndex = 3),
+                        ),
+                )
+            c.start("osm:node/1", kunsthaus, stop1.point, stops = listOf(coffee, stop2))
+            routing.gate = null
+            routing.answer = { RouteAnswer.Found(midRoute, "s") }
+            advanceUntilIdle()
+            c.startGuidance(stop1.point)
+
+            val gate2 = CompletableDeferred<Unit>()
+            routing.gate = gate2
+            routing.answer = {
+                RouteAnswer.Found(Route(listOf(stop2.point, kunsthaus), seconds = 200.0, meters = 900.0), "s")
+            }
+            c.skipNextStop()
+            runCurrent()
+            // Reach coffee (already skipped) and stop2 while the skip rebuild is in flight.
+            c.guide(coffee.point)
+            c.guide(stop2.point)
+            gate2.complete(Unit)
+            advanceUntilIdle()
+
+            assertTrue(
+                c.directions.value
+                    ?.stops
+                    .orEmpty()
+                    .isEmpty(),
+            )
+            assertEquals(0, c.directions.value?.reachedStops)
+            assertEquals(listOf(stop2.point, kunsthaus), routing.askedPoints.last().first)
         }
 }

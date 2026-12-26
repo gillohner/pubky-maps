@@ -5,6 +5,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OsmId
@@ -303,14 +304,36 @@ class PlaceTextsTest {
     fun cardLinksOpenOnlyAsWebPages() {
         assertEquals("https://www.kunsthaus.ch/", httpLink(" https://www.kunsthaus.ch/ "))
         assertEquals("HTTP://example.org", httpLink("HTTP://example.org"))
+        assertEquals("https://example.org:8443/path?a=1#b", httpLink("https://example.org:8443/path?a=1#b"))
+        assertEquals("https://[2001:db8::1]/", httpLink("https://[2001:db8::1]/"))
+        assertEquals("https://[2001:db8::1]:8443/x", httpLink("https://[2001:db8::1]:8443/x"))
         listOf(
             "intent://scan/#Intent;scheme=zxing;package=com.example;end",
             "javascript:alert(1)",
+            "https://evil.example\\@good.example/",
+            "https://evil.example\\",
+            "https://example.org:\u0668\u0660/",
             "file:///data/data/to.pubky.maps/secrets",
             "pubkyauth:///?relay=https://evil.example&secret=x",
             "geo:47.3,8.5",
             "content://contacts/1",
             "https://",
+            "https:///",
+            "http:///",
+            "https://?q=1",
+            "https://#frag",
+            "https://:8080/path",
+            "https://example.org:0/",
+            "https://example.org:99999/",
+            "https://example.org:bad/",
+            "https://[]/",
+            "https://[2001:db8::1/",
+            "https://[not-ipv6]/",
+            "https://[::1]:bad/",
+            "https://\\\\",
+            "https://\\\\evil.org",
+            "https://user:pass@example.org/",
+            "https://example.org/\u0000",
             "https://exa mple.org",
             "",
             null,
@@ -327,6 +350,29 @@ class PlaceTextsTest {
             )
 
         assertEquals(listOf("Wikidata"), alsoOnShown(links, "https://www.openstreetmap.org/node/1", "en").map { it.site })
+    }
+
+    @Test
+    fun alsoOnExcludesSitesHandledByLookItUpOn() {
+        val links =
+            listOf(
+                AlsoOnLink("Google Maps", "https://www.google.com/maps?cid=1", derived = true),
+                AlsoOnLink("Tripadvisor", "https://www.tripadvisor.com/123", derived = true),
+                AlsoOnLink("Wikidata", "https://www.wikidata.org/wiki/Q123", derived = true),
+            )
+        assertEquals(
+            listOf("Wikidata"),
+            alsoOnShown(
+                links,
+                "https://www.openstreetmap.org/node/1",
+                "en",
+                excludedSites = setOf(LookUpSite.Tripadvisor, LookUpSite.GoogleMaps),
+            ).map { it.site },
+        )
+        assertEquals(
+            listOf("Google Maps", "Tripadvisor", "Wikidata"),
+            alsoOnShown(links, "https://www.openstreetmap.org/node/1", "en").map { it.site },
+        )
     }
 
     @Test
@@ -502,7 +548,12 @@ class PlaceTextsTest {
             organizerText(EventOrganizer(null, "HTTPS://luma.com/gdgzrh/")),
         )
         assertEquals("example.org", webUrlDisplayText("HTTP://example.org/"))
+        assertEquals("Organised by luma.com/gdgzrh", organizerText(EventOrganizer("   ", "https://luma.com/gdgzrh/")))
+        assertEquals("Organised by Bitcoin Switzerland", organizerText(EventOrganizer("Bitcoin Switzerland", "javascript:alert(1)")))
         assertNull(organizerText(EventOrganizer(null, null)))
+        assertNull(organizerText(EventOrganizer(null, "https:///")))
+        assertNull(organizerText(EventOrganizer("   ", "http:///")))
+        assertNull(organizerText(EventOrganizer("", "javascript:alert(1)")))
     }
 
     @Test

@@ -5,9 +5,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.emptyFlow
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.accountPlaceLabel
+import to.pubky.maps.config.AppSettings
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.WriteUi
 
@@ -23,6 +25,7 @@ fun YouRoute(
     onOpenAllBookmarks: (() -> Unit)? = null,
     onOpenCollection: ((uri: String) -> Unit)? = null,
     onOpenAllCollections: (() -> Unit)? = null,
+    settings: AppSettings? = null,
     updateReady: Boolean = false,
 ) {
     val accountState =
@@ -46,7 +49,7 @@ fun YouRoute(
     val normalize: (String) -> String = remember(controller) { { controller?.normalize(it) ?: it } }
     val placeLabel: (String) -> String = remember(names, normalize) { { place -> accountPlaceLabel(place, names, normalize) } }
     YouScreen(
-        state = youUiState(account = accountState, own = own, placeLabel = placeLabel, refreshing = own.listsLoading),
+        state = youUiState(account = accountState, own = own, placeLabel = placeLabel, refreshing = own.listsLoading, settings = settings),
         onBack = onBack,
         onOpenSettings = onOpenSettings,
         onOpenAccount = onOpenAccount,
@@ -54,6 +57,8 @@ fun YouRoute(
         onOpenAllBookmarks = onOpenAllBookmarks,
         onOpenCollection = onOpenCollection,
         onOpenAllCollections = onOpenAllCollections,
+        onCreateCollection = controller?.let { c -> { name, description, kept -> c.createList(null, name, kept, description) } },
+        writeMessages = controller?.messages ?: emptyFlow(),
         updateReady = updateReady,
     )
 }

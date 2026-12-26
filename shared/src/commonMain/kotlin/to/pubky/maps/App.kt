@@ -43,11 +43,14 @@ import to.pubky.maps.account.SignInAgain
 import to.pubky.maps.account.accountRowTarget
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.DistanceChoice
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.ThemeChoice
 import to.pubky.maps.config.detailsOn
+import to.pubky.maps.config.rememberPhoneDistanceUnit
 import to.pubky.maps.config.withDetail
 import to.pubky.maps.links.AppLinks
 import to.pubky.maps.links.GeoPoint
@@ -90,6 +93,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StreetViewRoute
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.start
+import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.osmIdFromUrl
@@ -296,6 +300,7 @@ fun App(
      */
     onDarkChange: (Boolean) -> Unit = {},
     onMapRenderStats: ((MapRenderStats) -> Unit)? = null,
+    voiceQueryInput: VoiceQueryInput? = null,
 ) {
     val loaded by settingsRepository.settings.collectAsStateWithLifecycle()
     // Place photos and profile pictures, with the app's User-Agent like every other request. Coil
@@ -330,6 +335,7 @@ fun App(
                 lastMapView,
                 tracks,
                 onMapRenderStats,
+                voiceQueryInput,
             )
         }
         val dialog = updatesState?.dialog
@@ -358,9 +364,10 @@ fun AppTheme(
     content: @Composable () -> Unit,
 ) {
     val dark = (settings?.theme ?: ThemeChoice.System).isDark(phoneDark = isSystemInDarkTheme())
+    val distanceUnit = (settings?.distance ?: DistanceChoice.Automatic).resolve(rememberPhoneDistanceUnit())
     val onDark by rememberUpdatedState(onDarkChange)
     LaunchedEffect(dark) { onDark(dark) }
-    PubkyMapsTheme(darkTheme = dark) {
+    PubkyMapsTheme(darkTheme = dark, distanceUnit = distanceUnit) {
         // The window's own background is the phone's theme (values-night); it would show through
         // while one screen fades into the next.
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
@@ -408,6 +415,7 @@ private fun AppNavigation(
     lastMapView: LastMapViewStore?,
     tracks: AppTracks?,
     onMapRenderStats: ((MapRenderStats) -> Unit)?,
+    voiceQueryInput: VoiceQueryInput? = null,
 ) {
     val update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } }
     // Outlives SettingsDestination so an in-flight reset finishes its post-write update even if the user leaves.
@@ -690,6 +698,7 @@ private fun AppNavigation(
                                     }.orEmpty()
                             },
                             open = l.openApp,
+                            lookUpSites = LookUpSite.entries.filterTo(mutableSetOf()) { settings.isLookUpEnabled(it) },
                         )
                     },
                 writes = mapWrites,
@@ -722,6 +731,7 @@ private fun AppNavigation(
                     },
                 pickedRouteBookmark = pickedRouteBookmark,
                 onConsumeRouteBookmark = { pickedRouteBookmark = null },
+                voiceQueryInput = voiceQueryInput,
             )
         }
         composable<YouDestination> {
@@ -743,6 +753,7 @@ private fun AppNavigation(
                 onOpenAllBookmarks = writes?.let { { navController.open(SavedDestination(bookmarks = true)) } },
                 onOpenCollection = writes?.let { { uri -> navController.open(SavedDestination(collection = uri)) } },
                 onOpenAllCollections = writes?.let { { navController.open(SavedDestination()) } },
+                settings = settings,
                 updateReady = updatesState?.readyToInstall != null,
             )
         }
@@ -761,6 +772,8 @@ private fun AppNavigation(
                 onOpenStoredOnline = { navController.open(StoredOnlineDestination) },
                 onOpenOpenIn = { navController.open(OpenInAppsDestination) },
                 onThemeChange = { choice -> update { it.copy(theme = choice) } },
+                onDistanceChange = { choice -> update { it.copy(distance = choice) } },
+                phoneDistanceUnit = rememberPhoneDistanceUnit(),
                 onOpenLicences = { navController.open(LicencesDestination) },
                 onBack = back,
                 updates = updatesState,
@@ -1049,6 +1062,8 @@ private fun AppNavigation(
                     onMissingCollection = {
                         if (navController.currentBackStackEntry == entry) navController.popBackStack()
                     },
+                    settings = settings,
+                    allowCollectionEdits = !pickForRoute,
                 )
             }
         }

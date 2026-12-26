@@ -29,13 +29,15 @@ internal fun aerialTileDimensionsAllowed(
 
 /**
  * Strips solid opaque edge-connected border pixels ([AerialBorderColor.White] for
- * IGN/swisstopo/basemap.at/PDOK/USGS z12, [AerialBorderColor.PnoaVoid] `#201A26` for PNOA Spain,
- * [AerialBorderColor.Black] for Poland ORTO) to transparent alpha in a PNG—plus a 2 px 8-connected
- * fringe around that cleared border to remove JPEG ringing dots—so layers underneath (swisstopo or
- * Sentinel-2) show through without holes or border fringes, while leaving interior white snow or
- * roofs, dark shadows and already-transparent PNGs (such as USGS z13+ alpha tiles) untouched.
- * Whole-tile blanks return [AerialTileFilter.Empty]; normal photo tiles, PNGs with alpha borders
- * and images over `2048 x 2048` pixels return [AerialTileFilter.Keep] without pixel decoding.
+ * IGN/swisstopo/basemap.at/PDOK/USGS z12/Finland MML/Stockholm/Melbourne/São Paulo/Rio de Janeiro,
+ * [AerialBorderColor.PnoaVoid] `#201A26` for PNOA Spain, [AerialBorderColor.Black] for Poland
+ * ORTO/ACT Canberra/Veneto) to transparent alpha in a PNG—plus a 2 px 8-connected fringe around
+ * that cleared border to remove JPEG ringing dots, traversing already-transparent edges onto
+ * adjacent opaque wedges—so layers underneath (swisstopo or Sentinel-2) show through without holes
+ * or border fringes, while leaving interior white snow or roofs, dark shadows, already-transparent
+ * PNGs (such as USGS z13+ alpha tiles) and images over `2048 x 2048` pixels untouched.
+ * Whole-tile blanks return [AerialTileFilter.Empty]; normal photo tiles, pure transparent PNGs
+ * and oversized images return [AerialTileFilter.Keep].
  */
 actual fun filterAerialTileBorder(
     bytes: ByteArray,
@@ -69,11 +71,20 @@ actual fun filterAerialTileBorder(
 
     val visited = BooleanArray(total)
     val queue = IntArray(total)
+    val opaqueCleared = IntArray(total)
     var head = 0
     var tail = 0
+    var opaqueCount = 0
 
     fun enqueue(idx: Int) {
-        if (!visited[idx] && isBorderPixel(pixels[idx], borderColor)) {
+        if (visited[idx]) return
+        val px = pixels[idx]
+        if (isBorderPixel(px, borderColor)) {
+            visited[idx] = true
+            queue[tail++] = idx
+            opaqueCleared[opaqueCount++] = idx
+        } else if (isFullyTransparent(px)) {
+            // Traverse pre-existing alpha=0 borders too so part-transparent tiles with opaque border wedges are still stripped.
             visited[idx] = true
             queue[tail++] = idx
         }
@@ -99,13 +110,16 @@ actual fun filterAerialTileBorder(
         if (y + 1 < h) enqueue(idx + w)
     }
 
+    if (opaqueCount < MIN_CLEARED_BORDER_PIXELS) return AerialTileFilter.Keep
     if (tail == total) return AerialTileFilter.Empty
-    if (tail < MIN_CLEARED_BORDER_PIXELS) return AerialTileFilter.Keep
 
-    // Clear 2 px more (8-connected) around the already-cleared border to remove JPEG ringing
+    // Clear 2 px more (8-connected) around the already-cleared opaque border to remove JPEG ringing
     // fringe without touching tiles that had no edge-connected border cleared.
     var ringStart = 0
-    var ringEnd = tail
+    var ringEnd = opaqueCount
+    for (i in 0 until opaqueCount) queue[i] = opaqueCleared[i]
+    tail = opaqueCount
+    var clearedTotal = head
     repeat(BORDER_DILATE_PX) {
         for (i in ringStart until ringEnd) {
             val idx = queue[i]
@@ -123,6 +137,7 @@ actual fun filterAerialTileBorder(
                         visited[nIdx] = true
                         pixels[nIdx] = 0
                         queue[tail++] = nIdx
+                        clearedTotal++
                     }
                 }
             }
@@ -130,7 +145,7 @@ actual fun filterAerialTileBorder(
         ringStart = ringEnd
         ringEnd = tail
     }
-    if (tail == total) return AerialTileFilter.Empty
+    if (clearedTotal == total) return AerialTileFilter.Empty
 
     val transparent = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     val out = ByteArrayOutputStream(bytes.size.coerceAtLeast(4096))
@@ -152,15 +167,22 @@ private fun hasAnyEdgeBorderPixel(
     borderColor: AerialBorderColor,
 ): Boolean {
     for (x in 0 until w) {
-        if (isBorderPixel(bitmap.getPixel(x, 0), borderColor)) return true
-        if (h > 1 && isBorderPixel(bitmap.getPixel(x, h - 1), borderColor)) return true
+        if (isBorderOrTransparent(bitmap.getPixel(x, 0), borderColor)) return true
+        if (h > 1 && isBorderOrTransparent(bitmap.getPixel(x, h - 1), borderColor)) return true
     }
     for (y in 1 until h - 1) {
-        if (isBorderPixel(bitmap.getPixel(0, y), borderColor)) return true
-        if (w > 1 && isBorderPixel(bitmap.getPixel(w - 1, y), borderColor)) return true
+        if (isBorderOrTransparent(bitmap.getPixel(0, y), borderColor)) return true
+        if (w > 1 && isBorderOrTransparent(bitmap.getPixel(w - 1, y), borderColor)) return true
     }
     return false
 }
+
+private fun isFullyTransparent(px: Int): Boolean = ((px ushr 24) and 0xff) == 0
+
+private fun isBorderOrTransparent(
+    px: Int,
+    borderColor: AerialBorderColor,
+): Boolean = isFullyTransparent(px) || isBorderPixel(px, borderColor)
 
 private fun isBorderPixel(
     px: Int,

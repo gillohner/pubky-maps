@@ -2,6 +2,7 @@ package to.pubky.maps.settings
 
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.DistanceChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.ThemeChoice
@@ -27,6 +28,7 @@ internal fun settingsToReset(
 ): List<String> =
     buildList {
         if (settings.theme != ThemeChoice.System) add("Theme")
+        if (settings.distance != DistanceChoice.Automatic) add("Distance")
         if (settings.zoomButtons) add("Zoom buttons")
         if (settings.mapType != MapType.Default || settings.mapDetails.isNotEmpty() || settings.streetPhotosLayer) {
             add("The map's type and layers")
@@ -34,7 +36,11 @@ internal fun settingsToReset(
         if (settings.offlineMode) add("Offline mode")
         if (!settings.regionsWifiOnly) add("Download on Wi-Fi only")
         if (settings.regionsOnRemovable) add("Keep new regions on the SD card")
-        if (settings.openInChoices.any { (app, on) -> on != app.onByDefault }) add("Open in other apps")
+        if (settings.openInChoices.any { (app, on) -> on != app.onByDefault } ||
+            settings.lookUpChoices.any { (site, on) -> on != site.onByDefault }
+        ) {
+            add("Open in other apps")
+        }
         storedOnlineToReset(settings)?.let(::add)
         if (!settings.mushroomPickingBans) add("Mushroom picking bans")
         if (!settings.voiceGuidance) add("Voice guidance")

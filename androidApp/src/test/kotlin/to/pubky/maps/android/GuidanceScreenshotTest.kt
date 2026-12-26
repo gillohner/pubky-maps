@@ -22,16 +22,26 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
-import to.pubky.maps.map.routeCredits
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.GuidedPlaceCardUi
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
+import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.SearchResult
 import to.pubky.maps.status.ServicePart
 
 /**
@@ -50,6 +60,7 @@ class GuidanceScreenshotTest {
         val heightDp: Int,
     ) {
         Phone(412, 915),
+        PhoneLandscape(915, 412),
         Tablet(1280, 800),
     }
 
@@ -62,8 +73,14 @@ class GuidanceScreenshotTest {
     ) {
         val theme = if (dark) "dark" else "light"
         val variant = if (largeFont) "-large-font" else ""
+        val deviceName =
+            when (device) {
+                Device.Phone -> "phone"
+                Device.PhoneLandscape -> "landscape-phone"
+                Device.Tablet -> "tablet"
+            }
         captureRoboImage(
-            filePath = "screenshots/$name$variant-${device.name.lowercase()}-$theme.png",
+            filePath = "screenshots/$name$variant-$deviceName-$theme.png",
             roborazziComposeOptions =
                 RoborazziComposeOptions {
                     size(widthDp = device.widthDp, heightDp = device.heightDp)
@@ -304,4 +321,178 @@ class GuidanceScreenshotTest {
 
     @Test
     fun stopArrivedTabletDark() = capture("guidance-stop-arrived", Device.Tablet, dark = true) { Guiding(stopArrived) }
+
+    private val withStops =
+        guidance(onTheWay).let {
+            it.copy(
+                directions = it.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)),
+                onSearchAlongRoute = {},
+                onSkipNextStop = {},
+                onRemoveStop = {},
+            )
+        }
+
+    @Test
+    fun guidanceWithStopsPhoneLight() = capture("guidance-stops", Device.Phone, dark = false) { Guiding(withStops) }
+
+    @Test
+    fun guidanceWithStopsPhoneDark() = capture("guidance-stops", Device.Phone, dark = true) { Guiding(withStops) }
+
+    @Test
+    fun guidanceWithStopsTabletLight() = capture("guidance-stops", Device.Tablet, dark = false) { Guiding(withStops) }
+
+    @Test
+    fun guidanceWithStopsTabletDark() = capture("guidance-stops", Device.Tablet, dark = true) { Guiding(withStops) }
+
+    @Test
+    fun guidanceWithStopsLargeFontPhoneLight() =
+        capture("guidance-stops", Device.Phone, dark = false, largeFont = true) { Guiding(withStops) }
+
+    private val searchTilesUi =
+        guidance(onTheWay).copy(
+            onSearchAlongRoute = {},
+            alongRouteSearch =
+                GuidanceSearchUi(
+                    state = AlongRouteState(open = true),
+                    onClose = {},
+                    onBackToTiles = {},
+                    onPickTile = {},
+                    onSubmitQuery = {},
+                    onPickPlace = {},
+                    onVoiceSearch = {},
+                ),
+        )
+
+    @Test
+    fun guidanceSearchTilesPhoneLight() = capture("guidance-search-tiles", Device.Phone, dark = false) { Guiding(searchTilesUi) }
+
+    @Test
+    fun guidanceSearchTilesPhoneDark() = capture("guidance-search-tiles", Device.Phone, dark = true) { Guiding(searchTilesUi) }
+
+    @Test
+    fun guidanceSearchTilesTabletLight() = capture("guidance-search-tiles", Device.Tablet, dark = false) { Guiding(searchTilesUi) }
+
+    @Test
+    fun guidanceSearchTilesTabletDark() = capture("guidance-search-tiles", Device.Tablet, dark = true) { Guiding(searchTilesUi) }
+
+    @Test
+    fun guidanceSearchTilesLargeFontPhoneLight() =
+        capture("guidance-search-tiles", Device.Phone, dark = false, largeFont = true) { Guiding(searchTilesUi) }
+
+    private val searchResultsUi =
+        guidance(onTheWay).copy(
+            onSearchAlongRoute = {},
+            alongRouteSearch =
+                GuidanceSearchUi(
+                    state =
+                        AlongRouteState(
+                            open = true,
+                            query = "Coffee",
+                            activeTile = AlongRouteTile.Coffee,
+                            results =
+                                listOf(
+                                    AlongRoutePlace(
+                                        result =
+                                            SearchResult(
+                                                place =
+                                                    PlaceRef(
+                                                        uri = "osm:node/201",
+                                                        name = "Café Odeon",
+                                                        point = GeoPoint(47.3720, 8.5450),
+                                                        osm = OsmId(OsmType.Node, 201),
+                                                        source = PlaceSource.Photon,
+                                                        category = "Café",
+                                                        address = "Limmatquai 2",
+                                                    ),
+                                                kind = PlaceKind.Cafe,
+                                            ),
+                                        detourMeters = 180.0,
+                                        alongMeters = 600.0,
+                                        detourSeconds = 240.0,
+                                    ),
+                                    AlongRoutePlace(
+                                        result =
+                                            SearchResult(
+                                                place =
+                                                    PlaceRef(
+                                                        uri = "osm:node/202",
+                                                        name = "Balthazar Café",
+                                                        point = GeoPoint(47.3730, 8.5460),
+                                                        osm = OsmId(OsmType.Node, 202),
+                                                        source = PlaceSource.Photon,
+                                                        category = "Café",
+                                                        address = "Niederdorfstrasse 14",
+                                                    ),
+                                                kind = PlaceKind.Cafe,
+                                            ),
+                                        detourMeters = 420.0,
+                                        alongMeters = 900.0,
+                                        detourSeconds = 360.0,
+                                    ),
+                                ),
+                        ),
+                    onClose = {},
+                    onBackToTiles = {},
+                    onPickTile = {},
+                    onSubmitQuery = {},
+                    onPickPlace = {},
+                ),
+        )
+
+    @Test
+    fun guidanceSearchResultsPhoneLight() = capture("guidance-search-results", Device.Phone, dark = false) { Guiding(searchResultsUi) }
+
+    @Test
+    fun guidanceSearchResultsPhoneDark() = capture("guidance-search-results", Device.Phone, dark = true) { Guiding(searchResultsUi) }
+
+    @Test
+    fun guidanceSearchResultsTabletLight() = capture("guidance-search-results", Device.Tablet, dark = false) { Guiding(searchResultsUi) }
+
+    @Test
+    fun guidanceSearchResultsTabletDark() = capture("guidance-search-results", Device.Tablet, dark = true) { Guiding(searchResultsUi) }
+
+    @Test
+    fun guidanceSearchTilesLandscapePhoneLight() =
+        capture("guidance-search-tiles", Device.PhoneLandscape, dark = false) {
+            Guiding(
+                searchTilesUi.copy(
+                    directions = searchTilesUi.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)),
+                    onSkipNextStop = {},
+                    onRemoveStop = {},
+                    guidedPlace =
+                        GuidedPlaceCardUi(
+                            name = "Migros Central",
+                            detail = "Supermarket · 180 m",
+                            canAddStop = true,
+                            onAddStop = {},
+                            onClose = {},
+                        ),
+                ),
+            )
+        }
+
+    private val tappedPlaceUi =
+        guidance(onTheWay).copy(
+            onSearchAlongRoute = {},
+            guidedPlace =
+                GuidedPlaceCardUi(
+                    name = "Migros Central",
+                    detail = "Supermarket · 180 m",
+                    canAddStop = true,
+                    onAddStop = {},
+                    onClose = {},
+                ),
+        )
+
+    @Test
+    fun guidanceTappedPlacePhoneLight() = capture("guidance-tapped-place", Device.Phone, dark = false) { Guiding(tappedPlaceUi) }
+
+    @Test
+    fun guidanceTappedPlacePhoneDark() = capture("guidance-tapped-place", Device.Phone, dark = true) { Guiding(tappedPlaceUi) }
+
+    @Test
+    fun guidanceTappedPlaceTabletLight() = capture("guidance-tapped-place", Device.Tablet, dark = false) { Guiding(tappedPlaceUi) }
+
+    @Test
+    fun guidanceTappedPlaceTabletDark() = capture("guidance-tapped-place", Device.Tablet, dark = true) { Guiding(tappedPlaceUi) }
 }

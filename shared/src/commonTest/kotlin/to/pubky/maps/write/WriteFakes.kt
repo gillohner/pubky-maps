@@ -162,6 +162,11 @@ class FakePubkyWrites : PubkyWrites {
         return list.copy(items = items)
     }
 
+    override suspend fun deleteList(listUri: String) {
+        call("deleteList($listUri)")
+        scans = scans.mapValues { (_, scan) -> scan.copy(lists = scan.lists.filterNot { it.uri == listUri }) }
+    }
+
     override suspend fun lists(
         private: Boolean,
         skip: List<String>,
@@ -213,6 +218,10 @@ open class MemoryWriteStore : WriteStore {
 
     override fun putList(list: OwnList) {
         stored = stored.filterNot { it.uri == list.uri } + list
+    }
+
+    override fun deleteList(uri: String) {
+        stored = stored.filterNot { it.uri == uri }
     }
 
     override fun otherPosts(private: Boolean): List<String> = others[private].orEmpty().toList()
@@ -296,6 +305,10 @@ class MemoryPhoneStore : PhoneStore {
 
     override fun putList(list: OwnList) {
         data = data.copy(lists = data.lists.filterNot { it.uri == list.uri } + list)
+    }
+
+    override fun deleteList(uri: String) {
+        data = data.copy(lists = data.lists.filterNot { it.uri == uri })
     }
 
     override fun putPointPlace(place: String) {

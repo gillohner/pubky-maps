@@ -13,6 +13,7 @@ import to.pubky.maps.core.ConditionState
 import to.pubky.maps.core.ConditionSubject
 import to.pubky.maps.core.CoreException
 import to.pubky.maps.core.FoundSpot
+import to.pubky.maps.core.ListOptions
 import to.pubky.maps.core.OwnCollection
 import to.pubky.maps.core.PaidMethod
 import to.pubky.maps.core.PhotoAttachment
@@ -117,6 +118,29 @@ class UniffiPubkyWrites(
         val (private, id) = listAddress(listUri) ?: throw CoreFailure.Other("not a collection: $listUri")
         val edit = if (remove) CollectionEdit.Remove(place) else CollectionEdit.Add(place, null)
         return mapped { core().editCollection(id, edit, private).toOwnList() }
+    }
+
+    override suspend fun deleteList(listUri: String) {
+        val (private, id) = listAddress(listUri) ?: throw CoreFailure.Other("not a collection: $listUri")
+        val root = if (private) "/priv" else "/pub"
+        val dir = "$root/social/v1/posts/$id/"
+        mapped {
+            val core = core()
+            var prev = emptyList<String>()
+            while (true) {
+                val page =
+                    try {
+                        core.list(dir, ListOptions(limit = 100u, reverse = false, shallow = false))
+                    } catch (_: CoreException.NotFound) {
+                        return@mapped
+                    }
+                val paths = page.entries.map { it.path }
+                if (paths.isEmpty()) return@mapped
+                if (paths == prev) throw CoreFailure.Other("could not delete collection $listUri")
+                prev = paths
+                paths.forEach { path -> core.delete(path) }
+            }
+        }
     }
 
     override suspend fun lists(

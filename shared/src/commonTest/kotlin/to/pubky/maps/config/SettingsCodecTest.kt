@@ -18,6 +18,7 @@ class SettingsCodecTest {
             .withServerRemoved(Service.PkarrRelay, "https://pkarr.pubky.org")
             .withStorage(DataKind.CheckIns, StorageChoice.Public)
             .withOpenIn(OpenInApp.Waze, false)
+            .withLookUp(LookUpSite.Tripadvisor, false)
             .copy(mushroomPickingBans = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark, typedPosts = true)
             .copy(regionsWifiOnly = false, regionsOnRemovable = true)
             .copy(mapType = MapType.Satellite)
@@ -85,6 +86,26 @@ class SettingsCodecTest {
         assertTrue("\"streetPhotosLayer\": true" in codec.encode(AppSettings(streetPhotosLayer = true)))
         assertFalse("theme" in text, text)
         assertTrue("\"theme\": \"light\"" in codec.encode(AppSettings(theme = ThemeChoice.Light)))
+        assertFalse("distance" in text, text)
+        assertTrue("\"distance\": \"miles\"" in codec.encode(AppSettings(distance = DistanceChoice.Miles)))
+        assertEquals(
+            DistanceChoice.Kilometres,
+            codec.decode(codec.encode(AppSettings(distance = DistanceChoice.Kilometres))).distance,
+        )
+    }
+
+    @Test
+    fun distanceFollowsAutomaticUntilPicked() {
+        assertEquals(DistanceChoice.Automatic, codec.decode("{}").distance)
+        assertEquals(DistanceChoice.Automatic, codec.decode("""{"schemaVersion": 1}""").distance)
+        assertEquals(
+            DistanceChoice.Kilometres,
+            codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "distance": "kilometres"}""").distance,
+        )
+        assertEquals(DistanceChoice.Miles, codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "distance": "miles"}""").distance)
+        val later = codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "distance": "leagues", "voiceGuidance": false}""")
+        assertEquals(DistanceChoice.Automatic, later.distance)
+        assertFalse(later.voiceGuidance)
     }
 
     @Test
@@ -199,6 +220,7 @@ class SettingsCodecTest {
               },
               "storage": { "lists": "public", "voice_notes": "public" },
               "openIn": { "waze": false, "magic_earth": true },
+              "lookUp": { "booking_com": false, "unknown_site": false },
               "mushroomPickingBans": false,
               "theme": "sepia"
             }
@@ -209,6 +231,8 @@ class SettingsCodecTest {
         assertEquals(listOf(ServerEntry("Own", "https://photon.example.org")), settings.servers[Service.Photon])
         assertEquals(StorageChoice.Public, settings.storage(DataKind.Lists))
         assertFalse(settings.isOpenInEnabled(OpenInApp.Waze))
+        assertFalse(settings.isLookUpEnabled(LookUpSite.BookingCom))
+        assertTrue(settings.isLookUpEnabled(LookUpSite.Tripadvisor))
         assertFalse(settings.mushroomPickingBans)
         assertEquals(setOf(Service.Photon), settings.serverOverrides.keys)
     }

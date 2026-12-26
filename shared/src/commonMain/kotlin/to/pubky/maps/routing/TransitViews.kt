@@ -77,6 +77,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppDropdownMenu
@@ -86,6 +87,7 @@ import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import kotlin.time.Clock
@@ -664,10 +666,11 @@ private fun TransitTripCardContent(
                     )
                 }
                 if (walk != null) {
+                    val unit = currentDistanceUnit
                     val walkLabel =
                         walk.distanceMeters
                             ?.takeIf { it >= 10.0 }
-                            ?.let { "Walk ${durationText(walk.durationSeconds.toDouble())} (${formatDistance(it)})" }
+                            ?.let { "Walk ${durationText(walk.durationSeconds.toDouble())} (${formatDistance(it, unit)})" }
                             ?: "Walk ${durationText(walk.durationSeconds.toDouble())}"
                     Text(
                         walkLabel,
@@ -979,12 +982,13 @@ internal fun TransitTripDetailView(
                 val isLast = index == itinerary.legs.lastIndex
                 // Intermediate walk legs are rendered as part of the transfer row before the next transit leg.
                 if ((isFirst || isLast) && (isMeaningfulWalk(leg) || onlyWalkLegs)) {
+                    val unit = currentDistanceUnit
                     val toName = leg.to.name.takeIf { it.isNotBlank() && it != "START" && it != "END" }
                     val label =
                         when {
-                            toName != null -> "Walk ${walkText(leg)} to $toName"
-                            isLast -> "Walk ${walkText(leg)} to destination"
-                            else -> "Walk ${walkText(leg)}"
+                            toName != null -> "Walk ${walkText(leg, unit)} to $toName"
+                            isLast -> "Walk ${walkText(leg, unit)} to destination"
+                            else -> "Walk ${walkText(leg, unit)}"
                         }
                     TransitWalkLegRow(
                         label = label,
@@ -1163,13 +1167,14 @@ private fun TransitTransferRow(
                 } else {
                     "Missed connection"
                 }
-            if (walk != null) "$detail · Walk ${walkText(walk)}" else detail
+            if (walk != null) "$detail · Walk ${walkText(walk, currentDistanceUnit)}" else detail
         } else {
             val changePart = if (mins != null) "${mins.coerceAtLeast(0)} min change" else "Change"
             val walkPart =
                 if (walk != null) {
                     val dest = walk.to.name.takeIf { it.isNotBlank() && it != walk.from.name }
-                    if (dest != null) " · Walk ${walkText(walk)} to $dest" else " · Walk ${walkText(walk)}"
+                    val w = walkText(walk, currentDistanceUnit)
+                    if (dest != null) " · Walk $w to $dest" else " · Walk $w"
                 } else {
                     ""
                 }
@@ -1742,12 +1747,15 @@ internal fun TransitTripRunView(
 
 private fun isMeaningfulWalk(leg: TransitLeg): Boolean = leg.durationSeconds >= 60 || (leg.distanceMeters ?: 0.0) >= 50.0
 
-private fun walkText(leg: TransitLeg): String {
+private fun walkText(
+    leg: TransitLeg,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String {
     val dur = durationText(leg.durationSeconds.toDouble())
     val dist =
         leg.distanceMeters
             ?.takeIf { it >= 10.0 }
-            ?.let { " (${formatDistance(it)})" }
+            ?.let { " (${formatDistance(it, unit)})" }
             .orEmpty()
     return "$dur$dist"
 }

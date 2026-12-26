@@ -156,7 +156,9 @@ the place of the magnifier, the offline icon and You.
 
 - **Compass**: shows while the map is turned or tilted. Its needle points north; a tap turns the map
   north up and flat.
-- **Scale bar**: at the bottom start, 8 dp over the credits, while the zoom changes and 1.5 s after.
+- **Scale bar**: at the bottom start, 8 dp over the credits, while the zoom changes and 1.5 s after,
+  in the active [Distance](settings-and-servers.md#map) unit (kilometres/metres, miles/feet or
+  miles/yards).
 - **Zoom buttons**: one 48 x 96 dp pill over Layers. Off by default; on with Settings → Map →
   **Zoom buttons**, and always while an assistive service is on.
 - **My location**: the map moves to you and then follows each new position, until you move the map
@@ -225,31 +227,43 @@ sheet:
    **Terrain** shades the hills over the base map's fills, buildings, roads and bridges, under
    the labels after them (thin border lines that sit after street names in a dark style may cross
    over Terrain). **Satellite** draws national
-   and regional aerial orthophotos where they exist (IGN France, basemap.at, Geoportal Berlin,
-   Geobasis NRW, Bavaria, PDOK Netherlands, PNOA Spain and Poland GUGiK to zoom 19; swisstopo
-   SWISSIMAGE, Flanders and New South Wales to zoom 20; Japan GSI to zoom 18; USGS to zoom 16;
-   each bounded to stepped region boxes declared only where they overlap a buffered view area from
-   zoom 10.5 and drawn from zoom 12; IGN France, Flanders, NRW, Bavaria and basemap.at sit above
-   neighbouring layers so transparent or filtered border tiles let adjacent sharp photos through)
-   over Sentinel-2 cloudless imagery of 2016 (zooms 0–15 globally, falling through on failed or
-   blank/partly-blank border tiles whose solid opaque edge-connected border colour—plus a 2 px
-   fringe around that cleared border to strip JPEG ringing dots, including USGS zoom-12 white JPEG
-   borders and Poland ORTO black border wedges, while leaving transparent PNGs untouched—is made
-   transparent while interior whites and shadows stay opaque; a quiet "No sharper imagery here"
-   note shows above the credits chip past zoom 14 where only Sentinel-2 exists, such as in Nairobi,
-   São Paulo, London, Bangkok, Dubai, Milan, Toronto, and German states outside Berlin, NRW and
-   Bavaria; because coverage uses bounding rectangles rather than exact borders, each source except
-   New South Wales is also asked for a strip beyond its border so every town of its region sits
-   inside; adjacent border strips and cross-border corner towns fall through on transparent,
-   stripped or 404 tiles to neighbouring or global imagery without showing the note; New South Wales's
-   server returns opaque upscaled imagery outside the state rather than transparent tiles, so its
-   six stepped boxes follow the border to leave neighbouring Victorian towns on Sentinel-2; small
-   border places outside a tighter national box can still show Sentinel-2 with the note), with a hybrid overlay
-   built from the style's layers: fills, buildings and land cover are hidden so the imagery sits
-   over them at full brightness, with thin light see-through roads with a soft dark casing
-   (motorways and main roads stronger, small streets from zoom 15), borders, white labels with a
-   dark halo for places, streets and water, POI icons and names, and Pubky places, Bookmarks and
-   route lines on top (the same in light and dark themes; restored when switched off).
+   and regional aerial orthophotos where they exist (swisstopo SWISSIMAGE, Flanders, Veneto from
+   zoom 14, Lombardy, Gothenburg, ACT Canberra, New South Wales, Queensland, Melbourne, Toronto,
+   São Paulo, Rio de Janeiro and Curitiba to zoom 20; IGN France, basemap.at, all 16 German
+   states—with Hesse from zoom 16 and the other 15 from zoom 12—PDOK Netherlands, PNOA Spain,
+   Poland GUGiK, South Tyrol, Stockholm and Tasmania to zoom 19; Japan
+   GSI and Finland MML to zoom 18; USGS to zoom 16; each bounded to stepped region boxes declared
+   only where they overlap a buffered view area from zoom 10.5 and drawn from its `minZoom`; IGN
+   France, Flanders, NRW, Bavaria, Berlin, Hamburg, Bremen, basemap.at, ACT Canberra and New South
+   Wales sit above broader neighbouring layers so
+   transparent or filtered border tiles let adjacent sharp photos through, while New South Wales
+   sits above Queensland so border towns keep NSW imagery) over Sentinel-2 cloudless imagery of
+   2016 (zooms 0–15 globally, falling through on failed, missing—including Queensland HTTP 400
+   outback tiles cached as empty for 12 hours—or blank/partly-blank border tiles whose
+   solid opaque edge-connected border colour—plus a 2 px fringe around that cleared border to strip
+   JPEG ringing dots, including USGS zoom-12, Finland MML, Stockholm, Melbourne, São Paulo and
+   Rio de Janeiro white borders, and Poland ORTO, Veneto and ACT Canberra black borders, traversing
+   already-transparent edges onto adjacent opaque wedges while leaving transparent PNGs untouched—is
+   made transparent while interior whites and shadows stay opaque, and WMS HTTP 200 non-image
+   responses fail as server errors rather than being cached; credits and the quiet "No sharper
+   imagery here" note follow the actual drawn tile zoom, which is one zoom deeper than map zoom
+   at 256 dp tiles and two zooms deeper at 128 dp tiles on 2x+ phones from map zoom 10.5, so the
+   note shows past zoom 14 only where only Sentinel-2 is drawn, such as in London and the UK,
+   most of Italy, Denmark, mainland Norway, Nairobi, Bangkok, Dubai, Perth, Adelaide, Montreal,
+   Ottawa, Vancouver
+   and most of Brazil; because coverage uses bounding rectangles rather than exact borders, each
+   source except New South Wales is also asked for a strip beyond its border so every town of its
+   region sits inside; adjacent border strips and cross-border corner towns fall through on
+   transparent, stripped or 404 tiles to neighbouring or global imagery without showing the note;
+   New South Wales's server returns opaque upscaled imagery outside the state rather than
+   transparent tiles, so its six stepped boxes follow the border to leave neighbouring Victorian
+   towns on Sentinel-2; small border places outside a tighter national box can still show
+   Sentinel-2 with the note), with a hybrid overlay built from the style's layers: fills,
+   buildings and land cover are hidden so the imagery sits over them at full brightness, with thin
+   light see-through roads with a soft dark casing (motorways and main roads stronger, small
+   streets from zoom 15), borders, white labels with a dark halo for places, streets and water,
+   POI icons and names, and Pubky places, Bookmarks and route lines on top (the same in light and
+   dark themes; restored when switched off).
 3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
@@ -261,7 +275,7 @@ sheet:
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
 | Terrain | Hillshade from elevation tiles, to zoom 12 worldwide and up to zoom 17 in some countries (Mapterhorn), or zoom 15 worldwide (AWS fallback), drawn larger beyond | Terrain map: Mapterhorn, then AWS Terrain Tiles |
-| Satellite | National and regional aerial orthophotos from zoom 12 inside their coverage boxes (to zoom 20 in Switzerland, Flanders and New South Wales; 19 in France, Berlin, NRW, Bavaria, Austria, the Netherlands, Spain and Poland; 18 in Japan; 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, Flanders, Geoportal Berlin, Geobasis NRW, Bavaria, basemap.at, swisstopo, PDOK, PNOA, Poland (GUGiK), Japan (GSI), New South Wales, USGS, then Sentinel-2 cloudless 2016 by EOX |
+| Satellite | National and regional aerial orthophotos inside their coverage boxes (from zoom 12, or 14 in Veneto and 16 in Hesse; to zoom 20 in Switzerland, Flanders, Veneto, Lombardy, Gothenburg, ACT Canberra, New South Wales, Queensland, Melbourne, Toronto, São Paulo, Rio de Janeiro and Curitiba; 19 in France, all 16 German states, Austria, the Netherlands, Spain, Poland, South Tyrol, Stockholm and Tasmania; 18 in Japan and Finland; 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, Flanders, all 16 German states, Veneto, South Tyrol, Lombardy, Finland (MML), Stockholm, Gothenburg, basemap.at, swisstopo, PDOK, PNOA, Poland (GUGiK), Japan (GSI), ACT Canberra, New South Wales, Queensland, Melbourne, Tasmania, Toronto, São Paulo, Rio de Janeiro, Curitiba, USGS, then Sentinel-2 cloudless 2016 by EOX |
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 19 | Transit layer: OpenRailwayMap |

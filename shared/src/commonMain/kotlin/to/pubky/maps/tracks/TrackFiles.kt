@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -187,7 +188,8 @@ class TrackFiles(
      * after the card's title. Read from the copy kept on the phone, after the writes asked before it;
      * when that copy is not the track shown (its write failed) or cannot be read, says so; a track
      * closed or replaced meanwhile is not shared. A call while the copy is being read does nothing;
-     * [to] writes the file for the share sheet on its own, as for a route's GPX.
+     * [to] writes the file for the share sheet on its own, as for a route's GPX. Keeps ignoring
+     * further taps for [SHARE_COOLDOWN_MS] after [to] starts the share sheet.
      */
     fun share(to: (SharedFile) -> Unit) {
         val store = kept ?: return
@@ -206,6 +208,7 @@ class TrackFiles(
                     _messages.trySend(NOT_SHARED)
                 } else {
                     to(SharedFile(gpxFileName(shown.title, fallback = "Track"), GPX_MIME_TYPE, text))
+                    delay(SHARE_COOLDOWN_MS)
                 }
             }
     }

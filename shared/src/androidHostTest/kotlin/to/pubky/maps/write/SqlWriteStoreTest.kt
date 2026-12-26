@@ -461,4 +461,24 @@ class SqlWriteStoreTest {
         assertEquals(2, queued.size)
         assertEquals(queued, store.queue())
     }
+
+    @Test
+    fun deleteListRemovesCollectionFromPhoneAndAccountStore() {
+        val accountDriver = accountDb()
+        val writeStore = SqlWriteStore(accountDriver)
+        writeStore.replaceLists(private = false, listOf(list))
+        writeStore.replaceLists(private = true, listOf(privateList))
+        writeStore.deleteList(list.uri)
+        assertEquals(listOf(privateList), writeStore.lists())
+
+        val phoneDriver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "phone-delete.db").path}", Properties())
+        PhoneDataDatabase.Schema.create(phoneDriver)
+        val phoneStore = SqlPhoneStore(phoneDriver)
+        val phoneList = OwnList("phone:1", Kept.Phone, "Walks", listOf("geo:1,2"))
+        val otherPhoneList = OwnList("phone:2", Kept.Phone, "Cafés", emptyList())
+        phoneStore.putList(phoneList)
+        phoneStore.putList(otherPhoneList)
+        phoneStore.deleteList(phoneList.uri)
+        assertEquals(listOf(otherPhoneList), phoneStore.read().lists)
+    }
 }

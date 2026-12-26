@@ -90,8 +90,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 
 ## What the page shows
 
-1. The name, and one line: what the place is, the distance, and whether it is open now ("Open ·
-   Closes 18:00"). While the card of an OpenStreetMap place loads, a grey bar holds the hours'
+1. The name, and one line: what the place is, the distance (in the active
+   [Distance](settings-and-servers.md#map) unit), and whether it is open now ("Open · Closes 18:00"). While the card of an OpenStreetMap place loads, a grey bar holds the hours'
    place on that line, so it does not grow when they come. A card with no hours takes the bar
    away. Places that have no hours hold no bar: a stop, a town or district, a street, an address,
    a building, or a natural feature (a peak, a pass, a lake, a river, a forest). A point's
@@ -183,7 +183,17 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    date (or a small clock when waiting to be sent), text, and attached photos in one card.
    Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
 10. The same place on other services ("Also on").
-11. **Reviews from Mangrove**, read-only when open reviews exist for the place on
+11. **Look it up on**: for hotels (Booking.com, Tripadvisor, Google Maps) and for food places and
+    sights (Tripadvisor, Google Maps), once the place card has settled. When an exact link is known
+    from Pinakes "Also on" or OpenStreetMap tags (`contact:tripadvisor`, `tripadvisor`, or a
+    `booking.com` link in `website:booking` or `reservation:website`), the button names the site
+    (**Booking.com**, **Tripadvisor**, **Google Maps**) and opens that page. Otherwise it opens the
+    site's search for the place's name and town and reads **Search on Booking.com**, **Search on
+    Tripadvisor**, or **Search on Google Maps** (never shown as an exact match, and omitted when the
+    place has no name). No ratings, prices or review texts are read from those sites; nothing is sent
+    before a tap; links carry no affiliate codes; and each site can be switched off in Settings →
+    [Open in other apps](settings-and-servers.md#open-in-other-apps).
+12. **Reviews from Mangrove**, read-only when open reviews exist for the place on
     [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards
     at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or
     "Anonymous"), date, 5-star rating, review text and attached photos, **Read on Mangrove** and
@@ -193,8 +203,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     foraging grid cells, uncarded `geo:` links, uncarded web links and Overture places without a
     stored `place.uri` never ask. Reviews are cached in `place-cache.db` for offline reopening
     and off in Offline mode.
-12. [Street-level photos](street-level-photos.md), after "Also on" and any Mangrove reviews.
-13. **Report a map problem**, at the end.
+13. [Street-level photos](street-level-photos.md), after "Also on", "Look it up on" and any Mangrove reviews.
+14. **Report a map problem**, at the end.
 
 Each part loads on its own. While it loads, static grey bars of its shape stand in its place (the
 card's photo, text and details; the Tags row; **Posts**), and they cross-fade to it when it comes;
@@ -318,6 +328,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.
 - `place/PlaceQuickLinks.kt`: the Book/Reserve, Menu, Call, Website, Instagram and Facebook quick-action buttons.
+- `place/PlaceLookUp.kt`: **Look it up on** buttons (exact links or **Search on …** links for Booking.com, Tripadvisor and Google Maps).
 - `place/PlaceCache.kt`: the kept copy.
 - `place/OpeningHours.kt`, `place/OsmDetails.kt`: details and opening hours.
 - `place/PlaceClock.kt`, `place/PlaceTimeZones.kt`, `place/PolygonBoundary.kt`: worldwide offline

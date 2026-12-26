@@ -75,7 +75,8 @@ memory. The pictures are in the app's image cache.
 - The photo is one stop: "Street view, photo by Koreller, Jul 2025, looking north-east". It is a
   polite live region, so a step or a turn is announced. Its actions **Turn left** and **Turn right**
   turn a 360° photo by 45°.
-- Each arrow is a button that says which step it is, how far and which way: "Next photo, 6 m ahead",
+- Each arrow is a button that says which step it is, how far (in the active
+  [Distance](settings-and-servers.md#map) unit) and which way: "Next photo, 6 m ahead",
   "Previous photo, 6 m behind", "Other street, 9 m to the right".
 - The minimap says nothing of its own: the photo says which way you look.
 

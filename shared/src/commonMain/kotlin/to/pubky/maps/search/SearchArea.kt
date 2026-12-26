@@ -1,5 +1,7 @@
 package to.pubky.maps.search
 
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.formatDistanceIn
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
 import kotlin.math.asin
@@ -86,20 +88,8 @@ fun distanceMeters(
 
 private fun Double.toRadians(): Double = this * kotlin.math.PI / 180.0
 
-/** "350 m", "1.2 km", "12 km": how far a place is, rounded as map apps round it. */
-fun formatDistance(meters: Double): String =
-    when {
-        // Below 995 m, so 998 m does not round to "1000 m".
-        meters < 995 -> {
-            "${(meters / 10).roundToInt() * 10} m"
-        }
-
-        meters < 9_950 -> {
-            val tenths = (meters / 100).roundToInt()
-            if (tenths % 10 == 0) "${tenths / 10} km" else "${tenths / 10}.${tenths % 10} km"
-        }
-
-        else -> {
-            "${(meters / 1_000).roundToInt()} km"
-        }
-    }
+/** "350 m", "1.2 km", "12 km" (or "330 ft", "1.2 mi", "110 yd" in [unit]): how far a place is. */
+fun formatDistance(
+    meters: Double,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String = formatDistanceIn(meters, unit)

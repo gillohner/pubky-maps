@@ -93,6 +93,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -120,6 +121,7 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.account.shortPubkyId
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
@@ -185,6 +187,8 @@ data class PlacePageActions(
     val onWebsitePreviewVisible: (String) -> Unit = {},
     /** Whether Offline mode is currently on, so turning it off re-triggers visible preview loads. */
     val offlineMode: Boolean = false,
+    /** Which sites "Look it up on" is enabled to offer on hotels, food and sights. */
+    val lookUpSites: Set<LookUpSite> = LookUpSite.entries.toSet(),
 )
 
 /** "Start here" on a place page: the place as the start of directions to the places opened next. */
@@ -719,6 +723,9 @@ fun PlaceSections(
         // Typed posts (experimental): both are null while their switch is off.
         if (writes?.onTypedPost != null || actions.typed != null) TypedPostsSection(writes, actions.typed, context)
         if (page.nothingOnPubky && writes == null) NothingOnPubky()
+        val lookUpCategory = lookUpCategoryOf(page.place, card)
+        val lookUpLinks = if (!page.cardLoading) placeLookUpLinks(page, actions.lookUpSites) else emptyList()
+        val excludedAlsoOn = if (lookUpCategory != null) lookUpSitesFor(lookUpCategory).toSet() else emptySet()
         val alsoOn =
             card
                 ?.let {
@@ -729,9 +736,11 @@ fun PlaceSections(
                         hasWebsite = page.osm?.website != null,
                         hasWikipedia = hasAbout && wikiUrl != null,
                         hasWikivoyage = wikivoyage != null,
+                        excludedSites = excludedAlsoOn,
                     )
                 }.orEmpty()
         if (alsoOn.isNotEmpty()) AlsoOnSection(alsoOn, actions)
+        if (lookUpLinks.isNotEmpty()) LookUpSection(lookUpLinks, actions.onOpenLink)
         if (page.mangroveReviews.isNotEmpty()) {
             MangroveReviewsSection(page, context, actions)
         }
@@ -1244,7 +1253,7 @@ private fun OrganizerRow(
     actions: PlacePageActions,
 ) {
     val text = organizerText(organizer) ?: return
-    val url = organizer.url
+    val url = httpLink(organizer.url)
     DetailRow(
         icon = AppIcons.Business,
         text = text,
@@ -2261,6 +2270,37 @@ private fun AlsoOnSection(
                     modifier = Modifier.heightIn(min = TouchTarget),
                 ) {
                     Text(link.site)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LookUpSection(
+    links: List<LookUpLink>,
+    onOpenLink: (String) -> Unit,
+) {
+    Column {
+        SectionTitle("Look it up on")
+        FlowRow(
+            modifier = Modifier.padding(horizontal = Space.lg),
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
+            links.forEach { link ->
+                OutlinedButton(
+                    onClick = { onOpenLink(link.url) },
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    modifier =
+                        Modifier
+                            .heightIn(min = TouchTarget)
+                            .semantics { onClick(label = link.clickLabel, action = null) },
+                ) {
+                    LabelIcon(if (link.isExactMatch) AppIcons.OpenInNew else AppIcons.Search)
+                    Spacer(Modifier.width(Space.sm))
+                    Text(link.label)
                 }
             }
         }

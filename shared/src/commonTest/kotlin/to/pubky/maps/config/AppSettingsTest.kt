@@ -30,6 +30,7 @@ class AppSettingsTest {
                 flowOf(
                     defaults,
                     defaults.copy(theme = ThemeChoice.Dark),
+                    defaults.copy(distance = DistanceChoice.Miles),
                     defaults.added(Service.Photon, "https://photon.example.org"),
                     added,
                     added.copy(theme = ThemeChoice.Light),
@@ -52,6 +53,13 @@ class AppSettingsTest {
             assertEquals(ServerDefaults.lists[service], defaults.servers[service])
             assertTrue(defaults.isDefaultServerList(service))
         }
+    }
+
+    @Test
+    fun distanceFollowsPhoneRegionUntilPicked() {
+        assertEquals(DistanceChoice.Automatic, defaults.distance)
+        assertEquals(DistanceUnit.Kilometres, defaults.distance.resolve(DistanceUnit.Kilometres))
+        assertEquals(DistanceUnit.MilesFeet, DistanceChoice.Miles.resolve(DistanceUnit.Kilometres))
     }
 
     @Test
@@ -122,6 +130,16 @@ class AppSettingsTest {
     @Test
     fun anOpenInSwitchBackAtItsDefaultFollowsTheDefaultAgain() {
         assertEquals(defaults, defaults.withOpenIn(OpenInApp.Waze, false).withOpenIn(OpenInApp.Waze, true))
+    }
+
+    @Test
+    fun lookUpSitesAreOnByDefaultAndResetWhenReturnedToDefault() {
+        for (site in LookUpSite.entries) assertTrue(defaults.isLookUpEnabled(site), "$site")
+        val updated = defaults.withLookUp(LookUpSite.BookingCom, false).withLookUp(LookUpSite.Tripadvisor, false)
+        assertFalse(updated.isLookUpEnabled(LookUpSite.BookingCom))
+        assertFalse(updated.isLookUpEnabled(LookUpSite.Tripadvisor))
+        assertTrue(updated.isLookUpEnabled(LookUpSite.GoogleMaps))
+        assertEquals(defaults, defaults.withLookUp(LookUpSite.BookingCom, false).withLookUp(LookUpSite.BookingCom, true))
     }
 
     @Test

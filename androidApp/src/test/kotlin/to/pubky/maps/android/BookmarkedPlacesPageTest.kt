@@ -291,6 +291,34 @@ class BookmarkedPlacesPageTest {
         compose.onAllNodesWithContentDescription(SHARE).assertCountEquals(0)
     }
 
+    @Test
+    fun aQuickDoubleTapOnShareOpensOneShareSheetAndWorksAgainAfterASecond() {
+        val shared = mutableListOf<SharedFile>()
+        show(onShareFile = { shared += it }, points = mapOf(schober to GeoPoint(47.37171, 8.54513)))
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNodeWithContentDescription(SHARE).performClick()
+        compose.onNodeWithContentDescription(SHARE).performClick()
+        compose.waitForIdle()
+        assertEquals(1, shared.size)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription(SHARE).performClick()
+        compose.waitForIdle()
+        assertEquals(2, shared.size)
+
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Coffee in Zürich").performClick()
+        compose.onNodeWithContentDescription(SHARE_COLLECTION).performClick()
+        compose.onNodeWithContentDescription(SHARE_COLLECTION).performClick()
+        compose.waitForIdle()
+        assertEquals(3, shared.size)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription(SHARE_COLLECTION).performClick()
+        compose.waitForIdle()
+        assertEquals(4, shared.size)
+    }
+
     private fun captureOpen(file: String) {
         show()
         compose.onNodeWithText("Bookmarked places").performClick()

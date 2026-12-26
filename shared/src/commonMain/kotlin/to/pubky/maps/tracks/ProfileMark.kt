@@ -1,8 +1,9 @@
 package to.pubky.maps.tracks
 
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.elevationValueAndUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.formatDistance
-import kotlin.math.roundToInt
 
 /**
  * The point at [fraction] of the way along [track] (0 its start, 1 its end; outside, the nearest end),
@@ -46,10 +47,18 @@ internal fun heightAt(
 internal fun markLabel(
     along: Double,
     height: Double,
-): String = "${formatDistance(along).replace(' ', '\u00A0')} · ${height.roundToInt()}\u00A0m"
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String {
+    val (h, heightUnit) = elevationValueAndUnit(height, unit)
+    return "${formatDistance(along, unit).replace(' ', '\u00A0')} · $h\u00A0$heightUnit"
+}
 
 /** What TalkBack says of the mark: "At 1.2 km, 523 m". */
 internal fun markSpoken(
     along: Double,
     height: Double,
-): String = "At ${formatDistance(along)}, ${height.roundToInt()} m"
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String {
+    val (h, heightUnit) = elevationValueAndUnit(height, unit)
+    return "At ${formatDistance(along, unit)}, $h $heightUnit"
+}
