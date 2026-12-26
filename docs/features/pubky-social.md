@@ -354,10 +354,10 @@ Bookmarked or Tagged, such as a reading list.
 
 ## Naming your places
 
-A `geo:` link names its own point. A Bookmarked or Tagged place that the phone knows no name, point
-or summary for (Bookmarked on another device, before the last sign-out, or before summaries were
-kept) takes those its page shows when you open it. From then on it has its name on the Bookmarks and
-[You](you.md) pages and, when Bookmarked, its badge on the map.
+A `geo:` link names its own point. A Bookmarked, Tagged or posted place that the phone knows no
+name, point or summary for (made on another device, before the last sign-out, or before summaries
+were kept) takes those its page shows when you open it. From then on it has its name on the
+Bookmarks and [You](you.md) pages and, when Bookmarked, its badge on the map.
 
 Until then, online, the app asks your Pinakes servers for the card of each homeserver Bookmark, Tag,
 collection item and place post it knows no name for, and of each homeserver Bookmark and collection

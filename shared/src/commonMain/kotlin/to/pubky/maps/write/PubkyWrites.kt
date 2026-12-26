@@ -188,4 +188,8 @@ data class ListScan(
     val unreadPostIds: List<String> = emptyList(),
     /** Public `note` and `image` posts about places, newest first. */
     val posts: List<CachedOwnPost> = emptyList(),
+    /** True when the listing reached the end without stopping at the scan cap. */
+    val complete: Boolean = true,
+    /** Oldest post id in the scanned batch, when any post folder was scanned; older cached items stay when ![complete]. */
+    val oldestScannedId: String? = null,
 )

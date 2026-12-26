@@ -415,4 +415,73 @@ class OwnDataTest {
                 .thumbnailUrl,
         )
     }
+
+    @Test
+    fun confirmedPostsOlderThanTheLastPostScanCountOnlyWhileCached() {
+        val deletedPost =
+            WriteOp.Post(
+                OSM,
+                "Deleted text",
+                at = 90,
+                path = "/p/P1",
+                uri = "pubky://$ME/pub/social/v1/posts/P1",
+                json = "{}",
+            )
+        val deletedPhoto =
+            WriteOp.Photo(
+                OSM,
+                "/outbox/1.photo",
+                "Deleted photo",
+                at = 95,
+                filePath = "/f/1.jpg",
+                path = "/p/P2",
+                uri = "pubky://$ME/pub/social/v1/posts/P2",
+                json = "{}",
+            )
+        val keptPhoto =
+            WriteOp.Photo(
+                OSM,
+                "/outbox/2.photo",
+                "Kept photo",
+                at = 98,
+                filePath = "/f/2.jpg",
+                path = "/p/P3",
+                uri = "pubky://$ME/pub/social/v1/posts/P3",
+                json = "{}",
+            )
+        val freshPost = WriteOp.Post(OSM, "After scan", at = 250, path = "/p/P4", uri = "pubky://$ME/pub/social/v1/posts/P4", json = "{}")
+
+        val own =
+            ownData(
+                viewer = ME,
+                cached = CachedAccount(ME, "Ada", 500, emptyList(), emptyList()),
+                lists = emptyList(),
+                phone = PhoneData(),
+                queue = emptyList(),
+                confirmed =
+                    listOf(
+                        Confirmed(deletedPost, at = 100, uri = deletedPost.uri),
+                        Confirmed(deletedPhoto, at = 100, uri = deletedPhoto.uri),
+                        Confirmed(keptPhoto, at = 100, uri = keptPhoto.uri),
+                        Confirmed(freshPost, at = 250, uri = freshPost.uri),
+                    ),
+                labels = emptyMap(),
+                cachedPosts =
+                    listOf(
+                        CachedOwnPost(
+                            keptPhoto.uri,
+                            OSM,
+                            "image",
+                            "Kept photo",
+                            98,
+                            listOf("pubky://$ME/f/2.jpg"),
+                        ),
+                    ),
+                postsScannedAt = 200L,
+                normalize = { it },
+            )
+
+        assertEquals(listOf(freshPost.uri, keptPhoto.uri), own.posts.map { it.uri })
+        assertEquals(listOf("/outbox/2.photo"), own.posts[1].photoFiles)
+    }
 }

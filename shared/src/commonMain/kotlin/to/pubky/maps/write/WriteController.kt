@@ -199,6 +199,7 @@ class WriteController(
     private var listsLoaded = false
     private var postsLoaded = false
     private var postsTried = false
+    private var postsScannedAt = 0L
 
     /** The lists were read once since the account came online (a failed read is retried only when asked). */
     private var listsTried = false
@@ -736,6 +737,9 @@ class WriteController(
                 homeSaved.filter { it.name == null }.map { it.place } +
                     mine.tags
                         .orEmpty()
+                        .map { it.place }
+                        .filter { it !in own.names } +
+                    (mine.posts + mine.photos)
                         .map { it.place }
                         .filter { it !in own.names }
             if (name != null) {
@@ -1478,6 +1482,7 @@ class WriteController(
             listsSinceScan = emptyMap()
             postsLoaded = false
             postsTried = false
+            postsScannedAt = 0L
             postsSinceScan = emptyMap()
             listsLoading = false
             offline = false
@@ -1730,7 +1735,7 @@ class WriteController(
                     io { store.putList(list) }
                     lists = lists.replaceOrAppend(list.uri, list)
                     editedLists = editedLists + list.uri
-                    if (listsJob?.isActive == true) listsSinceScan = listsSinceScan + (list.uri to list)
+                    if (listsLoading) listsSinceScan = listsSinceScan + (list.uri to list)
                 }
             }
 
@@ -1738,7 +1743,7 @@ class WriteController(
                 io { store.deleteList(op.list) }
                 lists = lists.filterNot { it.uri == op.list }
                 editedLists = editedLists - op.list
-                if (listsJob?.isActive == true) listsSinceScan = listsSinceScan - op.list
+                if (listsLoading) listsSinceScan = listsSinceScan - op.list
             }
 
             is WriteOp.Post -> {
@@ -1746,7 +1751,7 @@ class WriteController(
                 val saved = CachedOwnPost(uri, normalize(op.place), "note", op.text, op.at)
                 io { store.putPost(saved) }
                 cachedPosts = listOf(saved) + cachedPosts.filterNot { it.uri == uri }
-                if (listsJob?.isActive == true) postsSinceScan = postsSinceScan + (uri to saved)
+                if (listsLoading) postsSinceScan = postsSinceScan + (uri to saved)
             }
 
             is WriteOp.Photo -> {
@@ -1761,7 +1766,7 @@ class WriteController(
                 val saved = CachedOwnPost(uri, normalize(op.place), "image", op.caption.orEmpty(), op.at, attachments)
                 io { store.putPost(saved) }
                 cachedPosts = listOf(saved) + cachedPosts.filterNot { it.uri == uri }
-                if (listsJob?.isActive == true) postsSinceScan = postsSinceScan + (uri to saved)
+                if (listsLoading) postsSinceScan = postsSinceScan + (uri to saved)
             }
 
             is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
@@ -1788,6 +1793,7 @@ class WriteController(
     private fun loadLists() {
         if (listsJob?.isActive == true || !canSend()) return
         val made = generation
+        val startedAt = now()
         listsTried = true
         listsLoading = true
         listsSinceScan = emptyMap()
@@ -1799,7 +1805,7 @@ class WriteController(
                 // Each root on its own: a homeserver refusing /priv (alpha) still lists the public ones.
                 val public = core?.let { c -> attempt { c.lists(private = false, skip = io { store.otherPosts(false) }) } }
                 val private = core?.let { c -> attempt { c.lists(private = true, skip = io { store.otherPosts(true) }) } }
-                enqueue { listsLoaded(public, private, made) }
+                enqueue { listsLoaded(public, private, made, startedAt) }
             }
     }
 
@@ -1807,6 +1813,7 @@ class WriteController(
         public: Result<ListScan>?,
         private: Result<ListScan>?,
         made: Int,
+        startedAt: Long,
     ) {
         if (made != generation) return
         listsJob = null
@@ -1824,12 +1831,13 @@ class WriteController(
             if (scan == null) return@forEach
             // A list written while the scan ran is newer than what the scan read.
             val written = listsSinceScan.values.filter { (it.kept == Kept.Private) == isPrivate && it.uri !in deleted }
-            // A list whose folder could not be read now stays as last known.
+            // A list whose folder could not be read now, or that lies beyond a capped scan, stays as last known.
             val unread =
                 lists.filter { known ->
+                    val id = listAddress(known.uri)?.second
                     (known.kept == Kept.Private) == isPrivate &&
                         known.uri !in deleted &&
-                        listAddress(known.uri)?.second in scan.unreadPostIds
+                        (id in scan.unreadPostIds || isBeyondScan(id, scan))
                 }
             val found = scan.lists.filterNot { it.uri in deleted } + unread.filterNot { kept -> scan.lists.any { it.uri == kept.uri } }
             val merged = found.filterNot { list -> written.any { it.uri == list.uri } } + written
@@ -1841,13 +1849,18 @@ class WriteController(
         }
         public?.getOrNull()?.let { scan ->
             val written = postsSinceScan.values
-            val unread = cachedPosts.filter { known -> known.uri.substringAfterLast('/') in scan.unreadPostIds }
+            val unread =
+                cachedPosts.filter { known ->
+                    val id = listAddress(known.uri)?.second ?: known.uri.substringAfterLast('/')
+                    id in scan.unreadPostIds || isBeyondScan(id, scan)
+                }
             val found = scan.posts + unread.filterNot { kept -> scan.posts.any { it.uri == kept.uri } }
             val merged = found.filterNot { post -> written.any { it.uri == post.uri } } + written
             io { store.replacePosts(merged) }
             cachedPosts = merged
+            postsScannedAt = startedAt
             postsTried = true
-            postsLoaded = scan.unreadPostIds.isEmpty()
+            postsLoaded = scan.complete && scan.unreadPostIds.isEmpty()
         }
         if (scans.any { (_, scan) -> scan != null }) {
             // A root that could not be read keeps its edited lists shown.
@@ -1855,11 +1868,20 @@ class WriteController(
             editedLists = listsSinceScan.keys + editedLists.filter { listAddress(it)?.first in unread }
             checkListPages(ask = true)
         }
-        // A root that could not be read, or posts that could not be, keep their lists as last read; the
-        // page says they may be out of date.
-        listsLoaded = scans.all { (_, scan) -> scan != null && scan.unreadPostIds.isEmpty() }
+        // A root that could not be read, a scan stopped at the cap, or unread folders keep their
+        // lists as last read; the page says they may be out of date.
+        listsLoaded = scans.all { (_, scan) -> scan != null && scan.complete && scan.unreadPostIds.isEmpty() }
         publish()
         nameMissing()
+    }
+
+    private fun isBeyondScan(
+        id: String?,
+        scan: ListScan,
+    ): Boolean {
+        if (scan.complete || id == null) return false
+        val oldest = scan.oldestScannedId ?: return true
+        return id < oldest
     }
 
     /**
@@ -2034,6 +2056,7 @@ class WriteController(
                 points = points,
                 summaries = summaries.mapValues { it.value.text },
                 cachedPosts = cachedPosts.filterNot { it.place in notPlacePages },
+                postsScannedAt = postsScannedAt,
                 normalize = ::normalize,
             ).copy(
                 listsLoaded = listsLoaded,

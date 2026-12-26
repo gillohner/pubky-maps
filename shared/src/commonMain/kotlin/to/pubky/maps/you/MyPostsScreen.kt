@@ -107,7 +107,7 @@ fun MyPostsRoute(
             ?.value ?: OwnData()
     LaunchedEffect(account, writes) {
         account?.controller?.refresh()
-        writes?.controller?.refreshLists()
+        if (!own.postsLoaded) writes?.controller?.refreshLists()
     }
     val controller = writes?.controller
     val names = own.names

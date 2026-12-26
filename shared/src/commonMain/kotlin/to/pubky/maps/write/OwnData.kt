@@ -108,7 +108,7 @@ data class OwnData(
     /** The take of the account this is for; null while the account is not known yet (at start). */
     val take: AccountTake? = null,
     val posts: List<OwnPost> = emptyList(),
-    /** True once the user's public posts about places were read without unread folders in this run. */
+    /** True once the user's public posts about places were read completely without unread folders in this run. */
     val postsLoaded: Boolean = false,
     /** True once [posts] holds what the homeserver has (or signed out, where homeserver posts are absent). */
     val postsKnown: Boolean = false,
@@ -224,6 +224,7 @@ internal fun ownData(
     points: Map<String, GeoPoint> = emptyMap(),
     summaries: Map<String, String> = emptyMap(),
     cachedPosts: List<CachedOwnPost> = emptyList(),
+    postsScannedAt: Long = 0L,
     normalize: (String) -> String,
 ): OwnData {
     val signedIn = viewer != null && cached?.publicKey == viewer
@@ -296,13 +297,16 @@ internal fun ownData(
         confirmed.forEach { done ->
             // A refresh read after the write already has it; posts merge by URI with [cachedPosts].
             val reflected = done.at <= readAt
+            val postScanned = done.at <= postsScannedAt
             val op = done.op
             when {
                 op is WriteOp.Post -> {
                     val uri = done.uri
                     if (uri != null) {
-                        if (uri !in postsByUri) postsByUri[uri] = OwnPost(normalize(op.place), op.text, op.at, uri)
-                    } else {
+                        if (!postScanned && uri !in postsByUri) {
+                            postsByUri[uri] = OwnPost(normalize(op.place), op.text, op.at, uri)
+                        }
+                    } else if (!postScanned) {
                         unkeyedPosts += OwnPost(normalize(op.place), op.text, op.at, uri = null)
                     }
                 }
@@ -312,15 +316,19 @@ internal fun ownData(
                     val uri = done.uri
                     if (uri != null) {
                         val existing = postsByUri[uri]
-                        postsByUri[uri] =
-                            existing?.copy(photoFiles = files) ?: OwnPost(
-                                normalize(op.place),
-                                op.caption.orEmpty(),
-                                op.at,
-                                uri,
-                                photoFiles = files,
-                            )
-                    } else {
+                        if (existing != null) {
+                            postsByUri[uri] = existing.copy(photoFiles = files)
+                        } else if (!postScanned) {
+                            postsByUri[uri] =
+                                OwnPost(
+                                    normalize(op.place),
+                                    op.caption.orEmpty(),
+                                    op.at,
+                                    uri,
+                                    photoFiles = files,
+                                )
+                        }
+                    } else if (!postScanned) {
                         unkeyedPosts +=
                             OwnPost(
                                 normalize(op.place),

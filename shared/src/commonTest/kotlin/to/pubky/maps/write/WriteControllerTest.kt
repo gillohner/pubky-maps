@@ -76,6 +76,7 @@ class WriteControllerTest {
     private var diskDispatcher: CoroutineDispatcher? = null
     private val messages = mutableListOf<String>()
     private val actions = mutableListOf<WriteMessage>()
+    private var clock = 1_000L
     private val target = WriteTarget(OSM, "Conditorei Schober", SCHOBER)
 
     private fun signedIn(
@@ -108,7 +109,7 @@ class WriteControllerTest {
                 settings = { settings },
                 scope = backgroundScope,
                 io = diskDispatcher ?: StandardTestDispatcher(testScheduler),
-                now = { 1_000L },
+                now = { clock },
                 webPages = webPages,
                 pinakesServers = pinakesLists,
             )
@@ -3680,5 +3681,238 @@ class WriteControllerTest {
             )
             assertTrue(writer.own.value.postsKnown)
             assertFalse(writer.own.value.postsLoaded)
+        }
+
+    @Test
+    fun cappedScanKeepsOlderCachedPostsAndCollectionsUntilComplete() =
+        runTest {
+            val oldPost = CachedOwnPost("pubky://$ME/pub/social/v1/posts/0034A00000001", OSM, "note", "Older post", 100L)
+            val deletedNewPost = CachedOwnPost("pubky://$ME/pub/social/v1/posts/0034A00000009", OSM, "note", "Deleted newer", 200L)
+            val oldList = OwnList("pubky://$ME/pub/social/v1/posts/0034A00000002", Kept.Public, "Old trips", listOf(OSM))
+            val deletedNewList = OwnList("pubky://$ME/pub/social/v1/posts/0034A00000008", Kept.Public, "Deleted trips", listOf(OSM))
+            val newerPost = CachedOwnPost("pubky://$ME/pub/social/v1/posts/0034A00000006", OSM, "note", "Scanned newer", 300L)
+            store.replacePosts(listOf(deletedNewPost, oldPost))
+            store.replaceLists(false, listOf(deletedNewList, oldList))
+            writes.scans =
+                mapOf(
+                    false to
+                        ListScan(
+                            lists = emptyList(),
+                            otherPostIds = listOf("OTHER1"),
+                            posts = listOf(newerPost),
+                            complete = false,
+                            oldestScannedId = "0034A00000005",
+                        ),
+                    true to ListScan(emptyList(), emptyList(), complete = true),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            assertFalse(writer.own.value.postsLoaded)
+            assertFalse(writer.own.value.listsLoaded)
+            assertEquals(listOf(newerPost, oldPost), store.posts())
+            assertEquals(
+                listOf("Scanned newer", "Older post"),
+                writer.own.value.posts
+                    .map { it.text },
+            )
+            assertEquals(listOf(oldList), store.lists())
+            assertEquals(
+                listOf("Old trips"),
+                writer.own.value.lists
+                    .map { it.name },
+            )
+
+            // Next scan finishes the remainder and marks both complete.
+            writes.scans =
+                mapOf(
+                    false to
+                        ListScan(
+                            lists = listOf(oldList),
+                            otherPostIds = emptyList(),
+                            posts = listOf(newerPost, oldPost),
+                            complete = true,
+                            oldestScannedId = "0034A00000001",
+                        ),
+                    true to ListScan(emptyList(), emptyList(), complete = true),
+                )
+            writer.refreshLists()
+            runCurrent()
+
+            assertTrue(writer.own.value.postsLoaded)
+            assertTrue(writer.own.value.listsLoaded)
+        }
+
+    @Test
+    fun writesConfirmedWhileScanEndsSurviveInBothActionQueueOrders() =
+        runTest {
+            // Order 1: sent() -> confirm() runs AFTER listsJob has finished and enqueued listsLoaded()
+            // (so listsJob.isActive is false, while listsLoading is still true), BEFORE listsLoaded() runs.
+            val privateGate = CompletableDeferred<Unit>()
+            writes.listsRead = { isPrivate -> if (!isPrivate) writes.listGate = privateGate }
+            signedIn()
+            val writer = controller()
+            assertTrue(writer.own.value.listsLoading)
+
+            val writeGate = CompletableDeferred<Unit>()
+            writes.gate = writeGate
+            writer.createList(target, "Late cafe list", Kept.Private)
+            runCurrent()
+
+            // listsJob is suspended in lists(private = true) with no suspension points left before
+            // returning and enqueuing listsLoaded(). Completing writeGate then privateGate makes
+            // StandardTestDispatcher run sendJob (enqueues sent()), then listsJob (enqueues listsLoaded()
+            // and finishes so isActive == false), then actions runs sent() before listsLoaded().
+            writeGate.complete(Unit)
+            privateGate.complete(Unit)
+            runCurrent()
+
+            val createdList =
+                writer.own.value.lists
+                    .single()
+            assertEquals("Late cafe list", createdList.name)
+            assertEquals(listOf("Late cafe list"), store.lists().map { it.name })
+
+            // Same race for a post confirmed while a new scan ends.
+            val postPrivateGate = CompletableDeferred<Unit>()
+            writes.scans = mapOf(false to ListScan(emptyList(), emptyList()), true to ListScan(listOf(createdList), emptyList()))
+            writes.listGate = null
+            writes.listsRead = { isPrivate -> if (!isPrivate) writes.listGate = postPrivateGate }
+            val postGate = CompletableDeferred<Unit>()
+            writes.gate = postGate
+            writer.refreshLists()
+            runCurrent()
+            writer.post(target, "Post during ending scan")
+            runCurrent()
+
+            postGate.complete(Unit)
+            postPrivateGate.complete(Unit)
+            runCurrent()
+
+            val sentPost =
+                writer.own.value.posts
+                    .single()
+            assertEquals("Post during ending scan", sentPost.text)
+            assertEquals(listOf("Post during ending scan"), store.posts().map { it.text })
+
+            // Order 2: listsLoaded() runs BEFORE sent() -> confirm().
+            val order2Post = CachedOwnPost(sentPost.uri!!, sentPost.place, "note", sentPost.text, sentPost.at)
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), posts = listOf(order2Post)),
+                    true to ListScan(listOf(createdList), emptyList()),
+                )
+            writes.listsRead = {}
+            writes.gate = CompletableDeferred()
+            writes.listGate = CompletableDeferred()
+            writer.refreshLists()
+            runCurrent()
+            writer.createList(target, "After scan list", Kept.Private)
+            writer.post(target, "Post after scan")
+            runCurrent()
+
+            writes.listGate!!.complete(Unit)
+            runCurrent()
+            writes.gate!!.complete(Unit)
+            runCurrent()
+
+            assertEquals(
+                setOf("Late cafe list", "After scan list"),
+                writer.own.value.lists
+                    .map { it.name }
+                    .toSet(),
+            )
+            assertEquals(
+                setOf("Post during ending scan", "Post after scan"),
+                writer.own.value.posts
+                    .map { it.text }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun postAndPhotoDeletedOnAnotherDeviceDoNotReappearAfterRefresh() =
+        runTest {
+            clock = 1_000L
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            writer.post(target, "Written on this phone")
+            writer.photo(target, PreparedPhoto(byteArrayOf(1, 2, 3), "image/jpeg", 10, 10, false, false), null, "Phone photo")
+            runCurrent()
+            assertEquals(2, writer.own.value.posts.size)
+            val sentPhotoUri =
+                writer.own.value.posts
+                    .first { it.isPhoto }
+                    .uri!!
+            val sentPhotoId = sentPhotoUri.substringAfterLast('/')
+
+            // While that photo folder is unread, it stays cached with its local photo file.
+            clock = 2_000L
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), unreadPostIds = listOf(sentPhotoId), posts = emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            writer.refreshLists()
+            runCurrent()
+            val unreadPhoto =
+                writer.own.value.posts
+                    .single()
+            assertEquals("Phone photo", unreadPhoto.text)
+            assertTrue(unreadPhoto.photoFiles.isNotEmpty())
+
+            // Once a scan sees both deleted on the homeserver, neither comes back from confirmed.
+            clock = 3_000L
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), posts = emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            writer.refreshLists()
+            runCurrent()
+
+            assertTrue(
+                writer.own.value.posts
+                    .isEmpty(),
+            )
+            assertTrue(store.posts().isEmpty())
+        }
+
+    @Test
+    fun rememberCachesPlaceNameForPostedPlaces() =
+        runTest {
+            val postPlace = "https://www.openstreetmap.org/node/901"
+            val photoPlace = "https://www.openstreetmap.org/node/902"
+            writes.scans =
+                mapOf(
+                    false to
+                        ListScan(
+                            lists = emptyList(),
+                            otherPostIds = emptyList(),
+                            posts =
+                                listOf(
+                                    CachedOwnPost("pubky://$ME/pub/social/v1/posts/P901", postPlace, "note", "Great tea", 100L),
+                                    CachedOwnPost("pubky://$ME/pub/social/v1/posts/P902", photoPlace, "image", "", 200L),
+                                ),
+                        ),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+            assertNull(writer.own.value.names[postPlace])
+            assertNull(writer.own.value.names[photoPlace])
+
+            writer.remember(WriteTarget(postPlace, "Tea Room"), setOf(postPlace))
+            writer.remember(WriteTarget(photoPlace, "Lake Pier"), setOf(photoPlace))
+            runCurrent()
+
+            assertEquals("Tea Room", store.names[postPlace])
+            assertEquals("Lake Pier", store.names[photoPlace])
+            assertEquals("Tea Room", writer.own.value.names[postPlace])
+            assertEquals("Lake Pier", writer.own.value.names[photoPlace])
         }
 }

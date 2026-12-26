@@ -190,6 +190,8 @@ class UniffiPubkyWrites(
                             attachments = post.attachments,
                         )
                     },
+                complete = scan.complete,
+                oldestScannedId = scan.oldestScannedId,
             )
         }
 

@@ -22,6 +22,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,20 +38,45 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.account.Connection
+import to.pubky.maps.account.PageAnswer
+import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.cache.CachedAccount
+import to.pubky.maps.cache.CachedBookmark
+import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.write.BuiltPhotoSet
+import to.pubky.maps.write.BuiltWrite
+import to.pubky.maps.write.CachedOwnPost
+import to.pubky.maps.write.CollectionRevision
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.KeptSummary
+import to.pubky.maps.write.ListScan
+import to.pubky.maps.write.OutboxFiles
 import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.PhoneData
+import to.pubky.maps.write.PhoneSaved
+import to.pubky.maps.write.PhoneStore
+import to.pubky.maps.write.PhotoAttachmentInput
+import to.pubky.maps.write.PubkyWrites
+import to.pubky.maps.write.QueuedOp
 import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.write.WriteController
+import to.pubky.maps.write.WriteOp
+import to.pubky.maps.write.WriteStore
+import to.pubky.maps.write.WriteUi
 import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
+import to.pubky.maps.you.MyPostsRoute
 import to.pubky.maps.you.MyPostsScreen
 import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
 import to.pubky.maps.you.youUiState
@@ -293,4 +322,250 @@ class MyPostsUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("Cafe").assertHasNoClickAction()
     }
+
+    @Test
+    fun myPostsRouteSkipsRefreshWhenPostsLoadedAndRefreshesOtherwise() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var listsCalls = 0
+            var scanComplete = true
+            val controller =
+                WriteController(
+                    writes = {
+                        object : PubkyWrites {
+                            override suspend fun tag(
+                                place: String,
+                                label: String,
+                            ) = CachedTag("", place, label, 1L)
+
+                            override suspend fun untag(
+                                place: String,
+                                label: String,
+                            ) = Unit
+
+                            override fun buildPost(
+                                author: String,
+                                place: String,
+                                text: String,
+                            ) = BuiltWrite("", "", "")
+
+                            override val maxPhotoAttachments = 10
+
+                            override fun buildPhotos(
+                                author: String,
+                                place: String,
+                                photos: List<PhotoAttachmentInput>,
+                                caption: String?,
+                            ) = BuiltPhotoSet(emptyList(), BuiltWrite("", "", ""))
+
+                            override fun buildList(
+                                author: String,
+                                name: String,
+                                description: String?,
+                                places: List<String>,
+                                private: Boolean,
+                            ) = BuiltWrite("", "", "")
+
+                            override fun buildTypedPost(
+                                author: String,
+                                place: String,
+                                draft: TypedDraft,
+                            ) = BuiltWrite("", "", "")
+
+                            override suspend fun putTypedPost(
+                                path: String,
+                                json: String,
+                            ) = Unit
+
+                            override suspend fun deleteTypedPost(uri: String) = Unit
+
+                            override suspend fun put(
+                                path: String,
+                                json: String,
+                            ) = Unit
+
+                            override suspend fun putFile(
+                                path: String,
+                                bytes: ByteArray,
+                            ) = Unit
+
+                            override suspend fun editList(
+                                listUri: String,
+                                place: String,
+                                remove: Boolean,
+                            ) = OwnList("", Kept.Public, "", emptyList())
+
+                            override suspend fun editListMany(
+                                listUri: String,
+                                places: List<String>,
+                                remove: Boolean,
+                            ) = OwnList("", Kept.Public, "", emptyList())
+
+                            override suspend fun reviseList(
+                                listUri: String,
+                                revision: CollectionRevision,
+                            ) = OwnList("", Kept.Public, "", emptyList())
+
+                            override suspend fun deleteList(listUri: String) = Unit
+
+                            override suspend fun lists(
+                                private: Boolean,
+                                skip: List<String>,
+                            ): ListScan {
+                                listsCalls++
+                                return ListScan(emptyList(), emptyList(), complete = scanComplete)
+                            }
+
+                            override suspend fun save(place: String) = CachedBookmark("", place)
+
+                            override suspend fun unsave(place: String) = Unit
+
+                            override fun normalize(place: String) = place
+                        }
+                    },
+                    store =
+                        object : WriteStore {
+                            override fun queue() = emptyList<QueuedOp>()
+
+                            override fun enqueue(op: WriteOp) = QueuedOp(1L, op)
+
+                            override fun remove(seq: Long) = Unit
+
+                            override fun lists() = emptyList<OwnList>()
+
+                            override fun replaceLists(
+                                private: Boolean,
+                                lists: List<OwnList>,
+                            ) = Unit
+
+                            override fun putList(list: OwnList) = Unit
+
+                            override fun deleteList(uri: String) = Unit
+
+                            override fun otherPosts(private: Boolean) = emptyList<String>()
+
+                            override fun addOtherPosts(
+                                private: Boolean,
+                                ids: List<String>,
+                            ) = Unit
+
+                            override fun labels() = emptyMap<String, String>()
+
+                            override fun putLabel(
+                                place: String,
+                                name: String,
+                            ) = Unit
+
+                            override fun points() = emptyMap<String, GeoPoint>()
+
+                            override fun putPoint(
+                                place: String,
+                                point: GeoPoint,
+                            ) = Unit
+
+                            override fun summaries() = emptyMap<String, KeptSummary>()
+
+                            override fun putSummary(
+                                place: String,
+                                summary: KeptSummary,
+                            ) = Unit
+
+                            override fun namelessPlaces(
+                                since: Long,
+                                until: Long,
+                            ) = emptySet<String>()
+
+                            override fun putNamelessPlaces(
+                                places: Set<String>,
+                                answeredAt: Long,
+                            ) = Unit
+
+                            override fun forgetNamelessPlaces() = Unit
+                        },
+                    phone =
+                        object : PhoneStore {
+                            override fun read() = PhoneData()
+
+                            override fun save(saved: PhoneSaved) = Unit
+
+                            override fun unsave(place: String) = Unit
+
+                            override fun putList(list: OwnList) = Unit
+
+                            override fun deleteList(uri: String) = Unit
+
+                            override fun putPointPlace(place: String) = Unit
+
+                            override fun deletePointPlace(place: String) = Unit
+
+                            override fun flag(name: String) = false
+
+                            override fun setFlag(name: String) = Unit
+
+                            override fun putHiddenOverture(ovId: String) = Unit
+
+                            override fun deleteHiddenOverture(ovId: String) = Unit
+                        },
+                    files =
+                        object : OutboxFiles {
+                            override fun write(bytes: ByteArray) = ""
+
+                            override fun read(path: String): ByteArray? = null
+
+                            override fun delete(path: String) = Unit
+
+                            override fun deleteAllBut(keep: Set<String>) = Unit
+                        },
+                    account = MutableStateFlow(AccountState.SignedIn(user, cached, Connection.Online)),
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings() },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_000L },
+                    webPages =
+                        object : WebPagePlaces {
+                            override fun needsCard(target: String) = false
+
+                            override suspend fun known(uri: String): PageAnswer? = null
+
+                            override suspend fun forget() = Unit
+
+                            override suspend fun askAgain() = Unit
+
+                            override suspend fun isPlace(uri: String): Boolean? = null
+
+                            override suspend fun save() = Unit
+                        },
+                )
+            runCurrent()
+            assertEquals(2, listsCalls)
+            assertTrue(controller.own.value.postsLoaded)
+
+            // postsLoaded is already true: opening MyPostsRoute must not scan again.
+            val ui = WriteUi(controller, photos = null)
+            var routeKey by mutableStateOf(0)
+            compose.setContent {
+                PubkyMapsTheme {
+                    if (routeKey >= 0) {
+                        androidx.compose.runtime.key(routeKey) {
+                            MyPostsRoute(account = null, writes = ui, onBack = {})
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
+            runCurrent()
+            assertEquals(2, listsCalls)
+
+            // When an earlier scan was incomplete, opening MyPostsRoute triggers a new scan.
+            scanComplete = false
+            controller.refreshLists()
+            runCurrent()
+            assertEquals(4, listsCalls)
+            compose.runOnUiThread { routeKey = 1 }
+            compose.waitForIdle()
+            runCurrent()
+            assertEquals(6, listsCalls)
+        }
 }
