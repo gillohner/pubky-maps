@@ -324,8 +324,12 @@ class SavedRoutesController(
     }
 
     private fun nextId(nowMillis: Long): String {
-        nextSeq += 1L
-        return "r-${nowMillis}_$nextSeq"
+        val existing = _state.value.routes.mapTo(HashSet()) { it.id }
+        while (true) {
+            nextSeq += 1L
+            val candidate = "r-${nowMillis}_$nextSeq"
+            if (candidate !in existing) return candidate
+        }
     }
 
     private suspend fun <T> runCatchingExceptCancel(block: suspend () -> T): T? =

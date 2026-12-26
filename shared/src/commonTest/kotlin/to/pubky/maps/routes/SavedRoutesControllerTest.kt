@@ -412,4 +412,53 @@ class SavedRoutesControllerTest {
             assertEquals(listOf(SavedRoutesController.SAVE_FAILED), screenMsgs.map { it.text })
             assertTrue(mapMsgs.isEmpty())
         }
+
+    @Test
+    fun savingAfterRestartNeverReusesExistingRouteIdWhenClockRepeats() =
+        runTest(StandardTestDispatcher()) {
+            val store = MemoryStore()
+            val prior =
+                SavedRoute(
+                    id = "r-5000_1",
+                    name = "Prior ride",
+                    kind = SavedRouteKind.Track,
+                    meters = 1200.0,
+                    savedAt = 5000L,
+                )
+            val prior2 =
+                SavedRoute(
+                    id = "r-5000_2",
+                    name = "Prior track",
+                    kind = SavedRouteKind.Track,
+                    meters = 1400.0,
+                    savedAt = 5000L,
+                )
+            store.entries[prior.id] = prior to "<gpx>prior</gpx>"
+            store.entries[prior2.id] = prior2 to "<gpx>prior2</gpx>"
+
+            val ctrl = controller(store, TestClock(5000L))
+            ctrl.load()
+            runCurrent()
+
+            ctrl.toggleSavePlannedRoute("Uetliberg", planned())
+            runCurrent()
+
+            val track =
+                OpenTrack(
+                    track = Track(name = "Morning walk", lines = listOf(listOf(zurich, uetliberg))),
+                    title = "Morning walk",
+                    openedAt = 1L,
+                )
+            ctrl.toggleSaveTrack(track) { null }
+            runCurrent()
+
+            assertEquals(
+                setOf("r-5000_1", "r-5000_2", "r-5000_3", "r-5000_4"),
+                ctrl.state.value.routes
+                    .map { it.id }
+                    .toSet(),
+            )
+            assertEquals("<gpx>prior</gpx>", store.readGpx("r-5000_1"))
+            assertEquals("<gpx>prior2</gpx>", store.readGpx("r-5000_2"))
+        }
 }

@@ -7,13 +7,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import okio.ByteString.Companion.encodeUtf8
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import okio.FileSystem
 import okio.Path
 import okio.buffer
 import okio.use
+import okio.utf8Size
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.tracks.TrackFiles
@@ -58,7 +62,7 @@ class FileSavedRoutesStore(
     override suspend fun list(): List<SavedRoute> =
         withContext(io) {
             mutex.withLock {
-                readIndexLocked().map { it.toSavedRoute() }.sortedByDescending { it.savedAt }
+                readIndexLocked().mapNotNull { it.toSavedRouteOrNull() }.sortedByDescending { it.savedAt }
             }
         }
 
@@ -79,10 +83,23 @@ class FileSavedRoutesStore(
     ): Unit =
         withContext(io) {
             require(isSafeId(route.id)) { "Invalid saved route id" }
+            require(route.name.isNotBlank()) { "Saved route name is blank" }
+            require(route.meters.isFinite() && route.meters >= 0.0) { "Invalid saved route distance" }
+            require(route.seconds == null || (route.seconds.isFinite() && route.seconds >= 0.0)) {
+                "Invalid saved route duration"
+            }
+            require(route.climbUpMeters == null || (route.climbUpMeters.isFinite() && route.climbUpMeters >= 0.0)) {
+                "Invalid saved route climb up"
+            }
+            require(route.climbDownMeters == null || (route.climbDownMeters.isFinite() && route.climbDownMeters >= 0.0)) {
+                "Invalid saved route climb down"
+            }
+            require(route.waypointsCount >= 0) { "Invalid saved route waypoint count" }
+            require(gpxText.utf8Size() <= MAX_GPX_BYTES) { "Saved route GPX exceeds $MAX_GPX_BYTES bytes" }
             mutex.withLock {
                 val dir = directory()
                 // Read and validate the index (and size of the next index) before touching <id>.gpx on disk.
-                val current = readIndexLocked()
+                val current = readValidIndexLocked()
                 val hadGpx = current.any { it.id == route.id } || fileSystem.exists(dir / "${route.id}.gpx")
                 val next = (listOf(route.toRecord()) + current.filterNot { it.id == route.id }).sortedByDescending { it.savedAt }
                 val encodedIndex = encodeIndexLocked(next)
@@ -104,10 +121,11 @@ class FileSavedRoutesStore(
         name: String,
     ): Unit =
         withContext(io) {
+            require(name.isNotBlank()) { "Saved route name is blank" }
             if (!isSafeId(id)) return@withContext
             mutex.withLock {
                 val dir = directory()
-                val current = readIndexLocked()
+                val current = readValidIndexLocked()
                 if (current.none { it.id == id }) return@withContext
                 val next = current.map { if (it.id == id) it.copy(name = name) else it }
                 writeIndexLocked(dir, next)
@@ -119,7 +137,7 @@ class FileSavedRoutesStore(
             if (!isSafeId(id)) return@withContext
             mutex.withLock {
                 val dir = directory()
-                val current = readIndexLocked()
+                val current = readValidIndexLocked()
                 val next = current.filterNot { it.id == id }
                 if (next.size != current.size) {
                     fileSystem.createDirectories(dir)
@@ -130,17 +148,34 @@ class FileSavedRoutesStore(
             }
         }
 
+    private fun readValidIndexLocked(): List<SavedRouteRecord> = readIndexLocked().filter { it.toSavedRouteOrNull() != null }
+
     private fun readIndexLocked(): List<SavedRouteRecord> {
         val indexFile = directory() / INDEX_NAME
         val size = fileSystem.metadataOrNull(indexFile)?.size ?: return emptyList()
         check(size <= MAX_INDEX_BYTES) { "Saved routes index exceeds $MAX_INDEX_BYTES bytes" }
         val text = fileSystem.source(indexFile).buffer().use { it.readUtf8() }
-        return json.decodeFromString<SavedRouteIndex>(text).routes
+        val root =
+            json.parseToJsonElement(text) as? JsonObject
+                ?: throw SerializationException("Saved routes index root must be an object")
+        val routesElement = root["routes"] ?: return emptyList()
+        val routesArray =
+            routesElement as? JsonArray
+                ?: throw SerializationException("Saved routes index routes must be an array")
+        return routesArray.mapNotNull { element ->
+            try {
+                json.decodeFromJsonElement<SavedRouteRecord>(element)
+            } catch (_: SerializationException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
     }
 
     private fun encodeIndexLocked(routes: List<SavedRouteRecord>): String {
         val text = json.encodeToString(SavedRouteIndex(version = 1, routes = routes))
-        check(text.encodeUtf8().size <= MAX_INDEX_BYTES) {
+        check(text.utf8Size() <= MAX_INDEX_BYTES) {
             "Saved routes index exceeds $MAX_INDEX_BYTES bytes"
         }
         return text
@@ -177,7 +212,14 @@ class FileSavedRoutesStore(
     private data class SavedPoint(
         val lat: Double,
         val lon: Double,
-    )
+    ) {
+        fun toGeoPointOrNull(): GeoPoint? =
+            if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                GeoPoint(lat, lon)
+            } else {
+                null
+            }
+    }
 
     @Serializable
     private data class SavedRouteRecord(
@@ -196,23 +238,26 @@ class FileSavedRoutesStore(
         val gpxHash: String? = null,
         val routeSignature: String? = null,
     ) {
-        fun toSavedRoute(): SavedRoute =
-            SavedRoute(
+        fun toSavedRouteOrNull(): SavedRoute? {
+            if (!isSafeId(id) || name.isBlank()) return null
+            if (!meters.isFinite() || meters < 0.0) return null
+            return SavedRoute(
                 id = id,
                 name = name,
                 kind = if (kind == SavedRouteKind.Planned.name) SavedRouteKind.Planned else SavedRouteKind.Track,
                 mode = mode?.let { m -> TravelMode.entries.firstOrNull { it.name == m } },
                 meters = meters,
-                seconds = seconds,
-                climbUpMeters = climbUpMeters,
-                climbDownMeters = climbDownMeters,
-                waypointsCount = waypointsCount,
-                previewLines = previewLines.map { line -> line.map { GeoPoint(it.lat, it.lon) } },
-                previewWaypoints = previewWaypoints.map { GeoPoint(it.lat, it.lon) },
+                seconds = seconds?.takeIf { it.isFinite() && it > 0.0 },
+                climbUpMeters = climbUpMeters?.takeIf { it.isFinite() && it >= 0.0 },
+                climbDownMeters = climbDownMeters?.takeIf { it.isFinite() && it >= 0.0 },
+                waypointsCount = waypointsCount.coerceAtLeast(0),
+                previewLines = previewLines.map { line -> line.mapNotNull { it.toGeoPointOrNull() } }.filter { it.size >= 2 },
+                previewWaypoints = previewWaypoints.mapNotNull { it.toGeoPointOrNull() },
                 savedAt = savedAt,
                 gpxHash = gpxHash,
                 routeSignature = routeSignature,
             )
+        }
     }
 
     private fun SavedRoute.toRecord(): SavedRouteRecord =
