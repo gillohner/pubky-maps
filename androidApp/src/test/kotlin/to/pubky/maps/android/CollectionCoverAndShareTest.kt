@@ -169,14 +169,15 @@ class CollectionCoverAndShareTest {
     }
 
     @Test
-    fun shareLinkIsHiddenOnPhoneCollections() {
+    fun shareButtonShowsOnPhoneCollectionsAsPlainTextWithoutPubkyUriAndHidesWhenEmpty() {
+        val shared = mutableListOf<String>()
         compose.setContent {
             PubkyMapsTheme {
                 SavedScreen(
                     state = screenState(),
                     onOpen = { _, _ -> },
                     onBack = {},
-                    onShareText = {},
+                    onShareText = { shared += it },
                     onShowOnMap = {},
                     onUpdateListWithCover = { _, _, _ -> },
                     initialCollection = phoneNoCover.uri,
@@ -184,7 +185,28 @@ class CollectionCoverAndShareTest {
             }
         }
         compose.onNodeWithText("Show on map").assertExists()
-        compose.onNodeWithText("Share link").assertDoesNotExist()
+        compose.onNodeWithText("Share").assertExists().performClick()
+        assertEquals(
+            listOf("Sunday walk\n\nLindenhof\nhttps://www.openstreetmap.org/way/4"),
+            shared,
+        )
+    }
+
+    @Test
+    fun shareButtonIsHiddenOnEmptyCollections() {
+        val empty = phoneNoCover.copy(uri = "phone:empty", items = emptyList())
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedScreen(
+                    state = screenState(listOf(empty)),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onShareText = {},
+                    initialCollection = empty.uri,
+                )
+            }
+        }
+        compose.onNodeWithText("Share").assertDoesNotExist()
     }
 
     @Test

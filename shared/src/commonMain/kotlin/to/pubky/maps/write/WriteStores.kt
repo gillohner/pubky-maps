@@ -128,6 +128,13 @@ interface WriteStore {
 
     /** Removes a deleted social `rating` post by [uri]. */
     fun deleteRating(uri: String) {}
+
+    /** Cover file URIs on the homeserver scheduled for deletion once a complete scan confirms nothing uses them. */
+    fun pendingCoverDeletes(): Set<String> = emptySet()
+
+    fun putPendingCoverDelete(uri: String) {}
+
+    fun deletePendingCoverDelete(uri: String) {}
 }
 
 /**
@@ -317,6 +324,16 @@ class SqlWriteStore(
 
     override fun deleteRating(uri: String) {
         queries.deleteOwnRating(uri)
+    }
+
+    override fun pendingCoverDeletes(): Set<String> = queries.pendingCoverDeletes().executeAsList().toSet()
+
+    override fun putPendingCoverDelete(uri: String) {
+        queries.putPendingCoverDelete(uri)
+    }
+
+    override fun deletePendingCoverDelete(uri: String) {
+        queries.deletePendingCoverDelete(uri)
     }
 }
 

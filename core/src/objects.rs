@@ -297,7 +297,9 @@ pub(crate) fn photo_file(
     photo_file_in(Root::Pub, author, bytes, mime_type)
 }
 
-/// The address a collection cover photo will be uploaded to (under `/pub` or, when `private`, `/priv`).
+/// The address a collection cover photo will be uploaded to: `/pub/social/v1/files/<hash>.<ext>`
+/// when public, or `/priv/pubky.maps/covers/<hash>.<ext>` inside [`crate::auth::APP_PRIVATE_DIR`]
+/// when `private` (so existing sign-ins work without asking for `/priv/social/v1/files/`).
 #[uniffi::export]
 pub fn build_collection_cover_file(
     author: String,
@@ -305,7 +307,13 @@ pub fn build_collection_cover_file(
     mime_type: String,
     private: bool,
 ) -> Result<BuiltFile, CoreError> {
-    photo_file_in(root_of(private), &author, image, &mime_type).map(|(file, _)| file)
+    let (mut file, _) = photo_file_in(root_of(private), &author, image, &mime_type)?;
+    if private {
+        let filename = file.path.rsplit('/').next().unwrap_or_default().to_string();
+        file.path = format!("{}covers/{filename}", crate::auth::APP_PRIVATE_DIR);
+        file.uri = format!("pubky://{author}{}", file.path);
+    }
+    Ok(file)
 }
 
 /// The address a photo will be uploaded to (no bytes are kept).
@@ -1540,11 +1548,11 @@ mod tests {
                 .uri
                 .starts_with(&format!("pubky://{AUTHOR}/pub/social/v1/files/"))
         );
-        assert!(priv_cover.path.starts_with("/priv/social/v1/files/"));
+        assert!(priv_cover.path.starts_with("/priv/pubky.maps/covers/"));
         assert!(
             priv_cover
                 .uri
-                .starts_with(&format!("pubky://{AUTHOR}/priv/social/v1/files/"))
+                .starts_with(&format!("pubky://{AUTHOR}/priv/pubky.maps/covers/"))
         );
 
         let pub_list =

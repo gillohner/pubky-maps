@@ -1145,7 +1145,7 @@ private fun CollectionPage(
     val entriesToTellApart = rowsToTellApart(list.items.map { RowText(it, names[it], state.summaries[it]) })
     val canRemove = onRemoveFromList != null && (list.kept == Kept.Phone || state.signedIn)
     val canShowOnMap = onShowOnMap != null && list.items.any { collectionPoint(it, list, state) != null }
-    val canShareLink = onShareText != null && list.kept == Kept.Public && list.uri.startsWith("pubky://")
+    val canShare = onShareText != null && list.items.isNotEmpty()
     LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "about") {
@@ -1163,7 +1163,7 @@ private fun CollectionPage(
                 }
                 list.description?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                 CollectionFacts(list)
-                if (canShowOnMap || canShareLink) {
+                if (canShowOnMap || canShare) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(Space.sm),
                         verticalArrangement = Arrangement.spacedBy(Space.xs),
@@ -1178,14 +1178,14 @@ private fun CollectionPage(
                                 Text("Show on map")
                             }
                         }
-                        if (canShareLink) {
+                        if (canShare) {
                             OutlinedButton(
-                                onClick = { onShareText(collectionShareText(list)) },
+                                onClick = { onShareText(collectionShareText(list, state)) },
                                 contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                             ) {
                                 LabelIcon(AppIcons.Share)
                                 Spacer(Modifier.width(Space.sm))
-                                Text("Share link")
+                                Text("Share")
                             }
                         }
                     }

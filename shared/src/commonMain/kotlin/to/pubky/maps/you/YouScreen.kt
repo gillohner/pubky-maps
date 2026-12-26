@@ -193,7 +193,6 @@ data class YouUiState(
     val keptChoices: List<Kept> = Kept.entries.toList(),
     val defaultKept: Kept = Kept.Private,
     val coverFiles: Map<String, String> = emptyMap(),
-    val nexusServers: List<String> = emptyList(),
 )
 
 /** Builds [YouUiState] from [account], phone/cached [own] data and [savedRoutes], without network waits. */
@@ -365,12 +364,6 @@ fun youUiState(
         keptChoices = keptChoices,
         defaultKept = defaultKept,
         coverFiles = own.collectionCovers,
-        nexusServers =
-            settings
-                ?.servers
-                ?.get(Service.Nexus)
-                ?.map { it.url }
-                .orEmpty(),
     )
 }
 

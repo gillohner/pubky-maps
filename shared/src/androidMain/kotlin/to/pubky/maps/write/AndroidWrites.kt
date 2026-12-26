@@ -105,8 +105,7 @@ class DirectoryCollectionCoverStore(
         val file = accountFileFor(coverUri)
         return file
             .takeIf { it.isFile && it.length() in 1..MAX_COLLECTION_COVER_BYTES.toLong() }
-            ?.toURI()
-            ?.toString()
+            ?.let(::fileUri)
     }
 
     override fun writePhoneCover(bytes: ByteArray): String? = writeImage(phoneDir, "${sha256Hex(bytes)}$IMAGE_EXT", bytes)
@@ -128,7 +127,10 @@ class DirectoryCollectionCoverStore(
     override fun prunePhoneCovers(keepFileUris: Set<String>) {
         runCatching {
             phoneDir.listFiles()?.forEach { entry ->
-                if (entry.toURI().toString() !in keepFileUris) entry.deleteRecursively()
+                // Accept both file:// + absolutePath and legacy single-slash file:/... URIs in already-saved rows.
+                if (fileUri(entry) !in keepFileUris && entry.toURI().toString() !in keepFileUris) {
+                    entry.deleteRecursively()
+                }
             }
         }
     }
@@ -152,9 +154,11 @@ class DirectoryCollectionCoverStore(
                 file.writeBytes(bytes)
                 tmp.delete()
             }
-            file.toURI().toString()
+            fileUri(file)
         }.getOrNull()
     }
+
+    private fun fileUri(file: File): String = "file://${file.absolutePath}"
 
     private fun accountFileFor(coverUri: String): File = File(accountDir, accountFileName(coverUri))
 

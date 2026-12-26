@@ -75,8 +75,58 @@ object NoCollectionCoverStore : CollectionCoverStore {
     override fun clearAccountCovers() {}
 }
 
-/** Text shared when the user shares a public collection's link. */
-internal fun collectionShareText(list: OwnList): String = "${list.name}\n${list.uri}"
+internal const val MAX_SHARED_COLLECTION_PLACES = 50
+
+/**
+ * Plain-text summary of [list] that anyone can open without an app or account: collection name,
+ * optional description, up to [MAX_SHARED_COLLECTION_PLACES] places in order with their `https`
+ * links (OpenStreetMap, Pinakes, web page, or an OpenStreetMap pin for coordinates), and
+ * `"and N more"` when more places remain. Nothing is sent to a server.
+ */
+internal fun collectionShareText(
+    list: OwnList,
+    state: SavedScreenState = SavedScreenState(emptyList(), emptyList()),
+): String =
+    buildString {
+        append(list.name.trim())
+        list.description?.trim()?.takeIf { it.isNotEmpty() }?.let { desc ->
+            append('\n')
+            append(desc)
+        }
+        val shown = list.items.take(MAX_SHARED_COLLECTION_PLACES)
+        if (shown.isNotEmpty()) {
+            append("\n\n")
+            shown.forEachIndexed { index, place ->
+                if (index > 0) append("\n\n")
+                val name = (list.names[place] ?: state.names[place])?.trim()?.takeIf { it.isNotEmpty() } ?: placeText(place)
+                val link = sharedPlaceLink(place, list, state)
+                append(name)
+                if (link != null) {
+                    append('\n')
+                    append(link)
+                }
+            }
+            val remaining = list.items.size - shown.size
+            if (remaining > 0) {
+                append("\n\nand ")
+                append(remaining)
+                append(" more")
+            }
+        }
+    }
+
+private fun sharedPlaceLink(
+    place: String,
+    list: OwnList,
+    state: SavedScreenState,
+): String? {
+    val trimmed = place.trim()
+    if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
+        return trimmed
+    }
+    val point = collectionPoint(trimmed, list, state) ?: return null
+    return "https://www.openstreetmap.org/?mlat=${point.lat}&mlon=${point.lon}#map=16/${point.lat}/${point.lon}"
+}
 
 /**
  * Resolves the ordered image URLs to try for [coverImage]: local cached `file://` copy first (for
@@ -93,6 +143,9 @@ internal fun collectionCoverCandidates(
     coverFiles[raw]?.let { return listOf(it) }
     if (raw.startsWith("file://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
         return listOf(raw)
+    }
+    if (raw.startsWith("file:/", ignoreCase = true)) {
+        return listOf("file:///" + raw.substring("file:/".length).trimStart('/'))
     }
     if (raw.startsWith("pubky://", ignoreCase = true)) {
         return nexusServers.mapNotNull { server -> nexusImage(raw, server)?.url }.distinct()

@@ -523,4 +523,109 @@ mod tests {
         let shown = format!("{request:?}");
         assert!(!shown.contains("secret=abc"), "{shown}");
     }
+
+    #[test]
+    fn every_written_path_lies_inside_a_requested_scope() {
+        use crate::objects::{
+            CollectionEdit, CollectionItem, PhotoAttachment, build_bookmark, build_collection,
+            build_collection_cover_file, build_list, build_photo_file, build_photo_post,
+            build_review, build_tag, edit_collection, edit_collection_in,
+        };
+        use pubky_social_specs::Root;
+
+        let author = "operrr8wsbpr3ue9d4qj41ge1kcc6r7fdiy6o3ugjrrhi4y77rdo";
+        let place = "https://www.openstreetmap.org/node/270803095";
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+
+        let social_scopes = capability_scopes(false);
+        let assert_in_scopes = |path: &str, scopes: &[String]| {
+            assert!(
+                scopes.iter().any(|scope| path.starts_with(scope)),
+                "path {path} is outside requested scopes {scopes:?}"
+            );
+        };
+
+        let tag = build_tag(author.into(), place.into(), "cafe".into()).unwrap();
+        let review = build_review(author.into(), place.into(), "Nice".into()).unwrap();
+        let photo_file =
+            build_photo_file(author.into(), jpeg.to_vec(), "image/jpeg".into()).unwrap();
+        let photo_post = build_photo_post(
+            author.into(),
+            place.into(),
+            vec![PhotoAttachment {
+                file_uri: photo_file.uri.clone(),
+                alt: None,
+            }],
+            None,
+        )
+        .unwrap();
+        let bookmark = build_bookmark(author.into(), place.into()).unwrap();
+        let pub_list = build_collection(author.into(), "Public".into(), None, vec![]).unwrap();
+        let priv_list = build_list(author.into(), "Private".into(), None, vec![], true).unwrap();
+        let pub_cover =
+            build_collection_cover_file(author.into(), jpeg.to_vec(), "image/jpeg".into(), false)
+                .unwrap();
+        let priv_cover =
+            build_collection_cover_file(author.into(), jpeg.to_vec(), "image/jpeg".into(), true)
+                .unwrap();
+        let edited_pub = edit_collection(
+            author.into(),
+            pub_list.id.clone(),
+            pub_list.edit_id.clone().unwrap(),
+            pub_list.json.clone(),
+            CollectionEdit::Add {
+                place: place.into(),
+                note: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let edited_priv = edit_collection_in(
+            Root::Priv,
+            author.into(),
+            priv_list.id.clone(),
+            priv_list.edit_id.clone().unwrap(),
+            priv_list.json.clone(),
+            CollectionEdit::Revise {
+                name: None,
+                set_description: false,
+                description: None,
+                set_cover_image: true,
+                cover_image: Some(priv_cover.uri.clone()),
+                order: None,
+                notes: vec![CollectionItem {
+                    uri: place.into(),
+                    note: None,
+                }],
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        for path in [
+            &tag.path,
+            &review.path,
+            &photo_file.path,
+            &photo_post.path,
+            &bookmark.path,
+            &pub_list.path,
+            &priv_list.path,
+            &pub_cover.path,
+            &priv_cover.path,
+            &edited_pub.path,
+            &edited_priv.path,
+        ] {
+            assert_in_scopes(path, &social_scopes);
+        }
+
+        let typed = crate::maps::build_typed_post(
+            author.into(),
+            place.into(),
+            crate::maps::TypedPostDraft::Paid {
+                method: crate::maps::PaidMethod::Lightning,
+            },
+        )
+        .unwrap();
+        assert_in_scopes(&typed.path, &capability_scopes(true));
+    }
 }

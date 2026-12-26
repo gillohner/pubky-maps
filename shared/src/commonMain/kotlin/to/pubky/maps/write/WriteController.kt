@@ -241,6 +241,8 @@ class WriteController(
     private var coverFetchJob: Job? = null
     private var coverFiles: Map<String, String> = emptyMap()
     private var coversFailed: Set<String> = emptySet()
+    private var coverDeleteJob: Job? = null
+    private var pendingCoverDeletes: Set<String> = emptySet()
 
     /**
      * The web pages in the homeserver lists that Pinakes knows as no place ([checkListPages]); [own]
@@ -1281,6 +1283,10 @@ class WriteController(
                 return@enqueue
             }
             if (newCover != null && clean.coverImage != null) {
+                if (clean.coverImage in pendingCoverDeletes) {
+                    pendingCoverDeletes = pendingCoverDeletes - clean.coverImage
+                    ioOrNull { store.deletePendingCoverDelete(clean.coverImage) }
+                }
                 ioOrNull { covers.writeAccountCover(clean.coverImage, newCover.bytes) }?.let { localUri ->
                     coverFiles = coverFiles + (clean.coverImage to localUri)
                     publish()
@@ -1535,6 +1541,9 @@ class WriteController(
             coverFetchJob = null
             coverFiles = emptyMap()
             coversFailed = emptySet()
+            coverDeleteJob?.cancel()
+            coverDeleteJob = null
+            pendingCoverDeletes = emptySet()
             pagesJob?.cancel()
             pagesJob = null
             pagesChecks++
@@ -1586,6 +1595,7 @@ class WriteController(
                 // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
                 val keepFiles = queuedPhotoFiles(queue)
                 io { files.deleteAllBut(keepFiles) }
+                pendingCoverDeletes = ioOrNull { store.pendingCoverDeletes() }.orEmpty()
                 syncAccountCovers(prune = false)
             } else {
                 queue = emptyList()
@@ -1610,6 +1620,7 @@ class WriteController(
             if (!listsTried) loadLists()
             nameMissing()
             syncAccountCovers(prune = false)
+            pruneUnusedRemoteCovers()
         }
     }
 
@@ -1847,6 +1858,7 @@ class WriteController(
             }
 
             is WriteOp.CreateList, is WriteOp.EditList, is WriteOp.EditListMany, is WriteOp.ReviseList -> {
+                val previousCover = if (op is WriteOp.ReviseList) lists.firstOrNull { it.uri == op.list }?.coverImage else null
                 val list = result as? OwnList
                 if (list != null) {
                     io { store.putList(list) }
@@ -1856,15 +1868,20 @@ class WriteController(
                 }
                 if (op is WriteOp.ReviseList) {
                     deleteUnusedOutboxFiles(op)
+                    if (op.revision.setCoverImage && previousCover != null && previousCover != list?.coverImage) {
+                        scheduleCoverDeleteIfUnused(previousCover)
+                    }
                     syncAccountCovers(prune = false)
                 }
             }
 
             is WriteOp.DeleteList -> {
+                val previousCover = lists.firstOrNull { it.uri == op.list }?.coverImage
                 io { store.deleteList(op.list) }
                 lists = lists.filterNot { it.uri == op.list }
                 editedLists = editedLists - op.list
                 if (listsLoading) listsSinceScan = listsSinceScan - op.list
+                if (previousCover != null) scheduleCoverDeleteIfUnused(previousCover)
                 syncAccountCovers(prune = true)
             }
 
@@ -2038,6 +2055,7 @@ class WriteController(
         // lists as last read; the page says they may be out of date.
         listsLoaded = scans.all { (_, scan) -> scan != null && scan.complete && scan.unreadPostIds.isEmpty() }
         syncAccountCovers(prune = listsLoaded)
+        pruneUnusedRemoteCovers()
         publish()
         nameMissing()
     }
@@ -2049,6 +2067,86 @@ class WriteController(
         if (scan.complete || id == null) return false
         val oldest = scan.oldestScannedId ?: return true
         return id < oldest
+    }
+
+    private fun isOwnCoverFileUri(
+        uri: String,
+        owner: String?,
+    ): Boolean {
+        if (owner == null || !uri.startsWith("pubky://$owner/")) return false
+        val path = uri.substring("pubky://$owner".length)
+        return path.startsWith("/pub/social/v1/files/") ||
+            path.startsWith("/priv/pubky.maps/covers/") ||
+            path.startsWith("/priv/social/v1/files/")
+    }
+
+    private fun referencedCoverUris(): Set<String> =
+        buildSet {
+            lists.mapNotNullTo(this) { it.coverImage }
+            cachedPosts.forEach { addAll(it.attachments) }
+            queue.forEach { (_, op) ->
+                when (op) {
+                    is WriteOp.ReviseList -> {
+                        op.revision.coverImage?.let(::add)
+                    }
+
+                    is WriteOp.Photo -> {
+                        val owner = viewer
+                        if (owner != null) {
+                            op.uploads.forEach { add("pubky://$owner${it.filePath}") }
+                        }
+                    }
+
+                    else -> {}
+                }
+            }
+        }
+
+    private suspend fun scheduleCoverDeleteIfUnused(uri: String) {
+        if (!isOwnCoverFileUri(uri, viewer)) return
+        if (uri in referencedCoverUris()) return
+        if (uri !in pendingCoverDeletes) {
+            pendingCoverDeletes = pendingCoverDeletes + uri
+            ioOrNull { store.putPendingCoverDelete(uri) }
+        }
+        pruneUnusedRemoteCovers()
+    }
+
+    private suspend fun pruneUnusedRemoteCovers() {
+        if (pendingCoverDeletes.isEmpty()) return
+        val referenced = referencedCoverUris()
+        val stillUsed = pendingCoverDeletes.filter { it in referenced }
+        if (stillUsed.isNotEmpty()) {
+            pendingCoverDeletes = pendingCoverDeletes - stillUsed.toSet()
+            stillUsed.forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
+        }
+        val writer = core
+        if (!canSend() || writer == null || !listsLoaded || !postsLoaded || listsLoading || coverDeleteJob?.isActive == true) return
+        val toDelete = pendingCoverDeletes.filterNot { it in referenced }
+        if (toDelete.isEmpty()) return
+        val made = generation
+        coverDeleteJob =
+            scope.launch {
+                val deleted = mutableListOf<String>()
+                for (uri in toDelete) {
+                    if (attempt { writer.deleteFile(uri) }.isSuccess) {
+                        deleted += uri
+                    }
+                }
+                enqueue {
+                    if (made != generation) return@enqueue
+                    coverDeleteJob = null
+                    if (deleted.isNotEmpty()) {
+                        val currentRef = referencedCoverUris()
+                        val removed = deleted.filterNot { it in currentRef }.toSet()
+                        pendingCoverDeletes = pendingCoverDeletes - removed
+                        removed.forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
+                    }
+                    if (pendingCoverDeletes.any { it !in toDelete }) {
+                        pruneUnusedRemoteCovers()
+                    }
+                }
+            }
     }
 
     private fun neededAccountCoverUris(): Set<String> =
@@ -2094,10 +2192,16 @@ class WriteController(
                 enqueue {
                     if (made != generation) return@enqueue
                     coverFetchJob = null
-                    if (loaded.isNotEmpty()) coverFiles = coverFiles + loaded
-                    if (failed.isNotEmpty()) coversFailed = coversFailed + failed
-                    if (loaded.isNotEmpty()) publish()
                     val nowNeeded = neededAccountCoverUris()
+                    val keptLoaded = loaded.filterKeys { it in nowNeeded }
+                    val nextCoverFiles = coverFiles.filterKeys { it in nowNeeded } + keptLoaded
+                    val changed = nextCoverFiles != coverFiles
+                    coverFiles = nextCoverFiles
+                    coversFailed = (coversFailed + failed).filter { it in nowNeeded }.toSet()
+                    if (loaded.keys.any { it !in nowNeeded } || prune) {
+                        ioOrNull { covers.pruneAccountCovers(nowNeeded) }
+                    }
+                    if (changed) publish()
                     if (nowNeeded.any { it !in coverFiles && it !in coversFailed && it !in attempted }) {
                         syncAccountCovers(prune = false)
                     }

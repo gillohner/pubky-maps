@@ -266,22 +266,26 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   `2`, ...) in collection order and a sheet (side panel on a wide screen) listing its places;
   tapping a pin or row opens that place's page, and closing it returns to the collection on the
   map. Places without a cached point show unnumbered as "No location on this phone" and stay
-  tappable to open and load their location. For a public collection, **Share link** beside **Show
-  on map** shares the collection's name and `pubky://` address through Android's share sheet
-  (private and phone-only collections do not show **Share link**). Each place row has a remove
+  tappable to open and load their location. When the collection holds at least one place, **Share**
+  beside **Show on map** shares the collection's name, optional description and up to 50 places in
+  order with their `https` links (plus `"and N more"` when more remain; nothing is sent to a
+  server) through Android's share sheet. Each place row has a remove
   button (**×**) that removes the place from the collection with **Undo** in a snackbar. **Edit
   collection** in the top bar opens the editor for this phone's collections and (when signed in)
   your homeserver collections: change the title (`1–100` characters) and optional description
   (`0–500` characters), add, change or remove a cover photo (metadata stripped; stored on the phone
-  for phone-only collections, under `/priv/social/v1/files/` for private collections, and under
+  for phone-only collections, under `/priv/pubky.maps/covers/` for private collections, and under
   `/pub/social/v1/files/` for public collections, cached locally in `collection-covers/`), drag a
   handle (or use **Move up** / **Move down** for TalkBack) to reorder places, and tap any place to
   add, edit or clear a note (`1–1000` characters). Closing with unsaved changes asks to discard
   first; **Save** writes one revision (at most one new post version on your homeserver, keeping
-  places added on another device and other Pubky apps' objects). **Delete collection** in the top
-  bar asks for confirmation first (noting any other Pubky apps' objects in it) before deleting the
-  collection from this phone or your homeserver; bookmarked places stay bookmarked. Back returns to
-  Bookmarks (or **You** when opened from **You**).
+  places added on another device and other Pubky apps' objects). Once a complete scan confirms no
+  other own collection, own place post or waiting write uses an old homeserver cover photo, a
+  replaced, removed or deleted collection's cover file is deleted from the homeserver (keeping it
+  until the next complete scan when not yet known; a failed delete never undoes the edit).
+  **Delete collection** in the top bar asks for confirmation first (noting any other Pubky apps'
+  objects in it) before deleting the collection from this phone or your homeserver; bookmarked
+  places stay bookmarked. Back returns to Bookmarks (or **You** when opened from **You**).
 - The screen shows each place's summary under its name, also for the places in collections. Two
   same-named places with the same summary (or none) are told apart by their points.
 - A place's or collection's name takes up to two lines and a summary up to three before they end in

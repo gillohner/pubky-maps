@@ -321,8 +321,8 @@ class RealCoreWritesTest {
         val privBuilt = writes.buildCoverFile(AUTHOR, JPEG, "image/jpeg", private = true)
         assertTrue(pubBuilt.path.startsWith("/pub/social/v1/files/"))
         assertTrue(pubBuilt.uri.startsWith("pubky://$AUTHOR/pub/social/v1/files/"))
-        assertTrue(privBuilt.path.startsWith("/priv/social/v1/files/"))
-        assertTrue(privBuilt.uri.startsWith("pubky://$AUTHOR/priv/social/v1/files/"))
+        assertTrue(privBuilt.path.startsWith("/priv/pubky.maps/covers/"))
+        assertTrue(privBuilt.uri.startsWith("pubky://$AUTHOR/priv/pubky.maps/covers/"))
 
         val created = buildCollection(AUTHOR, "Coffee", null, listOf(CollectionItem(PLACE, null)))
         val withCover =
@@ -371,19 +371,22 @@ class RealCoreWritesTest {
             val phoneA = store.writePhoneCover(JPEG)!!
             val jpegB = JPEG + byteArrayOf(0x01, 0x02)
             val phoneB = store.writePhoneCover(jpegB)!!
-            assertTrue(phoneA.startsWith("file:"))
+            assertTrue(phoneA.startsWith("file://"), "expected file:// URI for phone cover, got $phoneA")
+            assertEquals(listOf(phoneA), collectionCoverCandidates(phoneA, emptyMap(), emptyList()))
             assertEquals(null, store.writePhoneCover(byteArrayOf(1, 2, 3)), "non-image bytes refused")
 
             store.prunePhoneCovers(setOf(phoneA))
             assertTrue(java.io.File(java.net.URI(phoneA)).isFile)
             assertFalse(java.io.File(java.net.URI(phoneB)).isFile)
 
-            val uri1 = "pubky://$AUTHOR/priv/social/v1/files/a.jpg"
+            val uri1 = "pubky://$AUTHOR/priv/pubky.maps/covers/a.jpg"
             val uri2 = "pubky://$AUTHOR/pub/social/v1/files/b.jpg"
             val acc1 = store.writeAccountCover(uri1, JPEG)!!
             val acc2 = store.writeAccountCover(uri2, jpegB)!!
+            assertTrue(acc1.startsWith("file://"), "expected file:// URI for account cover, got $acc1")
             assertEquals(acc1, store.uri(uri1))
             assertEquals(acc2, store.uri(uri2))
+            assertEquals(listOf(acc1), collectionCoverCandidates(uri1, mapOf(uri1 to acc1), emptyList()))
 
             store.pruneAccountCovers(setOf(uri1))
             assertEquals(acc1, store.uri(uri1))
@@ -404,6 +407,9 @@ class RealCoreWritesTest {
 
             assertFailsWith<CoreFailure.Auth> { writes.tag(PLACE, "cafe") }
             assertFailsWith<CoreFailure.Auth> { writes.save(PLACE) }
+            assertFailsWith<CoreFailure.Auth> {
+                writes.deleteFile("pubky://$AUTHOR/priv/pubky.maps/covers/a.jpg")
+            }
             assertEquals(PLACE, writes.normalize("https://osm.org/node/270803095"))
             assertEquals("not a place", writes.normalize("not a place"), "kept as it is when the core cannot read it")
         }

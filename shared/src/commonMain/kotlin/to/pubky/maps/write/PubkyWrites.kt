@@ -63,8 +63,8 @@ interface PubkyWrites {
     }
 
     /**
-     * A collection cover photo's remote path (`/{pub|priv}/social/v1/files/<hash>.<ext>`) and
-     * `pubky://` URI.
+     * A collection cover photo's remote path (`/pub/social/v1/files/<hash>.<ext>` when public, or
+     * `/priv/pubky.maps/covers/<hash>.<ext>` when [private]) and `pubky://` URI.
      */
     fun buildCoverFile(
         author: String,
@@ -74,10 +74,15 @@ interface PubkyWrites {
     ): BuiltCoverFile = throw UnsupportedOperationException("cover uploads are not supported in this test fake")
 
     /**
-     * Reads a stored file URI (`pubky://<owner>/{pub|priv}/social/v1/files/<name>`) for caching
-     * collection covers locally; returns null when missing or unsupported.
+     * Reads a stored file URI (`pubky://<owner>/{pub/social/v1/files|priv/pubky.maps/covers|priv/social/v1/files}/<name>`)
+     * for caching collection covers locally; returns null when missing or unsupported.
      */
     suspend fun readFile(uri: String): ByteArray? = null
+
+    /**
+     * Deletes one of the user's own uploaded cover files; a file that is already gone is no error.
+     */
+    suspend fun deleteFile(uri: String) {}
 
     /** A list holding [places], with [description] when not null: public under `/pub`, [private] under `/priv`. */
     fun buildList(

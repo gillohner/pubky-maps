@@ -2055,6 +2055,8 @@ mod tests {
             SCAN_AUTHOR,
             false,
             vec![(list.id, Ok(Some((edited.edit_id.unwrap(), edited.json))))],
+            true,
+            None,
         )
         .unwrap();
         assert_eq!(

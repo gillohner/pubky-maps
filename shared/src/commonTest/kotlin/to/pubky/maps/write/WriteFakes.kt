@@ -109,21 +109,27 @@ class FakePubkyWrites : PubkyWrites {
         private: Boolean,
     ): BuiltCoverFile {
         builds += "cover(${image.size}, $mimeType, private=$private)"
-        val root = if (private) "priv" else "pub"
         val id = "C${image.size}"
+        val path = if (private) "/priv/pubky.maps/covers/$id.jpg" else "/pub/social/v1/files/$id.jpg"
         return BuiltCoverFile(
-            path = "/$root/social/v1/files/$id.jpg",
-            uri = "pubky://$author/$root/social/v1/files/$id.jpg",
+            path = path,
+            uri = "pubky://$author$path",
         )
     }
 
     var readableFiles: Map<String, ByteArray> = emptyMap()
     val readFileFailures = ArrayDeque<Throwable?>()
+    val deleteFileFailures = ArrayDeque<Throwable?>()
 
     override suspend fun readFile(uri: String): ByteArray? {
         call("readFile($uri)")
         readFileFailures.removeFirstOrNull()?.let { throw it }
         return readableFiles[uri]
+    }
+
+    override suspend fun deleteFile(uri: String) {
+        call("deleteFile($uri)")
+        deleteFileFailures.removeFirstOrNull()?.let { throw it }
     }
 
     override fun buildList(
@@ -394,6 +400,18 @@ open class MemoryWriteStore : WriteStore {
 
     override fun deleteRating(uri: String) {
         storedRatings.removeAll { it.uri == uri }
+    }
+
+    val coverDeletes = mutableSetOf<String>()
+
+    override fun pendingCoverDeletes(): Set<String> = coverDeletes.toSet()
+
+    override fun putPendingCoverDelete(uri: String) {
+        coverDeletes += uri
+    }
+
+    override fun deletePendingCoverDelete(uri: String) {
+        coverDeletes -= uri
     }
 }
 

@@ -643,5 +643,15 @@ class SqlWriteStoreTest {
         val post = CachedOwnPost("pubky://$USER/pub/social/v1/posts/0034B", "geo:1,2", "note", "Migrated", 50L)
         store.putPost(post)
         assertEquals(listOf(post), store.posts())
+
+        val cover = "pubky://$USER/pub/social/v1/files/old.jpg"
+        store.putPendingCoverDelete(cover)
+        assertEquals(setOf(cover), store.pendingCoverDeletes())
+        store.deletePendingCoverDelete(cover)
+        assertTrue(store.pendingCoverDeletes().isEmpty())
+
+        store.putPendingCoverDelete(cover)
+        SqlAccountCache(driver).clear()
+        assertTrue(store.pendingCoverDeletes().isEmpty(), "sign-out clears pending cover deletes")
     }
 }

@@ -92,10 +92,13 @@ class WriteControllerTest {
     /** Calls to the homeserver other than reading the lists. */
     private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") }
 
-    private fun TestScope.controller(writeStore: WriteStore = store): WriteController {
+    private fun TestScope.controller(
+        writeStore: WriteStore = store,
+        pubkyWrites: PubkyWrites = writes,
+    ): WriteController {
         val controller =
             WriteController(
-                writes = { writes },
+                writes = { pubkyWrites },
                 store = writeStore,
                 phone = phone,
                 files = files,
@@ -3972,7 +3975,7 @@ class WriteControllerTest {
             writer.updateList(remote, CollectionRevision(), newCover = cover)
             runCurrent()
 
-            val expectedUri = "pubky://$ME/priv/social/v1/files/C6.jpg"
+            val expectedUri = "pubky://$ME/priv/pubky.maps/covers/C6.jpg"
             val pendingList =
                 writer.own.value.lists
                     .single()
@@ -3988,7 +3991,7 @@ class WriteControllerTest {
             signedIn(connection = Connection.Online)
             runCurrent()
 
-            val putIdx = writes.calls.indexOf("putFile(/priv/social/v1/files/C6.jpg)")
+            val putIdx = writes.calls.indexOf("putFile(/priv/pubky.maps/covers/C6.jpg)")
             val reviseIdx = writes.calls.indexOfFirst { it.startsWith("reviseList(${remote.uri},") && "cover=$expectedUri" in it }
             assertTrue(putIdx >= 0 && reviseIdx > putIdx, "file must upload before reviseList: ${writes.calls}")
             assertTrue(files.files.isEmpty(), "outbox cover file cleaned after confirm")
@@ -4113,7 +4116,7 @@ class WriteControllerTest {
             writer.updateList(remote, CollectionRevision(), newCover = cover)
             runCurrent()
 
-            val expectedUri = "pubky://$ME/priv/social/v1/files/C6.jpg"
+            val expectedUri = "pubky://$ME/priv/pubky.maps/covers/C6.jpg"
             assertEquals(1, files.files.size)
             assertTrue(
                 writer.own.value.collectionCovers
@@ -4135,6 +4138,209 @@ class WriteControllerTest {
                     .single()
             assertFalse(retained.pending)
             assertNull(retained.coverImage)
+        }
+
+    @Test
+    fun collectionCoverCandidatesAcceptLegacySingleSlashAndDoubleSlashFileUris() {
+        assertEquals(
+            listOf("file:///data/user/0/app/phone/a.img"),
+            collectionCoverCandidates("file:///data/user/0/app/phone/a.img", emptyMap(), emptyList()),
+        )
+        assertEquals(
+            listOf("file:///data/user/0/app/phone/a.img"),
+            collectionCoverCandidates("file:/data/user/0/app/phone/a.img", emptyMap(), emptyList()),
+        )
+    }
+
+    @Test
+    fun collectionShareTextFormatsPlacesInOrderConvertsGeoToOsmHttpsAndCapsAt50() {
+        val items = (1..53).map { index -> if (index == 2) "geo:47.37,8.54" else "https://www.openstreetmap.org/node/$index" }
+        val names =
+            items.associateWith { place ->
+                if (place ==
+                    "geo:47.37,8.54"
+                ) {
+                    "Sunny Bench"
+                } else {
+                    "Place ${place.substringAfterLast('/')}"
+                }
+            }
+        val list =
+            OwnList(
+                uri = "pubky://$ME/pub/social/v1/posts/L1",
+                kept = Kept.Public,
+                name = "Weekend Spots",
+                items = items,
+                description = "Walks and coffee",
+                names = names,
+            )
+        val state = SavedScreenState(places = emptyList(), lists = listOf(list))
+        val text = collectionShareText(list, state)
+
+        assertFalse("pubky://" in text, "shared text must not contain a pubky:// URI: $text")
+        assertTrue(text.startsWith("Weekend Spots\nWalks and coffee\n\nPlace 1\nhttps://www.openstreetmap.org/node/1"))
+        assertTrue("Sunny Bench\nhttps://www.openstreetmap.org/?mlat=47.37&mlon=8.54#map=16/47.37/8.54" in text)
+        assertTrue("Place 50\nhttps://www.openstreetmap.org/node/50" in text)
+        assertFalse("Place 51" in text)
+        assertTrue(text.endsWith("\n\nand 3 more"))
+    }
+
+    @Test
+    fun replacingRemovingAndDeletingCollectionCoversDeleteUnreferencedRemoteFilesAfterCompleteScan() =
+        runTest {
+            val coverA = "pubky://$ME/pub/social/v1/files/A.jpg"
+            val list = OwnList("pubky://$ME/pub/social/v1/posts/L1", Kept.Public, "Spots", listOf(OSM), coverImage = coverA)
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(list), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn(connection = Connection.Online)
+            val writer = controller()
+            runCurrent()
+
+            // Replace coverA with coverB: coverA is deleted from the homeserver once revised.
+            val jpegB = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10)
+            writer.updateList(list, CollectionRevision(), newCover = PreparedPhoto(jpegB, "image/jpeg", 4, 3, false, false))
+            runCurrent()
+            assertTrue("deleteFile($coverA)" in writes.calls, "replaced cover should be deleted: ${writes.calls}")
+
+            // Delete the collection: its remaining cover is deleted from the homeserver too.
+            val revised =
+                writer.own.value.lists
+                    .single()
+            val currentCover = revised.coverImage!!
+            writer.deleteList(revised)
+            runCurrent()
+            assertTrue("deleteFile($currentCover)" in writes.calls, "deleted collection cover should be deleted: ${writes.calls}")
+        }
+
+    @Test
+    fun unreferencedCheckKeepsCoverUsedByAnotherCollectionOwnPostOrQueuedWrite() =
+        runTest {
+            val sharedWithCollection = "pubky://$ME/pub/social/v1/files/C1.jpg"
+            val sharedWithPost = "pubky://$ME/pub/social/v1/files/C2.jpg"
+            val sharedWithQueued = "pubky://$ME/pub/social/v1/files/C3.jpg"
+            val list1 = OwnList("pubky://$ME/pub/social/v1/posts/L1", Kept.Public, "One", listOf(OSM), coverImage = sharedWithCollection)
+            val list2 = OwnList("pubky://$ME/pub/social/v1/posts/L2", Kept.Public, "Two", listOf(OSM), coverImage = sharedWithCollection)
+            val list3 = OwnList("pubky://$ME/pub/social/v1/posts/L3", Kept.Public, "Three", listOf(OSM), coverImage = sharedWithPost)
+            val list4 = OwnList("pubky://$ME/pub/social/v1/posts/L4", Kept.Public, "Four", listOf(OSM), coverImage = sharedWithQueued)
+            val list5 = OwnList("pubky://$ME/pub/social/v1/posts/L5", Kept.Public, "Five", listOf(OSM))
+            val post = CachedOwnPost("pubky://$ME/pub/social/v1/posts/P1", OSM, "image", "", 100L, listOf(sharedWithPost))
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(list1, list2, list3, list4, list5), emptyList(), posts = listOf(post)),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn(connection = Connection.Online)
+            val writer = controller()
+            runCurrent()
+
+            writer.updateList(list1, CollectionRevision(setCoverImage = true, coverImage = null))
+            writer.deleteList(list3)
+            runCurrent()
+
+            // Gate sending while queueing list5's revise (referencing sharedWithQueued) followed by deleting list4.
+            val gate = CompletableDeferred<Unit>()
+            writes.gate = gate
+            writer.updateList(list5, CollectionRevision(setCoverImage = true, coverImage = sharedWithQueued))
+            writer.deleteList(list4)
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertFalse("deleteFile($sharedWithCollection)" in writes.calls, "cover still used by list2 must stay")
+            assertFalse("deleteFile($sharedWithPost)" in writes.calls, "cover still used by own post must stay")
+            assertFalse("deleteFile($sharedWithQueued)" in writes.calls, "cover referenced by queued ReviseList must stay")
+        }
+
+    @Test
+    fun incompleteScanDefersCoverDeleteUntilCompleteScanAndFailureNeverUndoesEdit() =
+        runTest {
+            val coverA = "pubky://$ME/pub/social/v1/files/OLD.jpg"
+            val list = OwnList("pubky://$ME/pub/social/v1/posts/L1", Kept.Public, "Spots", listOf(OSM), coverImage = coverA)
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(list), emptyList(), complete = false, oldestScannedId = "0034A"),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn(connection = Connection.Online)
+            val writer = controller()
+            runCurrent()
+
+            // Remove cover while post scan was capped (incomplete): keep old cover pending until complete scan.
+            writer.updateList(list, CollectionRevision(setCoverImage = true, coverImage = null))
+            runCurrent()
+            assertFalse("deleteFile($coverA)" in writes.calls, "must not delete before a complete scan")
+            assertEquals(setOf(coverA), store.pendingCoverDeletes())
+            assertNull(
+                writer.own.value.lists
+                    .single()
+                    .coverImage,
+            )
+
+            // Next complete scan runs, delete fails once -> edit stays applied, no error message, retry stays queued.
+            writes.deleteFileFailures += CoreFailure.Other("server error")
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(list.copy(coverImage = null)), emptyList(), complete = true),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            messages.clear()
+            writer.refreshLists()
+            runCurrent()
+            assertEquals(1, writes.calls.count { it == "deleteFile($coverA)" })
+            assertEquals(setOf(coverA), store.pendingCoverDeletes())
+            assertNull(
+                writer.own.value.lists
+                    .single()
+                    .coverImage,
+            )
+            assertTrue(messages.none { "error" in it.lowercase() || "couldn't" in it.lowercase() })
+
+            // Following complete scan succeeds -> cover is deleted and pending entry removed.
+            writer.refreshLists()
+            runCurrent()
+            assertEquals(2, writes.calls.count { it == "deleteFile($coverA)" })
+            assertTrue(store.pendingCoverDeletes().isEmpty())
+        }
+
+    @Test
+    fun coverFetchedWhileCollectionWasRemovedDoesNotReenterCoverFiles() =
+        runTest {
+            val coverUri = "pubky://$ME/priv/pubky.maps/covers/C12.jpg"
+            val remote = OwnList("pubky://$ME/priv/social/v1/posts/L1", Kept.Private, "Hidden", listOf(OSM), coverImage = coverUri)
+            val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x01, 0x02)
+            val readGate = CompletableDeferred<Unit>()
+            writes.readableFiles = mapOf(coverUri to jpeg)
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList()),
+                    true to ListScan(listOf(remote), emptyList()),
+                )
+            val gatedWrites =
+                object : PubkyWrites by writes {
+                    override suspend fun readFile(uri: String): ByteArray? {
+                        readGate.await()
+                        return writes.readFile(uri)
+                    }
+                }
+
+            signedIn(connection = Connection.Online)
+            val writer = controller(pubkyWrites = gatedWrites)
+            runCurrent()
+
+            // While coverFetchJob is suspended on readFile, delete the collection.
+            writer.deleteList(remote)
+            runCurrent()
+            readGate.complete(Unit)
+            runCurrent()
+
+            assertFalse(
+                writer.own.value.collectionCovers
+                    .containsKey(coverUri),
+            )
+            assertTrue(covers.accountCovers.isEmpty())
         }
 }
 

@@ -93,13 +93,24 @@ class CollectionOtherLinksTest {
         compose.onNodeWithText("Reading and coffee").performClick()
         compose.onNodeWithText("Lindenhof").assertExists()
         compose.onNodeWithText("3 other links not shown: they are not places.").assertExists()
-        compose.onNodeWithText("Share link").assertExists().performClick()
-        org.junit.Assert.assertEquals(listOf("Reading and coffee\n${mixed.uri}"), sharedLinks)
+        compose.onNodeWithText("Share").assertExists().performClick()
+        org.junit.Assert.assertEquals(
+            listOf(
+                "Reading and coffee\nQuiet tables to read at\n\n" +
+                    "Conditorei Schober\nhttps://www.openstreetmap.org/node/270803095\n\n" +
+                    "Lindenhof\nhttps://www.openstreetmap.org/way/4",
+            ),
+            sharedLinks,
+        )
 
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Weekend").performClick()
         compose.onNodeWithText("1 other link not shown: it is not a place.").assertExists()
-        compose.onNodeWithText("Share link").assertDoesNotExist()
+        compose.onNodeWithText("Share").assertExists().performClick()
+        org.junit.Assert.assertEquals(
+            "Weekend\n\nConditorei Schober\nhttps://www.openstreetmap.org/node/270803095",
+            sharedLinks.last(),
+        )
         compose.onAllNodesWithText("3 other links", substring = true).assertCountEquals(0)
 
         compose.onNodeWithContentDescription("Back").performClick()

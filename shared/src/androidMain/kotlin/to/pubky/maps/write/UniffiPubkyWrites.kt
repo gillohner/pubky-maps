@@ -86,14 +86,23 @@ class UniffiPubkyWrites(
             BuiltCoverFile(path = built.path, uri = built.uri)
         }
 
-    override suspend fun readFile(uri: String): ByteArray? {
+    private fun coverFileAddress(uri: String): Pair<String, String>? {
         val rest = uri.removePrefix("pubky://")
         if (rest == uri) return null
         val slash = rest.indexOf('/')
         if (slash <= 0) return null
         val owner = rest.substring(0, slash)
         val path = rest.substring(slash)
-        if (!path.startsWith("/pub/social/v1/files/") && !path.startsWith("/priv/social/v1/files/")) return null
+        val supported =
+            path.startsWith("/pub/social/v1/files/") ||
+                path.startsWith("/priv/pubky.maps/covers/") ||
+                path.startsWith("/priv/social/v1/files/")
+        if (!supported) return null
+        return owner to path
+    }
+
+    override suspend fun readFile(uri: String): ByteArray? {
+        val (owner, path) = coverFileAddress(uri) ?: return null
         return try {
             mapped {
                 val c = core()
@@ -114,6 +123,17 @@ class UniffiPubkyWrites(
             null
         } catch (_: CoreFailure.Other) {
             null
+        }
+    }
+
+    override suspend fun deleteFile(uri: String) {
+        val (owner, path) = coverFileAddress(uri) ?: return
+        mapped {
+            val c = core()
+            if (c.currentSession()?.publicKey != owner) {
+                throw CoreFailure.Auth("not signed in as the cover owner")
+            }
+            c.delete(path)
         }
     }
 
