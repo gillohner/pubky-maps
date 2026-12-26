@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
 import org.maplibre.compose.camera.CameraFit
 import org.maplibre.compose.camera.CameraMoveReason
@@ -1374,6 +1376,13 @@ class LayerStatusPresentation(
     val onDismissNotice: (MapNotice.LayerStatus) -> Unit,
 )
 
+/** Memoizes mapped saved-place pins so camera frame moves do not re-filter [OwnData.saved]. */
+@Composable
+fun rememberSavedPins(
+    own: OwnData?,
+    mapPins: (List<SavedEntry>) -> List<SavedEntry> = ::savedPins,
+): List<SavedEntry> = remember(own?.saved) { own?.let { mapPins(it.saved) }.orEmpty() }
+
 @Composable
 private fun rememberLayerStatusPresentation(
     ui: MapRouteUiState,
@@ -1381,6 +1390,7 @@ private fun rememberLayerStatusPresentation(
 ): LayerStatusPresentation {
     val mapState = map.mapState
     val latestMap by rememberUpdatedState(map)
+    val latestSavedPins by rememberUpdatedState(rememberSavedPins(map.own))
     val restingView = remember(mapState) { mutableStateOf<GeoBox?>(null) }
     LaunchedEffect(mapState) {
         var instant = !mapState.isCameraMoving
@@ -1441,7 +1451,7 @@ private fun rememberLayerStatusPresentation(
                 tileServers = currentMap.detailLayers.tileServers,
                 pubkyPlaces = currentMap.layerState,
                 ownLoaded = !currentMap.hasWriteController || currentMap.own != null,
-                savedPins = currentMap.own?.let { savedPins(it.saved) }.orEmpty(),
+                savedPins = latestSavedPins,
                 streetPhotos = currentMap.detailLayers.photoLayerState.value ?: StreetPhotoLayerState.Off,
                 streetPhotosDrawn = ui.streetPhotosDrawnState.value,
                 bitcoin = currentMap.detailLayers.bitcoinState.value ?: BitcoinLayerState.Off,
@@ -1693,6 +1703,8 @@ internal suspend fun observeRenderedLayerDrawn(
     queryDrawn: suspend () -> Boolean?,
     targetState: MutableState<Boolean?>,
     idleFallbackMs: Long = OUTDOOR_IDLE_FALLBACK_MS,
+    postFallbackQueryIntervalMs: Long = RENDERED_QUERY_INTERVAL_MS,
+    emptySettleMs: Long = RENDERED_EMPTY_SETTLE_MS,
 ) {
     if (!active) {
         targetState.value = null
@@ -1717,51 +1729,112 @@ internal suspend fun observeRenderedLayerDrawn(
             }
             coroutineScope {
                 var settled = false
+                var fallbackReached = false
+                var inCooldown = false
+                var pendingTrailing = false
+                var frameCheckInFlight = false
+                val queryLock = Mutex()
+                var eventsJob: Job? = null
+                var fallbackJob: Job? = null
+                var cooldownJob: Job? = null
+                var emptyJob: Job? = null
 
                 fun finish(result: Boolean?) {
-                    if (!settled) {
-                        settled = true
-                        targetState.value = result
+                    if (settled) return
+                    settled = true
+                    targetState.value = result
+                    eventsJob?.cancel()
+                    fallbackJob?.cancel()
+                    cooldownJob?.cancel()
+                    emptyJob?.cancel()
+                }
+
+                suspend fun runCheck(finalizeIfNotDrawn: Boolean): Boolean? =
+                    queryLock.withLock {
+                        if (settled) return@withLock null
+                        if (!hasStyleLayer()) {
+                            if (finalizeIfNotDrawn) finish(false)
+                            return@withLock null
+                        }
+                        val drawn = queryDrawn()
+                        if (drawn == true) {
+                            finish(true)
+                        } else if (finalizeIfNotDrawn) {
+                            finish(drawn ?: false)
+                        }
+                        drawn
+                    }
+
+                fun launchFrameCheck() {
+                    if (settled || frameCheckInFlight) return
+                    frameCheckInFlight = true
+                    launch {
+                        try {
+                            runCheck(finalizeIfNotDrawn = false)
+                        } finally {
+                            frameCheckInFlight = false
+                        }
                     }
                 }
-                val eventsJob =
-                    launch {
-                        events
-                            .first { event ->
-                                if (!hasStyleLayer()) return@first false
-                                val drawn = queryDrawn()
-                                when {
-                                    drawn == true -> {
-                                        finish(true)
-                                        true
+
+                fun scheduleCooldown() {
+                    inCooldown = true
+                    cooldownJob?.cancel()
+                    cooldownJob =
+                        launch {
+                            delay(postFallbackQueryIntervalMs)
+                            inCooldown = false
+                            if (!settled && pendingTrailing) {
+                                pendingTrailing = false
+                                scheduleCooldown()
+                                launchFrameCheck()
+                            }
+                        }
+                }
+
+                val immediate = runCheck(finalizeIfNotDrawn = false)
+                if (immediate != true && !settled) {
+                    targetState.value = null
+                    eventsJob =
+                        launch {
+                            events.collect { event ->
+                                if (settled) return@collect
+                                when (event) {
+                                    RenderedWatchEvent.Idle -> {
+                                        launch { runCheck(finalizeIfNotDrawn = true) }
                                     }
 
-                                    event == RenderedWatchEvent.Idle -> {
-                                        finish(drawn)
-                                        true
-                                    }
-
-                                    else -> {
-                                        false
+                                    RenderedWatchEvent.Frame -> {
+                                        if (!fallbackReached) {
+                                            launchFrameCheck()
+                                        } else if (!inCooldown) {
+                                            scheduleCooldown()
+                                            launchFrameCheck()
+                                        } else {
+                                            pendingTrailing = true
+                                        }
                                     }
                                 }
                             }
-                    }
-                val fallbackJob =
-                    launch {
-                        delay(idleFallbackMs)
-                        finish(if (hasStyleLayer()) queryDrawn() else false)
-                        eventsJob.cancel()
-                    }
-                val immediate = queryDrawn()
-                if (immediate == true) {
-                    finish(true)
-                    fallbackJob.cancel()
-                    eventsJob.cancel()
-                } else if (!settled) {
-                    targetState.value = null
+                        }
+                    fallbackJob =
+                        launch {
+                            delay(idleFallbackMs)
+                            if (settled) return@launch
+                            fallbackReached = true
+                            if (!inCooldown) {
+                                scheduleCooldown()
+                                launchFrameCheck()
+                            }
+                        }
+                    emptyJob =
+                        launch {
+                            delay(emptySettleMs)
+                            if (!settled) {
+                                runCheck(finalizeIfNotDrawn = true)
+                            }
+                        }
                 }
-                eventsJob.invokeOnCompletion { fallbackJob.cancel() }
             }
         }
 }
@@ -1792,4 +1865,9 @@ private suspend fun MapState.hasRenderedLayerFeatures(layerPrefix: String): Bool
 
 private const val LOADING_DISPLAY_DELAY_MS = 500L
 private const val OUTDOOR_IDLE_FALLBACK_MS = 600L
+private const val RENDERED_QUERY_INTERVAL_MS = 1_000L
+
+// Wait 5 s before believing an empty rendered-layer check when Idle was missed: slow mobile tile fetches finish
+// within a few seconds without flashing "No … here", while missed Idle events still leave Loading reliably.
+private const val RENDERED_EMPTY_SETTLE_MS = 5_000L
 private const val LAYER_ZOOM_TARGET_EPS = 0.1

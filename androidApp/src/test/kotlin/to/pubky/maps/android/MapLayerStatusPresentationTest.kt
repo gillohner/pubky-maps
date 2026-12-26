@@ -22,6 +22,7 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapDetailStatus
@@ -32,6 +33,7 @@ import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.collectRestingViews
 import to.pubky.maps.map.rememberLayerStatusPresentation
+import to.pubky.maps.map.rememberSavedPins
 import to.pubky.maps.place.CellLayerState
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingFindLayer
@@ -54,6 +56,9 @@ import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.SavedEntry
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -474,5 +479,85 @@ class MapLayerStatusPresentationTest {
         zoom = 14.5
         compose.waitForIdle()
         assertNull(latestNotice)
+    }
+
+    @Test
+    fun savedPinsAreMappedOnlyWhenSavedListChangesAcrossCameraFrames() {
+        var zoom by mutableDoubleStateOf(14.0)
+        var own by mutableStateOf(
+            OwnData(
+                known = true,
+                saved =
+                    listOf(
+                        SavedEntry(
+                            place = "https://osm.org/node/1",
+                            kept = Kept.Phone,
+                            name = "Café",
+                            point = GeoPoint(47.05, 8.31),
+                        ),
+                    ),
+            ),
+        )
+        var mapCalls = 0
+        val activeDetail = mutableStateOf<MapDetail?>(null)
+
+        compose.setContent {
+            val pins by androidx.compose.runtime.rememberUpdatedState(
+                rememberSavedPins(own) { entries ->
+                    mapCalls++
+                    entries.filter { it.point != null }
+                },
+            )
+            val presentation =
+                rememberLayerStatusPresentation(
+                    activeDetailState = activeDetail,
+                    baseLayersUi = MapLayersUi(choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Bookmarks), usable = true)),
+                    cameraZoom = { zoom },
+                    restingView = { lucerneView },
+                    signalsOf = { z, view ->
+                        MapDetailStatusSignals(
+                            choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Bookmarks), usable = true),
+                            zoom = z,
+                            view = view,
+                            ownLoaded = true,
+                            savedPins = pins,
+                        )
+                    },
+                    onZoomTo = {},
+                    onPanToNearest = { _, _ -> },
+                    onRetryDetail = {},
+                )
+            PlaceholderMap(
+                search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
+                layers = presentation.layersUi,
+                layerNotice = presentation.notice,
+                onTapLayerNotice = presentation.onTapNotice,
+                onDismissLayerNotice = presentation.onDismissNotice,
+            )
+        }
+        compose.waitForIdle()
+        assertEquals(1, mapCalls)
+
+        // Changing camera zoom across 30 frames re-evaluates detailStatusesOf without remapping savedPins.
+        repeat(30) { frame ->
+            zoom = 14.0 + frame * 0.1
+            compose.waitForIdle()
+        }
+        assertEquals(1, mapCalls)
+
+        // Changing the saved list maps once more.
+        own =
+            own.copy(
+                saved =
+                    own.saved +
+                        SavedEntry(
+                            place = "https://osm.org/node/2",
+                            kept = Kept.Phone,
+                            name = "Bakery",
+                            point = GeoPoint(47.051, 8.311),
+                        ),
+            )
+        compose.waitForIdle()
+        assertEquals(2, mapCalls)
     }
 }

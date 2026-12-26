@@ -702,9 +702,177 @@ class MapLayerStatusTest {
             assertNull(missedState.value)
             advanceTimeBy(600L)
             runCurrent()
-            assertEquals(false, missedState.value, "bounded fallback must resolve empty view when Idle was missed")
+            assertNull(missedState.value, "fallback at 600 ms must keep status on Loading, not false Empty")
+            advanceTimeBy(4_400L)
+            runCurrent()
+            assertEquals(false, missedState.value, "longer settle must resolve empty view when Idle was missed")
             missedJob.cancel()
             assertTrue(initialQueries >= 1)
+        }
+
+    @Test
+    fun observeRenderedLayerDrawnLateTilesAt2sResolveDrawnWithoutFalseEmpty() =
+        runTest {
+            val events = MutableSharedFlow<RenderedWatchEvent>(extraBufferCapacity = 16)
+            val drawnState = androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+            val seenDrawnStates = mutableListOf<Boolean?>()
+            var currentDrawn: Boolean? = false
+
+            val watchJob =
+                backgroundScope.launch {
+                    observeRenderedLayerDrawn(
+                        events = events,
+                        active = true,
+                        cameraState = { RenderedWatchCamera.Rest(16.0, "slow-tiles") },
+                        hasStyleLayer = { true },
+                        queryDrawn = { currentDrawn },
+                        targetState = drawnState,
+                        idleFallbackMs = 600L,
+                    )
+                }
+            runCurrent()
+            seenDrawnStates += drawnState.value
+            assertNull(drawnState.value)
+
+            // Past the 600 ms fallback, slow tiles have not arrived yet -> must stay Loading (null), never Empty (false).
+            advanceTimeBy(600L)
+            runCurrent()
+            seenDrawnStates += drawnState.value
+            assertNull(drawnState.value)
+
+            // Simulate a pulsing location dot at 1000 ms and 1500 ms before tiles arrive at 2000 ms.
+            advanceTimeBy(400L)
+            events.emit(RenderedWatchEvent.Frame)
+            runCurrent()
+            seenDrawnStates += drawnState.value
+            assertNull(drawnState.value)
+
+            advanceTimeBy(500L)
+            events.emit(RenderedWatchEvent.Frame)
+            runCurrent()
+            seenDrawnStates += drawnState.value
+            assertNull(drawnState.value)
+
+            // Tiles arrive and draw at 2000 ms without an Idle event -> must become Drawn (true), clearing the notice.
+            advanceTimeBy(500L)
+            currentDrawn = true
+            events.emit(RenderedWatchEvent.Frame)
+            runCurrent()
+            advanceTimeBy(1_000L)
+            runCurrent()
+            seenDrawnStates += drawnState.value
+            assertEquals(true, drawnState.value)
+            assertFalse(false in seenDrawnStates, "must never emit Empty (false) while slow tiles load: $seenDrawnStates")
+
+            val activeSignals =
+                emptySignalsFor(MapDetail.StreetPhotos).copy(
+                    zoom = 16.0,
+                    streetPhotos =
+                        StreetPhotoLayerState.Shown(
+                            StreetPhotoTiles("https://p.test/{z}/{x}/{y}.mvt", 15, "https://p.test"),
+                        ),
+                    streetPhotosDrawn = drawnState.value,
+                )
+            val statuses = detailStatusesOf(activeSignals)
+            assertEquals(MapDetailStatus.Drawn, statuses[MapDetail.StreetPhotos])
+            assertNull(layerNoticeOf(MapDetail.StreetPhotos, statuses))
+            watchJob.cancel()
+        }
+
+    @Test
+    fun observeRenderedLayerDrawnCapsQueriesAcross100FramesAfterFallbackInEmptyArea() =
+        runTest {
+            val events = MutableSharedFlow<RenderedWatchEvent>(extraBufferCapacity = 128)
+            val drawnState = androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+            var queryCalls = 0
+
+            val watchJob =
+                backgroundScope.launch {
+                    observeRenderedLayerDrawn(
+                        events = events,
+                        active = true,
+                        cameraState = { RenderedWatchCamera.Rest(16.0, "empty-pulsing") },
+                        hasStyleLayer = { true },
+                        queryDrawn = {
+                            queryCalls++
+                            false
+                        },
+                        targetState = drawnState,
+                        idleFallbackMs = 600L,
+                    )
+                }
+            runCurrent()
+            advanceTimeBy(600L)
+            runCurrent()
+            assertNull(drawnState.value, "must stay Loading right after 600 ms fallback")
+            val queriesAtFallback = queryCalls
+
+            // Emit 100 Frame events after the fallback (like a pulsing location dot) over ~4 s before empty settle.
+            repeat(100) { idx ->
+                events.emit(RenderedWatchEvent.Frame)
+                if (idx % 2 == 1) {
+                    advanceTimeBy(80L)
+                }
+                runCurrent()
+            }
+            val queriesDuringCooldownWindow = queryCalls - queriesAtFallback
+            assertTrue(
+                queriesDuringCooldownWindow in 1..6,
+                "100 frames over ~4 s after fallback must be throttled to ~1/s, saw $queriesDuringCooldownWindow",
+            )
+            assertNull(drawnState.value, "must stay Loading until Idle or longer empty settle")
+
+            // After the longer empty settle window, it resolves to Empty and ignores later frames.
+            advanceTimeBy(1_500L)
+            runCurrent()
+            assertEquals(false, drawnState.value)
+            val queriesAtEnd = queryCalls
+            repeat(20) {
+                events.emit(RenderedWatchEvent.Frame)
+            }
+            runCurrent()
+            assertEquals(queriesAtEnd, queryCalls, "must stop querying once settled Empty")
+            watchJob.cancel()
+        }
+
+    @Test
+    fun observeRenderedLayerDrawnResolvesEmptyWhenIdleWasMissedBeforeCollectorStarted() =
+        runTest {
+            val events = MutableSharedFlow<RenderedWatchEvent>(extraBufferCapacity = 16)
+            val drawnState = androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+            var stylePresent = false
+
+            val watchJob =
+                backgroundScope.launch {
+                    observeRenderedLayerDrawn(
+                        events = events,
+                        active = true,
+                        cameraState = { RenderedWatchCamera.Rest(16.0, "idle-missed") },
+                        hasStyleLayer = { stylePresent },
+                        queryDrawn = { false },
+                        targetState = drawnState,
+                        idleFallbackMs = 600L,
+                    )
+                }
+            runCurrent()
+
+            // Idle fires before the style layer is ready / before eventsJob starts listening.
+            events.emit(RenderedWatchEvent.Idle)
+            runCurrent()
+            stylePresent = true
+            events.emit(RenderedWatchEvent.Frame)
+            runCurrent()
+            assertNull(drawnState.value)
+
+            // Past 600 ms fallback, still Loading; after longer settle without another Idle, ends in Empty.
+            advanceTimeBy(600L)
+            runCurrent()
+            assertNull(drawnState.value)
+
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals(false, drawnState.value)
+            watchJob.cancel()
         }
 
     @Test
