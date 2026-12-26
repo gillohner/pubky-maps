@@ -102,6 +102,25 @@ class NoteControllerTest {
             if (i >= 0) notes[i] = notes[i].copy(onItsWay = onItsWay)
         }
 
+        override fun setUserId(
+            id: String,
+            userId: Long,
+        ) {
+            if (failMark) error("disk full")
+            val i = notes.indexOfFirst { it.id == id }
+            if (i >= 0) notes[i] = notes[i].copy(userId = userId)
+        }
+
+        override fun setOutcome(
+            id: String,
+            status: WaitingNoteStatus,
+            errorReason: String?,
+        ) {
+            if (failMark || failUnmark) error("disk full")
+            val i = notes.indexOfFirst { it.id == id }
+            if (i >= 0) notes[i] = notes[i].copy(onItsWay = false, status = status, errorReason = errorReason)
+        }
+
         override fun deleteSignedIn(exceptId: String?) {
             if (failDelete) error("disk full")
             notes.removeAll { it.signedIn && it.id != exceptId }
@@ -796,11 +815,179 @@ class NoteControllerTest {
             controller.flush()
             runCurrent()
 
-            // Only the initial attempt under A happened; flush settled A's note without calling create under B.
+            // Only the initial attempt under A happened; flush held A's note instead of deleting or sending under B.
             assertEquals(1, notes.texts.size)
-            assertEquals(NoteSend.NotSent(NoteAnswer.Unauthorized), controller.sends.value["n1"])
+            val held = outbox.notes.single()
+            assertEquals("n1", held.id)
+            assertEquals(WaitingNoteStatus.NeedsSignIn, held.status)
+            assertEquals(OSM_WRONG_ACCOUNT_REASON, held.errorReason)
+            assertEquals(listOf(held), controller.notesWaiting.value?.notes)
+            assertEquals(false, controller.waiting.value)
+
+            // When A signs back in, the held note promotes and goes out once.
+            activeAuth = OsmNoteAuth("https://api.osm.test", "tok-a2", userId = 101L, signInId = "sign-in-a2")
+            controller.onSignedIn()
+            runCurrent()
+            assertEquals(2, notes.texts.size)
             assertEquals(emptyList(), outbox.notes)
             assertEquals(false, controller.waiting.value)
+        }
+
+    @Test
+    fun waitingSignedInNoteHeldOn401SurvivesRestartHoldsForAccountBAndSendsWhenAccountAReturns() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountA2 = OsmNoteAuth("https://api.osm.test", "tok-a2", userId = 101L, signInId = "sign-in-a2")
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L, signInId = "sign-in-b")
+            var activeAuth: OsmNoteAuth? = accountA
+            val notes = FakeNotes(NoteAnswer.Unreachable, NoteAnswer.Unauthorized, NoteAnswer.Sent)
+            val outbox = FakeOutbox()
+            val firstRun = controller(notes, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            firstRun.send("n1", target, "Note A", signedIn = true)
+            runCurrent()
+            assertEquals(listOf("n1"), outbox.notes.map { it.id })
+
+            // Online retry gets 401 Unauthorized -> note stays held in outbox with reason, background job stops.
+            firstRun.flush()
+            runCurrent()
+            val after401 = outbox.notes.single()
+            assertEquals("n1", after401.id)
+            assertEquals(WaitingNoteStatus.NeedsSignIn, after401.status)
+            assertEquals(OSM_SIGN_IN_ENDED_REASON, after401.errorReason)
+            assertEquals(false, firstRun.waiting.value)
+            assertEquals(listOf(after401), firstRun.notesWaiting.value?.notes)
+
+            // App starts again with session cleared -> note stays held with its reason, not retried, job stays off.
+            activeAuth = null
+            val restarted = controller(notes, outbox, currentAuth = { activeAuth })
+            runCurrent()
+            assertEquals(2, notes.texts.size)
+            val afterRestart = outbox.notes.single()
+            assertEquals(WaitingNoteStatus.NeedsSignIn, afterRestart.status)
+            assertEquals(OSM_SIGN_IN_ENDED_REASON, afterRestart.errorReason)
+            assertEquals(false, restarted.waiting.value)
+            assertEquals(listOf(afterRestart), restarted.notesWaiting.value?.notes)
+
+            // Account B signs in -> note still stays held with wrong-account reason, not sent.
+            activeAuth = accountB
+            restarted.onSignedIn()
+            runCurrent()
+            assertEquals(2, notes.texts.size)
+            val underB = outbox.notes.single()
+            assertEquals(WaitingNoteStatus.NeedsSignIn, underB.status)
+            assertEquals(OSM_WRONG_ACCOUNT_REASON, underB.errorReason)
+            assertEquals(false, restarted.waiting.value)
+
+            // Account A signs in again -> note goes out once.
+            activeAuth = accountA2
+            restarted.onSignedIn()
+            runCurrent()
+            assertEquals(3, notes.texts.size)
+            assertEquals(emptyList(), outbox.notes)
+            assertEquals(emptyList(), restarted.notesWaiting.value?.notes)
+            assertEquals(false, restarted.waiting.value)
+        }
+
+    @Test
+    fun heldSignedInNoteCanBeWithdrawnManuallyAndClearedOnExplicitSignOut() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val notes = FakeNotes(NoteAnswer.Unreachable, NoteAnswer.Unreachable, NoteAnswer.Unauthorized)
+            val outbox = FakeOutbox()
+            val controller = controller(notes, outbox, currentAuth = { accountA })
+            runCurrent()
+
+            controller.send("n1", target, "Held 1", signedIn = true)
+            controller.send("n2", target, "Held 2", signedIn = true)
+            runCurrent()
+            controller.flush()
+            runCurrent()
+
+            assertEquals(listOf("n1", "n2"), outbox.notes.map { it.id })
+            assertEquals(listOf(WaitingNoteStatus.NeedsSignIn, WaitingNoteStatus.NeedsSignIn), outbox.notes.map { it.status })
+            assertEquals(false, controller.waiting.value)
+
+            // User deletes one held note by hand.
+            controller.withdraw("n1")
+            runCurrent()
+            assertEquals(listOf("n2"), outbox.notes.map { it.id })
+
+            // Explicit sign-out removes remaining signed-in held notes.
+            controller.clearSignedInWaiting()
+            assertEquals(emptyList(), outbox.notes)
+            assertEquals(false, controller.waiting.value)
+        }
+
+    @Test
+    fun heldSignedInNoteDoesNotBlockSubsequentAnonymousNoteAndStopsJobAfterAnonSends() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val notes = FakeNotes(NoteAnswer.Unreachable, NoteAnswer.Unreachable, NoteAnswer.Unauthorized, NoteAnswer.Sent)
+            val outbox = FakeOutbox()
+            val controller = controller(notes, outbox, currentAuth = { accountA })
+            runCurrent()
+
+            controller.send("signed", target, "Signed", signedIn = true)
+            controller.send("anon", target, "Anon", signedIn = false)
+            runCurrent()
+            assertEquals(listOf("signed", "anon"), outbox.notes.map { it.id })
+
+            controller.flush()
+            runCurrent()
+
+            val held = outbox.notes.single()
+            assertEquals("signed", held.id)
+            assertEquals(WaitingNoteStatus.NeedsSignIn, held.status)
+            assertEquals(false, controller.waiting.value)
+        }
+
+    @Test
+    fun unknownAccountNoteBindsUserIdWhenKnownOnSameSignInAndResumesAfter401ReSignIn() =
+        runTest {
+            var activeAuth: OsmNoteAuth? = OsmNoteAuth("https://api.osm.test", "tok-a", userId = null, signInId = "sign-in-a")
+            val notes = FakeNotes(NoteAnswer.Unreachable, NoteAnswer.Unauthorized, NoteAnswer.Sent)
+            val outbox = FakeOutbox()
+            val controller = controller(notes, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            controller.send("n1", target, "Note A", signedIn = true)
+            runCurrent()
+            assertNull(outbox.notes.single().userId)
+
+            // Same sign-in learns userId -> note binds 101L, hits 401 -> held.
+            activeAuth = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            controller.onSignedIn()
+            runCurrent()
+            assertEquals(101L, outbox.notes.single().userId)
+            assertEquals(WaitingNoteStatus.NeedsSignIn, outbox.notes.single().status)
+
+            // Re-sign-in with new signInId and same userId -> note goes out.
+            activeAuth = OsmNoteAuth("https://api.osm.test", "tok-a2", userId = 101L, signInId = "sign-in-a2")
+            controller.onSignedIn()
+            runCurrent()
+            assertEquals(emptyList(), outbox.notes)
+            assertEquals(3, notes.texts.size)
+        }
+
+    @Test
+    fun queuingSignedInNoteAfterClearSignedInWaitingUpdatesWaitingSignalImmediately() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            var activeAuth: OsmNoteAuth? = null
+            val notes = FakeNotes(NoteAnswer.Unreachable)
+            val outbox = FakeOutbox()
+            val controller = controller(notes, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            controller.clearSignedInWaiting()
+            activeAuth = accountA
+            controller.send("n1", target, "Queued right after sign-in", signedIn = true)
+            runCurrent()
+
+            assertEquals(NoteSend.Waiting, controller.sends.value["n1"])
+            assertEquals(true, controller.waiting.value)
         }
 
     @Test

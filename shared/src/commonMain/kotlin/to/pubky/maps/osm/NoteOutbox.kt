@@ -4,6 +4,24 @@ import app.cash.sqldelight.db.SqlDriver
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.osm.db.NoteOutboxDatabase
 
+/** Lifecycle state of a queued map note in `waiting_note`. */
+enum class WaitingNoteStatus(
+    val dbValue: String,
+) {
+    /** Waiting to be sent automatically (no server could be reached). */
+    Waiting("waiting"),
+
+    /** Held until the same OpenStreetMap account signs in again (HTTP 401 or account mismatch). */
+    NeedsSignIn("needs_sign_in"),
+    ;
+
+    val autoRetry: Boolean get() = this == Waiting
+
+    companion object {
+        fun fromDb(value: String?): WaitingNoteStatus = entries.firstOrNull { it.dbValue == value } ?: Waiting
+    }
+}
+
 /** A note no server could take when it was written, waiting on the phone for a connection. */
 data class WaitingNote(
     /** The id of the note page it was written on, so a page still open shows when it went. */
@@ -21,7 +39,12 @@ data class WaitingNote(
     val serverUrl: String? = null,
     val userId: Long? = null,
     val signInId: String? = null,
-)
+    val status: WaitingNoteStatus = WaitingNoteStatus.Waiting,
+    val errorReason: String? = null,
+) {
+    /** True when anonymous or [auth] belongs to the OpenStreetMap server and account that wrote this note. */
+    fun matchesAccount(auth: OsmNoteAuth?): Boolean = !signedIn || osmAccountMatches(serverUrl, userId, signInId, auth)
+}
 
 /** The notes waiting for a connection, oldest first. Calls block on disk. */
 interface NoteOutbox {
@@ -37,6 +60,17 @@ interface NoteOutbox {
         onItsWay: Boolean,
     )
 
+    fun setUserId(
+        id: String,
+        userId: Long,
+    ) {}
+
+    fun setOutcome(
+        id: String,
+        status: WaitingNoteStatus,
+        errorReason: String? = null,
+    ) {}
+
     /** Removes waiting notes tied to a signed-in OpenStreetMap account, except [exceptId] while in flight. */
     fun deleteSignedIn(exceptId: String? = null) {}
 }
@@ -49,7 +83,22 @@ class SqlNoteOutbox(
 
     override fun waiting(): List<WaitingNote> =
         queries
-            .waitingNotes { id, lat, lon, name, osm, body, writtenAt, onItsWay, signedIn, serverUrl, userId, signInId ->
+            .waitingNotes {
+                id,
+                lat,
+                lon,
+                name,
+                osm,
+                body,
+                writtenAt,
+                onItsWay,
+                signedIn,
+                serverUrl,
+                userId,
+                signInId,
+                status,
+                errorReason,
+                ->
                 WaitingNote(
                     id = id,
                     target = NoteTarget(GeoPoint(lat, lon), name, osm?.let(::osmIdOfRouteText)),
@@ -60,6 +109,8 @@ class SqlNoteOutbox(
                     serverUrl = serverUrl,
                     userId = userId,
                     signInId = signInId,
+                    status = WaitingNoteStatus.fromDb(status),
+                    errorReason = errorReason,
                 )
             }.executeAsList()
 
@@ -76,6 +127,8 @@ class SqlNoteOutbox(
             note.serverUrl,
             note.userId,
             note.signInId,
+            note.status.dbValue,
+            note.errorReason,
         )
     }
 
@@ -88,6 +141,21 @@ class SqlNoteOutbox(
         onItsWay: Boolean,
     ) {
         queries.setOnItsWay(if (onItsWay) 1L else 0L, id)
+    }
+
+    override fun setUserId(
+        id: String,
+        userId: Long,
+    ) {
+        queries.setWaitingNoteUserId(userId, id)
+    }
+
+    override fun setOutcome(
+        id: String,
+        status: WaitingNoteStatus,
+        errorReason: String?,
+    ) {
+        queries.setWaitingNoteStatus(status = status.dbValue, error_reason = errorReason, id = id)
     }
 
     override fun deleteSignedIn(exceptId: String?) {

@@ -219,18 +219,7 @@ class OsmEditController(
                         if (signedOutDuringSend) {
                             OsmEditSend.NotSent(OsmEditAnswer.Unauthorized)
                         } else {
-                            val boundUserId =
-                                if (
-                                    latestAuth != null &&
-                                    authAtStart != null &&
-                                    ServerUrl.parse(latestAuth.serverUrl) == ServerUrl.parse(authAtStart.serverUrl) &&
-                                    latestAuth.signInId != null &&
-                                    latestAuth.signInId == authAtStart.signInId
-                                ) {
-                                    latestAuth.userId ?: authAtStart.userId
-                                } else {
-                                    authAtStart?.userId
-                                }
+                            val boundUserId = boundOsmUserId(authAtStart, latestAuth)
                             val queued =
                                 WaitingOsmEdit(
                                     id = pageId,
@@ -486,7 +475,7 @@ class OsmEditController(
                             box,
                             edit,
                             WaitingOsmEditStatus.NeedsSignIn,
-                            "Your OpenStreetMap sign-in ended. Sign in again to send.",
+                            OSM_SIGN_IN_ENDED_REASON,
                             null,
                         )
                     }
@@ -502,7 +491,7 @@ class OsmEditController(
                             box,
                             edit,
                             WaitingOsmEditStatus.NeedsSignIn,
-                            "Waiting for the OpenStreetMap account that wrote it.",
+                            OSM_WRONG_ACCOUNT_REASON,
                             null,
                         )
                     }
@@ -590,7 +579,7 @@ class OsmEditController(
                             box,
                             edit,
                             WaitingOsmEditStatus.NeedsSignIn,
-                            "Your OpenStreetMap sign-in ended. Sign in again to send.",
+                            OSM_SIGN_IN_ENDED_REASON,
                             null,
                             answer,
                         )
@@ -802,7 +791,7 @@ class OsmEditController(
         when (answer) {
             is OsmEditAnswer.Refused -> answer.reason
             OsmEditAnswer.Deleted -> editNotSentText(answer)
-            OsmEditAnswer.Unauthorized -> "Your OpenStreetMap sign-in ended. Sign in again to send."
+            OsmEditAnswer.Unauthorized -> OSM_SIGN_IN_ENDED_REASON
             is OsmEditAnswer.Conflict -> editNotSentText(answer)
             else -> null
         }

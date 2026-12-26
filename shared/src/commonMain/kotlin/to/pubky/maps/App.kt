@@ -1345,6 +1345,7 @@ fun AppNavigation(
                     onOpenEdit = { edit ->
                         navController.open(OsmEditDestination(edit.target, waitingEditId = edit.id))
                     },
+                    onOpenAccount = osmAccount?.let { { navController.open(OsmAccountDestination) } },
                 )
             }
         }

@@ -69,6 +69,16 @@ class SqlNoteOutboxTest {
         open(create = false).setOnItsWay("b", false)
         assertEquals(listOf(false, false), open(create = false).waiting().map { it.onItsWay })
         open(create = false).apply {
+            setOutcome("b", WaitingNoteStatus.NeedsSignIn, OSM_SIGN_IN_ENDED_REASON)
+            setUserId("b", 99L)
+        }
+        val heldB = open(create = false).waiting().first { it.id == "b" }
+        assertEquals(WaitingNoteStatus.NeedsSignIn, heldB.status)
+        assertEquals(OSM_SIGN_IN_ENDED_REASON, heldB.errorReason)
+        assertEquals(99L, heldB.userId)
+        assertEquals(false, heldB.onItsWay)
+
+        open(create = false).apply {
             put(WaitingNote("d", pin, "In flight signed-in note.", 40, signedIn = true))
             deleteSignedIn(exceptId = "d")
         }
@@ -111,6 +121,8 @@ class SqlNoteOutboxTest {
         val migrated = outbox.waiting().single()
         assertEquals("v1", migrated.id)
         assertEquals(false, migrated.signedIn)
+        assertEquals(WaitingNoteStatus.Waiting, migrated.status)
+        assertEquals(null, migrated.errorReason)
         // v3 waiting_osm_edit and local_osm_edit tables exist after migration.
         val editOutbox = SqlOsmEditOutbox(upgradedDriver)
         val target = OsmEditTarget(OsmId(OsmType.Node, 42), "Test Café", GeoPoint(47.37, 8.54))

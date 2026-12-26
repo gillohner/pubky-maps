@@ -30,22 +30,38 @@ import to.pubky.maps.ui.PageIntro
 import kotlin.time.Instant
 
 /** The Settings row of the notes waiting on the phone; null when none waits, so the row is not shown. */
-fun notesWaitingSummary(waiting: NotesWaiting?): String? =
-    when (val count = waiting?.notes?.size ?: 0) {
-        0 -> null
-        1 -> "1 note waits for a connection"
-        else -> "$count notes wait for a connection"
+fun notesWaitingSummary(waiting: NotesWaiting?): String? {
+    val allNotes = waiting?.notes.orEmpty()
+    val noteCount = allNotes.size
+    if (noteCount == 0) return null
+    val attentionCount = allNotes.count { !it.status.autoRetry }
+    val waitingCount = noteCount - attentionCount
+    return when {
+        attentionCount > 0 && waitingCount == 0 -> {
+            if (attentionCount == 1) "1 note needs attention" else "$attentionCount notes need attention"
+        }
+
+        attentionCount > 0 -> {
+            "$waitingCount waiting, $attentionCount need attention"
+        }
+
+        else -> {
+            if (waitingCount == 1) "1 note waits for a connection" else "$waitingCount notes wait for a connection"
+        }
     }
+}
 
 /** Summary line for Settings → Notes waiting when both notes and OSM place edits may be queued. */
 fun notesAndEditsWaitingSummary(
     notes: NotesWaiting?,
     edits: OsmEditsWaiting?,
 ): String? {
-    val noteCount = notes?.notes?.size ?: 0
+    val allNotes = notes?.notes.orEmpty()
+    val noteCount = allNotes.size
     val allEdits = edits?.edits.orEmpty()
     val editCount = allEdits.size
     if (editCount == 0) return notesWaitingSummary(notes)
+    val attentionNotes = allNotes.count { !it.status.autoRetry }
     val attentionCount = allEdits.count { !it.status.autoRetry }
     val waitingEditCount = editCount - attentionCount
     val editPart =
@@ -64,11 +80,19 @@ fun notesAndEditsWaitingSummary(
         }
     if (noteCount == 0) return editPart
     val noteWord = if (noteCount == 1) "1 note" else "$noteCount notes"
-    return if (attentionCount == 0) {
-        val editWord = if (waitingEditCount == 1) "1 place edit" else "$waitingEditCount place edits"
-        "$noteWord, $editWord wait for a connection"
-    } else {
-        "$noteWord · $editPart"
+    return when {
+        attentionNotes == 0 && attentionCount == 0 -> {
+            val editWord = if (waitingEditCount == 1) "1 place edit" else "$waitingEditCount place edits"
+            "$noteWord, $editWord wait for a connection"
+        }
+
+        attentionNotes == 0 -> {
+            "$noteWord · $editPart"
+        }
+
+        else -> {
+            "${notesWaitingSummary(notes)} · $editPart"
+        }
     }
 }
 
@@ -76,10 +100,10 @@ fun notesAndEditsWaitingSummary(
 private fun WaitingNote.placeText(): String = target.placeText()
 
 /**
- * Notes waiting: the notes to OpenStreetMap that no server could be reached for, oldest first, each
- * with its place, its text and when it was written. [onTryNow] sends them now; a note can be deleted
- * ([onDelete], after asking) until it is on its way. [zone] gives the times; [waiting] is null until
- * the phone's outbox was read.
+ * Notes waiting: the notes to OpenStreetMap that wait on the phone (for a connection or sign-in),
+ * oldest first, each with its place, its text and when it was written. [onTryNow] sends waiting
+ * items now; an item can be deleted ([onDelete], after asking) until it is on its way. [zone]
+ * gives the times; [waiting] is null until the phone's outbox was read.
  */
 @Composable
 fun NotesWaitingScreen(
@@ -91,12 +115,14 @@ fun NotesWaitingScreen(
     waitingEdits: OsmEditsWaiting? = null,
     onDeleteEdit: (String) -> Unit = {},
     onOpenEdit: (WaitingOsmEdit) -> Unit = {},
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingIsEdit by rememberSaveable { mutableStateOf(false) }
     val edits = waitingEdits?.edits.orEmpty()
+    val hasNotes = !waiting?.notes.isNullOrEmpty()
     val hasEdits = edits.isNotEmpty()
-    val hasAutoRetryable = !waiting?.notes.isNullOrEmpty() || edits.any { it.status.autoRetry }
+    val hasAutoRetryable = waiting?.notes.orEmpty().any { it.status.autoRetry } || edits.any { it.status.autoRetry }
     val sendingNow = waiting?.sending != null || waitingEdits?.sending?.isNotEmpty() == true
     SettingsPage(title = if (hasEdits) "Notes & edits waiting" else "Notes waiting", onBack = onBack) {
         val notes = waiting?.notes
@@ -113,8 +139,16 @@ fun NotesWaitingScreen(
                 item {
                     PageIntro(
                         when {
+                            hasEdits && hasNotes && !hasAutoRetryable -> {
+                                "These OpenStreetMap notes and edits need your attention before they can be sent, or can be deleted from this phone."
+                            }
+
                             hasEdits && !hasAutoRetryable -> {
                                 "These OpenStreetMap place edits need your review before they can be sent, or can be deleted from this phone."
+                            }
+
+                            hasNotes && !hasAutoRetryable -> {
+                                "These OpenStreetMap notes need your OpenStreetMap sign-in before they can be sent, or can be deleted from this phone."
                             }
 
                             hasEdits -> {
@@ -144,6 +178,7 @@ fun NotesWaitingScreen(
                             note,
                             sending = note.id == waiting?.sending,
                             zone = zone,
+                            onOpenAccount = onOpenAccount,
                             onDelete = {
                                 deleting = note.id
                                 deletingIsEdit = false
@@ -210,23 +245,40 @@ private fun WaitingNoteRow(
     note: WaitingNote,
     sending: Boolean,
     zone: TimeZone,
+    onOpenAccount: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
     val written = savedText(Instant.fromEpochMilliseconds(note.writtenAt).toLocalDateTime(zone))
-    ListItem(
-        headlineContent = { Text(note.placeText(), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Column {
-                Text(note.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+    val statusLine =
+        when {
+            sending -> {
+                "Sending…"
+            }
+
+            note.status == WaitingNoteStatus.NeedsSignIn -> {
+                note.errorReason?.takeIf { it.isNotBlank() } ?: OSM_SIGN_IN_ENDED_REASON
+            }
+
+            else -> {
                 val suffix =
                     buildString {
                         if (note.signedIn) append("under your OpenStreetMap account · ")
                         append("waits for a connection")
                     }
+                "Written $written · $suffix"
+            }
+        }
+    val statusColor =
+        if (!sending && !note.status.autoRetry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    ListItem(
+        headlineContent = { Text(note.placeText(), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                Text(note.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (sending) "Sending…" else "Written $written · $suffix",
+                    statusLine,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = statusColor,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
@@ -241,6 +293,12 @@ private fun WaitingNoteRow(
                         Icon(AppIcons.Delete, contentDescription = "Delete the note about ${note.placeText()}")
                     }
                 }
+            },
+        modifier =
+            if (!sending && note.status == WaitingNoteStatus.NeedsSignIn && onOpenAccount != null) {
+                Modifier.clickable(onClick = onOpenAccount)
+            } else {
+                Modifier
             },
     )
 }
@@ -322,6 +380,7 @@ fun NotesWaitingRoute(
     onBack: () -> Unit,
     osmEdits: OsmEditController? = null,
     onOpenEdit: (WaitingOsmEdit) -> Unit = {},
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     val waiting by notes.notesWaiting.collectAsStateWithLifecycle()
     val waitingEdits by osmEdits?.editsWaiting?.collectAsStateWithLifecycle()
@@ -337,5 +396,6 @@ fun NotesWaitingRoute(
         waitingEdits = waitingEdits,
         onDeleteEdit = { id -> osmEdits?.withdraw(id) },
         onOpenEdit = onOpenEdit,
+        onOpenAccount = onOpenAccount,
     )
 }

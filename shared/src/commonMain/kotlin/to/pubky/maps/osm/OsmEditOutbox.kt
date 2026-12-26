@@ -60,7 +60,10 @@ data class StoredOsmConflict(
     }
 }
 
-/** True when [auth] belongs to the OpenStreetMap server and account (by user id or sign-in id) that wrote an edit. */
+internal const val OSM_SIGN_IN_ENDED_REASON = "Your OpenStreetMap sign-in ended. Sign in again to send."
+internal const val OSM_WRONG_ACCOUNT_REASON = "Waiting for the OpenStreetMap account that wrote it."
+
+/** True when [auth] belongs to the OpenStreetMap server and account (by user id or sign-in id) that wrote an item. */
 internal fun osmAccountMatches(
     expectedServerUrl: String?,
     expectedUserId: Long?,
@@ -100,6 +103,23 @@ internal fun sameOsmSignInSession(
     }
     return expected.accessToken == current.accessToken
 }
+
+/** Picks the user ID for a queued item from [latestAuth] when it shares the same sign-in session as [authAtStart]. */
+internal fun boundOsmUserId(
+    authAtStart: OsmNoteAuth?,
+    latestAuth: OsmNoteAuth?,
+): Long? =
+    if (
+        latestAuth != null &&
+        authAtStart != null &&
+        ServerUrl.parse(latestAuth.serverUrl) == ServerUrl.parse(authAtStart.serverUrl) &&
+        latestAuth.signInId != null &&
+        latestAuth.signInId == authAtStart.signInId
+    ) {
+        latestAuth.userId ?: authAtStart.userId
+    } else {
+        authAtStart?.userId
+    }
 
 /** A place correction queued while no OpenStreetMap server could be reached or held for attention. */
 data class WaitingOsmEdit(

@@ -1,4 +1,7 @@
--- Bind signed-in waiting map notes to the OpenStreetMap server and account that wrote them.
+-- Bind signed-in waiting map notes to the OpenStreetMap server and account that wrote them,
+-- and hold them in NeedsSignIn across 401 expiry or account switches without deleting them.
 ALTER TABLE waiting_note ADD COLUMN server_url TEXT;
 ALTER TABLE waiting_note ADD COLUMN user_id INTEGER;
 ALTER TABLE waiting_note ADD COLUMN sign_in_id TEXT;
+ALTER TABLE waiting_note ADD COLUMN status TEXT NOT NULL DEFAULT 'waiting';
+ALTER TABLE waiting_note ADD COLUMN error_reason TEXT;

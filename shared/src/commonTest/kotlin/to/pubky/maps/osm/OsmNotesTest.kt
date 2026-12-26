@@ -301,6 +301,30 @@ class OsmNotesTest {
             val redirectFallback = notes(listOf("https://a.test", "https://b.test")) { if (it == "a.test") "redirect" else "ok" }
             assertEquals(NoteAnswer.Sent, redirectFallback.create(pin, "Redirect fallback"))
             assertEquals(2, sent.size)
+
+            // Expected-account guard refuses to send under a different account without calling onUnauthorized.
+            sent.clear()
+            rejected.clear()
+            val otherAccount = OsmNoteAuth(devUrl, "other-token", userId = 999L, signInId = "other-sign-in")
+            val guardedApi =
+                notes(
+                    servers = listOf(devUrl),
+                    auth = { otherAccount },
+                    onUnauthorized = { rejected += it },
+                ) { "ok" }
+            assertEquals(
+                NoteAnswer.Unauthorized,
+                guardedApi.create(
+                    schober,
+                    "Bound to A",
+                    signedIn = true,
+                    expectedServerUrl = devUrl,
+                    expectedUserId = 101L,
+                    expectedSignInId = "sign-in-a",
+                ),
+            )
+            assertEquals(0, sent.size)
+            assertEquals(emptyList(), rejected)
         }
 
     @Test

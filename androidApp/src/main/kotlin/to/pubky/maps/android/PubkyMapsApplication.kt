@@ -381,6 +381,7 @@ class PubkyMapsApplication : Application() {
         scope.launch {
             osmController.state.collect { state ->
                 if (state is OsmAccountState.SignedIn && !state.signingOut) {
+                    places.notes?.onSignedIn()
                     places.osmEdits?.onSignedIn()
                 }
             }
