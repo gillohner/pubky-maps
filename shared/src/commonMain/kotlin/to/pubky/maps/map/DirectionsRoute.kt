@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -31,6 +32,7 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkStop
 import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
@@ -442,6 +444,16 @@ internal fun directionsForPickedPlace(
 internal fun shownLinkedPlace(linkedPlace: LinkedPlaceState): PlaceRef? =
     linkedPlace.place?.takeIf { !linkedPlace.opening && !it.viewOnly && linkedPlace.route == null }
 
+/**
+ * Whether [linkedPlace] is still opening and should show the loading place sheet: while the
+ * link is being followed ([LinkedPlaceState.opening]), or while its route stops are being
+ * resolved when routing is active ([hasDirections]).
+ */
+fun isLinkedPlaceOpening(
+    linkedPlace: LinkedPlaceState,
+    hasDirections: Boolean,
+): Boolean = linkedPlace.opening || (hasDirections && linkedPlace.route != null)
+
 /** Resolved destination, start, and stops ready to open in route planning from an incoming link. */
 internal data class ResolvedLinkedRoute(
     val destination: PlaceRef,
@@ -525,6 +537,19 @@ internal suspend fun resolveLinkedRoute(
     )
 }
 
+internal const val ROUTE_LINK_DESTINATION_NOT_FOUND = "Could not find the destination"
+internal const val ROUTE_LINK_STOPS_NOT_FOUND = "Could not find one or more stops"
+
+/**
+ * Whether closing route planning (`directionsState == null`) should dismiss a currently shown
+ * snackbar [message]: true for route-editing notices (such as Undo remove stop), false for
+ * incoming-link messages that outlive closing an earlier route.
+ */
+internal fun shouldDismissSnackbarOnDirectionsClose(message: String?): Boolean =
+    message != ROUTE_LINK_DESTINATION_NOT_FOUND &&
+        message != ROUTE_LINK_STOPS_NOT_FOUND &&
+        message != LinkedPlaces.NOT_A_MAP_LINK
+
 /**
  * Opens an incoming multi-stop/origin route link in route planning once per [LinkedPlaceState.placedAt].
  * Closes active search instead of dropping the link, and records [openedRouteAt] only after stop
@@ -542,6 +567,8 @@ fun IncomingLinkedRouteEffect(
     onResolved: (PlaceRef, GeoPoint, List<RouteStop>, TravelMode?) -> Unit,
     showMessage: suspend (String) -> Unit,
 ) {
+    val messageScope = rememberCoroutineScope()
+    val currentShowMessage by rememberUpdatedState(showMessage)
     var openedRouteAt by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(linkedPlace.placedAt, linkedPlace.route, directions, ready) {
         if (linkedPlace.route == null) return@LaunchedEffect
@@ -553,13 +580,13 @@ fun IncomingLinkedRouteEffect(
         openedRouteAt = linkedPlace.placedAt
         closeLinkedPlace()
         if (resolved == null) {
-            showMessage("Could not find the destination")
+            messageScope.launch { currentShowMessage(ROUTE_LINK_DESTINATION_NOT_FOUND) }
             return@LaunchedEffect
         }
         if (resolved.origin != null) dir.chooseStart(resolved.origin) else dir.clearStart()
         onResolved(resolved.destination, resolved.destinationPoint, resolved.stops, resolved.mode)
         if (resolved.unresolvedCount > 0) {
-            showMessage("Could not find one or more stops")
+            messageScope.launch { currentShowMessage(ROUTE_LINK_STOPS_NOT_FOUND) }
         }
     }
 }

@@ -20,6 +20,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.LinkStop
 import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.LinkedRoute
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -608,4 +609,30 @@ class DirectionsRouteTest {
             val direct = resolveLinkedRoute(directCoordState, geocode = null)!!
             assertEquals("geo:47.3702,8.5486", direct.destination.uri)
         }
+
+    @Test
+    fun isLinkedPlaceOpeningIsTrueWhileFollowingLinkOrResolvingRouteStops() {
+        val route =
+            LinkedRoute(
+                origin = null,
+                waypoints = listOf(LinkStop(null, "Stop", "Stop")),
+                destination = LinkStop(null, "Dest", "Dest"),
+                mode = null,
+            )
+        assertTrue(isLinkedPlaceOpening(LinkedPlaceState(opening = true), hasDirections = false))
+        assertTrue(isLinkedPlaceOpening(LinkedPlaceState(opening = true), hasDirections = true))
+        assertTrue(isLinkedPlaceOpening(LinkedPlaceState(opening = false, route = route), hasDirections = true))
+        assertFalse(isLinkedPlaceOpening(LinkedPlaceState(opening = false, route = route), hasDirections = false))
+        assertFalse(isLinkedPlaceOpening(LinkedPlaceState(opening = false, route = null), hasDirections = true))
+    }
+
+    @Test
+    fun closingDirectionsKeepsIncomingLinkMessagesAndDismissesRouteMessages() {
+        assertFalse(shouldDismissSnackbarOnDirectionsClose(ROUTE_LINK_DESTINATION_NOT_FOUND))
+        assertFalse(shouldDismissSnackbarOnDirectionsClose(ROUTE_LINK_STOPS_NOT_FOUND))
+        assertFalse(shouldDismissSnackbarOnDirectionsClose(LinkedPlaces.NOT_A_MAP_LINK))
+        assertTrue(shouldDismissSnackbarOnDirectionsClose("Removed Central"))
+        assertTrue(shouldDismissSnackbarOnDirectionsClose("Stops reordered"))
+        assertTrue(shouldDismissSnackbarOnDirectionsClose("Already in best order"))
+    }
 }

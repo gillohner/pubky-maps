@@ -483,10 +483,12 @@ fun MapRoute(
             .collect { value = it }
     }
     val linkedShownPlace = shownLinkedPlace(linkedPlace)
+    val linkOpening = isLinkedPlaceOpening(linkedPlace, places?.directions != null)
     val currentShownPlace =
         when {
             places == null -> null
             selected != null -> selected.place
+            linkOpening -> null
             linkedShownPlace != null -> linkedShownPlace
             else -> tapped
         }
@@ -918,8 +920,8 @@ fun MapRoute(
     writes.controller?.let { WriteMessages(it, snackbarHostState) }
     // A place from a link or a search replaces a tapped one (multi-stop routes set tapped themselves).
     var handledLinkGeneration by remember { mutableIntStateOf(0) }
-    LaunchedEffect(linkedPlace.placedAt, linkedPlace.opening, linkedPlace.route, linkedPlace.generation) {
-        if (linkedPlace.route == null && (linkedPlace.opening || linkedPlace.place != null)) {
+    LaunchedEffect(linkedPlace.placedAt, linkOpening, linkedPlace.place, linkedPlace.generation) {
+        if (linkOpening || linkedPlace.place != null) {
             tapped = null
             if (linkedPlace.generation != handledLinkGeneration && directions?.directions?.value?.guiding != true) {
                 directions?.close()
@@ -977,8 +979,8 @@ fun MapRoute(
     // Searching closes a tapped place.
     val searchOpen = searchState != null && searchState.mode != SearchMode.Idle
     LaunchedEffect(searchOpen) { if (searchOpen) tapped = null }
-    LaunchedEffect(searchOpen, linkedPlace.opening, linkedShownPlace, tapped, guiding) {
-        if (searchOpen || linkedPlace.opening || linkedShownPlace != null || tapped != null || guiding) {
+    LaunchedEffect(searchOpen, linkOpening, linkedShownPlace, tapped, guiding) {
+        if (searchOpen || linkOpening || linkedShownPlace != null || tapped != null || guiding) {
             foraging.clearSelection()
         }
     }
@@ -1003,7 +1005,7 @@ fun MapRoute(
                 )
             }
 
-            linkedPlace.opening -> {
+            linkOpening -> {
                 null
             }
 
@@ -1069,7 +1071,7 @@ fun MapRoute(
     // Directions belong to their host place while open: keep them alive while browsing another
     // place (for Add stop), close them if the host closed or another place opened while guiding.
     val shownUri = shown?.place?.uri
-    LaunchedEffect(directions, directionsState?.placeUri, shownUri, pickingMapEnd != null, linkedPlace.opening, guiding) {
+    LaunchedEffect(directions, directionsState?.placeUri, shownUri, pickingMapEnd != null, linkOpening, guiding) {
         val open = directions?.directions?.value
         if (open == null) {
             routeHostPlace = null
@@ -1082,12 +1084,15 @@ fun MapRoute(
         if (guiding) {
             pickingMapEnd = null
             if (shownUri != null && shownUri != open.placeUri) directions.close()
-        } else if (shownUri == null && !linkedPlace.opening && pickingMapEnd == null) {
+        } else if (shownUri == null && !linkOpening && pickingMapEnd == null) {
             directions.close()
         }
     }
     LaunchedEffect(directionsState?.opening) {
-        if (directionsState == null) snackbarHostState.currentSnackbarData?.dismiss()
+        if (directionsState == null) {
+            val current = snackbarHostState.currentSnackbarData
+            if (shouldDismissSnackbarOnDirectionsClose(current?.visuals?.message)) current?.dismiss()
+        }
     }
     val startController = search?.start
     // The Map data panel: the credits chip opens it, and so does the route sheet's More.
@@ -1394,7 +1399,7 @@ fun MapRoute(
                 onOpenStreetView = onOpenStreetView,
                 typedPosts = writes.typedPosts,
                 typedPostsGrant = writes.typedPostsGrant,
-                opening = linkedPlace.opening,
+                opening = linkOpening,
                 offlineMode = regions.offlineMode,
             ) {
                 sheetMoved = true
@@ -1581,12 +1586,12 @@ fun MapRoute(
             shown = collectionData,
             findOverturePlace = places?.findOverturePlace,
             searchOpen = searchOpen,
-            linkedPlaceOpening = linkedPlace.opening || linkedShownPlace != null,
+            linkedPlaceOpening = linkOpening || linkedShownPlace != null,
             linkedPlaceGeneration = linkedPlace.generation,
             latestLinkedPlaceGeneration = { currentLinkedPlace.generation },
             trackOpenedAt = tracks.track?.openedAt,
             mapTaken = mapTaken,
-            hasPlacePage = placePage != null || selected != null || linkedPlace.opening || linkedShownPlace != null,
+            hasPlacePage = placePage != null || selected != null || linkOpening || linkedShownPlace != null,
             onPrepareFit = {
                 links.onClosePlace()
                 tapped = null
@@ -1612,7 +1617,7 @@ fun MapRoute(
             onShareTrack = tracks.onShare,
             trackSaved = tracks.saved,
             onSaveTrack = tracks.onSave,
-            placeOpen = placePage != null || selected != null || linkedPlace.opening || linkedShownPlace != null,
+            placeOpen = placePage != null || selected != null || linkOpening || linkedShownPlace != null,
             searchOpen = searchOpen,
             mapTaken = mapTaken,
             hasPlacePage = placePage != null,

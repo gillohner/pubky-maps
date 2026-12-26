@@ -1,13 +1,17 @@
 package to.pubky.maps.android
 
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -47,6 +51,9 @@ import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.map.IncomingLinkedRouteEffect
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
+import to.pubky.maps.map.isLinkedPlaceOpening
+import to.pubky.maps.place.OPENING_LINK
+import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.DirectionsController
@@ -63,6 +70,7 @@ import to.pubky.maps.routing.Turn
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
+import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
 import kotlin.math.abs
@@ -538,5 +546,190 @@ class RouteStopsTest {
 
         assertEquals(listOf("geo:47.3702,8.5486:1:GeoPoint(lat=47.3702, lon=8.5486)"), opened)
         assertEquals(1, closedCount)
+    }
+
+    @Test
+    fun incomingRouteLinkKeepsDestinationNotFoundSnackbarAfterClosingLinkedPlace() {
+        var linkedPlace by mutableStateOf(
+            LinkedPlaceState(
+                place = PlaceRef("https://www.google.com/maps/dir/Central/Nowhere", "Nowhere", null, null, PlaceSource.LinkText),
+                provider = LinkProvider.Google,
+                placedAt = 200L,
+                route =
+                    LinkedRoute(
+                        origin = null,
+                        waypoints = listOf(LinkStop(GeoPoint(47.3748, 8.5435), "Central", null)),
+                        destination = LinkStop(null, "Nowhere", "Nowhere"),
+                        mode = null,
+                    ),
+            ),
+        )
+        val snackbarHostState = SnackbarHostState()
+        compose.setContent {
+            PubkyMapsTheme {
+                val scope = rememberCoroutineScope()
+                val controller =
+                    remember {
+                        DirectionsController(
+                            Routing { _, _ -> RouteAnswer.Found(Route(emptyList(), 60.0, 200.0), "s") },
+                            scope,
+                        )
+                    }
+                IncomingLinkedRouteEffect(
+                    linkedPlace = linkedPlace,
+                    searchOpen = false,
+                    closeSearch = {},
+                    directions = controller,
+                    ready = true,
+                    geocode = { null },
+                    closeLinkedPlace = { linkedPlace = LinkedPlaceState(placedAt = linkedPlace.placedAt) },
+                    onResolved = { _, _, _, _ -> },
+                    showMessage = { snackbarHostState.showSnackbar(it) },
+                )
+                SnackbarHost(hostState = snackbarHostState)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Could not find the destination").assertIsDisplayed()
+    }
+
+    @Test
+    fun incomingRouteLinkKeepsMissingStopSnackbarAfterClosingLinkedPlace() {
+        var linkedPlace by mutableStateOf(
+            LinkedPlaceState(
+                place =
+                    PlaceRef(
+                        "https://www.google.com/maps/dir/Central/Missing+Stop/Kunsthaus",
+                        "Kunsthaus",
+                        null,
+                        null,
+                        PlaceSource.LinkText,
+                    ),
+                provider = LinkProvider.Google,
+                placedAt = 201L,
+                route =
+                    LinkedRoute(
+                        origin = null,
+                        waypoints = listOf(LinkStop(null, "Missing Stop", "Missing Stop")),
+                        destination = LinkStop(null, "Kunsthaus", "Kunsthaus"),
+                        mode = null,
+                    ),
+            ),
+        )
+        val snackbarHostState = SnackbarHostState()
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            PubkyMapsTheme {
+                val scope = rememberCoroutineScope()
+                val controller =
+                    remember {
+                        DirectionsController(
+                            Routing { _, _ -> RouteAnswer.Found(Route(emptyList(), 60.0, 200.0), "s") },
+                            scope,
+                        )
+                    }
+                IncomingLinkedRouteEffect(
+                    linkedPlace = linkedPlace,
+                    searchOpen = false,
+                    closeSearch = {},
+                    directions = controller,
+                    ready = true,
+                    geocode = { q ->
+                        if (q == "Kunsthaus") {
+                            PlaceRef("geo:47.3702,8.5486", "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.Photon)
+                        } else {
+                            null
+                        }
+                    },
+                    closeLinkedPlace = { linkedPlace = LinkedPlaceState(placedAt = linkedPlace.placedAt) },
+                    onResolved = { dest, _, stops, _ -> opened += "${dest.uri}:${stops.size}" },
+                    showMessage = { snackbarHostState.showSnackbar(it) },
+                )
+                SnackbarHost(hostState = snackbarHostState)
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("geo:47.3702,8.5486:0"), opened)
+        compose.onNodeWithText("Could not find one or more stops").assertIsDisplayed()
+    }
+
+    @Test
+    fun incomingRouteLinkShowsOpeningSheetWhileStopsResolve() {
+        var linkedPlace by mutableStateOf(
+            LinkedPlaceState(
+                place = PlaceRef("https://www.google.com/maps/dir/Missing/Kunsthaus", "Kunsthaus", null, null, PlaceSource.LinkText),
+                provider = LinkProvider.Google,
+                placedAt = 202L,
+                route =
+                    LinkedRoute(
+                        origin = null,
+                        waypoints = listOf(LinkStop(null, "Missing", "Missing")),
+                        destination = LinkStop(null, "Kunsthaus", "Kunsthaus"),
+                        mode = null,
+                    ),
+            ),
+        )
+        val snackbarHostState = SnackbarHostState()
+        val gate = CompletableDeferred<Unit>()
+        var resolvedPlace by mutableStateOf<PlaceRef?>(null)
+        compose.setContent {
+            PubkyMapsTheme {
+                val scope = rememberCoroutineScope()
+                val controller =
+                    remember {
+                        DirectionsController(
+                            Routing { _, _ -> RouteAnswer.Found(Route(emptyList(), 60.0, 200.0), "s") },
+                            scope,
+                        )
+                    }
+                IncomingLinkedRouteEffect(
+                    linkedPlace = linkedPlace,
+                    searchOpen = false,
+                    closeSearch = {},
+                    directions = controller,
+                    ready = true,
+                    geocode = { q ->
+                        gate.await()
+                        if (q == "Kunsthaus") {
+                            PlaceRef("geo:47.3702,8.5486", "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.Photon)
+                        } else {
+                            null
+                        }
+                    },
+                    closeLinkedPlace = { linkedPlace = LinkedPlaceState(placedAt = linkedPlace.placedAt) },
+                    onResolved = { dest, destPoint, stops, _ ->
+                        resolvedPlace = dest
+                        controller.start(dest.uri, destPoint, destPoint, placeOsm = dest.osm, stops = stops)
+                    },
+                    showMessage = { snackbarHostState.showSnackbar(it) },
+                )
+                PlaceholderMap(
+                    placePage =
+                        when {
+                            isLinkedPlaceOpening(linkedPlace, hasDirections = true) -> {
+                                placeSlot(null, stop = SheetStop.Lowest)
+                            }
+
+                            resolvedPlace != null -> {
+                                placeSlot(PlacePageState(resolvedPlace!!), stop = SheetStop.Lowest)
+                            }
+
+                            else -> {
+                                null
+                            }
+                        },
+                )
+                SnackbarHost(hostState = snackbarHostState)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, OPENING_LINK)).assertExists()
+        compose.onNodeWithContentDescription(LOADING).assertExists()
+
+        gate.complete(Unit)
+        compose.waitForIdle()
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, OPENING_LINK)).assertDoesNotExist()
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Kunsthaus")).assertExists()
+        compose.onNodeWithText("Could not find one or more stops").assertIsDisplayed()
     }
 }
