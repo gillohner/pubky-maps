@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Badge
 import to.pubky.maps.ui.BadgeTone
@@ -115,7 +117,7 @@ internal fun SwitchRow(
  * badge would take its width from every line of that text, at a large font most of each line.
  */
 @Composable
-internal fun TitleWithBadge(
+fun TitleWithBadge(
     title: String,
     badge: String,
     modifier: Modifier = Modifier,
@@ -130,15 +132,22 @@ internal fun TitleWithBadge(
         modifier = modifier,
     ) { measurables, constraints ->
         val (titleText, badgeBox) = measurables
-        val badgePlaceable = badgeBox.measure(constraints.copy(minWidth = 0, minHeight = 0))
-        val titleWidth = titleText.maxIntrinsicWidth(constraints.maxHeight)
+        // The badge's own width from its intrinsics, not from its placeable: when a parent asks this
+        // layout for its intrinsic height, Compose measures stand-ins as wide as the constraints.
+        val badgeWidth = badgeBox.maxIntrinsicWidth(Constraints.Infinity)
+        val titleWidth = titleText.maxIntrinsicWidth(Constraints.Infinity)
         val gap = BadgeGap.roundToPx()
         val width =
-            if (constraints.hasBoundedWidth) constraints.maxWidth else titleWidth + gap + badgePlaceable.width
-        val room = width - gap - badgePlaceable.width
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                constraints.constrainWidth(titleWidth + gap + badgeWidth)
+            }
+        val badgePlaceable = badgeBox.measure(Constraints(maxWidth = width))
+        val room = width - gap - badgeWidth
         if (titleWidth <= room) {
             val titlePlaceable = titleText.measure(Constraints(maxWidth = room))
-            val height = maxOf(titlePlaceable.height, badgePlaceable.height)
+            val height = constraints.constrainHeight(maxOf(titlePlaceable.height, badgePlaceable.height))
             layout(width, height) {
                 titlePlaceable.placeRelative(0, Alignment.CenterVertically.align(titlePlaceable.height, height))
                 // Right after the title, not at the line's end: beside a chevron or across a tablet's
@@ -151,7 +160,8 @@ internal fun TitleWithBadge(
         } else {
             val titlePlaceable = titleText.measure(Constraints(maxWidth = width))
             val under = BadgeUnderTitle.roundToPx()
-            layout(width, titlePlaceable.height + under + badgePlaceable.height) {
+            val height = constraints.constrainHeight(titlePlaceable.height + under + badgePlaceable.height)
+            layout(width, height) {
                 titlePlaceable.placeRelative(0, 0)
                 badgePlaceable.placeRelative(0, titlePlaceable.height + under)
             }
