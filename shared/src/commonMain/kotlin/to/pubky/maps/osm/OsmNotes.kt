@@ -305,8 +305,9 @@ fun osmHttpClient(appVersion: String): HttpClient = osmHttpClient(appVersion, CO
  * [osmHttpClient] with its timeouts. A read waits four times the request's whole time, so a request
  * waiting for its answer always ends as a request timeout ([NoteAnswer.NoAnswer]: Android's engine then
  * closes the connection, and the stalled read fails as closed), never as a socket timeout. On Android a
- * socket timeout is then only ever one of connecting or of the TLS handshake, before the note went out
- * ([failedBeforeSending]).
+ * plain socket timeout is then only ever the TCP connect timeout, before any byte goes out
+ * ([failedBeforeSending]); a stalled TLS handshake runs under Android's read timeout and hits the
+ * request timeout first (`NoAnswer`).
  */
 internal fun osmHttpClient(
     appVersion: String,

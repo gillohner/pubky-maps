@@ -112,7 +112,13 @@ class OsmAccountController(
                             savedSession
                         } else {
                             savedSession.copy(signInId = createSignInId()).also { upgraded ->
-                                runCatching { io { secrets.write(SecretStore.OSM_SESSION, encodeOsmCredentials(upgraded)) } }
+                                try {
+                                    io { secrets.write(SecretStore.OSM_SESSION, encodeOsmCredentials(upgraded)) }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    // Best-effort upgrade of legacy stored sessions without a sign-in id.
+                                }
                             }
                         }
                     credentials = session

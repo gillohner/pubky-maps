@@ -17,9 +17,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.loadedServers
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 
 /** Where a note of one note page is: on its way, taken, waiting for a connection, or not sent and why. */
@@ -77,6 +79,7 @@ class NoteController(
     /** Sends the outbox's waiting notes; the user's own notes go through [notes]. */
     private val waitingNotes: OsmNotes = notes,
     private val ready: suspend () -> Unit = {},
+    private val currentAuth: suspend () -> OsmNoteAuth? = { null },
 ) {
     private val _sends = MutableStateFlow<Map<String, NoteSend>>(emptyMap())
 
@@ -111,6 +114,12 @@ class NoteController(
     /** Notes still in the outbox although they got their answer (the delete failed); their pages show it. */
     private var settled = emptySet<String>()
 
+    /** In-flight signed-in trying note marked for deletion once its current HTTP call finishes without sending. */
+    private var dropAfterRun = emptySet<String>()
+
+    @Volatile
+    private var signedOutEpoch = 0L
+
     /** Asks for the waiting notes to be sent; asks that come while they are sent make one more round. */
     private val flushes = Channel<Unit>(Channel.CONFLATED)
 
@@ -143,6 +152,8 @@ class NoteController(
         }
         _sends.update { it + (pageId to NoteSend.Sending) }
         scope.launch {
+            val epochAtStart = signedOutEpoch
+            val authAtStart = if (signedIn) currentAuth() else null
             val answer = notes.create(target, text, signedIn)
             val send =
                 when {
@@ -150,9 +161,43 @@ class NoteController(
                         NoteSend.Sent
                     }
 
-                    answer == NoteAnswer.Unreachable &&
-                        keep(WaitingNote(pageId, target, text, clock.now().toEpochMilliseconds(), signedIn = signedIn)) -> {
-                        NoteSend.Waiting
+                    answer == NoteAnswer.Unreachable -> {
+                        val latestAuth = if (signedIn) currentAuth() else null
+                        if (signedIn &&
+                            (signedOutEpoch != epochAtStart || (authAtStart != null && !sameOsmSignInSession(authAtStart, latestAuth)))
+                        ) {
+                            NoteSend.NotSent(NoteAnswer.Unauthorized)
+                        } else {
+                            val boundUserId =
+                                if (
+                                    signedIn &&
+                                    latestAuth != null &&
+                                    authAtStart != null &&
+                                    ServerUrl.parse(latestAuth.serverUrl) == ServerUrl.parse(authAtStart.serverUrl) &&
+                                    latestAuth.signInId != null &&
+                                    latestAuth.signInId == authAtStart.signInId
+                                ) {
+                                    latestAuth.userId ?: authAtStart.userId
+                                } else {
+                                    authAtStart?.userId
+                                }
+                            val queued =
+                                WaitingNote(
+                                    id = pageId,
+                                    target = target,
+                                    text = text,
+                                    writtenAt = clock.now().toEpochMilliseconds(),
+                                    signedIn = signedIn,
+                                    serverUrl = if (signedIn) authAtStart?.serverUrl else null,
+                                    userId = if (signedIn) boundUserId else null,
+                                    signInId = if (signedIn) authAtStart?.signInId else null,
+                                )
+                            when (keep(queued, expectedEpoch = if (signedIn) epochAtStart else null)) {
+                                OutboxKeepResult.Kept -> NoteSend.Waiting
+                                OutboxKeepResult.SignedOut -> NoteSend.NotSent(NoteAnswer.Unauthorized)
+                                OutboxKeepResult.Failed -> NoteSend.NotSent(NoteAnswer.Unreachable)
+                            }
+                        }
                     }
 
                     else -> {
@@ -185,40 +230,59 @@ class NoteController(
                 kept = kept.filterNot { it.id == id }
                 notTried = notTried - id
                 settled = settled - id
+                dropAfterRun = dropAfterRun - id
                 publish()
             }
             _sends.update { it - id }
         }
     }
 
-    /** Drops every waiting note tied to a signed-in OpenStreetMap account when the user signs out. */
-    fun dropSignedInWaiting() {
+    /**
+     * Deletes every waiting note tied to a signed-in OpenStreetMap account when the user signs out,
+     * suspending until the outbox and memory state reflect the removal. Any in-flight batch note is
+     * marked in [dropAfterRun] to be deleted once its call finishes without sending.
+     */
+    suspend fun clearSignedInWaiting() {
+        signedOutEpoch++
         val box = outbox ?: return
-        scope.launch {
-            val removedIds =
-                outboxLock.withLock {
-                    if (onDisk { box.deleteSignedIn(exceptId = trying) } == null) return@launch
-                    val removed = kept.filter { it.signedIn && it.id != trying }.map { it.id }.toSet()
-                    kept = kept.filterNot { it.id in removed }
-                    notTried = notTried - removed
-                    settled = settled - removed
-                    publish()
-                    removed
-                }
-            if (removedIds.isNotEmpty()) _sends.update { it - removedIds }
-        }
+        val removedIds =
+            outboxLock.withLock {
+                if (onDisk { box.deleteSignedIn(exceptId = trying) } == null) return
+                val tryingSignedIn = trying?.takeIf { id -> kept.any { it.id == id && it.signedIn } }
+                if (tryingSignedIn != null) dropAfterRun = dropAfterRun + tryingSignedIn
+                val removed = kept.filter { it.signedIn && it.id != trying }.map { it.id }.toSet()
+                kept = kept.filterNot { it.id in removed }
+                notTried = notTried - removed
+                settled = settled - removed
+                publish()
+                removed
+            }
+        if (removedIds.isNotEmpty()) _sends.update { it - removedIds }
     }
 
-    /** Puts [note] in the outbox; false when there is none or the phone could not store it. */
-    private suspend fun keep(note: WaitingNote): Boolean {
-        val box = outbox ?: return false
+    /** Launches [clearSignedInWaiting] in [scope] without waiting for completion. */
+    fun dropSignedInWaiting() {
+        signedOutEpoch++
+        if (outbox == null) return
+        scope.launch { clearSignedInWaiting() }
+    }
+
+    /** Puts [note] in the outbox unless [expectedEpoch] was invalidated by sign-out while in flight. */
+    private suspend fun keep(
+        note: WaitingNote,
+        expectedEpoch: Long?,
+    ): OutboxKeepResult {
+        val box = outbox ?: return OutboxKeepResult.Failed
         return outboxLock.withLock {
+            if (expectedEpoch != null && signedOutEpoch != expectedEpoch) return@withLock OutboxKeepResult.SignedOut
             val stored = onDisk { box.put(note) } != null
             if (stored) {
                 kept = (kept.filterNot { it.id == note.id } + note).sortedBy { it.writtenAt }
                 publish()
+                OutboxKeepResult.Kept
+            } else {
+                OutboxKeepResult.Failed
             }
-            stored
         }
     }
 
@@ -235,10 +299,15 @@ class NoteController(
         val (mayBeSent, waiting) = read.partition { it.onItsWay && it.id !in notTried }
         for (note in mayBeSent) settle(box, note, NoteAnswer.NoAnswer.takeUnless { note.id in settled })
         for (note in waiting) {
+            if (note.signedIn && note.serverUrl != null && !osmAccountMatches(note.serverUrl, note.userId, note.signInId, currentAuth())) {
+                settle(box, note, NoteAnswer.Unauthorized)
+                continue
+            }
             val marked =
                 outboxLock.withLock {
                     // The user deleted it after this round read the outbox.
                     if (kept.none { it.id == note.id }) return@withLock false
+                    if (note.id in dropAfterRun) return@withLock false
                     (onDisk { box.setOnItsWay(note.id, true) } != null).also { done ->
                         if (done) {
                             notTried = notTried - note.id
@@ -251,12 +320,28 @@ class NoteController(
             if (!marked) continue
             val answer = waitingNotes.create(note.target, note.text, note.signedIn)
             if (answer == NoteAnswer.Unreachable) {
+                var droppedAfterSignOut = false
                 outboxLock.withLock {
-                    // A mark left on a note that reached no server would settle it as maybe sent: remember it.
-                    if (onDisk { box.setOnItsWay(note.id, false) } == null) notTried = notTried + note.id
-                    kept = kept.map { if (it.id == note.id) it.copy(onItsWay = false) else it }
+                    if (note.id in dropAfterRun) {
+                        droppedAfterSignOut = true
+                        dropAfterRun = dropAfterRun - note.id
+                        if (onDisk { box.delete(note.id) } != null) {
+                            kept = kept.filterNot { it.id == note.id }
+                            settled = settled - note.id
+                        } else {
+                            settled = settled + note.id
+                        }
+                    } else {
+                        // A mark left on a note that reached no server would settle it as maybe sent: remember it.
+                        if (onDisk { box.setOnItsWay(note.id, false) } == null) notTried = notTried + note.id
+                        kept = kept.map { if (it.id == note.id) it.copy(onItsWay = false) else it }
+                    }
                     trying = null
                     publish()
+                }
+                if (droppedAfterSignOut) {
+                    _sends.update { if (note.id in it) it + (note.id to NoteSend.NotSent(NoteAnswer.Unauthorized)) else it }
+                    continue
                 }
                 // Still no server reached: the later notes would reach none either.
                 return
@@ -275,6 +360,7 @@ class NoteController(
         answer: NoteAnswer?,
     ) {
         outboxLock.withLock {
+            dropAfterRun = dropAfterRun - note.id
             // A delete the phone's storage failed leaves the note marked: the next round deletes it
             // again, without sending it, and its page keeps this answer.
             if (onDisk { box.delete(note.id) } != null) {
@@ -353,4 +439,5 @@ fun settingsNoteController(
                 auth = osmAuth,
                 onUnauthorized = onOsmUnauthorized,
             ),
+        currentAuth = osmAuth,
     )

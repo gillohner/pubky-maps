@@ -113,7 +113,8 @@ class NoteControllerTest {
     private fun TestScope.controller(
         notes: OsmNotes,
         outbox: NoteOutbox,
-    ) = NoteController(notes, backgroundScope, outbox, io = StandardTestDispatcher(testScheduler), clock = at)
+        currentAuth: suspend () -> OsmNoteAuth? = { null },
+    ) = NoteController(notes, backgroundScope, outbox, io = StandardTestDispatcher(testScheduler), clock = at, currentAuth = currentAuth)
 
     private fun waiting(
         id: String,
@@ -457,7 +458,14 @@ class NoteControllerTest {
             val outbox = FakeOutbox(waiting("a", "Closed.", 10))
             val ready = CompletableDeferred<Unit>()
             val controller =
-                NoteController(notes, backgroundScope, outbox, io = StandardTestDispatcher(testScheduler), clock = at) { ready.await() }
+                NoteController(
+                    notes,
+                    backgroundScope,
+                    outbox,
+                    io = StandardTestDispatcher(testScheduler),
+                    clock = at,
+                    ready = { ready.await() },
+                )
             runCurrent()
             // The page finds its note waiting, but nothing is marked: a stop now leaves it waiting.
             assertEquals(NoteSend.Waiting, controller.sends.value["a"])
@@ -682,5 +690,152 @@ class NoteControllerTest {
             runCurrent()
 
             assertEquals(listOf("anon"), outbox.notes.map { it.id })
+        }
+
+    @Test
+    fun inFlightSignedInNoteReturningUnreachableAfterSignOutAndReSignInDoesNotQueue() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L, signInId = "sign-in-b")
+            var activeAuth: OsmNoteAuth? = accountA
+            val notes = FakeNotes(NoteAnswer.Unreachable)
+            val held = CompletableDeferred<Unit>()
+            notes.hold = held
+            val outbox = FakeOutbox()
+            val controller = controller(notes, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            controller.send("n1", target, "Signed-in note.", signedIn = true)
+            runCurrent()
+            assertEquals(mapOf("n1" to NoteSend.Sending), controller.sends.value)
+
+            // User signs out and signs into a different account before the HTTP timeout returns.
+            activeAuth = null
+            controller.dropSignedInWaiting()
+            runCurrent()
+            activeAuth = accountB
+
+            notes.hold = null
+            held.complete(Unit)
+            runCurrent()
+
+            assertEquals(NoteSend.NotSent(NoteAnswer.Unauthorized), controller.sends.value["n1"])
+            assertEquals(emptyList(), outbox.notes)
+            assertEquals(false, controller.waiting.value)
+        }
+
+    @Test
+    fun inFlightSignedInNoteReturningUnreachableAfterDropSignedInWaitingDoesNotQueueWithoutAuthProvider() =
+        runTest {
+            val notes = FakeNotes(NoteAnswer.Unreachable)
+            val held = CompletableDeferred<Unit>()
+            notes.hold = held
+            val outbox = FakeOutbox()
+            val controller = controller(notes, outbox)
+            runCurrent()
+
+            controller.send("n1", target, "Signed-in note.", signedIn = true)
+            runCurrent()
+
+            controller.dropSignedInWaiting()
+            runCurrent()
+
+            notes.hold = null
+            held.complete(Unit)
+            runCurrent()
+
+            assertEquals(NoteSend.NotSent(NoteAnswer.Unauthorized), controller.sends.value["n1"])
+            assertEquals(emptyList(), outbox.notes)
+            assertEquals(false, controller.waiting.value)
+        }
+
+    @Test
+    fun dropSignedInWaitingDeletesInFlightTryingNoteOnceUnreachableFinishes() =
+        runTest {
+            val notes = FakeNotes(NoteAnswer.Unreachable, NoteAnswer.Unreachable)
+            val held = CompletableDeferred<Unit>()
+            val outbox =
+                FakeOutbox(
+                    waiting("trying-osm", "In flight.", 10).copy(signedIn = true),
+                    waiting("anon", "Anonymous.", 20).copy(signedIn = false),
+                )
+            notes.hold = held
+            val controller = controller(notes, outbox)
+            runCurrent()
+
+            controller.dropSignedInWaiting()
+            runCurrent()
+            assertEquals(listOf("trying-osm", "anon"), outbox.notes.map { it.id })
+
+            notes.hold = null
+            held.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("anon"), outbox.notes.map { it.id })
+            assertEquals(NoteSend.NotSent(NoteAnswer.Unauthorized), controller.sends.value["trying-osm"])
+        }
+
+    @Test
+    fun waitingSignedInNoteBoundToAccountAIsNeverSentUnderAccountBAfterSessionExpiry() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L, signInId = "sign-in-b")
+            var activeAuth: OsmNoteAuth? = accountA
+            val notes = FakeNotes(NoteAnswer.Unreachable, NoteAnswer.Sent)
+            val outbox = FakeOutbox()
+            val controller = controller(notes, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            controller.send("n1", target, "Note A", signedIn = true)
+            runCurrent()
+            assertEquals(listOf("n1"), outbox.notes.map { it.id })
+            assertEquals(101L, outbox.notes.single().userId)
+
+            // 401 clears A's session without dropSignedInWaiting, then B signs in.
+            activeAuth = accountB
+            controller.flush()
+            runCurrent()
+
+            // Only the initial attempt under A happened; flush settled A's note without calling create under B.
+            assertEquals(1, notes.texts.size)
+            assertEquals(NoteSend.NotSent(NoteAnswer.Unauthorized), controller.sends.value["n1"])
+            assertEquals(emptyList(), outbox.notes)
+            assertEquals(false, controller.waiting.value)
+        }
+
+    @Test
+    fun inFlightSignedInNoteDoesNotQueueWhenSignOutRunsWhilePostCheckSuspends() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            var activeAuth: OsmNoteAuth? = accountA
+            var calls = 0
+            val postAuthGate = CompletableDeferred<Unit>()
+            val notes = FakeNotes(NoteAnswer.Unreachable)
+            val outbox = FakeOutbox()
+            val controller =
+                controller(
+                    notes,
+                    outbox,
+                    currentAuth = {
+                        calls++
+                        if (calls == 2) postAuthGate.await()
+                        activeAuth
+                    },
+                )
+            runCurrent()
+
+            controller.send("n1", target, "Note A", signedIn = true)
+            runCurrent()
+
+            // While send() suspends on the post-create auth check, clearSignedInWaiting increments signedOutEpoch.
+            activeAuth = null
+            controller.clearSignedInWaiting()
+            activeAuth = accountA
+            postAuthGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(NoteSend.NotSent(NoteAnswer.Unauthorized), controller.sends.value["n1"])
+            assertEquals(emptyList(), outbox.notes)
+            assertEquals(false, controller.waiting.value)
         }
 }

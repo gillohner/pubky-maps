@@ -1007,10 +1007,17 @@ class HttpOsmEdits(
         }
     }
 
-    private suspend fun readOsmError(response: HttpResponse): String {
+    internal suspend fun readOsmError(response: HttpResponse): String {
         val header = response.headers["Error"]?.trim()?.ifEmpty { null }
         if (header != null) return header
-        val body = runCatching { response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES).trim() }.getOrNull()?.ifEmpty { null }
+        val body =
+            try {
+                response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES).trim().ifEmpty { null }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
         return body ?: "HTTP ${response.status.value}"
     }
 }

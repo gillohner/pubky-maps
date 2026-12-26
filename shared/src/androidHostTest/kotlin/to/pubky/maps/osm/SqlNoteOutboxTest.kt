@@ -32,7 +32,18 @@ class SqlNoteOutboxTest {
         val schober = NoteTarget(GeoPoint(47.3722, 8.5446), "Conditorei Schober", OsmId(OsmType.Way, 270803095))
         val pin = NoteTarget(GeoPoint(-33.8568, 151.2153))
         open(create = true).apply {
-            put(WaitingNote("b", pin, "A bench is missing here.", 20, signedIn = true))
+            put(
+                WaitingNote(
+                    "b",
+                    pin,
+                    "A bench is missing here.",
+                    20,
+                    signedIn = true,
+                    serverUrl = "https://api.osm.test",
+                    userId = 42L,
+                    signInId = "s-42",
+                ),
+            )
             put(WaitingNote("a", schober, "Closed for good.", 10, signedIn = false))
             put(WaitingNote("c", schober, "Gone.", 30))
             delete("c")
@@ -41,7 +52,17 @@ class SqlNoteOutboxTest {
         assertEquals(
             listOf(
                 WaitingNote("a", schober, "Closed for good.", 10, signedIn = false),
-                WaitingNote("b", pin, "A bench is missing here.", 20, onItsWay = true, signedIn = true),
+                WaitingNote(
+                    "b",
+                    pin,
+                    "A bench is missing here.",
+                    20,
+                    onItsWay = true,
+                    signedIn = true,
+                    serverUrl = "https://api.osm.test",
+                    userId = 42L,
+                    signInId = "s-42",
+                ),
             ),
             open(create = false).waiting(),
         )

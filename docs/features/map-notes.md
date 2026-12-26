@@ -48,9 +48,9 @@ A note not sent at once keeps its text on the page, to send again.
 
 A note whose request reached no server at all waits on the phone (`note-outbox.db` in the no-backup
 folder), and the page says so. Anonymous waiting notes stay when you sign out; waiting notes set to
-use your OpenStreetMap account are marked as signed in, shown as such under **Notes waiting**, and
-deleted if you confirm OpenStreetMap sign-out instead of going without your account. "Reached no
-server" means: no connection, no name, refused, or timed out connecting. A server error, an answer
+use your OpenStreetMap account are marked as signed in, bound to that account so a different
+account never sends them, shown as such under **Notes waiting**, and deleted if you confirm
+OpenStreetMap sign-out instead of going without your account. "Reached no server" means: no connection, no name, refused, or timed out connecting. A server error, an answer
 that is not the API's, or a connection broken after sending is "the server had a problem" instead, as
 that server may have the note.
 

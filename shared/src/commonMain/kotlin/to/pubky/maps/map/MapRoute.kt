@@ -1764,7 +1764,14 @@ fun rememberPlacePage(
     val composer = rememberPlaceComposerState(shown?.place?.uri)
     LaunchedEffect(composer.open, writes) {
         if (composer.open && composer.maxPhotos == null && writes != null) {
-            composer.maxPhotos = runCatching { writes.photoLimit() }.getOrNull()
+            composer.maxPhotos =
+                try {
+                    writes.photoLimit()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
         }
     }
     val launchers =

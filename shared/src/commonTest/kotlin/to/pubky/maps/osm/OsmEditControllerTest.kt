@@ -827,4 +827,135 @@ class OsmEditControllerTest {
             assertEquals(101L, afterResend.userId)
             assertEquals("sign-in-a", afterResend.signInId)
         }
+
+    @Test
+    fun inFlightSignedInEditReturningUnreachableAfterSignOutAndReSignInDoesNotQueue() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountA2 = OsmNoteAuth("https://api.osm.test", "tok-a2", userId = 101L, signInId = "sign-in-a2")
+            var activeAuth: OsmNoteAuth? = accountA
+            val gate = CompletableDeferred<Unit>()
+            val edits = FakeEdits(OsmEditAnswer.Unreachable).apply { hold = gate }
+            val outbox = FakeEditOutbox()
+            val ctrl = controller(edits, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+            assertEquals(OsmEditSend.Sending, ctrl.sends.value["e1"])
+
+            // User signs out and signs back in with a new session (even on the same user id) before Unreachable returns.
+            activeAuth = null
+            ctrl.clearSignedInWaiting()
+            runCurrent()
+            activeAuth = accountA2
+
+            edits.hold = null
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e1"])
+            assertTrue(outbox.waiting().isEmpty())
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localEdits.value.isEmpty())
+        }
+
+    @Test
+    fun inFlightEditReturningUnreachableAfterClearSignedInWaitingDoesNotQueueWithoutAuthProvider() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val edits = FakeEdits(OsmEditAnswer.Unreachable).apply { hold = gate }
+            val outbox = FakeEditOutbox()
+            val ctrl = controller(edits, outbox)
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+
+            ctrl.clearSignedInWaiting()
+            runCurrent()
+
+            edits.hold = null
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e1"])
+            assertTrue(outbox.waiting().isEmpty())
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localEdits.value.isEmpty())
+        }
+
+    @Test
+    fun dropSignedInWaitingDeletesInFlightBatchEditsOnceUnreachableFinishes() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val blocked =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
+                        gate.await()
+                        return items.associate { it.id to OsmEditAnswer.Unreachable }
+                    }
+                }
+            val outbox =
+                FakeEditOutbox(
+                    WaitingOsmEdit("e1", bakery, patchHours, "c1", surveyed = false, writtenAt = 1),
+                    WaitingOsmEdit("e2", cafe, patchPhone, "c2", surveyed = false, writtenAt = 2),
+                )
+            val ctrl = controller(blocked, outbox)
+            runCurrent()
+
+            assertEquals(setOf("e1", "e2"), ctrl.editsWaiting.value?.sending)
+            ctrl.dropSignedInWaiting()
+            runCurrent()
+
+            // Kept while the batch HTTP call is still in flight.
+            assertEquals(listOf("e1", "e2"), outbox.waiting().map { it.id })
+
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue(outbox.waiting().isEmpty())
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localEdits.value.isEmpty())
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e1"])
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e2"])
+        }
+
+    @Test
+    fun inFlightEditDoesNotQueueWhenClearSignedInWaitingRunsDuringPostCheck() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            var activeAuth: OsmNoteAuth? = accountA
+            var calls = 0
+            val postAuthGate = CompletableDeferred<Unit>()
+            val edits = FakeEdits(OsmEditAnswer.Unreachable)
+            val outbox = FakeEditOutbox()
+            val ctrl =
+                controller(
+                    edits,
+                    outbox,
+                    currentAuth = {
+                        calls++
+                        if (calls == 2) postAuthGate.await()
+                        activeAuth
+                    },
+                )
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+
+            activeAuth = null
+            ctrl.clearSignedInWaiting()
+            activeAuth = accountA
+            postAuthGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e1"])
+            assertTrue(outbox.waiting().isEmpty())
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localEdits.value.isEmpty())
+        }
 }

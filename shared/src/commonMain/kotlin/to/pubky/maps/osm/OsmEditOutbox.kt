@@ -75,6 +75,32 @@ internal fun osmAccountMatches(
     return false
 }
 
+internal enum class OutboxKeepResult {
+    Kept,
+    SignedOut,
+    Failed,
+}
+
+/**
+ * True when [current] still belongs to the same sign-in session as [expected] (same server, plus
+ * matching `signInId` or `userId` when `signInId` is absent), so an explicit sign-out followed by a
+ * fresh sign-in never inherits a previous session's in-flight write into the outbox.
+ */
+internal fun sameOsmSignInSession(
+    expected: OsmNoteAuth,
+    current: OsmNoteAuth?,
+): Boolean {
+    if (current == null) return false
+    if (ServerUrl.parse(current.serverUrl) != ServerUrl.parse(expected.serverUrl)) return false
+    if (expected.signInId != null || current.signInId != null) {
+        return expected.signInId != null && expected.signInId == current.signInId
+    }
+    if (expected.userId != null || current.userId != null) {
+        return expected.userId == current.userId
+    }
+    return expected.accessToken == current.accessToken
+}
+
 /** A place correction queued while no OpenStreetMap server could be reached or held for attention. */
 data class WaitingOsmEdit(
     val id: String,

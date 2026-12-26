@@ -7,11 +7,19 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.UserAgent
+import io.ktor.client.request.preparePut
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.writeFully
+import io.ktor.utils.io.writer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -957,5 +965,113 @@ class OsmEditsTest {
             val c2 = assertIs<OsmEditAnswer.Conflict>(conflictAns["e2"])
             assertEquals("+41 44 999 88 77", c1.conflicts.single().currentOsmValue)
             assertEquals("+41 44 999 88 77", c2.conflicts.single().currentOsmValue)
+        }
+
+    @Test
+    fun cancellingDuringRefusedErrorBodyReadPropagatesCancellationInsteadOfRefused() =
+        runTest {
+            val bodyStarted = CompletableDeferred<Unit>()
+            val engine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            respond(nodeJson(), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond(
+                                content =
+                                    backgroundScope
+                                        .writer {
+                                            channel.writeFully("partial ".encodeToByteArray())
+                                            channel.flush()
+                                            bodyStarted.complete(Unit)
+                                            awaitCancellation()
+                                        }.channel,
+                                status = HttpStatusCode.BadRequest,
+                            )
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val client = HttpClient(engine)
+            val edits =
+                HttpOsmEdits(
+                    client,
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            var readThrewCancellation = false
+            val readJob =
+                launch {
+                    client.preparePut("https://api.osm.test/api/0.6/changeset/create").execute { response ->
+                        try {
+                            edits.readOsmError(response)
+                        } catch (e: CancellationException) {
+                            readThrewCancellation = true
+                            throw e
+                        }
+                    }
+                }
+            bodyStarted.await()
+            readJob.cancel()
+            readJob.join()
+            assertTrue(readThrewCancellation, "readOsmError swallowed CancellationException")
+
+            val bodyStartedSubmit = CompletableDeferred<Unit>()
+            val submitEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get -> {
+                            respond(nodeJson(), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            respond(
+                                content =
+                                    backgroundScope
+                                        .writer {
+                                            channel.writeFully("partial ".encodeToByteArray())
+                                            channel.flush()
+                                            bodyStartedSubmit.complete(Unit)
+                                            awaitCancellation()
+                                        }.channel,
+                                status = HttpStatusCode.BadRequest,
+                            )
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val submitEdits =
+                HttpOsmEdits(
+                    HttpClient(submitEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            var returnedAnswer: OsmEditAnswer? = null
+            var caughtCancellation = false
+            val job =
+                launch {
+                    try {
+                        returnedAnswer =
+                            submitEdits.submit(bakery, OsmEditPatch(setTags = mapOf("phone" to "+41 44 123 45 67")), "c", false)
+                    } catch (_: CancellationException) {
+                        caughtCancellation = true
+                    }
+                }
+            bodyStartedSubmit.await()
+            job.cancel()
+            job.join()
+
+            assertTrue(caughtCancellation, "expected CancellationException, got answer=$returnedAnswer")
+            assertNull(returnedAnswer)
         }
 }

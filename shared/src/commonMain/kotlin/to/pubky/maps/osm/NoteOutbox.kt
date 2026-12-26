@@ -17,6 +17,10 @@ data class WaitingNote(
     val onItsWay: Boolean = false,
     /** Whether the note was written to go under the user's OpenStreetMap account instead of anonymously. */
     val signedIn: Boolean = false,
+    /** OpenStreetMap server and account bound to a [signedIn] waiting note so another account never sends it. */
+    val serverUrl: String? = null,
+    val userId: Long? = null,
+    val signInId: String? = null,
 )
 
 /** The notes waiting for a connection, oldest first. Calls block on disk. */
@@ -45,7 +49,7 @@ class SqlNoteOutbox(
 
     override fun waiting(): List<WaitingNote> =
         queries
-            .waitingNotes { id, lat, lon, name, osm, body, writtenAt, onItsWay, signedIn ->
+            .waitingNotes { id, lat, lon, name, osm, body, writtenAt, onItsWay, signedIn, serverUrl, userId, signInId ->
                 WaitingNote(
                     id = id,
                     target = NoteTarget(GeoPoint(lat, lon), name, osm?.let(::osmIdOfRouteText)),
@@ -53,6 +57,9 @@ class SqlNoteOutbox(
                     writtenAt = writtenAt,
                     onItsWay = onItsWay != 0L,
                     signedIn = signedIn != 0L,
+                    serverUrl = serverUrl,
+                    userId = userId,
+                    signInId = signInId,
                 )
             }.executeAsList()
 
@@ -66,6 +73,9 @@ class SqlNoteOutbox(
             note.text,
             note.writtenAt,
             if (note.signedIn) 1L else 0L,
+            note.serverUrl,
+            note.userId,
+            note.signInId,
         )
     }
 
