@@ -94,8 +94,9 @@ done
 adb install -r "$apk" > /dev/null
 adb shell am force-stop "$pkg"
 adb reverse "tcp:$port" "tcp:$port"
+# Kilometres by choice: the emulator's region is the US, where Automatic shows miles.
 cat > "$out/settings.json" <<JSON
-{"schemaVersion": 1, "servers": {
+{"schemaVersion": 1, "distance": "kilometres", "servers": {
   "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "valhalla": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],

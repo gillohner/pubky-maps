@@ -507,7 +507,8 @@ class FrameTimingBenchmark {
         ;
 
         val settings: String =
-            """{"schemaVersion": 1, "mapType": "$mapType", "servers": {""" +
+            // Kilometres by choice: the emulator's region is the US, where Automatic shows miles.
+            """{"schemaVersion": 1, "mapType": "$mapType", "distance": "kilometres", "servers": {""" +
                 listOf(
                     "map_style_light" to "$MAP_PORT/light.json",
                     "map_style_dark" to "$MAP_PORT/dark.json",
