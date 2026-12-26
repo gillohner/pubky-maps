@@ -176,14 +176,38 @@ class CollectionMapTest {
 
         val poles =
             listOf(
-                CollectionMapPlace(schober, "Edge", null, GeoPoint(-85.0, -180.0), number = 1, pointPage = false),
-                CollectionMapPlace(lindenhof, "Other", null, GeoPoint(85.0, 180.0), number = 2, pointPage = false),
+                CollectionMapPlace(schober, "Edge", null, GeoPoint(-85.0, 0.0), number = 1, pointPage = false),
+                CollectionMapPlace(lindenhof, "Other", null, GeoPoint(85.0, 10.0), number = 2, pointPage = false),
             )
         val clamped = assertNotNull(collectionFitBounds(poles))
         assertEquals(-85.0, clamped.south, 1e-6)
         assertEquals(85.0, clamped.north, 1e-6)
-        assertEquals(-180.0, clamped.west, 1e-6)
-        assertEquals(180.0, clamped.east, 1e-6)
+        assertEquals(-0.001, clamped.west, 1e-6)
+        assertEquals(10.001, clamped.east, 1e-6)
+    }
+
+    @Test
+    fun collectionFitBoundsFramesAntimeridianAndClampsBothLatitudesPast85() {
+        val fiji =
+            listOf(
+                CollectionMapPlace(schober, "West", null, GeoPoint(-16.80, 179.95), number = 1, pointPage = false),
+                CollectionMapPlace(lindenhof, "East", null, GeoPoint(-16.75, -179.95), number = 2, pointPage = false),
+            )
+        val fijiBox = assertNotNull(collectionFitBounds(fiji))
+        assertEquals(179.949, fijiBox.west, 1e-6)
+        assertEquals(180.051, fijiBox.east, 1e-6)
+
+        val farNorth = listOf(CollectionMapPlace(schober, "North", null, GeoPoint(89.0, 0.0), number = 1, pointPage = false))
+        val northBox = assertNotNull(collectionFitBounds(farNorth))
+        assertTrue(northBox.south <= northBox.north, "south=${northBox.south} > north=${northBox.north}")
+        assertEquals(85.0, northBox.south, 1e-6)
+        assertEquals(85.0, northBox.north, 1e-6)
+
+        val farSouth = listOf(CollectionMapPlace(schober, "South", null, GeoPoint(-89.0, 0.0), number = 1, pointPage = false))
+        val southBox = assertNotNull(collectionFitBounds(farSouth))
+        assertTrue(southBox.south <= southBox.north, "south=${southBox.south} > north=${southBox.north}")
+        assertEquals(-85.0, southBox.south, 1e-6)
+        assertEquals(-85.0, southBox.north, 1e-6)
     }
 
     @Test

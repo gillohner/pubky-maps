@@ -935,4 +935,42 @@ class TransitTest {
         assertEquals(Instant.parse("2026-12-25T21:45:00Z"), earlyDep)
         assertEquals(Instant.parse("2026-12-25T22:30:00Z"), earlyArr)
     }
+
+    @Test
+    fun legAndItineraryBoundingBoxesTakeTheShorterAntimeridianArc() {
+        val leg =
+            TransitLeg(
+                mode = TransitLegMode.Ferry,
+                routeShortName = "F1",
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = "Welagi",
+                agencyName = null,
+                from = TransitStopPoint("Wairiki", GeoPoint(-16.78, 179.95)),
+                to = TransitStopPoint("Welagi", GeoPoint(-16.75, -179.95)),
+                durationSeconds = 900,
+                distanceMeters = 10_000.0,
+                points = listOf(GeoPoint(-16.78, 179.95), GeoPoint(-16.75, -179.95)),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val legBox = leg.boundingBox()!!
+        assertEquals(179.95, legBox.west, 1e-6)
+        assertEquals(180.05, legBox.east, 1e-6)
+
+        val trip =
+            TransitItinerary(
+                id = "fiji",
+                startTime = Instant.parse("2026-12-25T21:45:00Z"),
+                endTime = Instant.parse("2026-12-25T22:00:00Z"),
+                durationSeconds = 900,
+                transfers = 0,
+                legs = listOf(leg),
+            )
+        val tripBox = trip.boundingBox()!!
+        assertEquals(179.95, tripBox.west, 1e-6)
+        assertEquals(180.05, tripBox.east, 1e-6)
+    }
 }

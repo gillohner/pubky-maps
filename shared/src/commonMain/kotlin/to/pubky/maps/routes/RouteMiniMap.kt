@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.fitBoundingBox
+import to.pubky.maps.map.longitudeAlongArc
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.isAppDark
 import kotlin.math.PI
@@ -42,10 +44,11 @@ internal fun projectMiniMap(
             addAll(waypoints)
         }
     if (all.isEmpty()) return ProjectedMiniMap(emptyList(), emptyList())
-    val minLat = all.minOf { it.lat }
-    val maxLat = all.maxOf { it.lat }
-    val minLon = all.minOf { it.lon }
-    val maxLon = all.maxOf { it.lon }
+    val bounds = fitBoundingBox(all) ?: return ProjectedMiniMap(emptyList(), emptyList())
+    val minLat = bounds.south
+    val maxLat = bounds.north
+    val minLon = bounds.west
+    val maxLon = bounds.east
     val midLat = (minLat + maxLat) / 2.0
     val cosLat = cos(midLat * PI / 180.0).coerceAtLeast(0.15)
     val spanX = (maxLon - minLon) * cosLat
@@ -60,7 +63,8 @@ internal fun projectMiniMap(
     val yOffset = (1.0 - spanY / maxSpan) / 2.0
 
     fun project(p: GeoPoint): Pair<Float, Float> {
-        val nx = ((p.lon - minLon) * cosLat / maxSpan + xOffset).toFloat().coerceIn(0f, 1f)
+        val lon = longitudeAlongArc(p.lon, minLon)
+        val nx = ((lon - minLon) * cosLat / maxSpan + xOffset).toFloat().coerceIn(0f, 1f)
         val ny = ((maxLat - p.lat) / maxSpan + yOffset).toFloat().coerceIn(0f, 1f)
         return nx to ny
     }

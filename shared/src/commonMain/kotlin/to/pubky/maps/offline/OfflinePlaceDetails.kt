@@ -75,8 +75,14 @@ import kotlin.time.Duration.Companion.seconds
  */
 internal val WIKI_DETAIL_KEYS: List<String> = listOf("wikipedia", "wikidata", "wikivoyage")
 
+/**
+ * OpenStreetMap transit vehicle tags fetched alongside [OsmDetails.KEYS] for offline custom areas
+ * so street-level stops show the modes they serve ("Tram and bus stop") even without Pinakes.
+ */
+internal val TRANSIT_MODE_KEYS: List<String> = listOf("tram", "bus", "trolleybus", "subway", "train", "ferry")
+
 /** Every OpenStreetMap tag [OverpassPlaceDetails] asks Overpass for and keeps per named element. */
-internal val OVERPASS_DETAIL_KEYS: List<String> = OsmDetails.KEYS + WIKI_DETAIL_KEYS
+internal val OVERPASS_DETAIL_KEYS: List<String> = OsmDetails.KEYS + WIKI_DETAIL_KEYS + TRANSIT_MODE_KEYS
 
 /** The OpenStreetMap details of the element [osm]: its tags of [OVERPASS_DETAIL_KEYS] that have a value. */
 data class ElementDetails(

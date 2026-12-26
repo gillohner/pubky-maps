@@ -198,7 +198,7 @@ internal fun directionsLocationStep(
  * its OpenStreetMap element, which tells it from a chosen start beside it ([RouteStart.isPlace]).
  * `mayAsk` is false for a route nobody tapped (restored at start): no permission dialog then.
  */
-internal fun interface StartDirections {
+fun interface StartDirections {
     operator fun invoke(
         uri: String,
         to: GeoPoint,
@@ -334,15 +334,16 @@ internal fun endsBounds(ends: Pair<GeoPoint, GeoPoint>): BoundingBox = endsBound
 
 /**
  * The box that brings all [points] (a route's start, any intermediate stops, and destination) into view
- * with at least [ENDS_MARGIN_DEGREES] around them.
+ * with at least [ENDS_MARGIN_DEGREES] around them, taking the shorter arc across the antimeridian.
  */
 internal fun endsBounds(points: List<GeoPoint>): BoundingBox =
-    BoundingBox(
-        west = points.minOf { it.lon } - ENDS_MARGIN_DEGREES,
-        south = points.minOf { it.lat } - ENDS_MARGIN_DEGREES,
-        east = points.maxOf { it.lon } + ENDS_MARGIN_DEGREES,
-        north = points.maxOf { it.lat } + ENDS_MARGIN_DEGREES,
-    )
+    fitBoundingBox(points, marginDegrees = ENDS_MARGIN_DEGREES)
+        ?: BoundingBox(west = 0.0, south = 0.0, east = 0.0, north = 0.0)
+
+/**
+ * The box framing a found route's [points] along their shortest longitude arc, or null when empty.
+ */
+internal fun routeBounds(points: List<GeoPoint>): BoundingBox? = fitBoundingBox(points)
 
 /** About 100 m, as around a lone search result: a street's worth around each end. */
 private const val ENDS_MARGIN_DEGREES = 0.001
@@ -597,6 +598,35 @@ fun IncomingLinkedRouteEffect(
         onResolved(resolved.destination, resolved.destinationPoint, resolved.stops, resolved.mode)
         if (resolved.unresolvedCount > 0) {
             messageScope.launch { currentShowMessage(ROUTE_LINK_STOPS_NOT_FOUND) }
+        }
+    }
+}
+
+/**
+ * Replaces any tapped place when a linked place opens, and closes non-guiding route planning once
+ * per [LinkedPlaceState.placedAt] unless the link came from the active collection or bookmarks map
+ * (which stays open for **Add stop**). Saving [handledLinkAt] by [LinkedPlaceState.placedAt] keeps
+ * planned routes alive across activity recreation while still closing a restored route if a new
+ * external link opens in a fresh process.
+ */
+@Composable
+fun HandleLinkedPlaceEffect(
+    linkedPlace: LinkedPlaceState,
+    linkOpening: Boolean,
+    fromCollection: Boolean,
+    directions: DirectionsController?,
+    onClearTapped: () -> Unit,
+) {
+    var handledLinkAt by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(linkedPlace.placedAt, linkOpening, linkedPlace.place, linkedPlace.generation, fromCollection) {
+        if (!linkOpening && linkedPlace.place == null) return@LaunchedEffect
+        onClearTapped()
+        val isNewPlace = linkedPlace.placedAt != 0L && linkedPlace.placedAt != handledLinkAt
+        if (isNewPlace && !fromCollection && directions?.directions?.value?.guiding != true) {
+            directions?.close()
+        }
+        if (linkedPlace.placedAt != 0L && (!linkedPlace.opening || linkedPlace.place != null || linkedPlace.route != null)) {
+            handledLinkAt = linkedPlace.placedAt
         }
     }
 }

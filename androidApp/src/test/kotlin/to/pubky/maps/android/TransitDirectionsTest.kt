@@ -4,11 +4,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -19,6 +24,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -26,6 +35,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,6 +76,7 @@ import to.pubky.maps.routing.TransitTripRunAnswer
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.TouchTarget
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
@@ -210,15 +221,30 @@ class TransitDirectionsTest {
         onEarlier: () -> Unit = {},
         onLater: () -> Unit = {},
         onMode: (TravelMode) -> Unit = {},
+        onStart: (() -> Unit)? = null,
+        onOpenMapData: (() -> Unit)? = null,
+        onReportMapError: (() -> Unit)? = null,
+        transitTime: TransitTimeChoice = TransitTimeChoice(),
     ): DirectionsUi =
         DirectionsUi(
-            directions = Directions(RouteFixtures.place.uri, RouteFixtures.kunsthaus, TravelMode.Transit, RouteFixtures.hb, status),
+            directions =
+                Directions(
+                    RouteFixtures.place.uri,
+                    RouteFixtures.kunsthaus,
+                    TravelMode.Transit,
+                    RouteFixtures.hb,
+                    status,
+                    transitTime = transitTime,
+                ),
             onMode = onMode,
             onStep = {},
             onClose = {},
             onSwap = {},
             onRetry = {},
             onOpenSettings = {},
+            onStart = onStart,
+            onOpenMapData = onOpenMapData,
+            onReportMapError = onReportMapError,
             onSelectTransitTrip = onSelect,
             onTransitTime = onTime,
             onEarlierTransit = onEarlier,
@@ -1279,6 +1305,251 @@ class TransitDirectionsTest {
         compose.waitForIdle()
         assertTrue(tripCalls >= 1)
         assertEquals(Instant.parse("2026-12-25T20:01:10Z"), shownNow)
+    }
+
+    @Test
+    fun largeFontTripCardKeepsDepartureAndArrivalPairedAboveSummary() {
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    RouteScreen(transitUi(), stop = SheetStop.Half)
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val depBounds = compose.onNodeWithText("21:04\u00A0+1", useUnmergedTree = true).getBoundsInRoot()
+        val arrBounds = compose.onNodeWithText("21:51", useUnmergedTree = true).getBoundsInRoot()
+        val summaryBounds = compose.onNodeWithText("47 min · Direct", useUnmergedTree = true).getBoundsInRoot()
+
+        assertTrue(
+            "Arrival (${arrBounds.left}, ${arrBounds.top}) should stay to the right of departure (${depBounds.right}, ${depBounds.top})",
+            arrBounds.left >= depBounds.right,
+        )
+        assertTrue(
+            "Arrival (${arrBounds.top}..${arrBounds.bottom}) should stay on the departure row (${depBounds.top}..${depBounds.bottom})",
+            arrBounds.top < depBounds.bottom && depBounds.top < arrBounds.bottom,
+        )
+        assertTrue(
+            "Summary (${summaryBounds.top}) should sit below departure (${depBounds.bottom})",
+            summaryBounds.top >= depBounds.bottom,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun tripPageHeaderKeepsBackAndMoreOnTopRowAndStartBesideTimesOnTablet() {
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    transitUi(
+                        status = RouteStatus.TransitFound(samplePlan(), tripPageOpen = true),
+                        onStart = {},
+                        onOpenMapData = {},
+                    ),
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        val backBounds = compose.onNodeWithContentDescription("Back to trips").getBoundsInRoot()
+        val titleBounds = compose.onNodeWithText("21:04 → 21:51").getBoundsInRoot()
+        val summaryBounds = compose.onNodeWithText("47 min · Direct · 1st Low · 2nd Med").getBoundsInRoot()
+        val startBounds = compose.onNodeWithText("Start").getBoundsInRoot()
+        val moreBounds = compose.onNodeWithContentDescription("More").getBoundsInRoot()
+
+        assertTrue(
+            "Start (${startBounds.top}) should sit beside title above summary (${summaryBounds.top})",
+            startBounds.top < summaryBounds.top,
+        )
+        assertTrue(
+            "More (${moreBounds.top}) should stay on the top row above summary (${summaryBounds.top})",
+            moreBounds.top < summaryBounds.top,
+        )
+        assertTrue("Back (${backBounds.top}) should stay aligned with title (${titleBounds.bottom})", backBounds.top < titleBounds.bottom)
+        assertTrue("More (${moreBounds.left}) should follow Start (${startBounds.right})", moreBounds.left >= startBounds.right)
+    }
+
+    @Test
+    fun tripPageHeaderKeepsBackAndMoreOnTopRowWhenStartWrapsAtLargeFont() {
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(
+                            status = RouteStatus.TransitFound(samplePlan(), tripPageOpen = true),
+                            onStart = {},
+                            onOpenMapData = {},
+                        ),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val backBounds = compose.onNodeWithContentDescription("Back to trips").getBoundsInRoot()
+        val titleBounds = compose.onNodeWithText("21:04 → 21:51").getBoundsInRoot()
+        val summaryBounds = compose.onNodeWithText("47 min · Direct · 1st Low · 2nd Med").getBoundsInRoot()
+        val startBounds = compose.onNodeWithText("Start").getBoundsInRoot()
+        val moreBounds = compose.onNodeWithContentDescription("More").getBoundsInRoot()
+
+        assertTrue(
+            "Back (${backBounds.bottom}) should stay aligned on the top row above summary (${summaryBounds.top})",
+            backBounds.top < titleBounds.bottom && backBounds.bottom <= summaryBounds.bottom,
+        )
+        assertTrue(
+            "More (${moreBounds.top}) should stay on the top row above summary (${summaryBounds.top})",
+            moreBounds.top < summaryBounds.top,
+        )
+        assertTrue(
+            "Start (${startBounds.top}) should sit cleanly below summary (${summaryBounds.bottom})",
+            startBounds.top >= summaryBounds.bottom,
+        )
+    }
+
+    private fun assertNoTextEllipsis(text: String) {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        assertTrue("Expected text layout for '$text'", layouts.isNotEmpty())
+        val layout = layouts.first()
+        val info =
+            "lines=${layout.lineCount} w=${layout.size.width} h=${layout.size.height} " +
+                "overflowH=${layout.didOverflowHeight}"
+        assertFalse("Text '$text' overflowed height ($info)", layout.didOverflowHeight)
+        assertFalse(
+            "Text '$text' was ellipsized ($info)",
+            (0 until layout.lineCount).any(layout::isLineEllipsized),
+        )
+    }
+
+    private fun assertPillTouchTarget(label: String) {
+        val minTouchPx = with(compose.density) { TouchTarget.toPx() } - 1f
+        val node = compose.onNode(hasText(label) and hasClickAction()).fetchSemanticsNode()
+        assertTrue(
+            "Touch target height ${node.touchBoundsInRoot.height} < $minTouchPx for '$label'",
+            node.touchBoundsInRoot.height >= minTouchPx,
+        )
+    }
+
+    @Test
+    fun largeFontLongTransitTimeLabelStaysUncutInList() {
+        val tomorrowAfternoon = Instant.parse("2026-12-26T13:30:00Z")
+        val longChoice = TransitTimeChoice(TransitTimeMode.DepartAt, tomorrowAfternoon)
+        val expectedLabel =
+            "Depart ${
+                to.pubky.maps.routing.formatTransitClock(
+                    tomorrowAfternoon,
+                    kotlinx.datetime.TimeZone.of("Europe/Zurich"),
+                    now,
+                )
+            }"
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(
+                            transitTime = longChoice,
+                            onOpenMapData = {},
+                        ),
+                        stop = SheetStop.Half,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val listPill = compose.onNodeWithText(expectedLabel).assertIsDisplayed().getBoundsInRoot()
+        assertNoTextEllipsis(expectedLabel)
+        assertPillTouchTarget(expectedLabel)
+        val listMore = compose.onNodeWithContentDescription("More").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("Half-sheet time pill (${listPill.right}) must not overlap More (${listMore.left})", listPill.right <= listMore.left)
+        assertTrue("Half-sheet More (${listMore.right}) must stay inside 412 dp phone", listMore.right <= 412.dp)
+        compose.onNodeWithText("2 trips").assertIsDisplayed()
+    }
+
+    @Test
+    fun largeFontLongTransitTimeLabelStaysUncutInPagerAndTransitionsToHalf() {
+        val tomorrowAfternoon = Instant.parse("2026-12-26T13:30:00Z")
+        val longChoice = TransitTimeChoice(TransitTimeMode.DepartAt, tomorrowAfternoon)
+        val expectedLabel =
+            "Depart ${
+                to.pubky.maps.routing.formatTransitClock(
+                    tomorrowAfternoon,
+                    kotlinx.datetime.TimeZone.of("Europe/Zurich"),
+                    now,
+                )
+            }"
+        var stop by mutableStateOf(SheetStop.Lowest)
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(
+                            transitTime = longChoice,
+                            onOpenMapData = {},
+                        ),
+                        stop = stop,
+                        onStopChange = { stop = it },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val pagerPill = compose.onNodeWithText(expectedLabel).assertIsDisplayed().getBoundsInRoot()
+        assertNoTextEllipsis(expectedLabel)
+        assertPillTouchTarget(expectedLabel)
+        val pagerMore = compose.onNodeWithContentDescription("More").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("Pager time pill (${pagerPill.right}) must not overlap More (${pagerMore.left})", pagerPill.right <= pagerMore.left)
+        assertTrue("Pager More (${pagerMore.right}) must stay inside 412 dp phone", pagerMore.right <= 412.dp)
+        compose.onNodeWithContentDescription("Trip 1 of 2").assertIsDisplayed()
+
+        // Switching from merged Lowest to Full/Half leaves the pager for the trip list cleanly
+        compose.runOnUiThread { stop = SheetStop.Full }
+        compose.waitForIdle()
+        compose.onNodeWithText("2 trips").assertIsDisplayed()
+        compose.onNodeWithText("Earlier").assertIsDisplayed()
+    }
+
+    @Test
+    fun tripPageHeaderHandlesNoStartOrMoreAndMirrorsInRtl() {
+        var rtl by mutableStateOf(false)
+        compose.setContent {
+            val dir = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            CompositionLocalProvider(LocalLayoutDirection provides dir) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(
+                            status = RouteStatus.TransitFound(samplePlan(), tripPageOpen = true),
+                            onStart = null,
+                            onOpenMapData = null,
+                            onReportMapError = null,
+                        ),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Start").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More").assertDoesNotExist()
+        val ltrBack = compose.onNodeWithContentDescription("Back to trips").assertIsDisplayed().getBoundsInRoot()
+        val ltrTitle = compose.onNodeWithText("21:04 → 21:51").assertIsDisplayed().getBoundsInRoot()
+        compose.onNodeWithText("47 min · Direct · 1st Low · 2nd Med").assertIsDisplayed()
+        assertTrue("LTR Back (${ltrBack.right}) precedes title (${ltrTitle.left})", ltrBack.right <= ltrTitle.left)
+
+        rtl = true
+        compose.waitForIdle()
+        val rtlBack = compose.onNodeWithContentDescription("Back to trips").assertIsDisplayed().getBoundsInRoot()
+        val rtlTitle = compose.onNodeWithText("21:04 → 21:51").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("RTL Back (${rtlBack.left}) sits to the right of title (${rtlTitle.right})", rtlBack.left >= rtlTitle.right)
     }
 }
 

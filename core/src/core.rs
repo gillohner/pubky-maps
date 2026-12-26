@@ -141,17 +141,45 @@ pub struct OwnCollection {
     pub other_items: u32,
 }
 
-/// The lists found among the user's posts in one root.
+/// One of the signed-in user's `note` or `image` posts about a place, as its newest version holds it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ScannedPost {
+    /// The post id (a timestamp id).
+    pub id: String,
+    /// The newest version's id.
+    pub edit_id: String,
+    /// The versionless reference, `pubky://<me>/pub/social/v1/posts/{id}`.
+    pub uri: String,
+    /// Normalized place URI (`parent` or `embed`).
+    pub place: String,
+    /// `"note"` or `"image"`.
+    pub kind: String,
+    /// Post text or photo caption.
+    pub content: String,
+    /// Creation time decoded from the post's `TimestampId` (epoch ms), 0 when unreadable.
+    pub at: i64,
+    /// Attached file URIs (`pubky://...`), empty for `note` posts.
+    pub attachments: Vec<String>,
+}
+
+/// The lists and place posts found among the user's posts in one root.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CollectionScan {
     /// Newest first.
     pub collections: Vec<OwnCollection>,
-    /// Posts that were read and are not lists. A post never changes its kind, so passing
-    /// these back as `skip` saves reading them again.
+    /// Public `note` and `image` posts about places, newest first.
+    pub posts: Vec<ScannedPost>,
+    /// Posts that were read and are neither lists nor place posts. A post never changes its kind,
+    /// so passing these back as `skip` saves reading them again.
     pub other_post_ids: Vec<String>,
     /// Posts whose folder could not be read now (a timeout, a busy homeserver): the app keeps
     /// what it knew of them, and the next scan reads them again.
     pub unread_post_ids: Vec<String>,
+    /// True when the listing reached the end without stopping at the 2000-post cap.
+    pub complete: bool,
+    /// Oldest post id in the scanned batch, when any post folder was scanned; cached items older
+    /// than this stay as last known when `complete` is false.
+    pub oldest_scanned_id: Option<String>,
 }
 
 /// At most this many listing pages without a place are read by one `list_bookmarks` call
@@ -658,6 +686,66 @@ async fn saved_place_page(
 /// One folder's read: its newest version as `(editId, JSON)`, `None` when it has none.
 type PostRead = Result<Option<(String, String)>, CoreError>;
 
+struct ScannedPostIds {
+    ids: Vec<String>,
+    complete: bool,
+    oldest_scanned_id: Option<String>,
+}
+
+/// Lists post folder ids under `root`, newest first, skipping `skip`, stopping at `max_scanned`.
+async fn collect_post_ids_to_scan<F, Fut>(
+    root: Root,
+    skip: &std::collections::HashSet<String>,
+    max_scanned: usize,
+    mut list_page: F,
+) -> Result<ScannedPostIds, CoreError>
+where
+    F: FnMut(ListOptions) -> Fut,
+    Fut: Future<Output = Result<ListPage, CoreError>>,
+{
+    let mut ids = Vec::new();
+    // Newest posts first, so a capped scan still finds the lists and posts made last.
+    let mut options = ListOptions {
+        shallow: true,
+        reverse: true,
+        ..ListOptions::default()
+    };
+    let complete = loop {
+        let page = match list_page(options.clone()).await {
+            Ok(page) => page,
+            // Nothing was ever posted: the folder does not exist.
+            Err(CoreError::NotFound { .. }) => break true,
+            Err(other) => return Err(other),
+        };
+        if page.entries.is_empty() {
+            break true;
+        }
+        ids.extend(
+            page.entries
+                .iter()
+                .filter_map(|entry| post_folder_id(root, &entry.path))
+                .filter(|id| !skip.contains(id)),
+        );
+        if ids.len() > max_scanned {
+            ids.truncate(max_scanned);
+            break false;
+        }
+        if page.next_cursor.is_none() {
+            break true;
+        }
+        if ids.len() >= max_scanned {
+            break false;
+        }
+        options.cursor = page.next_cursor;
+    };
+    let oldest_scanned_id = ids.iter().min().cloned();
+    Ok(ScannedPostIds {
+        ids,
+        complete,
+        oldest_scanned_id,
+    })
+}
+
 /// The scan's result from each folder's read: lists, posts known not to be lists, and folders
 /// whose read failed (`unread_post_ids`), so one slow or failing read does not cost the whole
 /// scan and the next scan tries those again. A session that ended fails the scan.
@@ -666,8 +754,11 @@ fn collection_scan(
     author: &str,
     private: bool,
     reads: Vec<(String, PostRead)>,
+    complete: bool,
+    oldest_scanned_id: Option<String>,
 ) -> Result<CollectionScan, CoreError> {
     let mut collections = Vec::new();
+    let mut posts = Vec::new();
     let mut other_post_ids = Vec::new();
     let mut unread_post_ids = Vec::new();
     for (id, read) in reads {
@@ -682,22 +773,53 @@ fn collection_scan(
         let Some((edit_id, json)) = found else {
             continue;
         };
-        match own_collection(root, author, id.clone(), edit_id, private, &json) {
+        match own_collection(root, author, id.clone(), edit_id.clone(), private, &json) {
             // Only another app's objects: not a list of places. Not a known non-list either,
             // as places can be added to it later.
             Some(list) if list.items.is_empty() && list.other_items > 0 => {}
             Some(list) => collections.push(list),
-            None if objects::post_kind_of(&json).is_some() => other_post_ids.push(id),
-            None => {}
+            None => {
+                if root == Root::Pub
+                    && let Some(post) = own_place_post(root, author, &id, edit_id, &json)
+                {
+                    posts.push(post);
+                } else if objects::post_kind_of(&json).is_some() {
+                    other_post_ids.push(id);
+                }
+            }
         }
     }
     collections.sort_by(|a, b| b.id.cmp(&a.id));
+    posts.sort_by(|a, b| b.id.cmp(&a.id));
     other_post_ids.sort();
     unread_post_ids.sort();
     Ok(CollectionScan {
         collections,
+        posts,
         other_post_ids,
         unread_post_ids,
+        complete,
+        oldest_scanned_id,
+    })
+}
+
+fn own_place_post(
+    root: Root,
+    author: &str,
+    id: &str,
+    edit_id: String,
+    json: &str,
+) -> Option<ScannedPost> {
+    let parsed = objects::place_post_of(id, json)?;
+    Some(ScannedPost {
+        uri: objects::post_uri_in(root, author, id),
+        id: id.to_string(),
+        edit_id,
+        place: parsed.place,
+        kind: parsed.kind,
+        content: parsed.content,
+        at: parsed.at,
+        attachments: parsed.attachments,
     })
 }
 
@@ -1389,37 +1511,14 @@ impl PubkyMapsCore {
             let root = root_of(private);
             let posts_dir = social_path(root, "posts/");
             let skip: std::collections::HashSet<String> = skip.into_iter().collect();
-            let mut ids = Vec::new();
-            // Newest posts first, so a capped scan still finds the lists made last.
-            let mut options = ListOptions {
-                shallow: true,
-                reverse: true,
-                ..ListOptions::default()
-            };
-            loop {
-                let page = match list_own(&storage, &posts_dir, &options).await {
-                    Ok(page) => page,
-                    // Nothing was ever posted: the folder does not exist.
-                    Err(CoreError::NotFound { .. }) => break,
-                    Err(other) => return Err(other),
-                };
-                if page.entries.is_empty() {
-                    break;
-                }
-                ids.extend(
-                    page.entries
-                        .iter()
-                        .filter_map(|entry| post_folder_id(root, &entry.path))
-                        .filter(|id| !skip.contains(id)),
-                );
-                if ids.len() >= MAX_SCANNED_POSTS || page.next_cursor.is_none() {
-                    break;
-                }
-                options.cursor = page.next_cursor;
-            }
-            ids.truncate(MAX_SCANNED_POSTS);
-            let mut reads_done = Vec::with_capacity(ids.len());
-            for chunk in ids.chunks(PARALLEL_POST_READS) {
+            let scanned = collect_post_ids_to_scan(root, &skip, MAX_SCANNED_POSTS, |opts| {
+                let storage = storage.clone();
+                let posts_dir = posts_dir.clone();
+                async move { list_own(&storage, &posts_dir, &opts).await }
+            })
+            .await?;
+            let mut reads_done = Vec::with_capacity(scanned.ids.len());
+            for chunk in scanned.ids.chunks(PARALLEL_POST_READS) {
                 let mut reads = tokio::task::JoinSet::new();
                 for id in chunk {
                     let storage = storage.clone();
@@ -1434,7 +1533,14 @@ impl PubkyMapsCore {
                         .push(joined.map_err(|_| CoreError::internal("a list read panicked"))?);
                 }
             }
-            collection_scan(root, &author, private, reads_done)
+            collection_scan(
+                root,
+                &author,
+                private,
+                reads_done,
+                scanned.complete,
+                scanned.oldest_scanned_id,
+            )
         })
         .await
     }
@@ -1513,6 +1619,14 @@ mod tests {
             "Nice".into(),
         )
         .unwrap();
+        let non_place_post = pubky_social_specs::PubkySocialPost::new(
+            "Hello world".into(),
+            pubky_social_specs::PubkySocialPostKind::Note,
+            None,
+            None,
+            vec![],
+        );
+        let non_place_id = "0034A0000000".to_string();
         let reads = vec![
             (
                 list.id.clone(),
@@ -1523,6 +1637,13 @@ mod tests {
                 Ok(Some((review.edit_id.clone().unwrap(), review.json.clone()))),
             ),
             (
+                non_place_id.clone(),
+                Ok(Some((
+                    non_place_id.clone(),
+                    serde_json::to_string(&non_place_post).unwrap(),
+                ))),
+            ),
+            (
                 "0034A0000001".to_string(),
                 Err(CoreError::Network {
                     reason: "timed out".into(),
@@ -1531,11 +1652,14 @@ mod tests {
             ("0034A0000002".to_string(), Ok(None)),
         ];
 
-        let scan = collection_scan(Root::Pub, SCAN_AUTHOR, false, reads).unwrap();
+        let scan = collection_scan(Root::Pub, SCAN_AUTHOR, false, reads, true, None).unwrap();
 
         assert_eq!(scan.collections.len(), 1);
         assert_eq!(scan.collections[0].name, "Coffee");
-        assert_eq!(scan.other_post_ids, vec![review.id]);
+        assert_eq!(scan.posts.len(), 1);
+        assert_eq!(scan.posts[0].id, review.id);
+        assert_eq!(scan.posts[0].place, "https://www.openstreetmap.org/node/1");
+        assert_eq!(scan.other_post_ids, vec![non_place_id]);
         assert_eq!(scan.unread_post_ids, vec!["0034A0000001".to_string()]);
     }
 
@@ -1581,6 +1705,8 @@ mod tests {
             SCAN_AUTHOR,
             false,
             vec![mixed, empty, others_only],
+            true,
+            None,
         )
         .unwrap();
 
@@ -1612,6 +1738,110 @@ mod tests {
         let empty = scan.collections.iter().find(|c| c.id == empty_id).unwrap();
         assert!(empty.items.is_empty());
         assert_eq!(empty.other_items, 0);
+    }
+
+    #[tokio::test]
+    async fn a_capped_post_listing_marks_scan_incomplete_and_reports_oldest_scanned_id() {
+        let entry = |id: &str| ListEntry {
+            uri: format!("pubky://{SCAN_AUTHOR}/pub/social/v1/posts/{id}/"),
+            path: format!("/pub/social/v1/posts/{id}/"),
+        };
+        let id_base = pubky_social_specs::traits::TimestampId::create_id(
+            &pubky_social_specs::PubkySocialPost::default(),
+        );
+        // Distinct valid TimestampIds ordered newest-first by replacing the last Crockford character.
+        let prefix = &id_base[..id_base.len() - 1];
+        let ids: Vec<String> = ["8", "6", "4", "2", "0"]
+            .iter()
+            .map(|c| format!("{prefix}{c}"))
+            .collect();
+        for id in &ids {
+            assert!(
+                post_folder_id(Root::Pub, &format!("/pub/social/v1/posts/{id}/")).is_some(),
+                "invalid id {id}: {:?}",
+                pubky_social_specs::validate_timestamp_id_format(id)
+            );
+        }
+        let skip_none = std::collections::HashSet::new();
+
+        // 1. Stopped at max_scanned across pages with more remaining -> incomplete.
+        let paged = collect_post_ids_to_scan(Root::Pub, &skip_none, 3, |opts| {
+            let entries = match opts.cursor.as_deref() {
+                None => vec![entry(&ids[0]), entry(&ids[1])],
+                Some("p2") => vec![entry(&ids[2]), entry(&ids[3])],
+                _ => vec![],
+            };
+            let next_cursor = (opts.cursor.is_none()).then(|| "p2".to_string());
+            std::future::ready(Ok(ListPage {
+                entries,
+                next_cursor,
+            }))
+        })
+        .await
+        .unwrap();
+        assert!(!paged.complete);
+        assert_eq!(
+            paged.ids,
+            vec![ids[0].clone(), ids[1].clone(), ids[2].clone()]
+        );
+        assert_eq!(paged.oldest_scanned_id.as_deref(), Some(ids[2].as_str()));
+
+        // 2. Last page itself exceeded max_scanned (next_cursor is None, truncated) -> incomplete.
+        let truncated_last = collect_post_ids_to_scan(Root::Pub, &skip_none, 3, |_| {
+            std::future::ready(Ok(ListPage {
+                entries: ids.iter().map(|id| entry(id)).collect(),
+                next_cursor: None,
+            }))
+        })
+        .await
+        .unwrap();
+        assert!(!truncated_last.complete);
+        assert_eq!(
+            truncated_last.ids,
+            vec![ids[0].clone(), ids[1].clone(), ids[2].clone()]
+        );
+        assert_eq!(
+            truncated_last.oldest_scanned_id.as_deref(),
+            Some(ids[2].as_str())
+        );
+
+        // 3. Exact match with no next_cursor -> complete.
+        let exact = collect_post_ids_to_scan(Root::Pub, &skip_none, 3, |_| {
+            std::future::ready(Ok(ListPage {
+                entries: ids[..3].iter().map(|id| entry(id)).collect(),
+                next_cursor: None,
+            }))
+        })
+        .await
+        .unwrap();
+        assert!(exact.complete);
+        assert_eq!(exact.oldest_scanned_id.as_deref(), Some(ids[2].as_str()));
+
+        // 4. Skipped posts past the cap still let the next scan finish as complete.
+        let skip_three: std::collections::HashSet<String> = ids[..3].iter().cloned().collect();
+        let resumed = collect_post_ids_to_scan(Root::Pub, &skip_three, 3, |_| {
+            std::future::ready(Ok(ListPage {
+                entries: ids.iter().map(|id| entry(id)).collect(),
+                next_cursor: None,
+            }))
+        })
+        .await
+        .unwrap();
+        assert!(resumed.complete);
+        assert_eq!(resumed.ids, vec![ids[3].clone(), ids[4].clone()]);
+        assert_eq!(resumed.oldest_scanned_id.as_deref(), Some(ids[4].as_str()));
+
+        // 5. Missing posts folder -> complete with no oldest id.
+        let missing = collect_post_ids_to_scan(Root::Pub, &skip_none, 3, |_| {
+            std::future::ready(Err(CoreError::NotFound {
+                reason: "none".into(),
+            }))
+        })
+        .await
+        .unwrap();
+        assert!(missing.complete);
+        assert!(missing.ids.is_empty());
+        assert_eq!(missing.oldest_scanned_id, None);
     }
 
     #[test]
@@ -1804,7 +2034,7 @@ mod tests {
             }),
         )];
         assert!(matches!(
-            collection_scan(Root::Pub, SCAN_AUTHOR, false, reads),
+            collection_scan(Root::Pub, SCAN_AUTHOR, false, reads, true, None),
             Err(CoreError::Auth { .. })
         ));
     }

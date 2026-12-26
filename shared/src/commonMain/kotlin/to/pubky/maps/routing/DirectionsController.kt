@@ -396,7 +396,8 @@ data class Directions(
  * comes. A route from the user's position can guide them ([startGuidance]): their place on it from
  * each position ([guide]), and a new route from where they are once they are off it, by itself or on
  * request ([routeAgainFrom]), until they end it; the route keeps guiding them while a new one is asked
- * for and when none comes. Every routing server failing names routing in [health] until one answers.
+ * for and when none comes. Every routing server failing names routing in [health] until one answers,
+ * or until the failing route, reroute or transit run closes.
  * A position that has not come within [locatingTimeout] (a permission dialog dismissed, no fix
  * indoors) is missing, for the reason [start]'s whyMissing gives then; one that comes later still
  * starts the route.
@@ -412,6 +413,10 @@ class DirectionsController(
 ) {
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
+
+    init {
+        health?.whenTriedAgain(ServicePart.Routing) { retryMissing() }
+    }
 
     private val chosen = MutableStateFlow<RouteStart?>(null)
 
@@ -881,6 +886,9 @@ class DirectionsController(
                 request = null
                 asking = null
             }
+            if (!(current.rerouting && rebuildingForStopChange) && current.status != RouteStatus.Unreachable) {
+                health?.recovered(ServicePart.Routing)
+            }
             state.value =
                 current.copy(
                     progress = progress,
@@ -1083,13 +1091,13 @@ class DirectionsController(
                 when (answer) {
                     is TransitPlanAnswer.Found -> {
                         lastTransitAnswerMark = timeSource.markNow()
-                        health?.recovered(ServicePart.Routing)
                         val viableIdx =
                             answer.plan.itineraries
                                 .indexOfFirst { !it.isDisrupted && it.startTime >= nowTime - 60.seconds }
                                 .takeIf { it >= 0 }
                         if (!nowState.guiding) {
                             if (viableIdx != null) {
+                                health?.recovered(ServicePart.Routing)
                                 state.value =
                                     nowState.copy(
                                         status = RouteStatus.TransitFound(answer.plan, selectedIndex = viableIdx, tripPageOpen = true),
@@ -1100,11 +1108,13 @@ class DirectionsController(
                                         fittedTransitId = null,
                                     )
                             } else {
+                                if (!hasUnreachableTripRun(nowState)) health?.recovered(ServicePart.Routing)
                                 state.value = nowState.copy(rerouting = false)
                             }
                             return@launch
                         }
                         if (viableIdx != null) {
+                            health?.recovered(ServicePart.Routing)
                             val newTrip = answer.plan.itineraries[viableIdx]
                             val evalTime = clock.now()
                             val dest = nowState.transitDestination ?: destPoint
@@ -1125,6 +1135,7 @@ class DirectionsController(
                                     fittedTransitId = null,
                                 )
                         } else {
+                            if (!hasUnreachableTripRun(nowState)) health?.recovered(ServicePart.Routing)
                             state.value =
                                 nowState.copy(
                                     rerouting = false,
@@ -1134,7 +1145,7 @@ class DirectionsController(
                     }
 
                     TransitPlanAnswer.NoTrips -> {
-                        health?.recovered(ServicePart.Routing)
+                        if (!hasUnreachableTripRun(nowState)) health?.recovered(ServicePart.Routing)
                         state.value =
                             nowState.copy(
                                 rerouting = false,
@@ -1143,7 +1154,7 @@ class DirectionsController(
                     }
 
                     TransitPlanAnswer.Unreachable -> {
-                        health?.failed(ServicePart.Routing)
+                        if (nowState.guiding) health?.failed(ServicePart.Routing)
                         state.value =
                             nowState.copy(
                                 rerouting = false,
@@ -1292,6 +1303,7 @@ class DirectionsController(
         lastTransitFixAt = null
         transitPlanStart = null
         if (current.mode == TravelMode.Transit) {
+            if (!hasUnreachableTripRun(current)) health?.recovered(ServicePart.Routing)
             state.value =
                 current.copy(
                     guiding = false,
@@ -1305,6 +1317,9 @@ class DirectionsController(
             return
         }
         // A new route still asked for comes as any other route: the card waits for it.
+        if (!current.rerouting && current.status != RouteStatus.Unreachable) {
+            health?.recovered(ServicePart.Routing)
+        }
         state.value =
             current.copy(
                 guiding = false,
@@ -1362,6 +1377,7 @@ class DirectionsController(
         tripRunRequest?.cancel()
         tripRunRequest = null
         transitAutoReplannedFor = null
+        clearRunFailureHealth(current, found)
         val trip = found.plan.itineraries[index]
         val alreadyFitted = current.fittedTransitId == trip.id
         state.value =
@@ -1379,6 +1395,7 @@ class DirectionsController(
         if (index !in found.plan.itineraries.indices) return
         tripRunRequest?.cancel()
         tripRunRequest = null
+        clearRunFailureHealth(current, found)
         val trip = found.plan.itineraries[index]
         val alreadyFitted = current.fittedTransitId == trip.id
         state.value =
@@ -1395,6 +1412,7 @@ class DirectionsController(
         val found = current.status as? RouteStatus.TransitFound ?: return
         tripRunRequest?.cancel()
         tripRunRequest = null
+        clearRunFailureHealth(current, found)
         val selected = found.selectedTrip
         state.value =
             current.copy(
@@ -1463,6 +1481,7 @@ class DirectionsController(
         if (found.tripRun == null) return
         tripRunRequest?.cancel()
         tripRunRequest = null
+        clearRunFailureHealth(current, found)
         val selected = found.selectedTrip
         state.value =
             current.copy(
@@ -1471,6 +1490,20 @@ class DirectionsController(
                 transitFocus = null,
             )
     }
+
+    private fun clearRunFailureHealth(
+        current: Directions,
+        found: RouteStatus.TransitFound,
+    ) {
+        if (found.tripRun != null && current.noNewRoute != RouteStatus.Unreachable) {
+            health?.recovered(ServicePart.Routing)
+        }
+    }
+
+    private fun hasUnreachableTripRun(directions: Directions): Boolean =
+        (directions.status as? RouteStatus.TransitFound)?.tripRun?.let {
+            it is TransitRunState.Failed && !it.notFound
+        } == true
 
     /** Moves the map to [stop] from the transit trip page or full run view. */
     fun focusTransitStop(stop: TransitStopPoint) {
@@ -1626,12 +1659,39 @@ class DirectionsController(
         cancelJobs()
         asking = null
         state.value = null
+        health?.recovered(ServicePart.Routing)
+    }
+
+    private fun retryMissing(): Boolean {
+        val current = state.value ?: return false
+        if (current.status == RouteStatus.Unreachable && current.origin != null) {
+            ask(current)
+            return true
+        }
+        if (current.noNewRoute == RouteStatus.Unreachable) {
+            if (current.mode == TravelMode.Transit && transit != null) {
+                replanTransit()
+                return true
+            }
+            val position = current.position
+            if (current.guiding && position != null) {
+                reroute(current.copy(position = position))
+                return true
+            }
+        }
+        val tripRun = (current.status as? RouteStatus.TransitFound)?.tripRun
+        if (tripRun is TransitRunState.Failed && !tripRun.notFound && transit != null) {
+            openTransitLegRun(tripRun.leg)
+            return true
+        }
+        return false
     }
 
     private fun set(directions: Directions) {
         cancelJobs()
         asking = null
         state.value = directions
+        if (directions.status != RouteStatus.Unreachable) health?.recovered(ServicePart.Routing)
     }
 
     private fun ask(directions: Directions) {
@@ -1653,22 +1713,25 @@ class DirectionsController(
         request =
             scope.launch {
                 val origin = asked.origin ?: return@launch
-                val status =
-                    if (asked.mode == TravelMode.Transit) {
-                        val (from, to) = if (asked.reversed) asked.place to origin else origin to asked.place
-                        val transitClient = transit
-                        if (transitClient == null) {
+                if (asked.mode == TravelMode.Transit) {
+                    val (from, to) = if (asked.reversed) asked.place to origin else origin to asked.place
+                    val transitClient = transit
+                    val transitAnswer = transitClient?.plan(from, to, asked.transitTime, null)
+                    val now = state.value
+                    if (asking !== asked || now == null) return@launch
+                    val status =
+                        if (transitAnswer == null) {
+                            health?.recovered(ServicePart.Routing)
                             RouteStatus.NoRoute(NoRouteReason.NoTransitTrips)
                         } else {
-                            transitStatusOf(transitClient.plan(from, to, asked.transitTime, null))
+                            transitStatusOf(transitAnswer)
                         }
-                    } else {
-                        statusOf(routing.route(points, asked.mode))
-                    }
-                // A newer request or a close replaced this one meanwhile (a cancel that came too late);
-                // the steps opened or closed while it ran are kept.
-                val now = state.value
-                if (asking === asked && now != null) {
+                    state.value = now.copy(status = status)
+                } else {
+                    val answer = routing.route(points, asked.mode)
+                    val now = state.value
+                    if (asking !== asked || now == null) return@launch
+                    val status = statusOf(answer)
                     state.value =
                         if (status is RouteStatus.Found) {
                             now.copy(status = status, stops = remainingStops, reachedStops = 0)
@@ -1705,9 +1768,11 @@ class DirectionsController(
         request =
             scope.launch {
                 val points = listOf(position) + targetRemaining.map { it.point } + asked.place
-                val status = statusOf(routing.route(points, asked.mode))
+                val answer = routing.route(points, asked.mode)
                 val now = state.value
                 if (asking !== asked || now == null) return@launch
+                val reportOutage = !(now.guiding && forStopChange)
+                val status = statusOf(answer, reportFailure = reportOutage)
                 val reachedMeanwhile =
                     if (now.guiding && now.reachedStops > asked.reachedStops) {
                         now.stops.subList(asked.reachedStops, now.reachedStops.coerceAtMost(now.stops.size))
@@ -1781,14 +1846,21 @@ class DirectionsController(
     }
 
     /** The status of [answer]; every server failing names routing in [health] until one answers. */
-    private fun statusOf(answer: RouteAnswer): RouteStatus {
+    private fun statusOf(
+        answer: RouteAnswer,
+        reportFailure: Boolean = true,
+    ): RouteStatus {
         val status =
             when (answer) {
                 is RouteAnswer.Found -> RouteStatus.Found(answer.route, answer.server)
                 is RouteAnswer.NoRoute -> RouteStatus.NoRoute(answer.reason)
                 RouteAnswer.Unreachable -> RouteStatus.Unreachable
             }
-        if (status == RouteStatus.Unreachable) health?.failed(ServicePart.Routing) else health?.recovered(ServicePart.Routing)
+        if (status == RouteStatus.Unreachable) {
+            if (reportFailure) health?.failed(ServicePart.Routing)
+        } else {
+            health?.recovered(ServicePart.Routing)
+        }
         return status
     }
 

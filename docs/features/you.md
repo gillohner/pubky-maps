@@ -38,17 +38,26 @@ Sections appear in this order:
    empty collection on your phone or homeserver (Title, optional Description, and where it is kept
    with a plain sentence); tapping a collection opens its page directly (Back returns to **You**).
    Past 3 collections, **See all `N` collections** opens the collections overview.
-4. **Posts:** posts, photos and typed posts about places written in this session or waiting in the
-   outbox, newest first. Past 3 posts, **Show all** expands inline. Notes state that posts and
-   photos sent earlier are on their places' pages, and that only things about places show here
-   (other Pubky posts are left out).
+4. **Posts (`N`):** your public posts and photos about places read from your homeserver (newest
+   first, up to 2000 unskipped posts per scan with older cached collections and posts kept until a
+   full scan completes, cached on the phone in `account-cache.db` so they show offline and at start,
+   and merged by post address with waiting and just-sent writes plus typed posts written in this
+   session). The count appears once the homeserver scan runs; each preview row shows the place name,
+   date, text and a photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens
+   **Posts** (re-scanning on open only when the earlier scan is not yet complete), which shows each
+   post in full with its photo grid, opens its place or remote photos on tap, and offers **Retry**
+   when waiting offline or busy. A note states that only things about places show here (other Pubky
+   posts stay out).
 5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone (newest first, up to
    3 previews with a small offline map, length, duration and climb); tapping opens the route on the
    map. **All routes** (or **See all `N` routes** past 3) opens **Routes** to open, rename, share as
    GPX or delete with **Undo**.
-6. **Tags (`N`):** Tags you placed on map places, newest first, showing each place's name (or its
-   link in words) and Tag label; tapping opens the place on the map. Past 3 tags, **Show all `N`
-   tags** expands inline. While signing out, place rows are disabled.
+6. **Tags (`N`):** your tags as a wrapping cloud, ordered by how many places carry each tag (with
+   pending tags highlighted with a clock and higher-count tags emphasised); up to 12 tags show
+   before **Show all `N` tags** expands inline. Tapping a tag opens a page of every place carrying
+   it (with summaries, coordinates when two places share a name, and `Not sent yet` for pending
+   tags), where tapping a place opens it on the map. While signing out, place rows are disabled and
+   any open tag page closes.
 
 While signed out, only phone-only Bookmarks, Collections and phone-saved Routes are shown;
 homeserver Posts and Tags stay out and note how signing in adds them.
@@ -58,7 +67,8 @@ On screens wider than 720 dp (tablets and phones in landscape), **You** uses the
 
 ## Code
 
-- `shared/src/commonMain/kotlin/to/pubky/maps/you/`: `YouScreen.kt`, `YouRoute.kt`
+- `shared/src/commonMain/kotlin/to/pubky/maps/you/`: `YouScreen.kt`, `YouRoute.kt`, `MyPostsScreen.kt`,
+  `TagPlacesPage.kt`
 - `shared/src/commonMain/kotlin/to/pubky/maps/routes/`: `SavedRoutes.kt`, `SavedRoutesStore.kt`,
   `SavedRoutesController.kt`, `RouteMiniMap.kt`, `SavedRoutesScreen.kt`;
   `shared/src/androidMain/kotlin/to/pubky/maps/routes/AndroidSavedRoutes.kt`

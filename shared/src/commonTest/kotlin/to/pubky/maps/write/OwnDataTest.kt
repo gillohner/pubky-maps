@@ -25,6 +25,7 @@ class OwnDataTest {
         phone: PhoneData = PhoneData(),
         points: Map<String, GeoPoint> = emptyMap(),
         labels: Map<String, String> = mapOf(OSM to "Schober"),
+        cachedPosts: List<CachedOwnPost> = emptyList(),
     ) = ownData(
         viewer = ME,
         cached = cached,
@@ -34,6 +35,7 @@ class OwnDataTest {
         confirmed = confirmed,
         labels = labels,
         points = points,
+        cachedPosts = cachedPosts,
         normalize = { it.replace("https://osm.org/", "https://www.openstreetmap.org/") },
     )
 
@@ -352,5 +354,134 @@ class OwnDataTest {
         assertEquals(listOf(second, OSM, concurrent), revised.items)
         assertEquals(mapOf(second to "Window seats"), revised.notes)
         assertTrue(revised.pending)
+    }
+
+    @Test
+    fun cachedHomeserverPostsMergeByUriWithConfirmedAndPendingAndPreserveLocalPhotos() {
+        val sentUri = "pubky://$ME/pub/social/v1/posts/P1"
+        val oldUri = "pubky://$ME/pub/social/v1/posts/P0"
+        val photoOp =
+            WriteOp.Photo(
+                "https://osm.org/node/1",
+                "/outbox/1.photo",
+                "Local caption",
+                at = 200,
+                filePath = "/pub/social/v1/files/F1.jpg",
+                path = "/pub/social/v1/posts/P1/P1.json",
+                uri = sentUri,
+                json = "{}",
+            )
+        val cachedPosts =
+            listOf(
+                CachedOwnPost(
+                    sentUri,
+                    "https://osm.org/node/1",
+                    "image",
+                    "Local caption",
+                    200,
+                    listOf("pubky://$ME/pub/social/v1/files/F1.jpg"),
+                ),
+                CachedOwnPost(oldUri, OSM, "note", "Earlier note", 100),
+            )
+        val pendingOp = WriteOp.Post(OSM, "Waiting", at = 300, path = "/p/P2", uri = "pubky://$ME/pub/social/v1/posts/P2", json = "{}")
+
+        val own =
+            data(confirmed = listOf(Confirmed(photoOp, at = 205, uri = sentUri)), queue = listOf(pendingOp), cachedPosts = cachedPosts)
+
+        assertEquals(listOf("Waiting", "Local caption", "Earlier note"), own.posts.map { it.text })
+        assertEquals(listOf(null, sentUri, oldUri), own.posts.map { it.uri })
+        assertEquals(listOf("/outbox/1.photo"), own.posts[1].photoFiles, "local file stays available alongside remote attachment")
+
+        val forPlace = own.forPlace(setOf(OSM))
+        assertEquals(listOf("Waiting", "Earlier note"), forPlace.posts.map { it.text })
+        assertEquals(listOf("Local caption"), forPlace.photos.map { it.text })
+
+        val remoteOnlyOwn =
+            data(cachedPosts = listOf(CachedOwnPost(oldUri, OSM, "image", "", 100, listOf("pubky://$ME/pub/social/v1/files/F2.jpg"))))
+        assertEquals(1, remoteOnlyOwn.forPlace(setOf(OSM)).photos.size)
+        val rows =
+            ownPostRows(
+                remoteOnlyOwn.forPlace(setOf(OSM)).photos,
+                emptyList(),
+                ME,
+                nexusServers = listOf("https://nexus.example.org"),
+            )
+        assertEquals(
+            "https://nexus.example.org/v1/static/files/$ME/F2.jpg/feed",
+            rows
+                .single()
+                .images
+                .single()
+                .thumbnailUrl,
+        )
+    }
+
+    @Test
+    fun confirmedPostsOlderThanTheLastPostScanCountOnlyWhileCached() {
+        val deletedPost =
+            WriteOp.Post(
+                OSM,
+                "Deleted text",
+                at = 90,
+                path = "/p/P1",
+                uri = "pubky://$ME/pub/social/v1/posts/P1",
+                json = "{}",
+            )
+        val deletedPhoto =
+            WriteOp.Photo(
+                OSM,
+                "/outbox/1.photo",
+                "Deleted photo",
+                at = 95,
+                filePath = "/f/1.jpg",
+                path = "/p/P2",
+                uri = "pubky://$ME/pub/social/v1/posts/P2",
+                json = "{}",
+            )
+        val keptPhoto =
+            WriteOp.Photo(
+                OSM,
+                "/outbox/2.photo",
+                "Kept photo",
+                at = 98,
+                filePath = "/f/2.jpg",
+                path = "/p/P3",
+                uri = "pubky://$ME/pub/social/v1/posts/P3",
+                json = "{}",
+            )
+        val freshPost = WriteOp.Post(OSM, "After scan", at = 250, path = "/p/P4", uri = "pubky://$ME/pub/social/v1/posts/P4", json = "{}")
+
+        val own =
+            ownData(
+                viewer = ME,
+                cached = CachedAccount(ME, "Ada", 500, emptyList(), emptyList()),
+                lists = emptyList(),
+                phone = PhoneData(),
+                queue = emptyList(),
+                confirmed =
+                    listOf(
+                        Confirmed(deletedPost, at = 100, uri = deletedPost.uri),
+                        Confirmed(deletedPhoto, at = 100, uri = deletedPhoto.uri),
+                        Confirmed(keptPhoto, at = 100, uri = keptPhoto.uri),
+                        Confirmed(freshPost, at = 250, uri = freshPost.uri),
+                    ),
+                labels = emptyMap(),
+                cachedPosts =
+                    listOf(
+                        CachedOwnPost(
+                            keptPhoto.uri,
+                            OSM,
+                            "image",
+                            "Kept photo",
+                            98,
+                            listOf("pubky://$ME/f/2.jpg"),
+                        ),
+                    ),
+                postsScannedAt = 200L,
+                normalize = { it },
+            )
+
+        assertEquals(listOf(freshPost.uri, keptPhoto.uri), own.posts.map { it.uri })
+        assertEquals(listOf("/outbox/2.photo"), own.posts[1].photoFiles)
     }
 }

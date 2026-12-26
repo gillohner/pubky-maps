@@ -52,6 +52,7 @@ class MapRouteUiStateTest {
             ui.pickingAreaState.value = false
 
             assertFalse(ui.pickingArea)
+            assertNull(ui.collectionLinkedGenState.value)
             assertEquals(PageRoom(rect, sheetAtTop = true), ui.pageRoomsOf("place-a").first())
         }
 }

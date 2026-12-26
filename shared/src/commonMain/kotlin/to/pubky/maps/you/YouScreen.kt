@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.Connection
 import to.pubky.maps.account.ProfileAvatar
@@ -55,6 +56,7 @@ import to.pubky.maps.account.Signer
 import to.pubky.maps.account.shortPubkyId
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.Service
 import to.pubky.maps.map.UpdateDot
 import to.pubky.maps.map.settingsLabel
 import to.pubky.maps.routes.RouteMiniMap
@@ -92,9 +94,13 @@ import to.pubky.maps.write.savedLine
 import to.pubky.maps.write.showWriteMessage
 import to.pubky.maps.write.title
 import to.pubky.maps.write.whereText
+import kotlin.time.Clock
 
 /** How many items each section of the You page shows before a "See all" / "Show all" control. */
 internal const val YOU_PREVIEW_ITEMS = 3
+
+/** How many tags the You page's tag cloud shows before "Show all N tags". */
+internal const val YOU_TAG_CLOUD_PREVIEW = 12
 
 /** Sign-in value proposition shown on You while signed out. */
 const val SIGN_IN_ADDS_LINE =
@@ -110,8 +116,9 @@ const val EARLIER_POSTS_ON_PLACES_LINE =
 
 private val ACCOUNT_AVATAR_SIZE = 48.dp
 private val ROUTE_PREVIEW_SIZE = 48.dp
-private val PENDING_ICON_SIZE = 16.sp
-private const val SUPPORTING_MAX_LINES = 3
+private val POST_PREVIEW_THUMB_SIZE = 48.dp
+internal val PENDING_ICON_SIZE = 16.sp
+internal const val SUPPORTING_MAX_LINES = 3
 
 /** One bookmarked place shown on the You page. */
 data class YouBookmarkItem(
@@ -131,6 +138,10 @@ data class YouPostItem(
     val photo: Boolean = false,
     val pending: Boolean = false,
     val typedKindTitle: String? = null,
+    val uri: String? = null,
+    val photoFiles: List<String> = emptyList(),
+    val photoAttachments: List<String> = emptyList(),
+    val hasText: Boolean = true,
 )
 
 /** One tag put on a place. */
@@ -141,14 +152,38 @@ data class YouTagItem(
     val pending: Boolean = false,
 )
 
+/** One tagged place shown inside a [YouTagGroup]'s places page. */
+data class YouTagPlace(
+    val place: String,
+    val placeName: String,
+    val supporting: String?,
+    val pending: Boolean = false,
+)
+
+/** One tag in the You page's tag cloud, grouping every place the user gave [label]. */
+data class YouTagGroup(
+    val label: String,
+    val places: List<YouTagPlace>,
+    val hasPending: Boolean = places.any { it.pending },
+) {
+    /** How many places carry this tag. */
+    val count: Int get() = places.size
+}
+
 /** Everything shown on the You page: Profile, Bookmarks, Collections, Posts, Routes and Tags. */
 data class YouUiState(
     val account: AccountState = AccountState.SignedOut(),
     val bookmarks: List<YouBookmarkItem> = emptyList(),
     val collections: List<OwnList> = emptyList(),
     val posts: List<YouPostItem> = emptyList(),
+    val postsKnown: Boolean = false,
+    val nexusServers: List<String> = emptyList(),
+    val offline: Boolean = false,
+    val busy: Boolean = false,
     val routes: List<SavedRoute> = emptyList(),
     val tags: List<YouTagItem> = emptyList(),
+    val tagCloud: List<YouTagGroup> = emptyList(),
+    val tagsKnown: Boolean = true,
     val pendingWrites: Int = 0,
     val refreshing: Boolean = false,
     val keptChoices: List<Kept> = Kept.entries.toList(),
@@ -212,11 +247,11 @@ fun youUiState(
             (
                 own.posts.map { post ->
                     val trimmed = post.text.trim()
+                    val count = maxOf(post.photoFiles.size, post.attachments.size)
                     val body =
                         trimmed.ifEmpty {
-                            val n = post.photoFiles.size
-                            if (n > 0) {
-                                if (n == 1) "1 photo" else "$n photos"
+                            if (count > 0) {
+                                if (count == 1) "1 photo" else "$count photos"
                             } else {
                                 "Post"
                             }
@@ -226,8 +261,12 @@ fun youUiState(
                         placeName = placeLabel(post.place),
                         text = body,
                         at = post.at,
-                        photo = post.photoFiles.isNotEmpty(),
+                        photo = post.isPhoto,
                         pending = post.uri == null,
+                        uri = post.uri,
+                        photoFiles = post.photoFiles,
+                        photoAttachments = post.attachments,
+                        hasText = trimmed.isNotEmpty(),
                     )
                 } +
                     own.typedPosts.map { typed ->
@@ -243,20 +282,52 @@ fun youUiState(
                     }
             ).sortedByDescending { it.at }
         }
-    val tags =
+    val orderedTags =
         if (signedOutOrEnding) {
             emptyList()
         } else {
             val pending = own.tags.filter { it.pending }.asReversed()
             val synced = own.tags.filterNot { it.pending }
-            (pending + synced).map { tag ->
-                YouTagItem(
-                    place = tag.place,
-                    placeName = placeLabel(tag.place),
-                    label = tag.label,
-                    pending = tag.pending,
-                )
-            }
+            (pending + synced).distinctBy { it.place to it.label }
+        }
+    val tags =
+        orderedTags.map { tag ->
+            YouTagItem(
+                place = tag.place,
+                placeName = placeLabel(tag.place),
+                label = tag.label,
+                pending = tag.pending,
+            )
+        }
+    val tagCloud =
+        orderedTags
+            .groupBy { it.label }
+            .map { (label, groupTags) ->
+                val groupRows =
+                    groupTags.map { tag ->
+                        RowText(tag.place, own.names[tag.place], own.summaries[tag.place])
+                    }
+                val groupToTellApart = rowsToTellApart(groupRows)
+                val places =
+                    groupTags.zip(groupRows).map { (tag, rowText) ->
+                        val title = own.names[tag.place] ?: placeLabel(tag.place)
+                        val where =
+                            whereText(tag.place, own.points[tag.place])
+                                .takeIf { rowText.key() in groupToTellApart }
+                        YouTagPlace(
+                            place = tag.place,
+                            placeName = title,
+                            supporting = savedLine(own.summaries[tag.place], where),
+                            pending = tag.pending,
+                        )
+                    }
+                YouTagGroup(label = label, places = places)
+            }.sortedWith(compareByDescending<YouTagGroup> { it.count }.thenByDescending { it.hasPending })
+    val tagsKnown =
+        when (account) {
+            AccountState.Loading -> false
+            is AccountState.SignedIn -> account.signingOut || own.known
+            is AccountState.SignedOut, is AccountState.SigningIn, is AccountState.Unavailable -> true
         }
     val keptChoices = listStorageChoices(settings, signedIn = !signedOutOrEnding)
     val preferred = settings?.let { Kept.of(it.storage(DataKind.Lists)) } ?: Kept.Private
@@ -266,8 +337,19 @@ fun youUiState(
         bookmarks = bookmarks,
         collections = collections,
         posts = posts,
+        postsKnown = !signedOutOrEnding && own.postsKnown,
+        nexusServers =
+            settings
+                ?.servers
+                ?.get(Service.Nexus)
+                ?.map { it.url }
+                .orEmpty(),
+        offline = !signedOutOrEnding && (own.offline || account.connection == Connection.Offline),
+        busy = !signedOutOrEnding && own.busy,
         routes = savedRoutes,
         tags = tags,
+        tagCloud = tagCloud,
+        tagsKnown = tagsKnown,
         pendingWrites = if (signedOutOrEnding) 0 else own.pending,
         refreshing = refreshing,
         keptChoices = keptChoices,
@@ -295,19 +377,31 @@ fun YouScreen(
     onCreateCollection: ((name: String, description: String, kept: Kept) -> Unit)? = null,
     onOpenRoute: ((id: String) -> Unit)? = null,
     onOpenAllRoutes: (() -> Unit)? = null,
+    onOpenAllPosts: (() -> Unit)? = null,
     writeMessages: Flow<WriteMessage> = emptyFlow(),
     routeMessages: Flow<SavedRouteMessage> = emptyFlow(),
     updateReady: Boolean = false,
+    nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
 ) {
     val account = state.account
     val signedIn = account as? AccountState.SignedIn
-    val isSignedInActive = signedIn != null && !signedIn.signingOut
-    val openPlace = onOpenPlace.takeUnless { signedIn?.signingOut == true }
+    val signingOut = signedIn?.signingOut == true
+    val isSignedInActive = signedIn != null && !signingOut
+    val openPlace = onOpenPlace.takeUnless { signingOut }
     var showAllPosts by rememberSaveable { mutableStateOf(false) }
     var showAllTags by rememberSaveable { mutableStateOf(false) }
+    var selectedTagLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var newCollectionOpen by rememberSaveable { mutableStateOf(false) }
     var focusNewRow by remember { mutableStateOf(false) }
     val scroll = rememberLazyListState()
+    val tagCloud = state.tagCloud
+    val selectedTag = if (signingOut) null else selectedTagLabel?.let { label -> tagCloud.firstOrNull { it.label == label } }
+    LaunchedEffect(tagCloud, selectedTagLabel, state.tagsKnown, signingOut) {
+        if (signingOut || (state.tagsKnown && selectedTagLabel != null && tagCloud.none { it.label == selectedTagLabel })) {
+            selectedTagLabel = null
+        }
+    }
     val showSpinner = state.refreshing || signedIn?.refreshing == true || signedIn?.signingOut == true
     val snackbars = remember { SnackbarHostState() }
     LaunchedEffect(writeMessages) {
@@ -338,6 +432,14 @@ fun YouScreen(
                 focusNewRow = true
                 newCollectionOpen = false
             },
+        )
+        return
+    }
+    if (selectedTag != null) {
+        TagPlacesPage(
+            group = selectedTag,
+            onOpenPlace = openPlace,
+            onBack = { selectedTagLabel = null },
         )
         return
     }
@@ -467,26 +569,53 @@ fun YouScreen(
                     }
                 }
 
-                item(key = "posts-header") { SectionHeader("Posts") }
+                item(key = "posts-header") {
+                    SectionHeader(if (isSignedInActive && state.postsKnown) "Posts (${state.posts.size})" else "Posts")
+                }
                 if (state.posts.isEmpty()) {
                     item(key = "posts-empty") {
                         PageIntro(
-                            if (isSignedInActive) {
-                                "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
-                            } else {
-                                "Sign in to write posts and share photos about places. $PLACE_POSTS_ONLY_LINE"
+                            when {
+                                !isSignedInActive -> "Sign in to write posts and share photos about places. $PLACE_POSTS_ONLY_LINE"
+                                state.postsKnown -> "No posts about places yet. $PLACE_POSTS_ONLY_LINE"
+                                else -> "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
                             },
                         )
                     }
                 } else {
-                    val shownPosts = if (showAllPosts) state.posts else state.posts.take(YOU_PREVIEW_ITEMS)
+                    val shownPosts =
+                        if (onOpenAllPosts == null && showAllPosts) {
+                            state.posts
+                        } else {
+                            state.posts.take(YOU_PREVIEW_ITEMS)
+                        }
                     itemsIndexed(shownPosts, key = { idx, item -> "post:$idx:${item.place}:${item.at}" }) { _, item ->
                         PostPreviewRow(
                             item = item,
+                            nexusServers = state.nexusServers,
+                            nowMillis = nowMillis,
+                            timeZone = timeZone,
                             onClick = openPlace?.let { open -> { open(item.place) } },
                         )
                     }
-                    if (state.posts.size > YOU_PREVIEW_ITEMS) {
+                    if (onOpenAllPosts != null) {
+                        item(key = "posts-all") {
+                            ListRow(
+                                title =
+                                    if (state.posts.size > YOU_PREVIEW_ITEMS) {
+                                        "See all ${state.posts.size} posts"
+                                    } else {
+                                        "All posts"
+                                    },
+                                summary = null,
+                                end = RowEnd.Page,
+                                icon = AppIcons.Post,
+                                onClick = onOpenAllPosts,
+                                onClickLabel = "Open posts",
+                                titleMaxLines = 1,
+                            )
+                        }
+                    } else if (state.posts.size > YOU_PREVIEW_ITEMS) {
                         item(key = "posts-more") {
                             TextButton(
                                 onClick = { showAllPosts = !showAllPosts },
@@ -496,7 +625,15 @@ fun YouScreen(
                             }
                         }
                     }
-                    item(key = "posts-note") { PageIntro("$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE") }
+                    item(key = "posts-note") {
+                        PageIntro(
+                            if (state.postsKnown) {
+                                PLACE_POSTS_ONLY_LINE
+                            } else {
+                                "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
+                            },
+                        )
+                    }
                 }
 
                 item(key = "routes-header") { SectionHeader("Routes (${state.routes.size})") }
@@ -529,28 +666,29 @@ fun YouScreen(
                     }
                 }
 
-                item(key = "tags-header") { SectionHeader("Tags (${state.tags.size})") }
-                if (state.tags.isEmpty()) {
+                item(key = "tags-header") { SectionHeader("Tags (${tagCloud.size})") }
+                if (tagCloud.isEmpty()) {
                     item(key = "tags-empty") {
                         PageIntro(
                             if (isSignedInActive) "No tags yet." else "Sign in to tag places on Pubky.",
                         )
                     }
                 } else {
-                    val shownTags = if (showAllTags) state.tags else state.tags.take(YOU_PREVIEW_ITEMS)
-                    items(shownTags, key = { "tag:${it.place}:${it.label}" }) { item ->
-                        TagPreviewRow(
-                            item = item,
-                            onClick = openPlace?.let { open -> { open(item.place) } },
+                    val shownTags = if (showAllTags) tagCloud else tagCloud.take(YOU_TAG_CLOUD_PREVIEW)
+                    item(key = "tags-cloud") {
+                        TagCloud(
+                            groups = shownTags,
+                            maxCount = tagCloud.maxOf { it.count },
+                            onSelectTag = { selectedTagLabel = it },
                         )
                     }
-                    if (state.tags.size > YOU_PREVIEW_ITEMS) {
+                    if (tagCloud.size > YOU_TAG_CLOUD_PREVIEW) {
                         item(key = "tags-more") {
                             TextButton(
                                 onClick = { showAllTags = !showAllTags },
                                 modifier = Modifier.padding(horizontal = Space.lg),
                             ) {
-                                Text(if (showAllTags) "Show fewer" else "Show all ${state.tags.size} tags")
+                                Text(if (showAllTags) "Show fewer" else "Show all ${tagCloud.size} tags")
                             }
                         }
                     }
@@ -724,23 +862,49 @@ private fun CollectionPreviewRow(
 @Composable
 private fun PostPreviewRow(
     item: YouPostItem,
+    nexusServers: List<String>,
+    nowMillis: Long,
+    timeZone: TimeZone,
     onClick: (() -> Unit)?,
 ) {
     val line = item.typedKindTitle?.takeUnless { it == item.text }?.let { "$it · ${item.text}" } ?: item.text
+    val dateLine = postAgeText(item.at, nowMillis, timeZone)
+    val localThumb = item.photoFiles.firstOrNull()?.let { "file://$it" }
+    val remoteThumb = if (localThumb == null) item.photoAttachments.firstOrNull() else null
     ListItem(
         headlineContent = { Text(item.placeName, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
+                if (dateLine != null) {
+                    Text(
+                        dateLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(line, maxLines = SUPPORTING_MAX_LINES, overflow = TextOverflow.Ellipsis)
                 if (item.pending) KeptAndPendingRow(facts = null, kept = null, pending = true)
             }
         },
         leadingContent = {
-            Icon(
-                if (item.photo) AppIcons.AddPhoto else AppIcons.Post,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (item.photo && (localThumb != null || (remoteThumb != null && nexusServers.isNotEmpty()))) {
+                PostPhotoTile(
+                    localUrl = localThumb,
+                    attachment = remoteThumb,
+                    nexusServers = nexusServers,
+                    size = POST_PREVIEW_THUMB_SIZE,
+                    onOpenLink = null,
+                    contentDescription = null,
+                )
+            } else {
+                Icon(
+                    if (item.photo) AppIcons.AddPhoto else AppIcons.Post,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         },
         modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
     )
@@ -777,25 +941,7 @@ private fun RoutePreviewRow(
 }
 
 @Composable
-private fun TagPreviewRow(
-    item: YouTagItem,
-    onClick: (() -> Unit)?,
-) {
-    ListItem(
-        headlineContent = { Text(item.placeName, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Column {
-                Text(item.label, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis)
-                if (item.pending) KeptAndPendingRow(facts = null, kept = null, pending = true)
-            }
-        },
-        leadingContent = { Icon(AppIcons.Tag, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
-    )
-}
-
-@Composable
-private fun KeptAndPendingRow(
+internal fun KeptAndPendingRow(
     facts: String?,
     kept: Kept?,
     pending: Boolean,

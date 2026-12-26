@@ -76,6 +76,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-26 **On the Bookmarks and Account pages, an entry with a name shows the name alone, not an OSM id; a nameless one shows its core-normalised link in words.** Google Maps, CoMaps and OsmAnd never show OSM ids in lists, and the homeserver may spell the same link differently.
 - 2026-11-27 **Of two same-named entries, a row shows its point when it has no summary or the other has the same one.** The summary already tells them apart otherwise.
 - 2026-11-30 **The Account page's Tag and Bookmark rows open their place on the map, with the Tag or Bookmark icon in front.** A list of places that does nothing on a tap is a dead end.
+- 2026-12-26 **Multi-select bookmark removal and Undo (`unsaveMany`, `restoreBookmarks`) queue homeserver operations before modifying phone-only bookmarks, and track each batch's removed items so an async homeserver refusal or session end keeps an Undo action for what was removed.** Deleting phone bookmarks before queueing homeserver unsaves left phone data removed without Undo when queueing failed, and a later homeserver refusal snackbar replaces the initial Undo snackbar via `makeRoom()`.
 
 ## The Bookmarks screen
 

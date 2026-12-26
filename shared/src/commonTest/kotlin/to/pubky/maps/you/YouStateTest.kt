@@ -6,6 +6,9 @@ import to.pubky.maps.account.Connection
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedTag
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.SavedRouteKind
@@ -18,9 +21,9 @@ import to.pubky.maps.write.OwnTag
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.TypedDraft
-import to.pubky.maps.write.TypedKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class YouStateTest {
@@ -151,5 +154,119 @@ class YouStateTest {
         assertEquals(listOf("Phone list"), state.collections.map { it.name })
         assertTrue(state.posts.isEmpty())
         assertTrue(state.tags.isEmpty())
+        assertFalse(state.postsKnown)
+        assertTrue(state.tagCloud.isEmpty())
+    }
+
+    @Test
+    fun postsKnownCountsHomeserverPostsAndMapsAttachments() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                offline = false,
+                posts =
+                    listOf(
+                        OwnPost(
+                            cafe,
+                            "",
+                            at = 500L,
+                            uri = "pubky://$pk/pub/social/v1/posts/p3",
+                            attachments = listOf("pubky://$pk/pub/social/v1/files/a.jpg", "pubky://$pk/pub/social/v1/files/b.jpg"),
+                            kind = "image",
+                        ),
+                    ),
+                names = mapOf(cafe to "Cafe"),
+            )
+        val cached = CachedAccount(pk, user.name, 1L, emptyList(), emptyList())
+        val settings = AppSettings()
+        val state = youUiState(AccountState.SignedIn(user, cached, Connection.Offline), own, { own.names[it] ?: it }, settings = settings)
+
+        assertTrue(state.postsKnown)
+        assertTrue(state.offline)
+        assertEquals(ServerDefaults.lists[Service.Nexus].map { it.url }, state.nexusServers)
+        val item = state.posts.single()
+        assertEquals("2 photos", item.text)
+        assertFalse(item.hasText)
+        assertTrue(item.photo)
+        assertEquals(2, item.photoAttachments.size)
+    }
+
+    @Test
+    fun tagCloudGroupsByLabelOrdersByCountThenPendingAndTellsSameNamedPlacesApart() {
+        val park = "https://www.openstreetmap.org/node/4"
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                tags =
+                    listOf(
+                        OwnTag(coop1, "groceries", pending = false),
+                        OwnTag(park, "views", pending = false),
+                        OwnTag(coop2, "groceries", pending = false),
+                        OwnTag(cafe, "coffee", pending = true),
+                        OwnTag(coop1, "coffee", pending = false),
+                        OwnTag(coop1, "coffee", pending = true),
+                        OwnTag(park, "quiet", pending = true),
+                        OwnTag(cafe, "groceries", pending = false),
+                    ),
+                names = mapOf(coop1 to "Coop", coop2 to "Coop", cafe to "Café Henrici", park to "Lindenhof"),
+                summaries = mapOf(cafe to "Café · Niederdorfstrasse 1, Zürich"),
+                points = mapOf(coop1 to GeoPoint(47.3711, 8.5411), coop2 to GeoPoint(47.3822, 8.5522)),
+            )
+        val cached = CachedAccount(pk, user.name, 1L, emptyList(), emptyList())
+
+        val state =
+            youUiState(
+                account = AccountState.SignedIn(user, cached, Connection.Online),
+                own = own,
+                placeLabel = { accountPlaceLabel(it, own.names) { s -> s } },
+            )
+
+        // groceries (3 places) > coffee (2 places, deduplicated, pending) > quiet (1, pending) > views (1, synced).
+        assertEquals(listOf("groceries", "coffee", "quiet", "views"), state.tagCloud.map { it.label })
+        assertEquals(listOf(3, 2, 1, 1), state.tagCloud.map { it.count })
+        assertEquals(listOf(false, true, true, false), state.tagCloud.map { it.hasPending })
+
+        val groceries = state.tagCloud.first()
+        assertEquals(listOf("Coop", "Coop", "Café Henrici"), groceries.places.map { it.placeName })
+        assertEquals("47.3711, 8.5411", groceries.places[0].supporting)
+        assertEquals("47.3822, 8.5522", groceries.places[1].supporting)
+        assertEquals("Café · Niederdorfstrasse 1, Zürich", groceries.places[2].supporting)
+
+        val coffee = state.tagCloud[1]
+        assertEquals(listOf(coop1, cafe), coffee.places.map { it.place })
+        assertTrue(coffee.places.all { it.pending })
+    }
+
+    @Test
+    fun tagCloudBreaksTiesByPendingAtEqualCountTwoAndTracksTagsKnown() {
+        val park = "https://www.openstreetmap.org/node/4"
+        val cached = CachedAccount(pk, user.name, 1L, emptyList(), emptyList())
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                tags =
+                    listOf(
+                        OwnTag(coop1, "synced-two", pending = false),
+                        OwnTag(coop2, "synced-two", pending = false),
+                        OwnTag(cafe, "pending-two", pending = true),
+                        OwnTag(park, "pending-two", pending = false),
+                    ),
+                names = mapOf(coop1 to "Coop", coop2 to "Coop", cafe to "Café", park to "Park"),
+            )
+
+        assertFalse(youUiState(AccountState.Loading, OwnData(), { it }).tagsKnown)
+        assertFalse(youUiState(AccountState.SignedIn(user, cached, Connection.Online), OwnData(known = false), { it }).tagsKnown)
+        assertTrue(
+            youUiState(AccountState.SignedIn(user, cached, Connection.Online, signingOut = true), OwnData(known = false), { it }).tagsKnown,
+        )
+
+        val state = youUiState(AccountState.SignedIn(user, cached, Connection.Online), own, { it })
+        assertTrue(state.tagsKnown)
+        assertEquals(listOf("pending-two", "synced-two"), state.tagCloud.map { it.label })
+        assertEquals(listOf(true, false), state.tagCloud.map { it.hasPending })
     }
 }

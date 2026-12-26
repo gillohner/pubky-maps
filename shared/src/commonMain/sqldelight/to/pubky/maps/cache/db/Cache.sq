@@ -50,11 +50,21 @@ CREATE TABLE own_list (
     list TEXT NOT NULL
 );
 
--- The user's posts that were read and are not lists: a post never changes its kind.
+-- The user's posts that were read and are neither lists nor place posts: a post never changes its kind.
 CREATE TABLE other_post (
     private INTEGER NOT NULL,
     id TEXT NOT NULL,
     PRIMARY KEY (private, id)
+);
+
+-- The user's own public note and image posts about places as last read or written.
+CREATE TABLE own_post (
+    uri TEXT NOT NULL PRIMARY KEY,
+    place TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    attachments TEXT NOT NULL
 );
 
 -- Names of places the user wrote about, for their saved places and lists.
@@ -152,6 +162,15 @@ INSERT OR REPLACE INTO other_post(private, id) VALUES (?, ?);
 
 deleteOtherPosts:
 DELETE FROM other_post;
+
+ownPosts:
+SELECT uri, place, kind, text, at, attachments FROM own_post ORDER BY at DESC, uri DESC;
+
+putOwnPost:
+INSERT OR REPLACE INTO own_post(uri, place, kind, text, at, attachments) VALUES (?, ?, ?, ?, ?, ?);
+
+deleteOwnPosts:
+DELETE FROM own_post;
 
 -- The places of the user's homeserver data a Pinakes server answered a card read for with no name (a
 -- card that is no place, or none), with when (epoch milliseconds), so a cold start does not ask about

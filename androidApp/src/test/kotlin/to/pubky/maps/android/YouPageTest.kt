@@ -208,8 +208,9 @@ class YouPageTest {
         compose.onNodeWithText("All bookmarks").assertExists()
         compose.onAllNodesWithText("Bookmarked places").assertCountEquals(0)
         scrollTo("Tags (1)")
+        compose.onNodeWithText("bench with a view").assertIsDisplayed().performClick()
+        compose.onNodeWithText("1 place").assertIsDisplayed()
         compose.onNodeWithText("47.37689, 8.54169").assertIsDisplayed()
-        compose.onNodeWithText("bench with a view").assertIsDisplayed()
     }
 
     @Test
@@ -295,8 +296,8 @@ class YouPageTest {
                 viewer = pk,
                 known = true,
                 posts = (1..5).map { i -> OwnPost("https://www.openstreetmap.org/node/$i", "Note $i", at = i.toLong(), uri = "u$i") },
-                tags = (1..4).map { i -> OwnTag("https://www.openstreetmap.org/node/$i", "tag-$i") },
-                names = (1..5).associate { i -> "https://www.openstreetmap.org/node/$i" to "Spot $i" },
+                tags = (1..15).map { i -> OwnTag("https://www.openstreetmap.org/node/$i", "tag-$i") },
+                names = (1..15).associate { i -> "https://www.openstreetmap.org/node/$i" to "Spot $i" },
             )
         val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
         show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own, dark = true)
@@ -313,10 +314,14 @@ class YouPageTest {
         compose.onNodeWithText("Show fewer").performClick()
         compose.onNodeWithText("Note 2").assertDoesNotExist()
 
-        scrollTo("Show all 4 tags")
-        compose.onNodeWithText("Show all 4 tags").performClick()
-        scrollTo("tag-4")
-        compose.onNodeWithText("tag-4").assertIsDisplayed()
+        scrollTo("Show all 15 tags")
+        compose.onNodeWithText("tag-15").assertDoesNotExist()
+        compose.onNodeWithText("Show all 15 tags").performClick()
+        scrollTo("tag-15")
+        compose.onNodeWithText("tag-15").assertIsDisplayed()
+        scrollTo("Show fewer")
+        compose.onNodeWithText("Show fewer").performClick()
+        compose.onNodeWithText("tag-15").assertDoesNotExist()
     }
 
     @Test
@@ -501,5 +506,237 @@ class YouPageTest {
         // Scroll position stays where the user was (Profile header remains scrolled off above the fold).
         compose.onNodeWithText("New collection").assertIsDisplayed()
         compose.onAllNodesWithText("Ada Lovelace").assertCountEquals(0)
+    }
+
+    @Test
+    fun postsKnownShowsCountRemovesEarlierHintAndOpensMyPosts() {
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        val now = 1_795_600_000_000L
+        var allPostsClicks = 0
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                posts =
+                    listOf(
+                        OwnPost(cafe, "Morning flat white", at = now - 2 * 3_600_000L, uri = "pubky://$pk/pub/social/v1/posts/p1"),
+                        OwnPost(
+                            bench,
+                            "",
+                            at = now - 10 * 86_400_000L,
+                            uri = "pubky://$pk/pub/social/v1/posts/p2",
+                            attachments = listOf("pubky://$pk/pub/social/v1/files/f1.jpg"),
+                            kind = "image",
+                        ),
+                    ),
+                names = mapOf(cafe to "Café Henrici", bench to "Lindenhof bench"),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedIn(user, cached, Connection.Online),
+                            own = own,
+                            placeLabel = { accountPlaceLabel(it, own.names) { s -> s } },
+                            settings =
+                                to.pubky.maps.config
+                                    .AppSettings(),
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onOpenPlace = { openedPlaces += it },
+                    onOpenAllPosts = { allPostsClicks++ },
+                    nowMillis = now,
+                    timeZone = kotlinx.datetime.TimeZone.UTC,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        scrollTo("All posts")
+        compose.onNodeWithText("Posts (2)").assertIsDisplayed()
+        compose.onNodeWithText("2 h ago").assertIsDisplayed()
+        compose.onNodeWithText("15 Nov 2026").assertIsDisplayed()
+        compose.onAllNodesWithText(EARLIER_POSTS_ON_PLACES_LINE, substring = true).assertCountEquals(0)
+        compose.onNodeWithText(PLACE_POSTS_ONLY_LINE, substring = true).assertIsDisplayed()
+        compose.onNodeWithText("All posts").performClick()
+        assertEquals(1, allPostsClicks)
+    }
+
+    @Test
+    fun tagCloudGroupsPlacesOpensTagPlacesPagePreservesScrollAndOpensPlace() {
+        val coop1 = "https://www.openstreetmap.org/node/101"
+        val coop2 = "https://www.openstreetmap.org/node/102"
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                saved =
+                    listOf(
+                        SavedEntry(cafe, Kept.Private, "Café Henrici"),
+                        SavedEntry(coop1, Kept.Private, "Coop"),
+                        SavedEntry(coop2, Kept.Phone, "Coop"),
+                        SavedEntry(bench, Kept.Phone, "Lindenhof bench"),
+                    ),
+                lists =
+                    (1..3).map { i ->
+                        OwnList("phone:$i", Kept.Phone, "Collection $i", listOf(cafe))
+                    },
+                posts =
+                    (1..4).map { i ->
+                        OwnPost(cafe, "Post $i", at = i.toLong(), uri = "p$i")
+                    },
+                tags =
+                    listOf(
+                        OwnTag(coop1, "coffee"),
+                        OwnTag(coop2, "coffee"),
+                        OwnTag(cafe, "coffee"),
+                        OwnTag(cafe, "quiet"),
+                        OwnTag(bench, "quiet"),
+                        OwnTag(bench, "views", pending = true),
+                    ),
+                names = mapOf(cafe to "Café Henrici", coop1 to "Coop", coop2 to "Coop", bench to "Lindenhof bench"),
+                summaries = mapOf(cafe to "Café · Niederdorfstrasse 1, Zürich"),
+                points = mapOf(coop1 to GeoPoint(47.3711, 8.5411), coop2 to GeoPoint(47.3822, 8.5522)),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own)
+
+        scrollTo("Tags (3)")
+        compose.onNodeWithText("Tags (3)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("coffee, 3 places").assertIsDisplayed()
+        compose.onNodeWithContentDescription("quiet, 2 places").assertIsDisplayed()
+        compose.onNodeWithContentDescription("views, 1 place, not sent yet").assertIsDisplayed()
+        for (node in compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
+            val h = node.touchBoundsInRoot.height
+            val w = node.touchBoundsInRoot.width
+            assertTrue("clickable target too small: ${w}x$h", h >= TouchTarget.value - 1f && w >= TouchTarget.value - 1f)
+        }
+
+        // Profile scrolled off before opening a tag; Back restores the same scroll position.
+        compose.onAllNodesWithText("Ada Lovelace").assertCountEquals(0)
+        compose.onNodeWithContentDescription("coffee, 3 places").performClick()
+        compose.onNodeWithText("coffee").assertIsDisplayed()
+        compose.onNodeWithText("3 places").assertIsDisplayed()
+        compose.onNodeWithText("Café · Niederdorfstrasse 1, Zürich").assertIsDisplayed()
+        compose.onNodeWithText("47.3711, 8.5411").assertIsDisplayed()
+        compose.onNodeWithText("47.3822, 8.5522").assertIsDisplayed()
+        val headings =
+            compose
+                .onAllNodes(isHeading())
+                .fetchSemanticsNodes()
+                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } }
+        assertTrue(headings.contains("coffee"))
+
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Tags (3)").assertIsDisplayed()
+        compose.onAllNodesWithText("Ada Lovelace").assertCountEquals(0)
+
+        compose.onNodeWithContentDescription("coffee, 3 places").performClick()
+        compose.onNodeWithText("Café Henrici").performClick()
+        assertEquals(listOf(cafe), openedPlaces)
+    }
+
+    @Test
+    fun tagPlacesPageClosesWhenTagRemovedOrSigningOut() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                tags = listOf(OwnTag(cafe, "coffee"), OwnTag(bench, "quiet")),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own)
+
+        scrollTo("Tags (2)")
+        compose.onNodeWithContentDescription("coffee, 1 place").performClick()
+        compose.onNodeWithText("Café Henrici").assertIsDisplayed()
+
+        // Removing the last place for this tag closes TagPlacesPage cleanly.
+        compose.runOnUiThread {
+            ownState = own.copy(tags = listOf(OwnTag(bench, "quiet")))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Tags (1)").assertIsDisplayed()
+        compose.onAllNodesWithText("Café Henrici").assertCountEquals(0)
+
+        // Signing out also clears the open tag page immediately.
+        compose.onNodeWithContentDescription("quiet, 1 place").performClick()
+        compose.onNodeWithText("47.37689, 8.54169").assertIsDisplayed()
+        compose.runOnUiThread {
+            accountState = AccountState.SignedIn(user, cached, Connection.Online, signingOut = true)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Tags (0)").assertIsDisplayed()
+    }
+
+    @Test
+    fun tagPlacesPageSurvivesStartupLoadingAndHandlesSystemBackAndNullOpenPlace() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                tags = listOf(OwnTag(cafe, "coffee"), OwnTag(bench, "coffee")),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        val restoration =
+            androidx.compose.ui.test.junit4
+                .StateRestorationTester(compose)
+        accountState = AccountState.SignedIn(user, cached, Connection.Online)
+        ownState = own
+        var enableOpenPlace by mutableStateOf(false)
+        restoration.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = accountState,
+                            own = ownState,
+                            placeLabel = { accountPlaceLabel(it, ownState.names) { s -> s } },
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onOpenPlace = if (enableOpenPlace) ({ openedPlaces += it }) else null,
+                )
+            }
+        }
+
+        scrollTo("Tags (1)")
+        compose.onNodeWithContentDescription("coffee, 2 places").performClick()
+        compose.onNodeWithText("Café Henrici").assertIsDisplayed().assertHasNoClickAction()
+
+        // Simulate process-death restoration where Account starts Loading, then SignedIn with OwnData(known = false).
+        accountState = AccountState.Loading
+        ownState = OwnData()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        compose.runOnUiThread {
+            accountState = AccountState.SignedIn(user, cached, Connection.Online)
+            ownState = OwnData(viewer = pk, known = false)
+        }
+        compose.waitForIdle()
+
+        compose.runOnUiThread {
+            enableOpenPlace = true
+            ownState = own
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("2 places").assertIsDisplayed()
+        compose.onNodeWithText("Café Henrici").assertHasClickAction()
+
+        // System Back returns from TagPlacesPage to You.
+        compose.runOnUiThread {
+            (compose as? androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>)
+                ?.activity
+                ?.onBackPressedDispatcher
+                ?.onBackPressed()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Tags (1)").assertIsDisplayed()
     }
 }

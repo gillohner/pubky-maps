@@ -3,6 +3,7 @@ package to.pubky.maps.map
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceFixtures
 import to.pubky.maps.place.PlacePageState
@@ -134,5 +135,41 @@ class DepartureStopTest {
                 category = "Tram stop",
             )
         assertNull(PlacePageState(view).departureStop)
+    }
+
+    @Test
+    fun stopFactsRefineStopKindForCombinedAndBusOnlyPlatforms() {
+        val damPoint = GeoPoint(52.3735765, 4.8915153)
+        val damLink = PlaceRef("https://www.openstreetmap.org/node/9140785825", "Dam", damPoint, null, PlaceSource.LinkText)
+        val combinedDam =
+            card("Dam", "highway/bus_stop", damPoint).copy(
+                facts = mapOf("highway" to "bus_stop", "tram" to "yes", "bus" to "yes"),
+            )
+        // Combined tram + bus platform leaves StopKind neutral so nearby TRAM platforms are not ranked below buses.
+        assertEquals(TransitStop("Dam", damPoint, null), PlacePageState(damLink, card = combinedDam).departureStop)
+
+        val busOnlyPoint = GeoPoint(52.3735426, 4.8936043)
+        val busOnlyLink = PlaceRef("https://www.openstreetmap.org/node/6841654483", "Dam", busOnlyPoint, null, PlaceSource.LinkText)
+        val busOnlyDam =
+            card("Dam", "highway/bus_stop", busOnlyPoint).copy(
+                facts = mapOf("highway" to "bus_stop", "bus" to "yes"),
+            )
+        assertEquals(TransitStop("Dam", busOnlyPoint, StopKind.Bus), PlacePageState(busOnlyLink, card = busOnlyDam).departureStop)
+
+        // A rail station carrying tram=yes and train=yes stays StopKind.Rail.
+        val stationLink = PlaceRef("https://www.openstreetmap.org/node/3", null, null, null, PlaceSource.LinkText)
+        val station =
+            card("Zürich HB", "railway/station", bahnhofplatz).copy(
+                facts = mapOf("railway" to "station", "train" to "yes", "tram" to "yes", "bus" to "yes"),
+            )
+        assertEquals(TransitStop("Zürich HB", bahnhofplatz, StopKind.Rail), PlacePageState(stationLink, card = station).departureStop)
+
+        // The same station offline, known only from the map and the details kept on the phone.
+        val offline =
+            PlacePageState(
+                PlaceRef("https://www.openstreetmap.org/node/3", "Zürich HB", bahnhofplatz, null, PlaceSource.Map, category = "Station"),
+                keptDetails = KeptDetails(mapOf("train" to "yes", "tram" to "yes", "bus" to "yes"), fetchedAt = 1_000L),
+            )
+        assertEquals(TransitStop("Zürich HB", bahnhofplatz, StopKind.Rail), offline.departureStop)
     }
 }

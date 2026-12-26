@@ -30,6 +30,7 @@ fun YouRoute(
     savedRoutes: SavedRoutesController? = null,
     onOpenRoute: ((id: String) -> Unit)? = null,
     onOpenAllRoutes: (() -> Unit)? = null,
+    onOpenAllPosts: (() -> Unit)? = null,
     settings: AppSettings? = null,
     updateReady: Boolean = false,
 ) {
@@ -79,6 +80,7 @@ fun YouRoute(
         onCreateCollection = controller?.let { c -> { name, description, kept -> c.createList(null, name, kept, description) } },
         onOpenRoute = onOpenRoute,
         onOpenAllRoutes = onOpenAllRoutes,
+        onOpenAllPosts = onOpenAllPosts,
         writeMessages = controller?.messages ?: emptyFlow(),
         routeMessages = savedRoutes?.screenMessages ?: emptyFlow(),
         updateReady = updateReady,

@@ -1,0 +1,12 @@
+-- Version 9: cache the user's own place posts and photos, and re-scan public posts once to pick up earlier ones.
+
+CREATE TABLE own_post (
+    uri TEXT NOT NULL PRIMARY KEY,
+    place TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    attachments TEXT NOT NULL
+);
+
+DELETE FROM other_post WHERE private = 0;

@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -83,7 +85,6 @@ import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
-import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
@@ -148,6 +149,7 @@ internal fun occupancyText(occupancy: TransitOccupancy?): String? {
  * the found trips so swiping left or right switches the preview on the map, plus page dots, the
  * Depart at / Arrive by button, and More.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TransitPreviewPager(
     found: RouteStatus.TransitFound,
@@ -211,33 +213,41 @@ internal fun TransitPreviewPager(
                 .padding(start = Space.lg, end = Space.xs, top = Space.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            FlowRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 TransitTimePill(
                     label = transitTimeLabel(ui.directions.transitTime, now, zone),
                     onClick = { showTimeDialog = true },
                 )
-            }
-            if (trips.size > 1) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.semantics { contentDescription = "Trip ${found.selectedIndex + 1} of ${trips.size}" },
-                ) {
-                    val maxDots = trips.size.coerceAtMost(7)
-                    for (i in 0 until maxDots) {
-                        val active = i == found.selectedIndex.coerceAtMost(maxDots - 1)
-                        Box(
+                if (trips.size > 1) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier =
                             Modifier
-                                .size(if (active) 7.dp else 5.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (active) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                    },
-                                ),
-                        )
+                                .padding(end = Space.xs)
+                                .semantics { contentDescription = "Trip ${found.selectedIndex + 1} of ${trips.size}" },
+                    ) {
+                        val maxDots = trips.size.coerceAtMost(7)
+                        for (i in 0 until maxDots) {
+                            val active = i == found.selectedIndex.coerceAtMost(maxDots - 1)
+                            Box(
+                                Modifier
+                                    .size(if (active) 7.dp else 5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (active) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                        },
+                                    ),
+                            )
+                        }
                     }
                 }
             }
@@ -291,6 +301,7 @@ internal fun TransitNoticeTimeHeader(
     TransitTimeControlRow(found = null, ui = ui, now = now, modifier = modifier)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TransitTimeControlRow(
     found: RouteStatus.TransitFound?,
@@ -313,22 +324,25 @@ private fun TransitTimeControlRow(
         modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TransitTimePill(
-            label = transitTimeLabel(ui.directions.transitTime, now, zone),
-            onClick = { showTimeDialog = true },
-        )
-        Spacer(Modifier.width(Space.md))
-        if (found != null) {
-            val count = found.plan.itineraries.size
-            val countText = if (count == 1) "1 trip" else "$count trips"
-            Text(
-                countText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
+        FlowRow(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            TransitTimePill(
+                label = transitTimeLabel(ui.directions.transitTime, now, zone),
+                onClick = { showTimeDialog = true },
             )
-        } else {
-            Spacer(Modifier.weight(1f))
+            if (found != null) {
+                val count = found.plan.itineraries.size
+                val countText = if (count == 1) "1 trip" else "$count trips"
+                Text(
+                    countText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         TransitMoreMenu(ui)
     }
@@ -363,7 +377,13 @@ private fun TransitTimePill(
             horizontalArrangement = Arrangement.spacedBy(Space.xs),
         ) {
             LabelIcon(AppIcons.Schedule)
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
             LabelIcon(AppIcons.ExpandMore)
         }
     }
@@ -420,11 +440,13 @@ internal fun TransitTripList(
         verticalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
         if (found.plan.previousCursor != null) {
-            OutlinedButton(
+            TextButton(
                 onClick = onEarlier,
                 enabled = !found.loadingEarlier,
                 modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
             ) {
+                LabelIcon(AppIcons.ExpandLess)
+                Spacer(Modifier.width(Space.xs))
                 Text(if (found.loadingEarlier) "Loading earlier…" else "Earlier")
             }
         }
@@ -448,11 +470,13 @@ internal fun TransitTripList(
             )
         }
         if (found.plan.nextCursor != null) {
-            OutlinedButton(
+            TextButton(
                 onClick = onLater,
                 enabled = !found.loadingLater,
                 modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
             ) {
+                LabelIcon(AppIcons.ExpandMore)
+                Spacer(Modifier.width(Space.xs))
                 Text(if (found.loadingLater) "Loading later…" else "Later")
             }
         }
@@ -550,18 +574,29 @@ private fun TransitTripCardContent(
 
     Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
         if (largeFont) {
-            FlowRow(
+            Column(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
-                ClockWithDelay(depText, depDelay, errorColor)
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                    verticalArrangement = Arrangement.spacedBy(Space.xs),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ClockWithDelay(depText, depDelay, errorColor)
+                    Text(
+                        "→",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ClockWithDelay(arrText, arrDelay, errorColor)
+                }
                 Text(
                     summaryText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                ClockWithDelay(arrText, arrDelay, errorColor)
             }
         } else {
             Row(
@@ -855,31 +890,31 @@ internal fun TransitTripPageHeader(
             occ,
         ).joinToString(" · ")
     val start = ui.onStart?.takeIf { ui.directions.canFollowTransit }
+    val hasMore = ui.onOpenMapData != null || ui.onReportMapError != null
 
-    Row(
-        modifier.fillMaxWidth().padding(start = Space.xs, end = Space.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = ui.onCloseTransitTrip) {
-            Icon(AppIcons.ArrowBack, contentDescription = "Back to trips")
-        }
-        NoteWithAction(
-            note = {
-                Column(Modifier.padding(vertical = Space.xs, horizontal = Space.xs)) {
+    Layout(
+        contents =
+            listOf(
+                {
+                    IconButton(onClick = ui.onCloseTransitTrip) {
+                        Icon(AppIcons.ArrowBack, contentDescription = "Back to trips")
+                    }
+                },
+                {
                     Text(
                         "$depText → $arrText",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
+                },
+                {
                     Text(
                         summary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-            },
-            action = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                },
+                {
                     if (start != null) {
                         Button(onClick = start) {
                             LabelIcon(AppIcons.Navigation)
@@ -887,11 +922,68 @@ internal fun TransitTripPageHeader(
                             Text("Start")
                         }
                     }
-                    TransitMoreMenu(ui)
-                }
-            },
-            modifier = Modifier.weight(1f),
-        )
+                },
+                {
+                    if (hasMore) {
+                        TransitMoreMenu(ui)
+                    }
+                },
+            ),
+        modifier = modifier.fillMaxWidth().padding(horizontal = Space.xs),
+    ) { (backParts, titleParts, summaryParts, startParts, moreParts), constraints ->
+        val zeroMin = constraints.copy(minWidth = 0, minHeight = 0)
+        val back = backParts.single().measure(zeroMin)
+        val more = moreParts.firstOrNull()?.measure(zeroMin)
+        val startBtn = startParts.firstOrNull()?.measure(zeroMin)
+        val titlePart = titleParts.single()
+        val summaryPart = summaryParts.single()
+        val gap = Space.sm.roundToPx()
+        val sidePad = Space.md.roundToPx()
+        val startGap = Space.xs.roundToPx()
+        val moreWidth = more?.width ?: sidePad
+        val topRowWanted =
+            back.width + titlePart.maxIntrinsicWidth(Constraints.Infinity) + (startBtn?.let { it.width + gap } ?: 0) + moreWidth
+        val summaryWanted = back.width + summaryPart.maxIntrinsicWidth(Constraints.Infinity) + sidePad
+        val totalWidth =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                maxOf(topRowWanted, summaryWanted).coerceAtLeast(constraints.minWidth)
+            }
+        val topMiddle = (totalWidth - back.width - moreWidth).coerceAtLeast(0)
+        val beside =
+            startBtn == null ||
+                titlePart.maxIntrinsicWidth(Constraints.Infinity) + gap + startBtn.width <= topMiddle
+        val titleMaxWidth =
+            if (beside && startBtn != null) {
+                (topMiddle - startBtn.width - gap).coerceAtLeast(0)
+            } else {
+                topMiddle
+            }
+        val title = titlePart.measure(Constraints(maxWidth = titleMaxWidth))
+        val topRowHeight = maxOf(back.height, title.height, more?.height ?: 0, if (beside) startBtn?.height ?: 0 else 0)
+        val summaryStart = if (beside) back.width else sidePad
+        val summaryPlaceable = summaryPart.measure(Constraints(maxWidth = (totalWidth - summaryStart - sidePad).coerceAtLeast(0)))
+        val stackedStartY = topRowHeight + summaryPlaceable.height + startGap
+        val contentHeight =
+            if (beside) {
+                topRowHeight + summaryPlaceable.height
+            } else {
+                stackedStartY + requireNotNull(startBtn).height
+            }
+        val totalHeight = contentHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(totalWidth, totalHeight) {
+            back.placeRelative(0, (topRowHeight - back.height) / 2)
+            title.placeRelative(back.width, (topRowHeight - title.height) / 2)
+            if (beside && startBtn != null) {
+                startBtn.placeRelative(totalWidth - moreWidth - startBtn.width, (topRowHeight - startBtn.height) / 2)
+            }
+            more?.placeRelative(totalWidth - more.width, (topRowHeight - more.height) / 2)
+            summaryPlaceable.placeRelative(summaryStart, topRowHeight)
+            if (!beside) {
+                requireNotNull(startBtn).placeRelative(sidePad, stackedStartY)
+            }
+        }
     }
 }
 

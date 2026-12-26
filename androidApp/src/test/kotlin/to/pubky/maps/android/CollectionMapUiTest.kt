@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -50,6 +51,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkFormat
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.LinkTarget
+import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.MapLinks
 import to.pubky.maps.links.OpenedLink
@@ -80,6 +82,7 @@ import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.ResourceView
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -648,6 +651,81 @@ class CollectionMapUiTest {
         normalSizes.forEach { size ->
             assertTrue("pin label $size exceeds 28.dp ($pinSizePx px)", size.width < pinSizePx && size.height < pinSizePx)
         }
+    }
+
+    @Test
+    fun processDeathTokenResetsSavedCollectionLinkedGenerationSoExternalLinkAtGenerationOneClosesCollection() {
+        val restoration = StateRestorationTester(compose)
+        val external =
+            PlaceRef("geo:52.5163,13.3777", "Brandenburg Gate", GeoPoint(52.5163, 13.3777), null, PlaceSource.LinkText)
+        val ovUri = "https://places.example/ov-1"
+        val ovRef = PlaceRef(ovUri, "Meiji Shrine", GeoPoint(35.6762, 139.6503), null, PlaceSource.Overture)
+        val ovList =
+            ShownCollection(
+                list = OwnList("phone:1", Kept.Phone, "Places", listOf(schober, ovUri)),
+                places =
+                    listOf(
+                        CollectionMapPlace(schober, "Conditorei Schober", "Café", GeoPoint(47.3722, 8.5446), 1, false),
+                        CollectionMapPlace(ovUri, "Meiji Shrine", NO_COLLECTION_LOCATION_TEXT, null, null, false),
+                    ),
+                placedCount = 1,
+            )
+        var linkedState by mutableStateOf(LinkedPlaceState())
+        var processToken by mutableStateOf(100L)
+        var collectionShown by mutableStateOf(true)
+        var selectPlace: ((CollectionMapPlace) -> Unit)? = null
+
+        restoration.setContent {
+            rememberCollectionMapSlot(
+                config =
+                    if (collectionShown) {
+                        CollectionMapConfig(
+                            shownUri = ovList.list.uri,
+                            requestId = 1L,
+                            onClose = { collectionShown = false },
+                        )
+                    } else {
+                        null
+                    },
+                own = OwnData(lists = listOf(ovList.list), listsKnown = true),
+                shown = if (collectionShown) ovList else null,
+                findOverturePlace = null,
+                searchOpen = false,
+                linkedPlaceOpening = linkedState.opening || (linkedState.place != null && !linkedState.place!!.viewOnly),
+                linkedPlaceGeneration = linkedState.generation,
+                latestLinkedPlaceGeneration = { linkedState.generation },
+                trackOpenedAt = null,
+                mapTaken = false,
+                hasPlacePage = false,
+                onPrepareFit = {},
+                openTapped = {},
+                openLinkedPlace = { _ ->
+                    linkedState = LinkedPlaceState(place = ovRef, generation = 1, placedAt = 100L)
+                    1
+                },
+                onPinSelect = { selectPlace = it },
+                awaitViewportSize = { DpSize(412.dp, 915.dp) },
+                fitCollection = { _, _ -> },
+                linkedGenerationToken = processToken,
+            )
+        }
+        compose.waitForIdle()
+
+        selectPlace!!(ovList.places[1])
+        compose.waitForIdle()
+        assertTrue(collectionShown)
+
+        // Activity recreation in the same process keeps the collection open for its own linked place.
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertTrue(collectionShown)
+
+        // A new process token + an external link at generation = 1 closes the collection.
+        processToken = 200L
+        linkedState = LinkedPlaceState(place = external, generation = 1, placedAt = 200L)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertFalse(collectionShown)
     }
 
     private fun pressBack() {

@@ -174,9 +174,10 @@ class SqlAccountCacheTest {
         driver.execute(null, "DROP TABLE other_tag", 0)
         driver.execute(null, "DROP TABLE not_place_page", 0)
         driver.execute(null, "DROP TABLE nameless_place", 0)
+        driver.execute(null, "DROP TABLE own_post", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO tag VALUES ('/pub/social/v1/tags/a.json', 'geo:47.1,8.5', 'bench', 10)", 0)
-        assertEquals(8L, CacheDatabase.Schema.version)
+        assertEquals(9L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 4, CacheDatabase.Schema.version)
 
@@ -197,6 +198,7 @@ class SqlAccountCacheTest {
         driver.execute(null, "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)", 0)
         driver.execute(null, "DROP TABLE not_place_page", 0)
         driver.execute(null, "DROP TABLE nameless_place", 0)
+        driver.execute(null, "DROP TABLE own_post", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO bookmark(path, place) VALUES ('/priv/social/v1/bookmarks/x.json', 'geo:1,2')", 0)
 
@@ -217,6 +219,7 @@ class SqlAccountCacheTest {
         driver.execute(null, "DROP TABLE bookmark", 0)
         driver.execute(null, "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)", 0)
         driver.execute(null, "DROP TABLE nameless_place", 0)
+        driver.execute(null, "DROP TABLE own_post", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO not_place_page VALUES ('https://news.example.org/a-story', 5)", 0)
 
@@ -236,6 +239,7 @@ class SqlAccountCacheTest {
         CacheDatabase.Schema.create(driver)
         driver.execute(null, "DROP TABLE bookmark", 0)
         driver.execute(null, "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)", 0)
+        driver.execute(null, "DROP TABLE own_post", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO bookmark VALUES ('/priv/social/v1/bookmarks/x.json', 'geo:1,2')", 0)
 

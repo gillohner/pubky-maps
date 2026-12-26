@@ -867,6 +867,15 @@ class PlaceNamesTest {
         assertEquals(listOf("https://kunsthaus.ch/"), placesToRead(tagged), "a named tag's point is not wanted")
         assertEquals(emptyList(), placesToRead(tagged.copy(points = placed.points + ("https://kunsthaus.ch/" to ZURICH_POINT))))
         assertEquals(emptyList(), placesToRead(own.copy(viewer = null)), "signed out")
+
+        val withPost =
+            own.copy(
+                posts = listOf(OwnPost("https://kunsthaus.ch/", "Nice building", at = 10L, uri = "pubky://$ME/pub/social/v1/posts/P1")),
+                saved = emptyList(),
+                tags = emptyList(),
+                lists = emptyList(),
+            )
+        assertEquals(listOf("https://kunsthaus.ch/"), placesToRead(withPost))
     }
 
     private fun nameOf(

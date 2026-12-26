@@ -198,10 +198,12 @@ class PlaceRowsLargeFontTest {
         show { You() }
         // In Bookmarks first.
         assertWholeOnMoreLines(RELATION_TEXT, times = 1)
-        // Then scroll to Tags; prefetch may still hold Bookmark's row too, and both must draw whole.
+        // Then scroll to Tags, open the tag's places page, and verify RELATION_TEXT draws whole there.
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("quiet"))
+        compose.onNodeWithText("quiet").performClick()
+        compose.waitForIdle()
         val layouts = layoutsOf(RELATION_TEXT)
-        assertTrue("expected Tags row showing $RELATION_TEXT", layouts.isNotEmpty())
+        assertTrue("expected TagPlacesPage showing $RELATION_TEXT", layouts.isNotEmpty())
         for (layout in layouts) {
             assertFalse("$RELATION_TEXT is cut", layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized))
             assertTrue("$RELATION_TEXT fits one line at 200 %, so this checks nothing", layout.lineCount > 1)

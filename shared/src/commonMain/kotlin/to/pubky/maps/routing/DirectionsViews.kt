@@ -821,7 +821,7 @@ fun RouteHeader(
 
             HeaderPart.TransitDetail -> {
                 (shownDirections.status as? RouteStatus.TransitFound)?.let {
-                    TransitTripPageHeader(it, shownUi, now, Modifier.padding(bottom = Space.xs))
+                    TransitTripPageHeader(it, shownUi, now, Modifier.padding(bottom = Space.sm))
                 }
             }
 

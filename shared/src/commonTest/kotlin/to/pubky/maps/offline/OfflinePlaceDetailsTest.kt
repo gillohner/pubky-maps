@@ -167,8 +167,9 @@ class OverpassDetailsTest {
     @Test
     fun anElementWithOnlyWikiTagsIsParsedWithoutEmptyOsmDetails() {
         val prefix = "node\t99" + "\t".repeat(OsmDetails.KEYS.size)
+        val trailingModes = "\t".repeat(TRANSIT_MODE_KEYS.size)
         val suffix = "\t".repeat(OVERPASS_DETAIL_KEYS.size)
-        val text = "$prefix\tde:Frauenkirche\tQ123\tde:Dresden\nend\t1$suffix\n"
+        val text = "$prefix\tde:Frauenkirche\tQ123\tde:Dresden$trailingModes\nend\t1$suffix\n"
         val parsed = assertNotNull(parseOverpassDetails(text))
         assertEquals(
             listOf(
@@ -180,6 +181,19 @@ class OverpassDetailsTest {
             parsed,
         )
         assertNull(OsmDetails.from(parsed.single().facts), "Wikimedia tags alone produce no empty Details section")
+    }
+
+    @Test
+    fun transitVehicleTagsAreParsedWithoutEmptyOsmDetails() {
+        val prefix = "node\t9140785825" + "\t".repeat(OsmDetails.KEYS.size + WIKI_DETAIL_KEYS.size)
+        val suffix = "\t".repeat(OVERPASS_DETAIL_KEYS.size)
+        val text = "$prefix\tyes\tyes\t\t\t\t\nend\t1$suffix\n"
+        val parsed = assertNotNull(parseOverpassDetails(text))
+        assertEquals(
+            listOf(ElementDetails(OsmId(OsmType.Node, 9140785825), mapOf("tram" to "yes", "bus" to "yes"))),
+            parsed,
+        )
+        assertNull(OsmDetails.from(parsed.single().facts), "Transit mode tags alone produce no empty Details section")
     }
 
     @Test

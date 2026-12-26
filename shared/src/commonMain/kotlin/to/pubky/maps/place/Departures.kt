@@ -36,6 +36,8 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.ResponseSizeLimit
+import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.parseMotisLegMode
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerAttempt
@@ -59,6 +61,27 @@ import kotlin.time.Instant
 /** Broad mode of a transit stop on the map, used to prefer matching MOTIS `modes` when names do not match. */
 enum class StopKind { Rail, Bus, Ferry }
 
+/** Vehicle types a street-level transit stop can serve, in display order (`"Tram and bus stop"`). */
+enum class StopVehicle(
+    val osmKey: String,
+    val label: String,
+) {
+    Tram("tram", "tram"),
+    Bus("bus", "bus"),
+    Trolleybus("trolleybus", "trolleybus"),
+    Subway("subway", "subway"),
+    Train("train", "train"),
+    Ferry("ferry", "ferry"),
+    ;
+
+    /** Whether [this] and [other] share a street-level vehicle family (MOTIS merges trolleybuses into `BUS`). */
+    internal fun matches(other: StopVehicle): Boolean = this == other || (this in BUS_VEHICLES && other in BUS_VEHICLES)
+
+    private companion object {
+        val BUS_VEHICLES = setOf(Bus, Trolleybus)
+    }
+}
+
 /** A public transport stop whose departures a place page shows: its name on the map, its point and its broad mode. */
 data class TransitStop(
     val name: String?,
@@ -80,6 +103,8 @@ data class Departure(
     val platform: String? = null,
     /** True when the timetable reports live real-time data for this departure. */
     val live: Boolean = false,
+    /** Vehicle mode reported by the timetable (`TRAM`, `BUS`, `RAIL`, ...), or null when unknown. */
+    val mode: TransitLegMode? = null,
 ) {
     /** When it is expected to leave: the timetable's time and the delay, in seconds since 1970. */
     val expected: Long get() = planned + (delay ?: 0).coerceAtLeast(0) * 60L
@@ -462,13 +487,15 @@ fun parseStationboard(json: String): StationboardAnswer {
             val platform =
                 ((stop["prognosis"] as? JsonObject)?.string("platform") ?: stop.string("platform"))?.trim()?.takeIf { it.isNotEmpty() }
             val delay = (stop["delay"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+            val category = journey.string("category")
             Departure(
-                line = lineName(journey.string("category"), journey.string("number")),
+                line = lineName(category, journey.string("number")),
                 to = to,
                 planned = planned,
                 delay = delay,
                 platform = platform,
                 live = delay != null,
+                mode = transportApiDepartureMode(category),
             )
         }
     return StationboardAnswer((root["station"] as? JsonObject)?.string("name")?.trim()?.takeIf { it.isNotEmpty() }, departures)
@@ -923,6 +950,7 @@ fun parseMotisStoptimes(json: String): MotisStoptimesAnswer {
             val platform =
                 place.string("track")?.trim()?.takeIf { it.isNotEmpty() }
                     ?: place.string("scheduledTrack")?.trim()?.takeIf { it.isNotEmpty() }
+            val mode = parseMotisDepartureMode(item.string("mode"))
             Departure(
                 line = line,
                 to = to,
@@ -930,6 +958,7 @@ fun parseMotisStoptimes(json: String): MotisStoptimesAnswer {
                 delay = delay,
                 platform = platform,
                 live = live,
+                mode = mode,
             )
         }
     return MotisStoptimesAnswer(
@@ -1010,7 +1039,25 @@ fun stopKindOf(
     cardCategory: String?,
     cardTypes: List<String>,
     category: String?,
+    facts: Map<String, String>? = null,
 ): StopKind? {
+    // A station stays a rail station whatever else stops there, with or without a card.
+    if (cardCategory == "railway/station" || cardCategory == "railway/halt") return StopKind.Rail
+    if (cardCategory == null && cardTypes.isEmpty() && category in STATION_CATEGORIES) return StopKind.Rail
+    val vehicles = stopVehiclesFromFacts(facts)
+    if (vehicles.isNotEmpty()) {
+        val hasRail = vehicles.any { it == StopVehicle.Tram || it == StopVehicle.Subway || it == StopVehicle.Train }
+        val hasBus = vehicles.any { it == StopVehicle.Bus || it == StopVehicle.Trolleybus }
+        val hasFerry = vehicles.any { it == StopVehicle.Ferry }
+        val families = listOf(hasRail, hasBus, hasFerry).count { it }
+        return when {
+            families > 1 -> null
+            hasRail -> StopKind.Rail
+            hasBus -> StopKind.Bus
+            hasFerry -> StopKind.Ferry
+            else -> null
+        }
+    }
     if (cardCategory != null) {
         val key = cardCategory.substringBefore('/')
         val value = cardCategory.substringAfter('/', "").ifEmpty { null }
@@ -1031,6 +1078,59 @@ fun stopKindOf(
     }
 }
 
+/** Vehicle types tagged `=yes` in OSM [facts] (`tram`, `bus`, `trolleybus`, `subway`, `train`, `ferry`). */
+fun stopVehiclesFromFacts(facts: Map<String, String>?): List<StopVehicle> {
+    if (facts.isNullOrEmpty()) return emptyList()
+    return StopVehicle.entries.filter { vehicle ->
+        facts[vehicle.osmKey]?.trim()?.equals("yes", ignoreCase = true) == true
+    }
+}
+
+/** Maps a MOTIS 2 departure `mode` string to a [TransitLegMode], or null when absent or unrecognised. */
+fun parseMotisDepartureMode(raw: String?): TransitLegMode? {
+    if (raw.isNullOrBlank()) return null
+    val parsed = parseMotisLegMode(raw)
+    return parsed.takeUnless { it == TransitLegMode.Other || it == TransitLegMode.Walk }
+}
+
+/** Maps a Swiss Transport API journey `category` (e.g. `"T"`, `"B"`, `"S"`, `"BAT"`) to a [TransitLegMode]. */
+fun transportApiDepartureMode(category: String?): TransitLegMode? =
+    when (category?.trim()?.uppercase()) {
+        "T" -> TransitLegMode.Tram
+        "B", "BN" -> TransitLegMode.Bus
+        "M", "M1", "M2" -> TransitLegMode.Subway
+        "BAT", "FAE", "SHIP" -> TransitLegMode.Ferry
+        "PB", "FUN", "GB", "SL" -> TransitLegMode.CableCar
+        in SWISS_RAIL_CATEGORIES -> TransitLegMode.Rail
+        else -> null
+    }
+
+private val SWISS_RAIL_CATEGORIES =
+    setOf(
+        "S",
+        "SN",
+        "IR",
+        "IC",
+        "ICE",
+        "EC",
+        "RE",
+        "R",
+        "RB",
+        "EXT",
+        "PE",
+        "ARZ",
+        "TGV",
+        "RJX",
+        "NJ",
+        "EN",
+        "GEX",
+        "BEX",
+        "VAE",
+        "TER",
+        "REX",
+    )
+
+private val STATION_CATEGORIES = setOf("Station", "Halt")
 private val RAIL_CATEGORIES =
     setOf("Station", "Halt", "Stop", "Tram stop", "Subway entrance", "Subway", "Light rail", "Monorail", "Train station", "Subway station")
 private val BUS_CATEGORIES = setOf("Bus stop", "Bus station")
@@ -1059,7 +1159,11 @@ data class DeparturesState(
     val loading: Boolean = true,
     /** Why the last question left [board] as it was; null when it brought the board shown. */
     val notUpdated: NotUpdated? = null,
+    /** Every vehicle mode seen here while the stop is open, so its kind does not change back as rows leave. */
+    val modes: Set<TransitLegMode> = board.vehicleModes(),
 )
+
+private fun StopBoard?.vehicleModes(): Set<TransitLegMode> = this?.departures.orEmpty().mapNotNullTo(mutableSetOf()) { it.mode }
 
 /** Why a stop's departures were not updated. */
 enum class NotUpdated {
@@ -1145,10 +1249,12 @@ class DeparturesController(
                     mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.Unreachable)
                     return
                 }
-            val shown = mutableState.value?.board
+            val before = mutableState.value
+            val shown = before?.board
             when {
                 answer is DeparturesAnswer.Found && (answer.board != null || shown == null) -> {
-                    val next = DeparturesState(stop, answer.board, loading = false)
+                    val modes = before?.modes.orEmpty() + answer.board.vehicleModes()
+                    val next = DeparturesState(stop, answer.board, loading = false, modes = modes)
                     mutableState.value = next
                     putCache(stop, CachedBoard(key, clock.now(), next))
                     health?.recovered(ServicePart.Departures)

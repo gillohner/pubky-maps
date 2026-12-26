@@ -116,6 +116,20 @@ data class OwnList(
 }
 
 /**
+ * One of the user's own public `note` or `image` posts about a place, kept in the account cache so
+ * it shows offline and at start before the homeserver answers again.
+ */
+@Serializable
+data class CachedOwnPost(
+    val uri: String,
+    val place: String,
+    val kind: String,
+    val text: String,
+    val at: Long,
+    val attachments: List<String> = emptyList(),
+)
+
+/**
  * Revisions to an existing collection ([OwnList]): non-null fields update those aspects without
  * dropping places added concurrently on another device.
  */

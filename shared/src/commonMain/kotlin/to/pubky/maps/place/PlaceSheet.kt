@@ -222,7 +222,13 @@ fun PlaceSheet(
                 PlaceOrRoute(routeShown) { showsRoute ->
                     val ui = route ?: keptRoute
                     if (showsRoute && ui != null) {
-                        RouteHeader(ui, page.title, stepShown = rest == SheetStop.Lowest)
+                        // Keep Lowest preview active from frame 1 and when a tall large-font preview folds Lowest into Half.
+                        RouteHeader(
+                            ui,
+                            page.title,
+                            stepShown =
+                                stop != SheetStop.Hidden && (stop == SheetStop.Lowest || rest == SheetStop.Lowest),
+                        )
                     } else {
                         PlaceHeader(
                             page,

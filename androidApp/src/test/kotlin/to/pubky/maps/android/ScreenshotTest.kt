@@ -16,6 +16,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
+import kotlinx.datetime.TimeZone
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -240,10 +241,12 @@ class ScreenshotTest {
         updateReady: Boolean = false,
     ) {
         val isSignedIn = account is AccountState.SignedIn
+        val now = 1_795_600_000_000L
         val own =
             OwnData(
                 viewer = if (isSignedIn) user.publicKey else null,
                 known = isSignedIn,
+                postsKnown = isSignedIn,
                 saved =
                     listOf(
                         SavedEntry(cafeUri, Kept.Private, "Café Henrici", summary = "Café · Niederdorfstrasse 1, Zürich"),
@@ -266,14 +269,19 @@ class ScreenshotTest {
                         OwnPost(
                             cafeUri,
                             "Sunny terrace and great flat white.",
-                            at = 200L,
+                            at = now - 2 * 3_600_000L,
                             uri = "pubky://${user.publicKey}/pub/social/v1/posts/p1",
                         ),
-                        OwnPost(lindenhofUri, "", at = 150L, uri = null, photoFile = "/tmp/view.jpg"),
+                        OwnPost(lindenhofUri, "", at = now - 20 * 86_400_000L, uri = null, photoFile = "/tmp/view.jpg"),
                     ),
                 typedPosts =
                     listOf(
-                        OwnTypedPost(cafeUri, TypedDraft.Review(rating = 5, text = "Friendly staff"), at = 180L, uri = "u"),
+                        OwnTypedPost(
+                            cafeUri,
+                            TypedDraft.Review(rating = 5, text = "Friendly staff"),
+                            at = now - 5 * 86_400_000L,
+                            uri = "u",
+                        ),
                     ),
                 tags =
                     listOf(
@@ -299,7 +307,10 @@ class ScreenshotTest {
             onOpenCollection = {},
             onOpenAllCollections = {},
             onCreateCollection = { _, _, _ -> },
+            onOpenAllPosts = if (isSignedIn) ({}) else null,
             updateReady = updateReady,
+            nowMillis = now,
+            timeZone = TimeZone.UTC,
         )
     }
 

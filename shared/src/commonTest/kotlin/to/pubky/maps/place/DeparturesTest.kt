@@ -21,6 +21,7 @@ import okio.Path.Companion.toPath
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.search.searchUserAgent
 import to.pubky.maps.status.ServiceHealth
@@ -113,12 +114,22 @@ class DeparturesTest {
         val tram = parseStationboard(bahnhofplatz)
         assertEquals("Zürich, Bahnhofplatz/HB", tram.stop)
         assertEquals(13, tram.departures.size)
-        assertEquals(Departure("Tram 3", "Zürich, Klusplatz", 1796132820), tram.departures.first())
+        assertEquals(Departure("Tram 3", "Zürich, Klusplatz", 1796132820, mode = TransitLegMode.Tram), tram.departures.first())
         assertEquals("Bus 31", tram.departures[1].line)
+        assertEquals(TransitLegMode.Bus, tram.departures[1].mode)
         val trains = parseStationboard(hb)
-        assertEquals(Departure("S2", "Ziegelbrücke", 1796132820, platform = "32"), trains.departures.first())
-        assertEquals(Departure("S19", "Effretikon", 1796132940, delay = 0, platform = "34", live = true), trains.departures[3])
-        assertEquals(Departure("IR 36", "Zürich Flughafen", 1796133120, platform = "33"), trains.departures[6])
+        assertEquals(
+            Departure("S2", "Ziegelbrücke", 1796132820, platform = "32", mode = TransitLegMode.Rail),
+            trains.departures.first(),
+        )
+        assertEquals(
+            Departure("S19", "Effretikon", 1796132940, delay = 0, platform = "34", live = true, mode = TransitLegMode.Rail),
+            trains.departures[3],
+        )
+        assertEquals(
+            Departure("IR 36", "Zürich Flughafen", 1796133120, platform = "33", mode = TransitLegMode.Rail),
+            trains.departures[6],
+        )
     }
 
     @Test
@@ -133,8 +144,8 @@ class DeparturesTest {
         val departures = parseStationboard(answer).departures
         assertEquals(
             listOf(
-                Departure("IC 5", "Genève-Aéroport", 100, delay = 3, platform = "34", live = true),
-                Departure("BAT", "Rapperswil", 200),
+                Departure("IC 5", "Genève-Aéroport", 100, delay = 3, platform = "34", live = true, mode = TransitLegMode.Rail),
+                Departure("BAT", "Rapperswil", 200, mode = TransitLegMode.Ferry),
             ),
             departures,
         )
@@ -446,6 +457,27 @@ class DeparturesTest {
             runCurrent()
             assertEquals(2, asked)
             assertNull(controller.state.value)
+        }
+
+    @Test
+    fun anOpenStopKeepsEveryVehicleSeenWhileItsRowsChange() =
+        runTest {
+            val tram = Departure("Tram 3", "Zürich, Klusplatz", 1796132820, mode = TransitLegMode.Tram)
+            val bus = Departure("N1", "Zürich, Zoo", 1796133120, mode = TransitLegMode.Bus)
+            var answer = StopBoard("Zürich, Bahnhofplatz/HB", listOf(tram, bus))
+            val controller = DeparturesController({ DeparturesAnswer.Found(answer) }, backgroundScope)
+            watch(controller)
+            controller.open(tramStop)
+            runCurrent()
+            answer = StopBoard("Zürich, Bahnhofplatz/HB", listOf(tram))
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(answer, controller.state.value?.board)
+            assertEquals(setOf(TransitLegMode.Tram, TransitLegMode.Bus), controller.state.value?.modes)
+            // Another stop starts with its own vehicles.
+            controller.open(central)
+            runCurrent()
+            assertEquals(setOf(TransitLegMode.Tram), controller.state.value?.modes)
         }
 
     /** The page on screen: the map collects the departures. */
@@ -1480,5 +1512,56 @@ class DeparturesTest {
             }"""
         val departures = parseMotisStoptimes(stoptimes).departures
         assertEquals(listOf("Train", "Subway", "9627", "12345"), departures.map { it.line })
+        assertEquals(
+            listOf(
+                TransitLegMode.RegionalRail,
+                TransitLegMode.Subway,
+                TransitLegMode.RegionalRail,
+                TransitLegMode.RegionalRail,
+            ),
+            departures.map { it.mode },
+        )
+    }
+
+    @Test
+    fun motisStoptimesParsesVehicleModesAndTalkBackNamesUnprefixedLines() {
+        val stoptimes =
+            """{
+              "place":{"name":"Amsterdam, Dam","tz":"Europe/Brussels"},
+              "stopTimes":[
+                {"mode":"TRAM","routeShortName":"17","headsign":"Centraal Station","realTime":true,"place":{"scheduledDeparture":"2026-12-26T06:11:00Z","departure":"2026-12-26T06:11:00Z"}},
+                {"mode":"LIGHT_RAIL","routeShortName":"51","headsign":"Isolatorweg","realTime":false,"place":{"scheduledDeparture":"2026-12-26T06:15:00Z","departure":"2026-12-26T06:15:00Z"}},
+                {"mode":"TROLLEYBUS","routeShortName":"3","headsign":"Station","realTime":false,"place":{"scheduledDeparture":"2026-12-26T06:20:00Z","departure":"2026-12-26T06:20:00Z"}},
+                {"mode":"FERRY","routeShortName":"F3","headsign":"Buiksloterweg","realTime":false,"place":{"scheduledDeparture":"2026-12-26T06:25:00Z","departure":"2026-12-26T06:25:00Z"}}
+              ]
+            }"""
+        val departures = parseMotisStoptimes(stoptimes).departures
+        assertEquals(
+            listOf(TransitLegMode.Tram, TransitLegMode.Tram, TransitLegMode.Bus, TransitLegMode.Ferry),
+            departures.map { it.mode },
+        )
+        val now = Instant.parse("2026-12-26T06:09:00Z").epochSeconds
+        val brussels = TimeZone.of("Europe/Brussels")
+        assertEquals(
+            "Tram 17 to Centraal Station at 07:11, live, in 2 min",
+            departureDescription(departures.first(), now, brussels),
+        )
+        // A line that already starts with its vehicle word does not repeat it.
+        assertEquals(
+            "Tram 3 to Zürich, Klusplatz at 07:11, in 2 min",
+            departureDescription(Departure("Tram 3", "Zürich, Klusplatz", now + 120, mode = TransitLegMode.Tram), now, brussels),
+        )
+        assertEquals(
+            "Metro to U Turmstr. at 07:11, in 2 min",
+            departureDescription(Departure("Metro", "U Turmstr.", now + 120, mode = TransitLegMode.Subway), now, brussels),
+        )
+        assertEquals(
+            "Monorail to Haneda at 07:11, in 2 min",
+            departureDescription(Departure("Monorail", "Haneda", now + 120, mode = TransitLegMode.Rail), now, brussels),
+        )
+        assertEquals(
+            "Funicular to Polybahn at 07:11, in 2 min",
+            departureDescription(Departure("Funicular", "Polybahn", now + 120, mode = TransitLegMode.CableCar), now, brussels),
+        )
     }
 }

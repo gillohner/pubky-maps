@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.fitBoundingBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
@@ -200,16 +201,7 @@ data class TransitLeg(
     fun allStops(): List<TransitStopPoint> = listOf(from) + intermediateStops + listOf(to)
 
     /** Bounding box around this leg's geometry or endpoints. */
-    fun boundingBox(): BoundingBox? {
-        val pts = points.ifEmpty { allStops().mapNotNull { it.point } }
-        if (pts.isEmpty()) return null
-        return BoundingBox(
-            west = pts.minOf { it.lon },
-            south = pts.minOf { it.lat },
-            east = pts.maxOf { it.lon },
-            north = pts.maxOf { it.lat },
-        )
-    }
+    fun boundingBox(): BoundingBox? = fitBoundingBox(points.ifEmpty { allStops().mapNotNull { it.point } })
 }
 
 /** SBB / Opendata.ch train occupancy levels (`1` = low, `2` = medium, `3` = high). */
@@ -296,16 +288,7 @@ data class TransitItinerary(
         return dep to arr
     }
 
-    fun boundingBox(): BoundingBox? {
-        val pts = allPoints
-        if (pts.isEmpty()) return null
-        return BoundingBox(
-            west = pts.minOf { it.lon },
-            south = pts.minOf { it.lat },
-            east = pts.maxOf { it.lon },
-            north = pts.maxOf { it.lat },
-        )
-    }
+    fun boundingBox(): BoundingBox? = fitBoundingBox(allPoints)
 }
 
 /** A page of transit itineraries from [server], with cursors for Earlier and Later. */
@@ -413,13 +396,13 @@ fun parseMotisLegMode(raw: String?): TransitLegMode =
     when (raw?.trim()?.uppercase()) {
         "WALK" -> TransitLegMode.Walk
         "HIGHSPEED_RAIL" -> TransitLegMode.HighSpeedRail
-        "REGIONAL_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "SUBURBAN" -> TransitLegMode.RegionalRail
-        "RAIL" -> TransitLegMode.Rail
+        "REGIONAL_RAIL", "REGIONAL_FAST_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "SUBURBAN" -> TransitLegMode.RegionalRail
+        "RAIL", "MONORAIL" -> TransitLegMode.Rail
         "SUBWAY", "METRO" -> TransitLegMode.Subway
-        "TRAM" -> TransitLegMode.Tram
-        "BUS", "COACH" -> TransitLegMode.Bus
+        "TRAM", "LIGHT_RAIL" -> TransitLegMode.Tram
+        "BUS", "COACH", "TROLLEYBUS" -> TransitLegMode.Bus
         "FERRY" -> TransitLegMode.Ferry
-        "CABLE_CAR", "GONDOLA", "FUNICULAR", "AERIAL_LIFT" -> TransitLegMode.CableCar
+        "CABLE_CAR", "GONDOLA", "FUNICULAR", "AERIAL_LIFT", "AREAL_LIFT" -> TransitLegMode.CableCar
         else -> TransitLegMode.Other
     }
 

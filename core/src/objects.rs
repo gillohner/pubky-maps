@@ -432,6 +432,54 @@ pub(crate) fn collection_of(post_json: &str) -> Option<PubkySocialCollectionCont
     serde_json::from_str(&post.content).ok()
 }
 
+/// A user's `note` or `image` post about a place, read back from a stored version.
+pub(crate) struct ScannedPlacePost {
+    pub place: String,
+    pub kind: String,
+    pub content: String,
+    pub at: i64,
+    pub attachments: Vec<String>,
+}
+
+/// Reads a stored `note` or `image` post if its `parent` or `embed` is a place on a map
+/// ([`may_be_map_place`]). `None` for other post kinds or non-place posts.
+pub(crate) fn place_post_of(id: &str, post_json: &str) -> Option<ScannedPlacePost> {
+    let post: PubkySocialPost = serde_json::from_str(post_json).ok()?;
+    let (kind, primary, secondary) = match post.kind {
+        PubkySocialPostKind::Note => ("note", post.parent.as_deref(), post.embed.as_deref()),
+        PubkySocialPostKind::Image => ("image", post.embed.as_deref(), post.parent.as_deref()),
+        _ => return None,
+    };
+    let raw_place = [primary, secondary]
+        .into_iter()
+        .flatten()
+        .find(|uri| may_be_map_place(uri))?;
+    let place = normalize_place_uri(raw_place.to_string()).ok()?;
+    let content = pubky_social_specs::frozen_trim(&post.content).to_string();
+    let attachments: Vec<String> = post
+        .attachments
+        .into_iter()
+        .map(|attachment| attachment.uri)
+        .collect();
+    if kind == "note" && content.is_empty() {
+        return None;
+    }
+    if kind == "image" && attachments.is_empty() && content.is_empty() {
+        return None;
+    }
+    let at = pubky_social_specs::validate_timestamp_id_format(id)
+        .ok()
+        .map(|us| (us / 1000).max(0))
+        .unwrap_or(0);
+    Some(ScannedPlacePost {
+        place,
+        kind: kind.to_string(),
+        content,
+        at,
+        attachments,
+    })
+}
+
 /// The kind of a stored post, `None` when it is not a post.
 pub(crate) fn post_kind_of(post_json: &str) -> Option<PubkySocialPostKind> {
     serde_json::from_str::<PubkySocialPost>(post_json)
@@ -1633,5 +1681,52 @@ mod tests {
         assert_eq!(post_kind_of(&review.json), Some(PubkySocialPostKind::Note));
         assert!(collection_of("not json").is_none());
         assert_eq!(post_kind_of("[1]"), None);
+    }
+
+    #[test]
+    fn place_posts_read_note_and_image_with_place_and_skip_non_places() {
+        let review = build_review(
+            AUTHOR.into(),
+            "https://osm.org/node/42/".into(),
+            "  Great espresso  ".into(),
+        )
+        .unwrap();
+        let parsed_review = place_post_of(&review.id, &review.json).expect("review");
+        assert_eq!(parsed_review.place, "https://www.openstreetmap.org/node/42");
+        assert_eq!(parsed_review.kind, "note");
+        assert_eq!(parsed_review.content, "Great espresso");
+        assert!(parsed_review.at > 0);
+        assert!(parsed_review.attachments.is_empty());
+
+        let file = build_photo_file(
+            AUTHOR.into(),
+            b"\xFF\xD8\xFF\xE0".to_vec(),
+            "image/jpeg".into(),
+        )
+        .unwrap();
+        let photo_post = build_photo_post(
+            AUTHOR.into(),
+            "geo:47.376870,8.541690".into(),
+            vec![PhotoAttachment {
+                file_uri: file.uri.clone(),
+                alt: Some("Front".into()),
+            }],
+            None,
+        )
+        .unwrap();
+        let parsed_photo = place_post_of(&photo_post.id, &photo_post.json).expect("photo");
+        assert_eq!(parsed_photo.place, "geo:47.37687,8.54169");
+        assert_eq!(parsed_photo.kind, "image");
+        assert_eq!(parsed_photo.content, "");
+        assert_eq!(parsed_photo.attachments, vec![file.uri]);
+
+        let status = PubkySocialPost::new(
+            "Just saying hello".into(),
+            PubkySocialPostKind::Note,
+            Some(format!("pubky://{AUTHOR}/pub/pubky.app/posts/0034A0000001")),
+            None,
+            vec![],
+        );
+        assert!(place_post_of("0034A0000002", &serde_json::to_string(&status).unwrap()).is_none());
     }
 }

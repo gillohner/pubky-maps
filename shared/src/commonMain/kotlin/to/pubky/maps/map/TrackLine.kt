@@ -97,7 +97,7 @@ internal fun TrackProfileMark(point: GeoPoint) {
 }
 
 /** A point marked on the profile of the track opened as [openedAt]: [fraction] of the way along it (0 to 1). */
-internal data class TrackMarkAt(
+data class TrackMarkAt(
     val openedAt: Long,
     val fraction: Double,
 )
@@ -179,24 +179,13 @@ internal val TrackMarkAtSaver =
     )
 
 /**
- * The box around every point of [track], for the map to fit it; at least [TRACK_MIN_SPAN_DEGREES]
- * across each way, so a track of a few metres shows in its street, not at the map's closest zoom.
+ * The box around every point of [track], for the map to fit it along the shortest longitude arc; at
+ * least [TRACK_MIN_SPAN_DEGREES] across each way, so a track of a few metres shows in its street,
+ * not at the map's closest zoom.
  */
-internal fun trackBounds(track: Track): BoundingBox {
-    val points = track.points
-    val west = points.minOf { it.lon }
-    val south = points.minOf { it.lat }
-    val east = points.maxOf { it.lon }
-    val north = points.maxOf { it.lat }
-    val padLon = ((TRACK_MIN_SPAN_DEGREES - (east - west)) / 2).coerceAtLeast(0.0)
-    val padLat = ((TRACK_MIN_SPAN_DEGREES - (north - south)) / 2).coerceAtLeast(0.0)
-    return BoundingBox(
-        west = (west - padLon).coerceAtLeast(-180.0),
-        south = (south - padLat).coerceAtLeast(-90.0),
-        east = (east + padLon).coerceAtMost(180.0),
-        north = (north + padLat).coerceAtMost(90.0),
-    )
-}
+internal fun trackBounds(track: Track): BoundingBox =
+    fitBoundingBox(track.points, minSpanDegrees = TRACK_MIN_SPAN_DEGREES)
+        ?: BoundingBox(west = 0.0, south = 0.0, east = 0.0, north = 0.0)
 
 /** Whether the map fits the track open now, and the opening it then counts as fitted. */
 internal data class TrackFit(
@@ -249,7 +238,7 @@ internal fun showsTrackCard(
 ): Boolean = !placeOpen && !searchOpen && !mapTaken
 
 /** The place card last laid out: the opening of the track it is the card of ([placedFor]), and the [cover] the map screen measured with it. */
-internal data class CardLaidOut(
+data class CardLaidOut(
     val placedFor: Long,
     val cover: Dp?,
 )

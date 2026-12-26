@@ -8,6 +8,7 @@ import kotlinx.datetime.plus
 import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
+import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.search.EventTime
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.eventTimeText
@@ -18,15 +19,93 @@ import kotlin.time.Instant
 // What the place page says, as plain functions of its state, so the wording is tested without
 // Compose. Times are in the phone's time zone and the 24-hour clock, as OpenStreetMap writes hours.
 
-/** What the place is, in words: OSM's category, else the card's schema.org type, else what the opener knew. */
-fun PlacePageState.categoryText(): String? {
+/**
+ * What the place is, in words: OSM's category, else the card's schema.org type, else what the opener knew.
+ * For street-level transit stops and platforms, `tram`, `bus`, `trolleybus`, `subway`, `train` and
+ * `ferry` = `yes` tags (and, when missing or single-mode mismatched, the loaded [departures]) name the
+ * vehicles served ("Tram and bus stop") without altering rail/bus/ferry stations.
+ */
+fun PlacePageState.categoryText(departures: DeparturesState? = null): String? {
     val osm =
         card?.category?.let { category ->
             val key = category.substringBefore('/', "")
             val value = category.substringAfter('/', "")
             categoryOf(key.ifEmpty { null }, value.ifEmpty { null }, photonType = null)
         }
-    return osm ?: card?.type?.let(::schemaTypeLabel) ?: place.category
+    val base = osm ?: card?.type?.let(::schemaTypeLabel) ?: place.category
+    return stopCategoryText(base, departures) ?: base
+}
+
+/** OpenStreetMap tags known for this page: kept offline details overridden by the Pinakes card's own facts. */
+internal fun PlacePageState.transitFacts(): Map<String, String> =
+    buildMap {
+        keptDetails?.facts?.let(::putAll)
+        card?.facts?.let(::putAll)
+    }
+
+private val STOP_CATEGORY_BASES = setOf("Bus stop", "Tram stop", "Stop", "Platform", "Stop position", "Pole")
+
+private fun PlacePageState.stopCategoryText(
+    base: String?,
+    departures: DeparturesState?,
+): String? {
+    if (place.source == PlaceSource.Coordinates || base !in STOP_CATEGORY_BASES) return null
+    val osmModes = stopVehiclesFromFacts(transitFacts())
+    val depModes = departureVehicles(departures)
+    val chosen =
+        when {
+            osmModes.size >= 2 -> {
+                val extra = depModes.filterNot { dep -> osmModes.any { osm -> dep.matches(osm) } }
+                if (extra.isEmpty()) osmModes else (osmModes + extra).distinct().sortedBy { it.ordinal }
+            }
+
+            osmModes.size == 1 -> {
+                val osmMode = osmModes.single()
+                if (depModes.isNotEmpty() && depModes.any { !it.matches(osmMode) }) depModes else osmModes
+            }
+
+            depModes.isNotEmpty() -> {
+                depModes
+            }
+
+            else -> {
+                return null
+            }
+        }
+    return formatStopVehicles(chosen)
+}
+
+private fun PlacePageState.departureVehicles(departures: DeparturesState?): List<StopVehicle> {
+    if (departures?.board == null) return emptyList()
+    val point = place.point?.takeIf { place.pinned } ?: card?.point
+    if (point == null || departures.stop.point != point) return emptyList()
+    return departures.modes
+        .mapNotNull(::stopVehicleOf)
+        .distinct()
+        .sortedBy { it.ordinal }
+}
+
+private fun stopVehicleOf(mode: TransitLegMode?): StopVehicle? =
+    when (mode) {
+        TransitLegMode.Tram -> StopVehicle.Tram
+        TransitLegMode.Bus -> StopVehicle.Bus
+        TransitLegMode.Subway -> StopVehicle.Subway
+        TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail -> StopVehicle.Train
+        TransitLegMode.Ferry -> StopVehicle.Ferry
+        TransitLegMode.Walk, TransitLegMode.CableCar, TransitLegMode.Other, null -> null
+    }
+
+internal fun formatStopVehicles(vehicles: List<StopVehicle>): String {
+    val words =
+        vehicles.mapIndexed { index, vehicle ->
+            if (index == 0) vehicle.label.replaceFirstChar { it.uppercaseChar() } else vehicle.label
+        }
+    return when (words.size) {
+        0 -> ""
+        1 -> "${words[0]} stop"
+        2 -> "${words[0]} and ${words[1]} stop"
+        else -> "${words.dropLast(1).joinToString(", ")} and ${words.last()} stop"
+    }
 }
 
 /** The page's title: the card's name, else what the place was opened as. */

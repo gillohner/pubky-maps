@@ -79,7 +79,6 @@ import org.maplibre.compose.overlay.ScaleBarMeasures
 import org.maplibre.compose.sources.VectorTileSourceHandle
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.compose.util.DpPadding
-import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
@@ -164,6 +163,7 @@ import to.pubky.maps.place.summarizeForests
 import to.pubky.maps.place.summary
 import to.pubky.maps.place.summaryPartial
 import to.pubky.maps.place.title
+import to.pubky.maps.place.transitFacts
 import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
@@ -724,16 +724,16 @@ fun MapRoute(
         snackbarHostState = snackbarHostState,
     )
     // A place from a link or a search replaces a tapped one (multi-stop routes set tapped themselves).
-    var handledLinkGeneration by remember { mutableIntStateOf(0) }
-    LaunchedEffect(linkedPlace.placedAt, linkOpening, linkedPlace.place, linkedPlace.generation) {
-        if (linkOpening || linkedPlace.place != null) {
-            tapped = null
-            if (linkedPlace.generation != handledLinkGeneration && directions?.directions?.value?.guiding != true) {
-                directions?.close()
-            }
-            handledLinkGeneration = linkedPlace.generation
-        }
-    }
+    HandleLinkedPlaceEffect(
+        linkedPlace = linkedPlace,
+        linkOpening = linkOpening,
+        fromCollection =
+            ui.collectionLinkedGenState.value != null &&
+                linkedPlace.generation == ui.collectionLinkedGenState.value &&
+                linkedPlace.route == null,
+        directions = directions,
+        onClearTapped = { tapped = null },
+    )
     LaunchedEffect(clusterTarget) {
         val target = clusterTarget ?: return@LaunchedEffect
         clusterTarget = null
@@ -1467,15 +1467,12 @@ private fun rememberMapSearch(
         // A lone result gets a small box around it, so it too lands clear of the sheet or the panel (the
         // fit padding is for this move only; camera padding would stay for every later move).
         val margin = if (near.size == 1) LONE_RESULT_MARGIN_DEGREES else 0.0
-        moves.toFit(
-            BoundingBox(
-                west = near.minOf { it.lon } - margin,
-                south = near.minOf { it.lat } - margin,
-                east = near.maxOf { it.lon } + margin,
-                north = near.maxOf { it.lat } + margin,
-            ),
-            CameraFit(fitPadding = resultsFitPadding(mapState.viewport?.size)),
-        )
+        fitBoundingBox(near, marginDegrees = margin)?.let { bounds ->
+            moves.toFit(
+                bounds,
+                CameraFit(fitPadding = resultsFitPadding(mapState.viewport?.size)),
+            )
+        }
     }
 
     // A pan or zoom by the user while search is open: the results then offer "Search this area".
@@ -1649,6 +1646,7 @@ internal fun rememberPlacePage(
     typedPostsGrant: TypedPostsGrant,
     opening: Boolean,
     offlineMode: Boolean,
+    nexusServers: List<String> = emptyList(),
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     val currentPlaceUri by rememberUpdatedState(shown?.place?.uri)
@@ -1826,6 +1824,7 @@ internal fun rememberPlacePage(
             onWebsitePreviewVisible = places.pages::loadWebsitePreview,
             offlineMode = offlineMode,
             lookUpSites = openIn?.lookUpSites ?: LookUpSite.entries.toSet(),
+            nexusServers = nexusServers,
         )
     val activeDraft = composer.activeDraft()
     return placePageSlot(
@@ -1966,7 +1965,7 @@ internal val PlacePageState.departureStop: TransitStop?
         val point = placePoint ?: return null
         val cardTypes = card?.typePath.orEmpty().ifEmpty { listOfNotNull(card?.type) }
         if (!isTransitStop(card?.category, cardTypes, place.category)) return null
-        return TransitStop(card?.name ?: place.name, point, stopKindOf(card?.category, cardTypes, place.category))
+        return TransitStop(card?.name ?: place.name, point, stopKindOf(card?.category, cardTypes, place.category, transitFacts()))
     }
 
 /**
@@ -3247,15 +3246,12 @@ private fun rememberMapDirections(
             return@LaunchedEffect
         }
         dir.routeFitted(route)
-        moves.toFit(
-            BoundingBox(
-                west = route.points.minOf { it.lon },
-                south = route.points.minOf { it.lat },
-                east = route.points.maxOf { it.lon },
-                north = route.points.maxOf { it.lat },
-            ),
-            CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)),
-        )
+        routeBounds(route.points)?.let { bounds ->
+            moves.toFit(
+                bounds,
+                CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)),
+            )
+        }
     }
     LaunchedEffect(directionsState?.shownTransitLine?.id, directionsState?.request) {
         val dir = directions ?: return@LaunchedEffect
@@ -3595,6 +3591,51 @@ internal fun rememberOpenTrackUi(
     mapState: MapState,
     moves: CameraMoves,
 ): PlacePageSlot? {
+    // A mark the profile moves out of the map left in view pans the map to it, as OsmAnd's track chart does.
+    val openTrack by rememberUpdatedState(track)
+    val currentTrackMark by rememberUpdatedState(trackMark)
+    LaunchedEffect(mapState) {
+        keepTrackMarkInView(snapshotFlow { trackMarkPoint(openTrack, currentTrackMark) }, mapState.keepInViewMap(moves), cardCover)
+    }
+    return rememberOpenTrackSlot(
+        track = track,
+        onCloseTrack = onCloseTrack,
+        onShareTrack = onShareTrack,
+        trackSaved = trackSaved,
+        onSaveTrack = onSaveTrack,
+        placeOpen = placeOpen,
+        searchOpen = searchOpen,
+        mapTaken = mapTaken,
+        hasPlacePage = hasPlacePage,
+        trackMark = trackMark,
+        onTrackMarkChange = onTrackMarkChange,
+        onCardPlacedFor = onCardPlacedFor,
+        startDirections = startDirections,
+        openTapped = openTapped,
+    )
+}
+
+/**
+ * The open track's sheet/panel slot and Back/mark effects without MapLibre dependencies, so
+ * Robolectric tests can verify card visibility, Back closing, mark clearing and Directions to start.
+ */
+@Composable
+fun rememberOpenTrackSlot(
+    track: OpenTrack?,
+    onCloseTrack: () -> Unit,
+    onShareTrack: (() -> Unit)?,
+    trackSaved: Boolean,
+    onSaveTrack: (() -> Unit)?,
+    placeOpen: Boolean,
+    searchOpen: Boolean,
+    mapTaken: Boolean,
+    hasPlacePage: Boolean,
+    trackMark: TrackMarkAt?,
+    onTrackMarkChange: (TrackMarkAt?) -> Unit,
+    onCardPlacedFor: (Long) -> Unit,
+    startDirections: StartDirections?,
+    openTapped: (PlaceRef) -> Unit,
+): PlacePageSlot? {
     // The track's card shows on a map with no place, search, guidance or area picker open on it.
     val trackCard =
         track?.takeIf {
@@ -3612,12 +3653,6 @@ internal fun rememberOpenTrackUi(
     // A place, a search or directions over the track take its mark away with its card.
     val trackCardShown = trackCard != null
     LaunchedEffect(trackCardShown) { onTrackMarkChange(keptTrackMark(trackMark, trackCardShown)) }
-    // A mark the profile moves out of the map left in view pans the map to it, as OsmAnd's track chart does.
-    val openTrack by rememberUpdatedState(track)
-    val currentTrackMark by rememberUpdatedState(trackMark)
-    LaunchedEffect(mapState) {
-        keepTrackMarkInView(snapshotFlow { trackMarkPoint(openTrack, currentTrackMark) }, mapState.keepInViewMap(moves), cardCover)
-    }
     return trackCard?.takeIf { !hasPlacePage }?.let { open ->
         val toStart = trackStartDirections(open, startDirections, openTapped)
         val mark = trackMark?.takeIf { it.openedAt == open.openedAt }?.fraction

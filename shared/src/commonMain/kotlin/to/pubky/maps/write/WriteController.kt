@@ -190,12 +190,16 @@ class WriteController(
     private var queue: List<QueuedOp> = emptyList()
     private var confirmed: List<Confirmed> = emptyList()
     private var lists: List<OwnList> = emptyList()
+    private var cachedPosts: List<CachedOwnPost> = emptyList()
     private var phoneData = PhoneData()
     private var labels: Map<String, String> = emptyMap()
     private var points: Map<String, GeoPoint> = emptyMap()
     private var summaries: Map<String, KeptSummary> = emptyMap()
     private var viewer: String? = null
     private var listsLoaded = false
+    private var postsLoaded = false
+    private var postsTried = false
+    private var postsScannedAt = 0L
 
     /** The lists were read once since the account came online (a failed read is retried only when asked). */
     private var listsTried = false
@@ -203,8 +207,20 @@ class WriteController(
     /** Lists written while a scan runs, kept over its result. */
     private var listsSinceScan: Map<String, OwnList> = emptyMap()
 
+    /** Place posts written while a scan runs, kept over its result. */
+    private var postsSinceScan: Map<String, CachedOwnPost> = emptyMap()
+
     /** The outbox entry being sent, until its result is applied. */
     private var inFlight: Long? = null
+
+    private class UnsaveBatch(
+        val removed: MutableList<BookmarkActionTarget>,
+        val pendingBySeq: MutableMap<Long, BookmarkActionTarget>,
+        var undone: Boolean = false,
+    )
+
+    /** Phone and already-confirmed removals of an [unsaveMany] batch, until its queued unsaves finish. */
+    private val unsaveBatches = HashMap<Long, UnsaveBatch>()
     private var listsLoading = false
     private var offline = false
 
@@ -722,6 +738,9 @@ class WriteController(
                     mine.tags
                         .orEmpty()
                         .map { it.place }
+                        .filter { it !in own.names } +
+                    (mine.posts + mine.photos)
+                        .map { it.place }
                         .filter { it !in own.names }
             if (name != null) {
                 unnamed.distinct().forEach { place ->
@@ -779,112 +798,139 @@ class WriteController(
         items: List<BookmarkActionTarget>,
         onDone: (Boolean) -> Unit = {},
     ) = enqueue {
-        val current = own.value.saved.associateBy { normalize(it.place) to it.kept }
-        val distinct =
-            items
-                .distinctBy { normalize(it.target.uri) to it.kept }
-                .mapNotNull { item ->
-                    val key = normalize(item.target.uri) to item.kept
-                    val entry = current[key] ?: return@mapNotNull null
-                    val partial =
-                        if (item.target.summary != null) {
-                            item.target.summaryPartial
-                        } else if (entry.kept == Kept.Phone) {
-                            phoneData.saved.firstOrNull { normalize(it.place) == key.first }?.summaryPartial == true
-                        } else {
-                            summaries[key.first]?.partial == true
-                        }
-                    item.copy(
-                        target =
-                            item.target.copy(
-                                name = item.target.name ?: entry.name,
-                                point = item.target.point ?: entry.point,
-                                pointPage = item.target.pointPage || entry.pointPage,
-                                summary = item.target.summary ?: entry.summary,
-                                summaryPartial = partial,
-                            ),
-                        savedAt = item.savedAt.takeIf { it > 0L } ?: entry.savedAt,
-                    )
-                }
-        if (distinct.isEmpty()) {
-            onDone(false)
-            return@enqueue
-        }
-        val hasHomeserver = distinct.any { it.kept != Kept.Phone }
-        if (hasHomeserver && signedIn == null) {
-            tell("Sign in to change this.")
-            onDone(false)
-            return@enqueue
-        }
-        val phonePlaces = distinct.filter { it.kept == Kept.Phone }.map { normalize(it.target.uri) }.toSet()
-        if (phonePlaces.isNotEmpty()) {
-            phonePlaces.forEach { place -> io { phone.unsave(place) } }
-            phoneData = phoneData.copy(saved = phoneData.saved.filterNot { normalize(it.place) in phonePlaces })
-        }
-        val homeOps =
-            distinct
-                .filter { it.kept != Kept.Phone }
-                .distinctBy { normalize(it.target.uri) }
-                .map { it.target to WriteOp.Unsave(it.target.uri) }
-        if (homeOps.isNotEmpty()) {
-            if (!addTargets(homeOps)) {
-                onDone(false)
-                return@enqueue
-            }
-            send()
-        } else {
-            publish()
-        }
-        onDone(true)
-        val count = distinct.size
-        val text = if (count == 1) "Removed 1 bookmark." else "Removed $count bookmarks."
-        tell(WriteMessage(text, "Undo") { restoreBookmarks(distinct) })
-    }
-
-    /** Restores bookmarks removed by [unsaveMany]. */
-    fun restoreBookmarks(items: List<BookmarkActionTarget>) =
-        enqueue {
-            if (items.isEmpty()) return@enqueue
-            val hasHomeserver = items.any { it.kept != Kept.Phone }
+        var done = false
+        try {
+            val current = own.value.saved.associateBy { normalize(it.place) to it.kept }
+            val distinct =
+                items
+                    .distinctBy { normalize(it.target.uri) to it.kept }
+                    .mapNotNull { item ->
+                        val key = normalize(item.target.uri) to item.kept
+                        val entry = current[key] ?: return@mapNotNull null
+                        val partial =
+                            if (item.target.summary != null) {
+                                item.target.summaryPartial
+                            } else if (entry.kept == Kept.Phone) {
+                                phoneData.saved.firstOrNull { normalize(it.place) == key.first }?.summaryPartial == true
+                            } else {
+                                summaries[key.first]?.partial == true
+                            }
+                        item.copy(
+                            target =
+                                item.target.copy(
+                                    name = item.target.name ?: entry.name,
+                                    point = item.target.point ?: entry.point,
+                                    pointPage = item.target.pointPage || entry.pointPage,
+                                    summary = item.target.summary ?: entry.summary,
+                                    summaryPartial = partial,
+                                ),
+                            savedAt = item.savedAt.takeIf { it > 0L } ?: entry.savedAt,
+                        )
+                    }
+            if (distinct.isEmpty()) return@enqueue
+            val hasHomeserver = distinct.any { it.kept != Kept.Phone }
             if (hasHomeserver && signedIn == null) {
                 tell("Sign in to change this.")
                 return@enqueue
             }
-            val phoneItems = items.filter { it.kept == Kept.Phone }
+            val homeTargets = distinct.filter { it.kept != Kept.Phone }.distinctBy { normalize(it.target.uri) }
+            val homeOps = homeTargets.map { it.target to WriteOp.Unsave(it.target.uri) }
+            val phoneItems = distinct.filter { it.kept == Kept.Phone }
+            val queuedHomeOps =
+                if (homeOps.isEmpty()) {
+                    emptyList()
+                } else {
+                    // Queue the homeserver unsaves before deleting phone bookmarks so a failure leaves phone data intact.
+                    addTargetsWithQueued(homeOps, publish = phoneItems.isEmpty()) ?: return@enqueue
+                }
+            val batch =
+                if (queuedHomeOps.isEmpty()) {
+                    null
+                } else {
+                    val pendingBySeq = queuedHomeOps.zip(homeTargets).associate { (op, item) -> op.seq to item }.toMutableMap()
+                    UnsaveBatch(removed = mutableListOf(), pendingBySeq = pendingBySeq).also { created ->
+                        queuedHomeOps.forEach { op -> unsaveBatches[op.seq] = created }
+                    }
+                }
+            if (homeOps.isNotEmpty()) send()
             if (phoneItems.isNotEmpty()) {
-                val restored =
-                    phoneItems.map { item ->
-                        keepPointPage(item.target)
-                        val place = normalize(item.target.uri)
-                        val partial = item.target.summary != null && item.target.summaryPartial
-                        PhoneSaved(
-                            place = place,
-                            name = item.target.name,
-                            savedAt = item.savedAt,
-                            point = item.target.point,
-                            summary = item.target.summary,
-                            summaryPartial = partial,
-                        )
-                    }
-                val replaced = restored.map { it.place }.toSet()
-                restored.forEach { saved -> io { phone.save(saved) } }
-                phoneData = phoneData.copy(saved = restored + phoneData.saved.filterNot { normalize(it.place) in replaced })
-            }
-            val homeOps =
-                items
-                    .filter { it.kept != Kept.Phone }
-                    .distinctBy { normalize(it.target.uri) }
-                    .map { item ->
-                        keepPointPage(item.target)
-                        item.target to WriteOp.Save(item.target.uri, savedAt = item.savedAt)
-                    }
-            if (homeOps.isNotEmpty()) {
-                if (!addTargets(homeOps)) return@enqueue
-                send()
-            } else {
+                phoneItems.forEach { item ->
+                    val place = normalize(item.target.uri)
+                    io { phone.unsave(place) }
+                    phoneData = phoneData.copy(saved = phoneData.saved.filterNot { normalize(it.place) == place })
+                    batch?.removed?.add(item)
+                }
                 publish()
             }
+            done = true
+            onDone(true)
+            val count = distinct.size
+            val text = if (count == 1) "Removed 1 bookmark." else "Removed $count bookmarks."
+            tell(
+                WriteMessage(text, "Undo") {
+                    enqueue {
+                        batch?.undone = true
+                        restoreBookmarksNow(distinct)
+                    }
+                },
+            )
+        } finally {
+            if (!done) onDone(false)
         }
+    }
+
+    /** Restores bookmarks removed by [unsaveMany]. */
+    fun restoreBookmarks(items: List<BookmarkActionTarget>) = enqueue { restoreBookmarksNow(items) }
+
+    private fun restoreUnsaveBatch(
+        batch: UnsaveBatch,
+        phoneOnly: Boolean = false,
+    ) = enqueue {
+        if (batch.undone) return@enqueue
+        batch.undone = true
+        val items =
+            if (phoneOnly) {
+                batch.removed.filter { it.kept == Kept.Phone }
+            } else {
+                batch.removed.toList() + batch.pendingBySeq.values
+            }
+        restoreBookmarksNow(items)
+    }
+
+    private suspend fun restoreBookmarksNow(items: List<BookmarkActionTarget>) {
+        if (items.isEmpty()) return
+        val hasHomeserver = items.any { it.kept != Kept.Phone }
+        if (hasHomeserver && signedIn == null) {
+            tell("Sign in to change this.")
+            return
+        }
+        val phoneItems = items.filter { it.kept == Kept.Phone }
+        val homeTargets = items.filter { it.kept != Kept.Phone }.distinctBy { normalize(it.target.uri) }
+        val homeOps = homeTargets.map { it.target to WriteOp.Save(it.target.uri, savedAt = it.savedAt) }
+        if (homeOps.isNotEmpty() && !addTargets(homeOps, publish = phoneItems.isEmpty())) return
+        if (homeOps.isNotEmpty()) send()
+        homeTargets.forEach { keepPointPage(it.target) }
+        if (phoneItems.isNotEmpty()) {
+            val restored =
+                phoneItems.map { item ->
+                    keepPointPage(item.target)
+                    val place = normalize(item.target.uri)
+                    val partial = item.target.summary != null && item.target.summaryPartial
+                    PhoneSaved(
+                        place = place,
+                        name = item.target.name,
+                        savedAt = item.savedAt,
+                        point = item.target.point,
+                        summary = item.target.summary,
+                        summaryPartial = partial,
+                    )
+                }
+            val replaced = restored.map { it.place }.toSet()
+            restored.forEach { saved -> io { phone.save(saved) } }
+            phoneData = phoneData.copy(saved = restored + phoneData.saved.filterNot { normalize(it.place) in replaced })
+            publish()
+        }
+    }
 
     /** Adds all [targets] not already in [list], respecting the collection capacity limit, with Undo. */
     fun addManyToList(
@@ -1352,11 +1398,23 @@ class WriteController(
     /**
      * Enqueues all [opsWithTargets] in one outbox batch and keeps metadata for each non-empty target.
      */
-    private suspend fun addTargets(opsWithTargets: List<Pair<WriteTarget, WriteOp>>): Boolean {
-        if (opsWithTargets.isEmpty()) return true
+    private suspend fun addTargets(
+        opsWithTargets: List<Pair<WriteTarget, WriteOp>>,
+        publish: Boolean = true,
+    ): Boolean = addTargetsWithQueued(opsWithTargets, publish) != null
+
+    /**
+     * Enqueues all [opsWithTargets] in one outbox batch and keeps metadata for each non-empty target,
+     * returning the queued operations or null when nobody is signed in.
+     */
+    private suspend fun addTargetsWithQueued(
+        opsWithTargets: List<Pair<WriteTarget, WriteOp>>,
+        publish: Boolean = true,
+    ): List<QueuedOp>? {
+        if (opsWithTargets.isEmpty()) return emptyList()
         if (signedIn == null) {
             tell("Sign in to change this.")
-            return false
+            return null
         }
         val ops = opsWithTargets.map { it.second }
         val queuedOps =
@@ -1365,8 +1423,8 @@ class WriteController(
             }
         queue = queue + queuedOps
         opsWithTargets.map { it.first }.distinctBy { it.uri }.forEach { keepTargetMetadata(it) }
-        publish()
-        return true
+        if (publish) publish()
+        return queuedOps
     }
 
     private suspend fun keepTargetMetadata(target: WriteTarget) {
@@ -1418,9 +1476,14 @@ class WriteController(
             editedLists = emptySet()
             confirmed = emptyList()
             inFlight = null
+            unsaveBatches.clear()
             listsLoaded = false
             listsTried = false
             listsSinceScan = emptyMap()
+            postsLoaded = false
+            postsTried = false
+            postsScannedAt = 0L
+            postsSinceScan = emptyMap()
             listsLoading = false
             offline = false
             toldOffline = false
@@ -1428,6 +1491,7 @@ class WriteController(
             if (user != null) {
                 queue = io { store.queue() }
                 lists = io { store.lists() }
+                cachedPosts = io { store.posts() }
                 labels = io { store.labels() }
                 points = io { store.points() }
                 summaries = io { store.summaries() }
@@ -1442,6 +1506,7 @@ class WriteController(
             } else {
                 queue = emptyList()
                 lists = emptyList()
+                cachedPosts = emptyList()
                 labels = emptyMap()
                 points = emptyMap()
                 summaries = emptyMap()
@@ -1570,6 +1635,11 @@ class WriteController(
             failure == null -> {
                 io { store.remove(head.seq) }
                 queue = queue.drop(1)
+                unsaveBatches.remove(head.seq)?.let { batch ->
+                    batch.pendingBySeq.remove(head.seq)?.let { item ->
+                        if (!batch.undone) batch.removed.add(item)
+                    }
+                }
                 confirm(head.op, result.getOrNull())
                 offline = false
                 toldOffline = false
@@ -1589,14 +1659,27 @@ class WriteController(
             }
 
             failure is CoreFailure.Auth -> {
+                val batch = unsaveBatches.remove(head.seq)
+                batch?.pendingBySeq?.remove(head.seq)
                 drop(head)
-                tell(SESSION_ENDED_MESSAGE)
+                if (batch != null && !batch.undone && batch.removed.any { it.kept == Kept.Phone }) {
+                    tell(WriteMessage(SESSION_ENDED_MESSAGE, "Undo") { restoreUnsaveBatch(batch, phoneOnly = true) })
+                } else {
+                    tell(SESSION_ENDED_MESSAGE)
+                }
                 refreshAccount(true)
             }
 
             else -> {
+                val batch = unsaveBatches.remove(head.seq)
+                batch?.pendingBySeq?.remove(head.seq)
                 drop(head)
-                tell(failedText(head.op, (failure as? CoreFailure)?.reason ?: failure.message))
+                val message = failedText(head.op, (failure as? CoreFailure)?.reason ?: failure.message)
+                if (batch != null && !batch.undone && (batch.removed.isNotEmpty() || batch.pendingBySeq.isNotEmpty())) {
+                    tell(WriteMessage(message, "Undo") { restoreUnsaveBatch(batch) })
+                } else {
+                    tell(message)
+                }
                 send()
             }
         }
@@ -1652,7 +1735,7 @@ class WriteController(
                     io { store.putList(list) }
                     lists = lists.replaceOrAppend(list.uri, list)
                     editedLists = editedLists + list.uri
-                    if (listsJob?.isActive == true) listsSinceScan = listsSinceScan + (list.uri to list)
+                    if (listsLoading) listsSinceScan = listsSinceScan + (list.uri to list)
                 }
             }
 
@@ -1660,10 +1743,33 @@ class WriteController(
                 io { store.deleteList(op.list) }
                 lists = lists.filterNot { it.uri == op.list }
                 editedLists = editedLists - op.list
-                if (listsJob?.isActive == true) listsSinceScan = listsSinceScan - op.list
+                if (listsLoading) listsSinceScan = listsSinceScan - op.list
             }
 
-            is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
+            is WriteOp.Post -> {
+                val uri = (result as? String) ?: op.uri
+                val saved = CachedOwnPost(uri, normalize(op.place), "note", op.text, op.at)
+                io { store.putPost(saved) }
+                cachedPosts = listOf(saved) + cachedPosts.filterNot { it.uri == uri }
+                if (listsLoading) postsSinceScan = postsSinceScan + (uri to saved)
+            }
+
+            is WriteOp.Photo -> {
+                val uri = (result as? String) ?: op.uri
+                val author = signedIn?.user?.publicKey
+                val attachments =
+                    if (author != null) {
+                        op.uploads.map { "pubky://$author${it.filePath}" }
+                    } else {
+                        emptyList()
+                    }
+                val saved = CachedOwnPost(uri, normalize(op.place), "image", op.caption.orEmpty(), op.at, attachments)
+                io { store.putPost(saved) }
+                cachedPosts = listOf(saved) + cachedPosts.filterNot { it.uri == uri }
+                if (listsLoading) postsSinceScan = postsSinceScan + (uri to saved)
+            }
+
+            is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
         }
         confirmed = confirmed + Confirmed(op, at, uri = result as? String)
     }
@@ -1687,9 +1793,11 @@ class WriteController(
     private fun loadLists() {
         if (listsJob?.isActive == true || !canSend()) return
         val made = generation
+        val startedAt = now()
         listsTried = true
         listsLoading = true
         listsSinceScan = emptyMap()
+        postsSinceScan = emptyMap()
         publish()
         listsJob =
             scope.launch {
@@ -1697,7 +1805,7 @@ class WriteController(
                 // Each root on its own: a homeserver refusing /priv (alpha) still lists the public ones.
                 val public = core?.let { c -> attempt { c.lists(private = false, skip = io { store.otherPosts(false) }) } }
                 val private = core?.let { c -> attempt { c.lists(private = true, skip = io { store.otherPosts(true) }) } }
-                enqueue { listsLoaded(public, private, made) }
+                enqueue { listsLoaded(public, private, made, startedAt) }
             }
     }
 
@@ -1705,6 +1813,7 @@ class WriteController(
         public: Result<ListScan>?,
         private: Result<ListScan>?,
         made: Int,
+        startedAt: Long,
     ) {
         if (made != generation) return
         listsJob = null
@@ -1722,12 +1831,13 @@ class WriteController(
             if (scan == null) return@forEach
             // A list written while the scan ran is newer than what the scan read.
             val written = listsSinceScan.values.filter { (it.kept == Kept.Private) == isPrivate && it.uri !in deleted }
-            // A list whose folder could not be read now stays as last known.
+            // A list whose folder could not be read now, or that lies beyond a capped scan, stays as last known.
             val unread =
                 lists.filter { known ->
+                    val id = listAddress(known.uri)?.second
                     (known.kept == Kept.Private) == isPrivate &&
                         known.uri !in deleted &&
-                        listAddress(known.uri)?.second in scan.unreadPostIds
+                        (id in scan.unreadPostIds || isBeyondScan(id, scan))
                 }
             val found = scan.lists.filterNot { it.uri in deleted } + unread.filterNot { kept -> scan.lists.any { it.uri == kept.uri } }
             val merged = found.filterNot { list -> written.any { it.uri == list.uri } } + written
@@ -1737,17 +1847,41 @@ class WriteController(
             }
             lists = lists.filterNot { (it.kept == Kept.Private) == isPrivate } + merged
         }
+        public?.getOrNull()?.let { scan ->
+            val written = postsSinceScan.values
+            val unread =
+                cachedPosts.filter { known ->
+                    val id = listAddress(known.uri)?.second ?: known.uri.substringAfterLast('/')
+                    id in scan.unreadPostIds || isBeyondScan(id, scan)
+                }
+            val found = scan.posts + unread.filterNot { kept -> scan.posts.any { it.uri == kept.uri } }
+            val merged = found.filterNot { post -> written.any { it.uri == post.uri } } + written
+            io { store.replacePosts(merged) }
+            cachedPosts = merged
+            postsScannedAt = startedAt
+            postsTried = true
+            postsLoaded = scan.complete && scan.unreadPostIds.isEmpty()
+        }
         if (scans.any { (_, scan) -> scan != null }) {
             // A root that could not be read keeps its edited lists shown.
             val unread = scans.filter { (_, scan) -> scan == null }.map { (isPrivate, _) -> isPrivate }
             editedLists = listsSinceScan.keys + editedLists.filter { listAddress(it)?.first in unread }
             checkListPages(ask = true)
         }
-        // A root that could not be read, or posts that could not be, keep their lists as last read; the
-        // page says they may be out of date.
-        listsLoaded = scans.all { (_, scan) -> scan != null && scan.unreadPostIds.isEmpty() }
+        // A root that could not be read, a scan stopped at the cap, or unread folders keep their
+        // lists as last read; the page says they may be out of date.
+        listsLoaded = scans.all { (_, scan) -> scan != null && scan.complete && scan.unreadPostIds.isEmpty() }
         publish()
         nameMissing()
+    }
+
+    private fun isBeyondScan(
+        id: String?,
+        scan: ListScan,
+    ): Boolean {
+        if (scan.complete || id == null) return false
+        val oldest = scan.oldestScannedId ?: return true
+        return id < oldest
     }
 
     /**
@@ -1765,7 +1899,8 @@ class WriteController(
         // Also an Error: a core library that did not load must not stop the queue. Off the main
         // thread: the rule is a call into the core per item.
         val current = lists
-        val known = attempt { withContext(io) { knownListPages(current, webPages) } }.getOrNull() ?: return
+        val currentPosts = cachedPosts
+        val known = attempt { withContext(io) { knownListPages(current, webPages, currentPosts) } }.getOrNull() ?: return
         // A page shown as no place stays so while it is asked again (its answer is an hour old, or
         // this process could not keep it), so a collection does not show and go again under the
         // user's finger; it shows again when its card is a place now.
@@ -1920,6 +2055,8 @@ class WriteController(
                 labels = labels,
                 points = points,
                 summaries = summaries.mapValues { it.value.text },
+                cachedPosts = cachedPosts.filterNot { it.place in notPlacePages },
+                postsScannedAt = postsScannedAt,
                 normalize = ::normalize,
             ).copy(
                 listsLoaded = listsLoaded,
@@ -1928,6 +2065,8 @@ class WriteController(
                 // that could not read every root (an alpha homeserver refuses /priv): what it could read
                 // is all this phone will know until the next one.
                 listsKnown = accountKnown && (viewer == null || (listsTried && !listsLoading)),
+                postsLoaded = postsLoaded,
+                postsKnown = accountKnown && (viewer == null || postsTried),
                 take = if (accountKnown) AccountTake(run, generation) else null,
                 offline = offline && queue.isNotEmpty(),
                 busy =

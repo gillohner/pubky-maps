@@ -10,6 +10,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.search.registerTestSearchAssets
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -800,5 +801,202 @@ class PlaceTextsTest {
                 savedDate = null,
             ),
         )
+    }
+
+    @Test
+    fun stopCategoryReadsOsmVehicleTagsAndFallsBackToDepartureModes() {
+        fun card(
+            uri: String,
+            name: String,
+            category: String,
+            point: GeoPoint,
+            facts: Map<String, String> = emptyMap(),
+        ) = PlaceCardInfo(
+            id = "c1",
+            uri = uri,
+            name = name,
+            type = "Place",
+            category = category,
+            address = null,
+            lat = point.lat,
+            lon = point.lon,
+            description = null,
+            image = null,
+            credits = emptyList(),
+            attribution = null,
+            alsoOn = emptyList(),
+            refs = emptyList(),
+            collections = 0,
+            facts = facts,
+        )
+
+        val now = 1_795_608_000L
+        val damCombinedPoint = GeoPoint(52.3735765, 4.8915153)
+        val damCombinedRef =
+            PlaceRef(
+                "https://www.openstreetmap.org/node/9140785825",
+                "Dam",
+                damCombinedPoint,
+                OsmId(OsmType.Node, 9140785825),
+                PlaceSource.Map,
+                category = "Bus stop",
+            )
+        // 1. OSM node 9140785825 (highway=bus_stop + tram=yes + bus=yes): "Tram and bus stop" from facts,
+        // both before departures and when only tram departures happen to be listed.
+        val damCombinedPage =
+            PlacePageState(
+                place = damCombinedRef,
+                card =
+                    card(
+                        damCombinedRef.uri,
+                        "Dam",
+                        "highway/bus_stop",
+                        damCombinedPoint,
+                        mapOf("highway" to "bus_stop", "tram" to "yes", "bus" to "yes"),
+                    ),
+            )
+        assertEquals("Tram and bus stop", damCombinedPage.categoryText())
+        val damTramBoard =
+            DeparturesState(
+                TransitStop("Dam", damCombinedPoint),
+                StopBoard(
+                    "Amsterdam, Dam",
+                    listOf(
+                        Departure("17", "Centraal Station", now + 60, mode = TransitLegMode.Tram),
+                        Departure("2", "Centraal Station", now + 180, mode = TransitLegMode.Tram),
+                        Departure("24", "De Boelelaan", now + 240, mode = TransitLegMode.Tram),
+                    ),
+                ),
+                loading = false,
+            )
+        assertEquals("Tram and bus stop", damCombinedPage.categoryText(damTramBoard))
+        // Also works from kept offline details when the Pinakes card brings no facts.
+        val damOfflinePage =
+            PlacePageState(
+                place = damCombinedRef,
+                card = card(damCombinedRef.uri, "Dam", "highway/bus_stop", damCombinedPoint),
+                keptDetails = KeptDetails(mapOf("tram" to "yes", "bus" to "yes"), fetchedAt = 1_000L),
+            )
+        assertEquals("Tram and bus stop", damOfflinePage.categoryText())
+
+        // 2. OSM node 6841654483 (highway=bus_stop + bus=yes): says "Bus stop" until Dam's tram departures arrive.
+        val damBusNodePoint = GeoPoint(52.3735426, 4.8936043)
+        val damBusNodeRef =
+            PlaceRef(
+                "https://www.openstreetmap.org/node/6841654483",
+                "Dam",
+                damBusNodePoint,
+                OsmId(OsmType.Node, 6841654483),
+                PlaceSource.Map,
+                category = "Bus stop",
+            )
+        val damBusNodePage =
+            PlacePageState(
+                place = damBusNodeRef,
+                card =
+                    card(
+                        damBusNodeRef.uri,
+                        "Dam",
+                        "highway/bus_stop",
+                        damBusNodePoint,
+                        mapOf("highway" to "bus_stop", "bus" to "yes"),
+                    ),
+            )
+        assertEquals("Bus stop", damBusNodePage.categoryText())
+        val damBusNodeTramBoard = damTramBoard.copy(stop = TransitStop("Dam", damBusNodePoint, StopKind.Bus))
+        assertEquals("Tram stop", damBusNodePage.categoryText(damBusNodeTramBoard))
+        // Without facts (e.g. Pinakes card has facts: null), tram + bus departures say "Tram and bus stop".
+        val damNoFactsMixedBoard =
+            DeparturesState(
+                TransitStop("Dam", damBusNodePoint),
+                StopBoard(
+                    "Amsterdam, Dam",
+                    listOf(
+                        Departure("17", "Centraal Station", now + 60, mode = TransitLegMode.Tram),
+                        Departure("N82", "Centraal Station", now + 180, mode = TransitLegMode.Bus),
+                    ),
+                ),
+                loading = false,
+            )
+        assertEquals("Tram and bus stop", damBusNodePage.copy(card = null).categoryText(damNoFactsMixedBoard))
+
+        // 3. A bus-only stop stays "Bus stop" both with bus=yes and with BUS departures.
+        val busOnlyBoard =
+            DeparturesState(
+                TransitStop("Dam", damBusNodePoint, StopKind.Bus),
+                StopBoard("Dam", listOf(Departure("22", "Sloterdijk", now + 60, mode = TransitLegMode.Bus))),
+                loading = false,
+            )
+        assertEquals("Bus stop", damBusNodePage.categoryText(busOnlyBoard))
+
+        // 4. A rail station with a tram stop stays "Station".
+        val stationPoint = GeoPoint(52.5255, 13.3695)
+        val stationRef =
+            PlaceRef(
+                "https://www.openstreetmap.org/node/3",
+                "Berlin Hauptbahnhof",
+                stationPoint,
+                OsmId(OsmType.Node, 3),
+                PlaceSource.Map,
+                category = "Station",
+            )
+        val stationPage =
+            PlacePageState(
+                place = stationRef,
+                card =
+                    card(
+                        stationRef.uri,
+                        "Berlin Hauptbahnhof",
+                        "railway/station",
+                        stationPoint,
+                        mapOf("railway" to "station", "train" to "yes", "tram" to "yes", "subway" to "yes"),
+                    ),
+            )
+        val stationMixedBoard =
+            DeparturesState(
+                TransitStop("Berlin Hauptbahnhof", stationPoint, StopKind.Rail),
+                StopBoard(
+                    "Berlin Hbf",
+                    listOf(
+                        Departure("M10", "U Turmstr.", now + 60, mode = TransitLegMode.Tram),
+                        Departure("RE9", "Angermünde", now + 120, mode = TransitLegMode.RegionalRail),
+                    ),
+                ),
+                loading = false,
+            )
+        assertEquals("Station", stationPage.categoryText(stationMixedBoard))
+        assertEquals("Station", stationPage.categoryText(damTramBoard.copy(stop = TransitStop("Berlin", stationPoint))))
+
+        // An unpinned link without a resolved card point ignores stale departures from another point.
+        val unpinnedLink =
+            PlacePageState(PlaceRef("https://www.openstreetmap.org/node/5", "Dam", null, null, PlaceSource.LinkText, category = "Bus stop"))
+        assertEquals("Bus stop", unpinnedLink.categoryText(damTramBoard))
+
+        // Multi-mode formatting covers all six OSM tags in canonical order.
+        val multiPlatform =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        "https://www.openstreetmap.org/node/4",
+                        "Bürkliplatz",
+                        damCombinedPoint,
+                        null,
+                        PlaceSource.Map,
+                        category = "Platform",
+                    ),
+                keptDetails =
+                    KeptDetails(
+                        mapOf(
+                            "tram" to "yes",
+                            "bus" to "yes",
+                            "trolleybus" to "yes",
+                            "subway" to "yes",
+                            "train" to "yes",
+                            "ferry" to "yes",
+                        ),
+                        1_000L,
+                    ),
+            )
+        assertEquals("Tram, bus, trolleybus, subway, train and ferry stop", multiPlatform.categoryText())
     }
 }
