@@ -26,17 +26,27 @@ with its next departures, as Google Maps lists them on a stop's page.
   `(Berlin)`, `[Tram]`, `S+U`/`S`/`U` and `Bhf`); both among named stops and within 50 m, stops
   whose modes do not fit the place (such as a bus stop for a `railway=*` station) sort after
   fitting or mode-less stops, followed by exact name before boundary name, fitting modes before
-  mode-less stops, and nearest distance. MOTIS platforms sharing a `parentId` merge into one
-  candidate using the same order, and a stop whose departures list is empty (including rows with
-  `pickupType: NOT_ALLOWED` that only set down) is skipped for the next candidate.
+  mode-less stops, and nearest distance. When OpenStreetMap facts tag a platform with `tram`,
+  `bus`, `trolleybus`, `subway`, `train` or `ferry` = `yes`, matching follows all tagged modes
+  rather than forcing `Bus stop` on combined platforms. MOTIS platforms sharing a `parentId` merge
+  into one candidate using the same order, and a stop whose departures list is empty (including
+  rows with `pickupType: NOT_ALLOWED` that only set down) is skipped for the next candidate.
+- On street-level stops and platforms (`Bus stop`, `Tram stop`, `Stop`, `Platform`, `Stop position`,
+  `Pole`), the kind line under the stop name reads `tram`, `bus`, `trolleybus`, `subway`, `train`
+  and `ferry` = `yes` tags from the card or kept offline details (`"Tram and bus stop"`). When
+  those tags are absent or list only a single mismatched mode (such as a `highway=bus_stop`
+  platform serving trams), the modes of the loaded departures update the kind on the page once
+  they arrive. Rail, bus and ferry stations (`Station`, `Halt`, `Bus station`, `Ferry terminal`)
+  keep their station category.
 - When the page calls the stop by another name, the timetable's name shows under the section's
   title ("From Zürich, Bahnhofplatz/HB").
 - A point of your own (typed coordinates, a dropped pin) asks nothing.
 
 ## What the section shows
 
-- Up to six departures. Each has its line badge (capped in width so long line labels never crowd
-  the destination; internal numeric feed route IDs of 5 or more digits show the mode name such as
+- Up to six departures. Each has its line badge with a small vehicle icon (tram, bus, subway,
+  train or ferry from the departure's mode; capped in width so long line labels never crowd the
+  destination; internal numeric feed route IDs of 5 or more digits show the mode name such as
   `"Train"` instead), where it goes, its timetable time (prefixed with the short weekday such as
   `"Sat 08:18"` when on another calendar day in the stop's time zone) with delay in red
   (`"12:03 +3"`), `"Live"` in green when live real-time data is present (`realTime` on MOTIS or
@@ -44,8 +54,9 @@ with its next departures, as Google Maps lists them on a stop's page.
   clock minute it leaves; none an hour or more ahead).
 - Times are shown in the stop's own time zone (`tz` returned by the server, falling back to the
   place's local zone or the phone's zone), regardless of the phone's time zone.
-- Each departure is one TalkBack stop that says line, destination, time (with short weekday on
-  another calendar day), delay, `"live"` when live, platform and minutes until departure.
+- Each departure is one TalkBack stop that says the vehicle and line (without repeating the vehicle
+  when the line already starts with it), destination, time (with short weekday on another calendar
+  day), delay, `"live"` when live, platform and minutes until departure.
 - A stop with no departure left in its answer says "No departures soon".
 - Under the list: the source attribution for the server that answered (`"Timetable:
   opentransportdata.swiss"` or `"Timetable: Transitous sources"`, opening `https://transitous.org/sources/`).
@@ -92,10 +103,13 @@ and name match of the transit stop opened, never your position.
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `place/Departures.kt`: `departuresHttpClient`, `HttpDepartures`, Transport API and MOTIS 2 parsers,
-  stop matching, platform merging and `DeparturesController` with 60 s caching.
-- `place/DeparturesSection.kt`: the section on the place page (`Live` indicator, local zone clock,
-  capped badge width, source link).
+- `place/Departures.kt`: `departuresHttpClient`, `HttpDepartures`, Transport API and MOTIS 2 parsers
+  (including vehicle `mode`), `StopVehicle`, stop matching, platform merging and
+  `DeparturesController` with 60 s caching.
+- `place/DeparturesSection.kt`: the section on the place page (vehicle icons, `Live` indicator,
+  local zone clock, capped badge width, source link).
+- `place/PlaceTexts.kt`: `PlacePageState.categoryText` stop-vehicle naming from OSM tags and
+  loaded departures.
 - `config/ServerConfig.kt`, `config/ServerDefaults.kt`, `config/SettingsCodec.kt`: `DeparturesApi`
   per server entry.
 - `settings/AddServerScreen.kt`, `settings/ServerListScreen.kt`: server type picker and row label.

@@ -285,7 +285,12 @@ fun PlaceHeader(
             )
             if (onClose != null) IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
         }
-        PlaceLine(page, context, Modifier.padding(top = Space.xs, end = if (onClose != null) Space.md else 0.dp))
+        PlaceLine(
+            page,
+            context,
+            actions.departures,
+            Modifier.padding(top = Space.xs, end = if (onClose != null) Space.md else 0.dp),
+        )
         PlaceActionBar(placeActionBar(headerActions), expanded = expanded, modifier = Modifier.padding(top = Space.md))
     }
 }
@@ -301,13 +306,14 @@ fun PlaceHeader(
 private fun PlaceLine(
     page: PlacePageState,
     context: PlacePageContext,
+    departures: DeparturesState?,
     modifier: Modifier = Modifier,
 ) {
     page.event?.let { event ->
         EventPlaceLine(page, event, context, modifier)
         return
     }
-    val facts = listOfNotNull(page.categoryText(), context.distance).joinToString(" · ")
+    val facts = listOfNotNull(page.categoryText(departures, context.nowMillis / 1000), context.distance).joinToString(" · ")
     val hours =
         page.osm
             ?.openingHours

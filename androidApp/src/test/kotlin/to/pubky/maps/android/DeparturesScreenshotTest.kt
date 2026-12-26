@@ -22,6 +22,7 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StopBoard
 import to.pubky.maps.place.TransitStop
+import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.ui.SheetStop
 
 /**
@@ -64,12 +65,12 @@ class DeparturesScreenshotTest {
         StopBoard(
             "Zürich HB",
             listOf(
-                Departure("S2", "Ziegelbrücke", now + 60, platform = "32"),
-                Departure("S7", "Winterthur", now + 180, delay = 3, platform = "41/42"),
-                Departure("S14", "Affoltern am Albis", now + 180, platform = "31"),
-                Departure("IR 36", "Zürich Flughafen", now + 420, delay = 0, platform = "33"),
-                Departure("IR 35", "Bern", now + 480, platform = "16"),
-                Departure("S5", "Pfäffikon SZ", now + 540, platform = "43/44"),
+                Departure("S2", "Ziegelbrücke", now + 60, platform = "32", mode = TransitLegMode.Rail),
+                Departure("S7", "Winterthur", now + 180, delay = 3, platform = "41/42", mode = TransitLegMode.Rail),
+                Departure("S14", "Affoltern am Albis", now + 180, platform = "31", mode = TransitLegMode.Rail),
+                Departure("IR 36", "Zürich Flughafen", now + 420, delay = 0, platform = "33", mode = TransitLegMode.Rail),
+                Departure("IR 35", "Bern", now + 480, platform = "16", mode = TransitLegMode.Rail),
+                Departure("S5", "Pfäffikon SZ", now + 540, platform = "43/44", mode = TransitLegMode.Rail),
             ),
         )
 
@@ -79,12 +80,12 @@ class DeparturesScreenshotTest {
         StopBoard(
             "Zürich, Bahnhofplatz/HB",
             listOf(
-                Departure("Tram 3", "Zürich, Klusplatz", now + 30),
-                Departure("Bus 31", "Zürich, Kienastenwies", now + 240),
-                Departure("Tram 14", "Zürich, Triemli", now + 300, delay = 1),
-                Departure("Tram 6", "Zürich, Zoo", now + 360),
-                Departure("Tram 3", "Zürich, Albisrieden", now + 480),
-                Departure("Bus 31", "Zürich, Hermetschloo", now + 540),
+                Departure("Tram 3", "Zürich, Klusplatz", now + 30, mode = TransitLegMode.Tram),
+                Departure("Bus 31", "Zürich, Kienastenwies", now + 240, mode = TransitLegMode.Bus),
+                Departure("Tram 14", "Zürich, Triemli", now + 300, delay = 1, mode = TransitLegMode.Tram),
+                Departure("Tram 6", "Zürich, Zoo", now + 360, mode = TransitLegMode.Tram),
+                Departure("Tram 3", "Zürich, Albisrieden", now + 480, mode = TransitLegMode.Tram),
+                Departure("Bus 31", "Zürich, Hermetschloo", now + 540, mode = TransitLegMode.Bus),
             ),
         )
 
@@ -166,11 +167,34 @@ class DeparturesScreenshotTest {
             stop = "Berlin Hbf",
             departures =
                 listOf(
-                    Departure("M10", "U Turmstr.", now + 60, delay = 2, platform = "Pos. 4", live = true),
-                    Departure("U5", "U Tierpark (Berlin)", now + 180, delay = 0, platform = "2 (U5)", live = true),
-                    Departure("RE9 (4842)", "Angermünde, Bahnhof", now + 240, platform = "7", live = true),
-                    Departure("M8", "Moabit, Lüneburger Str.", now + 300, live = false),
-                    Departure("S5", "S Westkreuz (Berlin)", now + 420, delay = 0, platform = "16", live = true),
+                    Departure("M10", "U Turmstr.", now + 60, delay = 2, platform = "Pos. 4", live = true, mode = TransitLegMode.Tram),
+                    Departure(
+                        "U5",
+                        "U Tierpark (Berlin)",
+                        now + 180,
+                        delay = 0,
+                        platform = "2 (U5)",
+                        live = true,
+                        mode = TransitLegMode.Subway,
+                    ),
+                    Departure(
+                        "RE9 (4842)",
+                        "Angermünde, Bahnhof",
+                        now + 240,
+                        platform = "7",
+                        live = true,
+                        mode = TransitLegMode.RegionalRail,
+                    ),
+                    Departure("M8", "Moabit, Lüneburger Str.", now + 300, live = false, mode = TransitLegMode.Tram),
+                    Departure(
+                        "S5",
+                        "S Westkreuz (Berlin)",
+                        now + 420,
+                        delay = 0,
+                        platform = "16",
+                        live = true,
+                        mode = TransitLegMode.RegionalRail,
+                    ),
                 ),
             timeZoneId = "Europe/Berlin",
             credit = ServerDefaults.transitous,

@@ -9,13 +9,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -32,7 +35,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.search.normalizeForMatch
+import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.successColor
@@ -86,8 +91,16 @@ internal fun DeparturesSection(
         val badgeWidth =
             (
                 with(density) {
-                    (departures.maxOfOrNull { measurer.measure(it.line, badgeStyle, maxLines = 1).size.width } ?: 0).toDp()
-                } + BadgePadding * 2
+                    departures.maxOfOrNull { departure ->
+                        val textWidth =
+                            measurer
+                                .measure(departure.line, badgeStyle, maxLines = 1)
+                                .size.width
+                                .toDp()
+                        val iconWidth = if (departureVehicleIcon(departure.mode) != null) BadgeIconSize + BadgeIconGap else 0.dp
+                        textWidth + iconWidth + BadgePadding * 2
+                    } ?: 0.dp
+                }
             ).coerceIn(MinBadgeWidth, MaxBadgeWidth)
         departures.forEach { DepartureRow(it, nowSeconds, zone, badgeStyle, badgeWidth) }
         Column(Modifier.padding(horizontal = Space.lg)) {
@@ -136,14 +149,28 @@ private fun DepartureRow(
                 .padding(horizontal = BadgePadding, vertical = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                departure.line,
-                style = badgeStyle,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
+            val vehicleIcon = departureVehicleIcon(departure.mode)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BadgeIconGap, Alignment.CenterHorizontally),
+            ) {
+                if (vehicleIcon != null) {
+                    Icon(
+                        imageVector = vehicleIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(BadgeIconSize),
+                    )
+                }
+                Text(
+                    departure.line,
+                    style = badgeStyle,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         Column(Modifier.weight(1f)) {
             Text(departure.to, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -215,6 +242,39 @@ internal fun minutesUntil(
     }
 }
 
+/** Small vehicle icon for a departure badge, or null when the departure has no vehicle mode. */
+internal fun departureVehicleIcon(mode: TransitLegMode?): ImageVector? =
+    when (mode) {
+        TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail -> AppIcons.Train
+        TransitLegMode.Subway -> AppIcons.Subway
+        TransitLegMode.Tram -> AppIcons.Tram
+        TransitLegMode.Bus -> AppIcons.Bus
+        TransitLegMode.Ferry -> AppIcons.Ferry
+        TransitLegMode.CableCar -> AppIcons.Train
+        TransitLegMode.Walk, TransitLegMode.Other, null -> null
+    }
+
+private fun departureLineSpeech(
+    line: String,
+    mode: TransitLegMode?,
+): String {
+    val prefixes =
+        when (mode) {
+            TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail -> listOf("Train")
+            TransitLegMode.Subway -> listOf("Subway", "Metro")
+            TransitLegMode.Tram -> listOf("Tram")
+            TransitLegMode.Bus -> listOf("Bus")
+            TransitLegMode.Ferry -> listOf("Ferry")
+            TransitLegMode.CableCar -> listOf("Cable car")
+            TransitLegMode.Walk, TransitLegMode.Other, null -> return line
+        }
+    val alreadyNamed =
+        prefixes.any { prefix ->
+            line.startsWith(prefix, ignoreCase = true) && (line.length == prefix.length || !line[prefix.length].isLetter())
+        }
+    return if (alreadyNamed) line else "${prefixes.first()} $line"
+}
+
 /** What TalkBack says of a departure: "S2 to Ziegelbrücke at 14:47, 2 minutes late, live, platform 32, in 5 min". */
 internal fun departureDescription(
     departure: Departure,
@@ -222,7 +282,7 @@ internal fun departureDescription(
     zone: TimeZone,
 ): String =
     listOfNotNull(
-        "${departure.line} to ${departure.to} at ${clockTime(departure.planned, zone, nowSeconds)}",
+        "${departureLineSpeech(departure.line, departure.mode)} to ${departure.to} at ${clockTime(departure.planned, zone, nowSeconds)}",
         departure.delay?.takeIf { it > 0 }?.let { if (it == 1) "1 minute late" else "$it minutes late" },
         if (departure.live) "live" else null,
         departure.platform?.let { "platform $it" },
@@ -248,9 +308,11 @@ internal fun clockTime(
 internal val TIMETABLE_ZONE: TimeZone = TimeZone.of("Europe/Zurich")
 
 private val BadgePadding = 6.dp
+private val BadgeIconSize = 14.dp
+private val BadgeIconGap = 4.dp
 
 /** A short line's badge ("S2") as wide as a thumb's tap, so a list of them reads as one column. */
 private val MinBadgeWidth = 48.dp
 
 /** Upper bound on a line badge width so long line names never squeeze destination text at 200 % font. */
-private val MaxBadgeWidth = 104.dp
+private val MaxBadgeWidth = 116.dp

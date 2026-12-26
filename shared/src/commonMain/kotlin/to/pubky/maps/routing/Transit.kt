@@ -396,13 +396,13 @@ fun parseMotisLegMode(raw: String?): TransitLegMode =
     when (raw?.trim()?.uppercase()) {
         "WALK" -> TransitLegMode.Walk
         "HIGHSPEED_RAIL" -> TransitLegMode.HighSpeedRail
-        "REGIONAL_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "SUBURBAN" -> TransitLegMode.RegionalRail
-        "RAIL" -> TransitLegMode.Rail
+        "REGIONAL_RAIL", "REGIONAL_FAST_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "SUBURBAN" -> TransitLegMode.RegionalRail
+        "RAIL", "MONORAIL" -> TransitLegMode.Rail
         "SUBWAY", "METRO" -> TransitLegMode.Subway
-        "TRAM" -> TransitLegMode.Tram
-        "BUS", "COACH" -> TransitLegMode.Bus
+        "TRAM", "LIGHT_RAIL" -> TransitLegMode.Tram
+        "BUS", "COACH", "TROLLEYBUS" -> TransitLegMode.Bus
         "FERRY" -> TransitLegMode.Ferry
-        "CABLE_CAR", "GONDOLA", "FUNICULAR", "AERIAL_LIFT" -> TransitLegMode.CableCar
+        "CABLE_CAR", "GONDOLA", "FUNICULAR", "AERIAL_LIFT", "AREAL_LIFT" -> TransitLegMode.CableCar
         else -> TransitLegMode.Other
     }
 

@@ -3,6 +3,9 @@ package to.pubky.maps.android
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -27,6 +30,8 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.Departure
 import to.pubky.maps.place.DeparturesState
 import to.pubky.maps.place.NotUpdated
+import to.pubky.maps.place.PlaceCardInfo
+import to.pubky.maps.place.PlaceHeader
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -35,6 +40,7 @@ import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StopBoard
 import to.pubky.maps.place.TransitStop
+import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
@@ -329,5 +335,83 @@ class DeparturesSectionTest {
         compose.waitForIdle()
         compose.onNodeWithText("Sat 08:18", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("42nd St to E 42nd St & 3rd Ave at Sat 08:18").assertExists()
+    }
+
+    @Test
+    fun headerUpdatesStopWordFromOsmTagsOrDeparturesAndTalkBackNamesVehicleMode() {
+        val damPoint = GeoPoint(52.3735765, 4.8915153)
+        val damRef =
+            PlaceRef(
+                "https://www.openstreetmap.org/node/9140785825",
+                "Dam",
+                damPoint,
+                null,
+                PlaceSource.Map,
+                category = "Bus stop",
+            )
+        val damStop = TransitStop("Dam", damPoint)
+        val damTramBoard =
+            StopBoard(
+                "Amsterdam, Dam",
+                listOf(
+                    Departure("17", "Centraal Station", now + 60, live = true, mode = TransitLegMode.Tram),
+                    Departure("2", "Centraal Station", now + 180, mode = TransitLegMode.Tram),
+                ),
+                timeZoneId = "Europe/Brussels",
+                credit = ServerDefaults.transitous,
+            )
+        val combinedCard =
+            PlaceCardInfo(
+                id = "dam-9140785825",
+                uri = damRef.uri,
+                name = "Dam",
+                type = "Place",
+                category = "highway/bus_stop",
+                address = null,
+                lat = damPoint.lat,
+                lon = damPoint.lon,
+                description = null,
+                image = null,
+                credits = emptyList(),
+                attribution = null,
+                alsoOn = emptyList(),
+                refs = emptyList(),
+                collections = 0,
+                facts = mapOf("highway" to "bus_stop", "tram" to "yes", "bus" to "yes"),
+            )
+        var shownPage by mutableStateOf(PlacePageState(damRef, loading = emptySet()))
+        var shownDepartures by mutableStateOf<DeparturesState?>(DeparturesState(damStop))
+        compose.setContent {
+            val actions =
+                PlacePageActions(
+                    onClose = {},
+                    onShare = null,
+                    openIn = emptyList(),
+                    onOpenIn = {},
+                    onOpenLink = {},
+                    onLoadMorePosts = {},
+                    departures = shownDepartures,
+                )
+            PubkyMapsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaceHeader(shownPage, context, actions)
+                    PlaceSections(shownPage, context, actions)
+                }
+            }
+        }
+        compose.waitForIdle()
+        // Before departures arrive (and no facts yet), Dam shows "Bus stop".
+        compose.onNodeWithText("Bus stop").assertExists()
+
+        // Once tram departures arrive, Dam's header updates to "Tram stop" and TalkBack reads "Tram 17".
+        shownDepartures = DeparturesState(damStop, damTramBoard, loading = false)
+        compose.waitForIdle()
+        compose.onNodeWithText("Tram stop").assertExists()
+        compose.onNodeWithContentDescription("Tram 17 to Centraal Station at 13:01, live, in 1 min").assertExists()
+
+        // Node 9140785825 with tram=yes + bus=yes shows "Tram and bus stop" even when only trams are listed.
+        shownPage = PlacePageState(damRef, card = combinedCard, loading = emptySet())
+        compose.waitForIdle()
+        compose.onNodeWithText("Tram and bus stop").assertExists()
     }
 }

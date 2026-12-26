@@ -163,6 +163,7 @@ import to.pubky.maps.place.summarizeForests
 import to.pubky.maps.place.summary
 import to.pubky.maps.place.summaryPartial
 import to.pubky.maps.place.title
+import to.pubky.maps.place.transitFacts
 import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
@@ -1964,7 +1965,7 @@ internal val PlacePageState.departureStop: TransitStop?
         val point = placePoint ?: return null
         val cardTypes = card?.typePath.orEmpty().ifEmpty { listOfNotNull(card?.type) }
         if (!isTransitStop(card?.category, cardTypes, place.category)) return null
-        return TransitStop(card?.name ?: place.name, point, stopKindOf(card?.category, cardTypes, place.category))
+        return TransitStop(card?.name ?: place.name, point, stopKindOf(card?.category, cardTypes, place.category, transitFacts()))
     }
 
 /**
