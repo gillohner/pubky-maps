@@ -819,7 +819,8 @@ pub(crate) async fn scan_typed_posts<F: TypedPostFolder>(
     let (ratings, _) =
         read_folder_posts(&folder, PostFolder::Social, author, &social_ids, limit).await?;
     posts.extend(ratings);
-    posts.sort_by_key(|post| std::cmp::Reverse(post.created_at_ms));
+    // By id, not by `created_at_ms`: the id counts microseconds, so two posts of one millisecond keep their order.
+    posts.sort_by(|a, b| b.id.cmp(&a.id));
     posts.truncate(limit);
     Ok(TypedPostScan { posts, unreadable })
 }

@@ -677,6 +677,39 @@ async fn a_scan_reads_maps_and_social_ratings_newest_first_and_skips_old_formats
 }
 
 #[tokio::test]
+async fn two_posts_of_one_millisecond_are_listed_newest_first() {
+    // A payment, then a rating in the same millisecond: they lie in different folders.
+    let (payment, rating) = (0..100_000)
+        .map(|_| {
+            let draft = |draft| build_typed_post(AUTHOR.into(), PLACE.into(), draft).unwrap();
+            (
+                draft(TypedPostDraft::Payment {
+                    accepted: true,
+                    methods: vec![PaymentMethod::Lightning],
+                    note: None,
+                }),
+                draft(TypedPostDraft::Rating {
+                    rating: 10,
+                    text: None,
+                }),
+            )
+        })
+        .find(|(payment, rating)| {
+            let micros = |id: &str| validate_timestamp_id_format(id).unwrap();
+            let (paid, rated) = (micros(&payment.id), micros(&rating.id));
+            paid < rated && paid / 1000 == rated / 1000
+        })
+        .unwrap();
+    let folder = FakeFolder::default();
+    folder.put(&payment);
+    folder.put(&rating);
+
+    let scan = scan_typed_posts(folder, AUTHOR, 10).await.unwrap();
+    let uris: Vec<&str> = scan.posts.iter().map(|post| post.uri.as_str()).collect();
+    assert_eq!(uris, vec![rating.uri.as_str(), payment.uri.as_str()]);
+}
+
+#[tokio::test]
 async fn an_empty_folder_is_no_error() {
     let scan = scan_typed_posts(FakeFolder::default(), AUTHOR, 10)
         .await
