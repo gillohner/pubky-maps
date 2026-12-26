@@ -219,19 +219,19 @@ fun SavedRoute(
         onUpdateList = if (allowCollectionEdits) writes::updateList else null,
         onRemoveMany =
             if (allowCollectionEdits) {
-                { items -> writes.unsaveMany(items) }
+                { items, onDone -> writes.unsaveMany(items, onDone) }
             } else {
                 null
             },
         onAddManyToList =
             if (allowCollectionEdits) {
-                { targets, list -> writes.addManyToList(targets, list) }
+                { targets, list, onDone -> writes.addManyToList(targets, list, onDone) }
             } else {
                 null
             },
         onCreateListWithPlaces =
             if (allowCollectionEdits) {
-                { targets, name, desc, kept -> writes.createListWithPlaces(targets, name, kept, desc) }
+                { targets, name, desc, kept, onDone -> writes.createListWithPlaces(targets, name, kept, desc, onDone) }
             } else {
                 null
             },

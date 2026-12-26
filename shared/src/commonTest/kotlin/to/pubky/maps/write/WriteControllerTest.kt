@@ -2985,4 +2985,182 @@ class WriteControllerTest {
                     .single { it.kept == Kept.Public }
             assertEquals(listOf(OSM, GOOGLE), createdHome.items)
         }
+
+    @Test
+    fun addManyToList30PlacesWritesOneVersionRefusalAddsNothingAndUndoWritesOneVersion() =
+        runTest {
+            val concurrentOther = "https://www.openstreetmap.org/node/999"
+            val homeList =
+                OwnList(
+                    uri = "pubky://$ME/pub/social/v1/posts/0034B",
+                    kept = Kept.Public,
+                    name = "Big spots",
+                    items = listOf(OSM),
+                )
+            writes.scans = mapOf(false to ListScan(listOf(homeList), emptyList()), true to ListScan(emptyList(), emptyList()))
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            val batch = (1001..1030).map { WriteTarget("https://www.openstreetmap.org/node/$it", "Place $it") }
+            writes.calls.clear()
+            actions.clear()
+            var accepted: Boolean? = null
+            writer.addManyToList(batch, homeList) { accepted = it }
+            runCurrent()
+
+            assertEquals(true, accepted)
+            assertEquals(listOf("editListMany(${homeList.uri}, count=30, remove=false)"), writes.calls)
+            assertEquals(
+                31,
+                writer.own.value.lists
+                    .single()
+                    .items.size,
+            )
+
+            // Undo removes all 30 in a single editListMany version.
+            writes.calls.clear()
+            actions.single { it.text.startsWith("Added 30 places to “Big spots”.") }.action!!.invoke()
+            runCurrent()
+            assertEquals(listOf("editListMany(${homeList.uri}, count=30, remove=true)"), writes.calls)
+            assertEquals(
+                listOf(OSM),
+                writer.own.value.lists
+                    .single()
+                    .items,
+            )
+
+            // Homeserver refusal drops the single batch op cleanly, keeps concurrent items, and names the error.
+            val remoteWithOther = homeList.copy(items = listOf(OSM, concurrentOther))
+            writes.scans =
+                mapOf(false to ListScan(listOf(remoteWithOther), emptyList()), true to ListScan(emptyList(), emptyList()))
+            writer.refreshLists()
+            runCurrent()
+            messages.clear()
+            writes.calls.clear()
+            writes.failures.addLast(CoreFailure.Other("a collection holds at most 100 places"))
+            writer.addManyToList(batch, remoteWithOther)
+            runCurrent()
+
+            assertEquals(1, writes.calls.count { it.startsWith("editListMany(") })
+            assertEquals(
+                listOf(OSM, concurrentOther),
+                writer.own.value.lists
+                    .single()
+                    .items,
+            )
+            assertTrue(messages.any { "Couldn't add the places to the collection" in it && "100 places" in it })
+
+            // Local capacity refusal reports accepted = false so selection stays.
+            val nearlyFull = homeList.copy(uri = "phone:99", items = (1..99).map { "https://www.openstreetmap.org/node/$it" })
+            phone.putList(nearlyFull)
+            var fitAccepted: Boolean? = null
+            writer.addManyToList(
+                listOf(WriteTarget("https://osm.org/node/200", "A"), WriteTarget("https://osm.org/node/201", "B")),
+                nearlyFull,
+            ) { fitAccepted = it }
+            runCurrent()
+            assertEquals(false, fitAccepted)
+        }
+
+    @Test
+    fun unsaveManyMidBatchNetworkFailurePausesAndFlushCompletes() =
+        runTest {
+            val second = "https://www.openstreetmap.org/node/2"
+            val initialBookmarks =
+                listOf(
+                    CachedBookmark("/priv/social/v1/bookmarks/a.json", OSM, savedAt = 200L),
+                    CachedBookmark("/priv/social/v1/bookmarks/b.json", second, savedAt = 300L),
+                )
+            signedIn()
+            account.value = (account.value as AccountState.SignedIn).let { it.copy(cached = it.cached.copy(bookmarks = initialBookmarks)) }
+            val writer = controller()
+            runCurrent()
+
+            writes.failures.addLast(null)
+            writes.failures.addLast(CoreFailure.Network("offline"))
+            val items =
+                writer.own.value.saved.sortedBy { it.place }.map {
+                    BookmarkActionTarget(it.kept, WriteTarget(it.place, it.name), it.savedAt)
+                }
+            writer.unsaveMany(items)
+            runCurrent()
+            assertTrue(writer.own.value.offline)
+            assertEquals(1, writer.own.value.pending)
+            assertEquals(1, cached.bookmarks.size)
+
+            writer.flush()
+            runCurrent()
+            assertFalse(writer.own.value.offline)
+            assertEquals(0, writer.own.value.pending)
+            assertTrue(cached.bookmarks.isEmpty())
+        }
+
+    @Test
+    fun unsaveManyMidBatchRefusalDropsFailedItemAndKeepsItSaved() =
+        runTest {
+            val second = "https://www.openstreetmap.org/node/2"
+            val initialBookmarks =
+                listOf(
+                    CachedBookmark("/priv/social/v1/bookmarks/a.json", OSM, savedAt = 200L),
+                    CachedBookmark("/priv/social/v1/bookmarks/b.json", second, savedAt = 300L),
+                )
+            signedIn()
+            account.value = (account.value as AccountState.SignedIn).let { it.copy(cached = it.cached.copy(bookmarks = initialBookmarks)) }
+            val writer = controller()
+            runCurrent()
+
+            messages.clear()
+            actions.clear()
+            writes.failures.addLast(null)
+            writes.failures.addLast(CoreFailure.Other("refused"))
+            val toRemove =
+                listOf(
+                    BookmarkActionTarget(Kept.Private, WriteTarget(OSM, "Schober"), savedAt = 200L),
+                    BookmarkActionTarget(Kept.Private, WriteTarget(second, "Second"), savedAt = 300L),
+                )
+            writer.unsaveMany(toRemove)
+            runCurrent()
+
+            assertTrue("Couldn't remove the bookmark: refused" in messages)
+            assertEquals(listOf(second), cached.bookmarks.map { it.place })
+            assertEquals(
+                listOf(second),
+                writer.own.value.saved
+                    .map { it.place },
+            )
+        }
+
+    @Test
+    fun restoreBookmarksPreservesZeroSavedAtOnUndatedBookmarks() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            phone.save(PhoneSaved(phonePlace, "Undated phone", savedAt = 0L, point = GeoPoint(47.37, 8.54)))
+            signedIn()
+            val bookmark = CachedBookmark("/priv/social/v1/bookmarks/a.json", OSM, savedAt = 0L)
+            account.value =
+                (account.value as AccountState.SignedIn).let {
+                    it.copy(cached = it.cached.copy(bookmarks = listOf(bookmark)))
+                }
+            val writer = controller()
+            runCurrent()
+
+            actions.clear()
+            writer.unsaveMany(
+                writer.own.value.saved.map {
+                    BookmarkActionTarget(it.kept, WriteTarget(it.place, it.name, it.point, it.pointPage), it.savedAt)
+                },
+            )
+            runCurrent()
+            actions.single { it.text == "Removed 2 bookmarks." }.action!!.invoke()
+            runCurrent()
+
+            assertEquals(
+                0L,
+                phone.data.saved
+                    .single()
+                    .savedAt,
+            )
+            assertEquals(0L, cached.bookmarks.single().savedAt)
+        }
 }

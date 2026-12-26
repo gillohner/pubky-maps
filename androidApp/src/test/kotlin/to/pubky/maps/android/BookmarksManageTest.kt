@@ -87,9 +87,17 @@ class BookmarksManageTest {
 
     private fun openBookmarks(
         referencePoint: GeoPoint? = GeoPoint(47.3728, 8.5410),
-        onRemoveMany: ((List<BookmarkActionTarget>) -> Unit)? = {},
-        onAddManyToList: ((List<WriteTarget>, OwnList) -> Unit)? = { _, _ -> },
-        onCreateListWithPlaces: ((List<WriteTarget>, String, String, Kept) -> Unit)? = { _, _, _, _ -> },
+        onRemoveMany: ((List<BookmarkActionTarget>, (Boolean) -> Unit) -> Unit)? = { _, onDone -> onDone(true) },
+        onAddManyToList: ((List<WriteTarget>, OwnList, (Boolean) -> Unit) -> Unit)? = { _, _, onDone -> onDone(true) },
+        onCreateListWithPlaces: (
+            (
+                List<WriteTarget>,
+                String,
+                String,
+                Kept,
+                (Boolean) -> Unit,
+            ) -> Unit
+        )? = { _, _, _, _, onDone -> onDone(true) },
         dark: Boolean = false,
         largeFont: Boolean = false,
     ) {
@@ -165,9 +173,9 @@ class BookmarksManageTest {
                     onOpen = { _, _ -> },
                     onBack = {},
                     onShareFile = {},
-                    onRemoveMany = {},
-                    onAddManyToList = { _, _ -> },
-                    onCreateListWithPlaces = { _, _, _, _ -> },
+                    onRemoveMany = { _, onDone -> onDone(true) },
+                    onAddManyToList = { _, _, onDone -> onDone(true) },
+                    onCreateListWithPlaces = { _, _, _, _, onDone -> onDone(true) },
                 )
             }
         }
@@ -209,17 +217,20 @@ class BookmarksManageTest {
                         ),
                     onOpen = { _, _ -> },
                     onBack = {},
-                    onRemoveMany = {
-                        removed += it
-                        val keys = it.map { item -> item.target.uri to item.kept }.toSet()
+                    onRemoveMany = { items, onDone ->
+                        removed += items
+                        val keys = items.map { item -> item.target.uri to item.kept }.toSet()
                         shownPlaces = shownPlaces.filterNot { row -> (row.place to row.kept) in keys }
+                        onDone(true)
                     },
-                    onAddManyToList = { targets, list ->
+                    onAddManyToList = { targets, list, onDone ->
                         addedTargets += targets
                         addedToList = list
+                        onDone(true)
                     },
-                    onCreateListWithPlaces = { targets, name, desc, _ ->
+                    onCreateListWithPlaces = { targets, name, desc, _, onDone ->
                         created += Triple(name, desc, targets.map { it.uri })
+                        onDone(true)
                     },
                 )
             }
@@ -344,5 +355,105 @@ class BookmarksManageTest {
         compose.onNodeWithText("Add to collection").performClick()
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/write-saved-bookmarks-pick-collection-phone-light.png")
+    }
+
+    @Test
+    fun collectionPickerDisablesFullOrSmallCollectionsGuardsOver100AndKeepsSelectionOnRefusal() {
+        val fullList =
+            OwnList(
+                "phone:full",
+                Kept.Phone,
+                "Full list",
+                (1..100).map { "https://www.openstreetmap.org/node/$it" },
+            )
+        val nearlyFull =
+            OwnList(
+                "phone:99",
+                Kept.Phone,
+                "Nearly full",
+                (1..99).map { "https://www.openstreetmap.org/node/$it" },
+            )
+        val roomy = OwnList("phone:room", Kept.Phone, "Roomy", listOf(schober))
+        var acceptWrites by mutableStateOf(false)
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedScreen(
+                    state =
+                        SavedScreenState(
+                            places = places,
+                            lists = listOf(fullList, nearlyFull, roomy),
+                            signedIn = true,
+                        ),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onRemoveMany = { _, onDone -> onDone(acceptWrites) },
+                    onAddManyToList = { _, _, onDone -> onDone(acceptWrites) },
+                    onCreateListWithPlaces = { _, _, _, _, onDone -> onDone(acceptWrites) },
+                )
+            }
+        }
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Conditorei Schober").performClick()
+        compose.onNodeWithText("Coop").performClick()
+        compose.onNodeWithText("Lindenhof").performClick()
+        compose.onNodeWithText("Add to collection").performClick()
+        compose.waitForIdle()
+
+        // Full (100/100) and Nearly full (room for 1, 3 selected) are disabled and show room.
+        compose.onNodeWithText("Full list").assertIsNotEnabled()
+        compose.onNodeWithText("Full: 100 of 100 places").assertIsDisplayed()
+        compose.onNodeWithText("Nearly full").assertIsNotEnabled()
+        compose.onNodeWithText("99 places · only room for 1 more").assertIsDisplayed()
+        compose.onNodeWithText("1 place · room for 99 more").assertIsDisplayed()
+
+        // Refused collection pick keeps the picker and selection open.
+        compose.onNodeWithText("Roomy").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Add 3 places to collection").assertIsDisplayed()
+
+        // Refused New collection keeps typed title, description and selection.
+        compose.onNodeWithText("New collection").performClick()
+        compose.onNodeWithText("Title").performTextInput("My draft")
+        compose.onNodeWithText("Description (optional)").performTextInput("Keep this text")
+        compose.onNodeWithText("Create collection").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("My draft").assertIsDisplayed()
+        compose.onNodeWithText("Keep this text").assertIsDisplayed()
+
+        // Accepted write clears the selection and returns to Bookmarked places.
+        acceptWrites = true
+        compose.onNodeWithText("Create collection").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Bookmarked places").assertIsDisplayed()
+    }
+
+    @Test
+    fun moreThan100SelectedDisablesNewCollection() {
+        val many =
+            (1..101).map {
+                SavedRow("https://www.openstreetmap.org/node/$it", "Place $it", Kept.Phone, savedAt = it.toLong())
+            }
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedScreen(
+                    state = SavedScreenState(places = many, lists = emptyList(), signedIn = true),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onRemoveMany = { _, onDone -> onDone(true) },
+                    onAddManyToList = { _, _, onDone -> onDone(true) },
+                    onCreateListWithPlaces = { _, _, _, _, onDone -> onDone(true) },
+                )
+            }
+        }
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Select all").performClick()
+        compose.onNodeWithText("101 selected").assertIsDisplayed()
+        compose.onNodeWithText("Add to collection").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("New collection").assertIsNotEnabled()
+        compose.onNodeWithText("A collection holds at most 100 places (101 selected).").assertIsDisplayed()
     }
 }

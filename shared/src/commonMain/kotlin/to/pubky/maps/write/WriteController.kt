@@ -775,61 +775,71 @@ class WriteController(
      * Removes the selected [items] from the user's bookmarks (on this phone and on the homeserver),
      * offering **Undo** to restore them with their saved names, points, summaries and timestamps.
      */
-    fun unsaveMany(items: List<BookmarkActionTarget>) =
-        enqueue {
-            val current = own.value.saved.associateBy { normalize(it.place) to it.kept }
-            val distinct =
-                items
-                    .distinctBy { normalize(it.target.uri) to it.kept }
-                    .mapNotNull { item ->
-                        val key = normalize(item.target.uri) to item.kept
-                        val entry = current[key] ?: return@mapNotNull null
-                        val partial =
-                            if (item.target.summary != null) {
-                                item.target.summaryPartial
-                            } else if (entry.kept == Kept.Phone) {
-                                phoneData.saved.firstOrNull { normalize(it.place) == key.first }?.summaryPartial == true
-                            } else {
-                                summaries[key.first]?.partial == true
-                            }
-                        item.copy(
-                            target =
-                                item.target.copy(
-                                    name = item.target.name ?: entry.name,
-                                    point = item.target.point ?: entry.point,
-                                    pointPage = item.target.pointPage || entry.pointPage,
-                                    summary = item.target.summary ?: entry.summary,
-                                    summaryPartial = partial,
-                                ),
-                            savedAt = item.savedAt.takeIf { it > 0L } ?: entry.savedAt,
-                        )
-                    }
-            if (distinct.isEmpty()) return@enqueue
-            val hasHomeserver = distinct.any { it.kept != Kept.Phone }
-            if (hasHomeserver && signedIn == null) {
-                tell("Sign in to change this.")
+    fun unsaveMany(
+        items: List<BookmarkActionTarget>,
+        onDone: (Boolean) -> Unit = {},
+    ) = enqueue {
+        val current = own.value.saved.associateBy { normalize(it.place) to it.kept }
+        val distinct =
+            items
+                .distinctBy { normalize(it.target.uri) to it.kept }
+                .mapNotNull { item ->
+                    val key = normalize(item.target.uri) to item.kept
+                    val entry = current[key] ?: return@mapNotNull null
+                    val partial =
+                        if (item.target.summary != null) {
+                            item.target.summaryPartial
+                        } else if (entry.kept == Kept.Phone) {
+                            phoneData.saved.firstOrNull { normalize(it.place) == key.first }?.summaryPartial == true
+                        } else {
+                            summaries[key.first]?.partial == true
+                        }
+                    item.copy(
+                        target =
+                            item.target.copy(
+                                name = item.target.name ?: entry.name,
+                                point = item.target.point ?: entry.point,
+                                pointPage = item.target.pointPage || entry.pointPage,
+                                summary = item.target.summary ?: entry.summary,
+                                summaryPartial = partial,
+                            ),
+                        savedAt = item.savedAt.takeIf { it > 0L } ?: entry.savedAt,
+                    )
+                }
+        if (distinct.isEmpty()) {
+            onDone(false)
+            return@enqueue
+        }
+        val hasHomeserver = distinct.any { it.kept != Kept.Phone }
+        if (hasHomeserver && signedIn == null) {
+            tell("Sign in to change this.")
+            onDone(false)
+            return@enqueue
+        }
+        val phonePlaces = distinct.filter { it.kept == Kept.Phone }.map { normalize(it.target.uri) }.toSet()
+        if (phonePlaces.isNotEmpty()) {
+            phonePlaces.forEach { place -> io { phone.unsave(place) } }
+            phoneData = phoneData.copy(saved = phoneData.saved.filterNot { normalize(it.place) in phonePlaces })
+        }
+        val homeOps =
+            distinct
+                .filter { it.kept != Kept.Phone }
+                .distinctBy { normalize(it.target.uri) }
+                .map { it.target to WriteOp.Unsave(it.target.uri) }
+        if (homeOps.isNotEmpty()) {
+            if (!addTargets(homeOps)) {
+                onDone(false)
                 return@enqueue
             }
-            val phonePlaces = distinct.filter { it.kept == Kept.Phone }.map { normalize(it.target.uri) }.toSet()
-            if (phonePlaces.isNotEmpty()) {
-                phonePlaces.forEach { place -> io { phone.unsave(place) } }
-                phoneData = phoneData.copy(saved = phoneData.saved.filterNot { normalize(it.place) in phonePlaces })
-            }
-            val homeOps =
-                distinct
-                    .filter { it.kept != Kept.Phone }
-                    .distinctBy { normalize(it.target.uri) }
-                    .map { it.target to WriteOp.Unsave(it.target.uri) }
-            if (homeOps.isNotEmpty()) {
-                if (!addTargets(homeOps)) return@enqueue
-                send()
-            } else {
-                publish()
-            }
-            val count = distinct.size
-            val text = if (count == 1) "Removed 1 bookmark." else "Removed $count bookmarks."
-            tell(WriteMessage(text, "Undo") { restoreBookmarks(distinct) })
+            send()
+        } else {
+            publish()
         }
+        onDone(true)
+        val count = distinct.size
+        val text = if (count == 1) "Removed 1 bookmark." else "Removed $count bookmarks."
+        tell(WriteMessage(text, "Undo") { restoreBookmarks(distinct) })
+    }
 
     /** Restores bookmarks removed by [unsaveMany]. */
     fun restoreBookmarks(items: List<BookmarkActionTarget>) =
@@ -850,7 +860,7 @@ class WriteController(
                         PhoneSaved(
                             place = place,
                             name = item.target.name,
-                            savedAt = item.savedAt.takeIf { it > 0L } ?: now(),
+                            savedAt = item.savedAt,
                             point = item.target.point,
                             summary = item.target.summary,
                             summaryPartial = partial,
@@ -866,8 +876,7 @@ class WriteController(
                     .distinctBy { normalize(it.target.uri) }
                     .map { item ->
                         keepPointPage(item.target)
-                        val at = item.savedAt.takeIf { it > 0L } ?: now()
-                        item.target to WriteOp.Save(item.target.uri, savedAt = at)
+                        item.target to WriteOp.Save(item.target.uri, savedAt = item.savedAt)
                     }
             if (homeOps.isNotEmpty()) {
                 if (!addTargets(homeOps)) return@enqueue
@@ -881,31 +890,39 @@ class WriteController(
     fun addManyToList(
         targets: List<WriteTarget>,
         list: OwnList,
+        onDone: (Boolean) -> Unit = {},
     ): Unit =
         enqueue {
-            if (targets.isEmpty()) return@enqueue
+            if (targets.isEmpty()) {
+                onDone(false)
+                return@enqueue
+            }
             val current = own.value.lists.firstOrNull { it.uri == list.uri } ?: list
             val existing = current.items.map(::normalize).toSet()
             val toAdd = targets.distinctBy { normalize(it.uri) }.filter { normalize(it.uri) !in existing }
             if (toAdd.isEmpty()) {
                 tell(if (targets.size <= 1) "Already in “${current.name}”." else "All selected places are already in “${current.name}”.")
+                onDone(false)
                 return@enqueue
             }
             val room = (OwnList.MAX_LIST_ITEMS - current.items.size - current.otherItems).coerceAtLeast(0)
             if (room == 0) {
                 tell(fullListMessage(current))
+                onDone(false)
                 return@enqueue
             }
             if (toAdd.size > room) {
                 tell("“${current.name}” can only fit $room more ${if (room == 1) "place" else "places"}.")
+                onDone(false)
                 return@enqueue
             }
             if (current.kept != Kept.Phone && signedIn == null) {
                 tell("Sign in to change this.")
+                onDone(false)
                 return@enqueue
             }
-            toAdd.forEach { keepPointPage(it) }
             if (current.kept == Kept.Phone) {
+                toAdd.forEach { keepPointPage(it) }
                 val latest = phoneData.lists.firstOrNull { it.uri == current.uri } ?: current
                 val addPlaces = toAdd.map { normalize(it.uri) }
                 val items = (latest.items + addPlaces).distinct()
@@ -916,10 +933,22 @@ class WriteController(
                 phoneData = phoneData.copy(lists = phoneData.lists.filterNot { it.uri == current.uri } + updated)
                 publish()
             } else {
-                val ops = toAdd.map { target -> target to WriteOp.EditList(target.uri, current.uri, remove = false) }
-                if (!addTargets(ops)) return@enqueue
+                val op =
+                    WriteOp.EditListMany(
+                        place = toAdd.first().uri,
+                        places = toAdd.map { it.uri },
+                        list = current.uri,
+                        remove = false,
+                    )
+                if (!addTargets(listOf(toAdd.first() to op))) {
+                    onDone(false)
+                    return@enqueue
+                }
+                toAdd.forEach { keepPointPage(it) }
+                toAdd.drop(1).forEach { keepTargetMetadata(it) }
                 send()
             }
+            onDone(true)
             val firstPublic = current.kept == Kept.Public && markPublicWritesExplainedNow()
             val addedText =
                 if (toAdd.size == 1) "Added to “${current.name}”." else "Added ${toAdd.size} places to “${current.name}”."
@@ -954,8 +983,14 @@ class WriteController(
                 phoneData = phoneData.copy(lists = phoneData.lists.filterNot { it.uri == current.uri } + updated)
                 publish()
             } else {
-                val ops = stored.map { place -> WriteTarget(place, null) to WriteOp.EditList(place, current.uri, remove = true) }
-                if (!addTargets(ops)) return@enqueue
+                val op =
+                    WriteOp.EditListMany(
+                        place = stored.first(),
+                        places = stored,
+                        list = current.uri,
+                        remove = true,
+                    )
+                if (!addTargets(listOf(WriteTarget(stored.first(), null) to op))) return@enqueue
                 send()
             }
             val removedText =
@@ -969,11 +1004,17 @@ class WriteController(
         name: String,
         kept: Kept,
         description: String = "",
+        onDone: (Boolean) -> Unit = {},
     ) = enqueue {
-        val title = listName(name) ?: return@enqueue
+        val title = listName(name)
+        if (title == null) {
+            onDone(false)
+            return@enqueue
+        }
         val distinct = targets.distinctBy { normalize(it.uri) }
         if (distinct.size > OwnList.MAX_LIST_ITEMS) {
             tell("A collection can hold at most ${OwnList.MAX_LIST_ITEMS} places.")
+            onDone(false)
             return@enqueue
         }
         val about = listDescription(description)
@@ -992,12 +1033,16 @@ class WriteController(
             io { phone.putList(list) }
             phoneData = phoneData.copy(lists = phoneData.lists + list)
             publish()
+            onDone(true)
             tell("Created “$title”.")
         } else {
             val private = kept == Kept.Private
             val places = distinct.map { it.uri }
-            val built = build { core, author -> core.buildList(author, title, about, places, private) } ?: return@enqueue
-            distinct.forEach { keepPointPage(it) }
+            val built = build { core, author -> core.buildList(author, title, about, places, private) }
+            if (built == null) {
+                onDone(false)
+                return@enqueue
+            }
             val op =
                 WriteOp.CreateList(
                     place = places.firstOrNull().orEmpty(),
@@ -1015,9 +1060,14 @@ class WriteController(
                 } else {
                     listOf(distinct.first() to op)
                 }
-            if (!addTargets(opsWithTargets)) return@enqueue
+            if (!addTargets(opsWithTargets)) {
+                onDone(false)
+                return@enqueue
+            }
+            distinct.forEach { keepPointPage(it) }
             distinct.drop(1).forEach { keepTargetMetadata(it) }
             if (kept == Kept.Public) markPublicWritesExplainedNow()
+            onDone(true)
             send()
             tell("Created “$title”.")
         }
@@ -1490,6 +1540,10 @@ class WriteController(
                 core.editList(op.list, op.place, op.remove)
             }
 
+            is WriteOp.EditListMany -> {
+                core.editListMany(op.list, op.places, op.remove)
+            }
+
             is WriteOp.ReviseList -> {
                 core.reviseList(op.list, op.revision)
             }
@@ -1592,7 +1646,7 @@ class WriteController(
                 updateAccount { cached -> cached.copy(bookmarks = cached.bookmarks.filterNot { normalize(it.place) == place }) }
             }
 
-            is WriteOp.CreateList, is WriteOp.EditList, is WriteOp.ReviseList -> {
+            is WriteOp.CreateList, is WriteOp.EditList, is WriteOp.EditListMany, is WriteOp.ReviseList -> {
                 val list = result as? OwnList
                 if (list != null) {
                     io { store.putList(list) }
@@ -1854,6 +1908,7 @@ class WriteController(
                             queue.mapNotNull {
                                 when (val op = it.op) {
                                     is WriteOp.EditList -> op.list
+                                    is WriteOp.EditListMany -> op.list
                                     is WriteOp.ReviseList -> op.list
                                     else -> null
                                 }
@@ -1903,18 +1958,61 @@ internal fun failedText(
 ): String {
     val what =
         when (op) {
-            is WriteOp.Tag -> "add the tag “${op.label}”"
-            is WriteOp.Untag -> "remove the tag “${op.label}”"
-            is WriteOp.Post -> "post your text"
-            is WriteOp.TypedPost -> "post “${op.draft.summary().shortened()}”"
-            is WriteOp.DeleteTypedPost -> "delete the typed post"
-            is WriteOp.Photo -> "post your photo"
-            is WriteOp.Save -> "bookmark the place"
-            is WriteOp.Unsave -> "remove the bookmark"
-            is WriteOp.CreateList -> "create the collection “${op.name}”"
-            is WriteOp.EditList -> if (op.remove) "remove the place from the collection" else "add the place to the collection"
-            is WriteOp.ReviseList -> "update the collection"
-            is WriteOp.DeleteList -> "delete the collection “${op.name}”"
+            is WriteOp.Tag -> {
+                "add the tag “${op.label}”"
+            }
+
+            is WriteOp.Untag -> {
+                "remove the tag “${op.label}”"
+            }
+
+            is WriteOp.Post -> {
+                "post your text"
+            }
+
+            is WriteOp.TypedPost -> {
+                "post “${op.draft.summary().shortened()}”"
+            }
+
+            is WriteOp.DeleteTypedPost -> {
+                "delete the typed post"
+            }
+
+            is WriteOp.Photo -> {
+                "post your photo"
+            }
+
+            is WriteOp.Save -> {
+                "bookmark the place"
+            }
+
+            is WriteOp.Unsave -> {
+                "remove the bookmark"
+            }
+
+            is WriteOp.CreateList -> {
+                "create the collection “${op.name}”"
+            }
+
+            is WriteOp.EditList -> {
+                if (op.remove) "remove the place from the collection" else "add the place to the collection"
+            }
+
+            is WriteOp.EditListMany -> {
+                if (op.remove) {
+                    if (op.places.size == 1) "remove the place from the collection" else "remove the places from the collection"
+                } else {
+                    if (op.places.size == 1) "add the place to the collection" else "add the places to the collection"
+                }
+            }
+
+            is WriteOp.ReviseList -> {
+                "update the collection"
+            }
+
+            is WriteOp.DeleteList -> {
+                "delete the collection “${op.name}”"
+            }
         }
     return "Couldn't $what" + (reason?.let { ": $it" } ?: ".")
 }

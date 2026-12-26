@@ -57,6 +57,11 @@ pub enum CollectionEdit {
     Add { place: String, note: Option<String> },
     /// Remove a place; a place not in the list is a no-op.
     Remove { place: String },
+    /// Add several places in order; places already in the list are skipped, and if adding the new
+    /// ones would exceed the collection limit, the whole edit is refused before any write.
+    AddMany { places: Vec<String> },
+    /// Remove several places; places not in the list are ignored.
+    RemoveMany { places: Vec<String> },
     /// Revise title, description, place order and/or per-place notes on the newest version.
     /// Places added concurrently on another device (absent from `order`) are kept at the end, and
     /// non-place items keep their slots.
@@ -501,6 +506,63 @@ pub(crate) fn edit_collection_in(
             content
                 .items
                 .retain(|item| item.uri != place && Some(&item.uri) != normalized.as_ref());
+            content.items.len() != before
+        }
+        CollectionEdit::AddMany { places } => {
+            let mut existing: std::collections::HashSet<String> = content
+                .items
+                .iter()
+                .map(|item| {
+                    normalize_place_uri(item.uri.clone()).unwrap_or_else(|_| item.uri.clone())
+                })
+                .collect();
+            let mut to_add = Vec::new();
+            for place in places {
+                let uri = normalize_place_uri(place)?;
+                if existing.insert(uri.clone()) {
+                    to_add.push(uri);
+                }
+            }
+            if to_add.is_empty() {
+                false
+            } else {
+                let room = VALIDATION_LIMITS
+                    .collection_items_max_count
+                    .saturating_sub(content.items.len());
+                if room == 0 {
+                    return Err(list_full_error());
+                }
+                if to_add.len() > room {
+                    return Err(CoreError::validation(format!(
+                        "this collection can only fit {room} more {}",
+                        if room == 1 { "place" } else { "places" }
+                    )));
+                }
+                content.items.extend(
+                    to_add
+                        .into_iter()
+                        .map(|uri| PubkySocialCollectionItem::new(uri, None)),
+                );
+                true
+            }
+        }
+        CollectionEdit::RemoveMany { places } => {
+            let targets: Vec<(String, Option<String>)> = places
+                .into_iter()
+                .map(|place| {
+                    let normalized = normalize_place_uri(place.clone()).ok();
+                    (place, normalized)
+                })
+                .collect();
+            let before = content.items.len();
+            content.items.retain(|item| {
+                let item_norm = normalize_place_uri(item.uri.clone()).ok();
+                !targets.iter().any(|(raw, norm)| {
+                    item.uri == *raw
+                        || (norm.is_some()
+                            && (Some(&item.uri) == norm.as_ref() || item_norm == *norm))
+                })
+            });
             content.items.len() != before
         }
         CollectionEdit::Revise {
@@ -1462,6 +1524,101 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn add_many_and_remove_many_write_one_version_keep_concurrent_and_refuse_over_limit() {
+        let existing = "https://www.openstreetmap.org/node/1".to_string();
+        let other = format!("pubky://{AUTHOR}/pub/pubky.app/posts/0034A0000001");
+        let created = build_list(
+            AUTHOR.into(),
+            "Spots".into(),
+            None,
+            vec![
+                CollectionItem {
+                    uri: other.clone(),
+                    note: None,
+                },
+                CollectionItem {
+                    uri: existing.clone(),
+                    note: Some("keep note".into()),
+                },
+            ],
+            true,
+        )
+        .unwrap();
+
+        let batch: Vec<String> = (2..=31)
+            .map(|n| format!("https://www.openstreetmap.org/node/{n}"))
+            .collect();
+        let mut with_dup = vec![
+            "https://osm.org/node/1".to_string(),
+            batch[0].clone(),
+            batch[0].clone(),
+        ];
+        with_dup.extend(batch.iter().cloned());
+
+        let added = edit_collection_in(
+            Root::Priv,
+            AUTHOR.into(),
+            created.id.clone(),
+            created.edit_id.clone().unwrap(),
+            created.json.clone(),
+            CollectionEdit::AddMany { places: with_dup },
+        )
+        .unwrap()
+        .expect("changed");
+
+        let parsed = collection_of(&added.json).unwrap();
+        assert_eq!(parsed.items.len(), 32);
+        assert_eq!(parsed.items[0].uri, other);
+        assert_eq!(parsed.items[1].uri, existing);
+        assert_eq!(parsed.items[1].note.as_deref(), Some("keep note"));
+        assert_eq!(parsed.items[2].uri, batch[0]);
+        assert_eq!(parsed.items[31].uri, batch[29]);
+
+        // No-op AddMany returns None (no PUT).
+        let noop = edit_collection_in(
+            Root::Priv,
+            AUTHOR.into(),
+            created.id.clone(),
+            added.edit_id.clone().unwrap(),
+            added.json.clone(),
+            CollectionEdit::AddMany {
+                places: vec![existing.clone(), batch[0].clone()],
+            },
+        )
+        .unwrap();
+        assert_eq!(noop, None);
+
+        // Over-limit batch is refused atomically without mutating.
+        let too_many: Vec<String> = (1000..1070)
+            .map(|n| format!("https://www.openstreetmap.org/node/{n}"))
+            .collect();
+        let err = edit_collection_in(
+            Root::Priv,
+            AUTHOR.into(),
+            created.id.clone(),
+            added.edit_id.clone().unwrap(),
+            added.json.clone(),
+            CollectionEdit::AddMany { places: too_many },
+        );
+        assert!(matches!(err, Err(CoreError::Validation { .. })));
+
+        // RemoveMany removes all 30 added places in one version while keeping existing + other.
+        let removed = edit_collection_in(
+            Root::Priv,
+            AUTHOR.into(),
+            created.id,
+            added.edit_id.unwrap(),
+            added.json,
+            CollectionEdit::RemoveMany { places: batch },
+        )
+        .unwrap()
+        .expect("changed");
+        let after = collection_of(&removed.json).unwrap();
+        let uris: Vec<&str> = after.items.iter().map(|i| i.uri.as_str()).collect();
+        assert_eq!(uris, vec![other.as_str(), existing.as_str()]);
     }
 
     #[test]

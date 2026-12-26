@@ -162,9 +162,9 @@ fun SavedScreen(
     onDeleteList: ((list: OwnList) -> Unit)? = null,
     onShowOnMap: ((list: OwnList) -> Unit)? = null,
     onUpdateList: ((list: OwnList, revision: CollectionRevision) -> Unit)? = null,
-    onRemoveMany: ((List<BookmarkActionTarget>) -> Unit)? = null,
-    onAddManyToList: ((List<WriteTarget>, OwnList) -> Unit)? = null,
-    onCreateListWithPlaces: ((List<WriteTarget>, name: String, description: String, kept: Kept) -> Unit)? = null,
+    onRemoveMany: ((List<BookmarkActionTarget>, (Boolean) -> Unit) -> Unit)? = null,
+    onAddManyToList: ((List<WriteTarget>, OwnList, (Boolean) -> Unit) -> Unit)? = null,
+    onCreateListWithPlaces: ((List<WriteTarget>, name: String, description: String, kept: Kept, (Boolean) -> Unit) -> Unit)? = null,
     initialBookmarks: Boolean = false,
     initialCollection: String? = null,
     onMissingCollection: () -> Unit = onBack,
@@ -185,6 +185,7 @@ fun SavedScreen(
     var selectedBookmarkKeys by rememberSaveable(stateSaver = BookmarkKeySetSaver) { mutableStateOf(emptySet()) }
     var pickingCollectionForBookmarks by rememberSaveable { mutableStateOf(false) }
     var newCollectionForSelection by rememberSaveable { mutableStateOf(false) }
+    var batchSubmitting by remember { mutableStateOf(false) }
     // Read from the state each time, so the page shows the collection as it changes. A collection
     // missing from it is forgotten once all the collections are known without it (removed on another
     // device, none left, signed out); until then it is kept, as a screen restored after Android
@@ -263,6 +264,7 @@ fun SavedScreen(
         }
     }
     val resetSelection = {
+        batchSubmitting = false
         selectingBookmarks = false
         selectedBookmarkKeys = emptySet()
         pickingCollectionForBookmarks = false
@@ -362,9 +364,14 @@ fun SavedScreen(
         NewCollectionPage(
             keptChoices = state.keptChoices,
             defaultKept = state.defaultKept,
+            placeCount = selectedItems.map { it.target.uri }.distinct().size,
+            submitting = batchSubmitting,
             onCreate = { name, description, kept ->
-                onCreateListWithPlaces(selectedItems.map { it.target }, name, description, kept)
-                resetSelection()
+                batchSubmitting = true
+                onCreateListWithPlaces(selectedItems.map { it.target }, name, description, kept) { accepted ->
+                    batchSubmitting = false
+                    if (accepted) resetSelection()
+                }
             },
             onClose = { newCollectionForSelection = false },
         )
@@ -531,6 +538,7 @@ fun SavedScreen(
         bottomBar = {
             if (inBookmarksPage && selectingBookmarks && !pickingCollectionForBookmarks && selectedItems.isNotEmpty()) {
                 BookmarksSelectionBar(
+                    enabled = !batchSubmitting,
                     onAddToCollection =
                         onAddManyToList?.let {
                             { pickingCollectionForBookmarks = true }
@@ -538,8 +546,11 @@ fun SavedScreen(
                     onRemove =
                         onRemoveMany?.let { remove ->
                             {
-                                remove(selectedItems)
-                                resetSelection()
+                                batchSubmitting = true
+                                remove(selectedItems) { accepted ->
+                                    batchSubmitting = false
+                                    if (accepted) resetSelection()
+                                }
                             }
                         },
                 )
@@ -551,10 +562,15 @@ fun SavedScreen(
                 pickingCollectionForBookmarks && onAddManyToList != null -> {
                     AddBookmarksToCollectionPage(
                         state = state,
+                        selectedPlaces = selectedItems.map { it.target.uri }.toSet(),
+                        submitting = batchSubmitting,
                         padding = padding,
                         onSelectList = { list ->
-                            onAddManyToList(selectedItems.map { it.target }, list)
-                            resetSelection()
+                            batchSubmitting = true
+                            onAddManyToList(selectedItems.map { it.target }, list) { accepted ->
+                                batchSubmitting = false
+                                if (accepted) resetSelection()
+                            }
                         },
                         onNewList = onCreateListWithPlaces?.let { { newCollectionForSelection = true } },
                     )
@@ -933,6 +949,7 @@ private fun BookmarkedPlacesPage(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BookmarksSelectionBar(
+    enabled: Boolean = true,
     onAddToCollection: (() -> Unit)?,
     onRemove: (() -> Unit)?,
 ) {
@@ -951,7 +968,7 @@ private fun BookmarksSelectionBar(
                         .padding(horizontal = Space.lg, vertical = Space.sm),
             ) {
                 if (onAddToCollection != null) {
-                    FilledTonalButton(onClick = onAddToCollection) {
+                    FilledTonalButton(onClick = onAddToCollection, enabled = enabled) {
                         LabelIcon(AppIcons.AddToList)
                         Spacer(Modifier.width(Space.xs))
                         Text("Add to collection")
@@ -960,6 +977,7 @@ private fun BookmarksSelectionBar(
                 if (onRemove != null) {
                     OutlinedButton(
                         onClick = onRemove,
+                        enabled = enabled,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     ) {
                         LabelIcon(AppIcons.Delete)
@@ -975,12 +993,15 @@ private fun BookmarksSelectionBar(
 @Composable
 private fun AddBookmarksToCollectionPage(
     state: SavedScreenState,
+    selectedPlaces: Set<String>,
+    submitting: Boolean,
     padding: PaddingValues,
     onSelectList: (OwnList) -> Unit,
     onNewList: (() -> Unit)?,
 ) {
     val visibleLists = state.lists.filter { state.signedIn || it.kept == Kept.Phone }
     val listsKept = pageKept(visibleLists.map { it.kept })
+    val canCreateNew = selectedPlaces.size <= OwnList.MAX_LIST_ITEMS
     LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (onNewList != null) {
             item(key = "new-collection") {
@@ -988,6 +1009,13 @@ private fun AddBookmarksToCollectionPage(
                     takeFocus = false,
                     onFocusTaken = {},
                     onOpen = onNewList,
+                    enabled = canCreateNew && !submitting,
+                    summary =
+                        if (!canCreateNew) {
+                            "A collection holds at most ${OwnList.MAX_LIST_ITEMS} places (${selectedPlaces.size} selected)."
+                        } else {
+                            null
+                        },
                 )
             }
         }
@@ -1006,14 +1034,25 @@ private fun AddBookmarksToCollectionPage(
             item(key = "lists-kept") { KeptPageLine(listsKept, visibleLists.any { it.kept != listsKept }) }
         }
         items(visibleLists, key = { "pick:${it.uri}" }) { list ->
+            val room = (OwnList.MAX_LIST_ITEMS - list.items.size - list.otherItems).coerceAtLeast(0)
+            val existing = list.items.toSet()
+            val toAddCount = selectedPlaces.count { it !in existing }
+            val fits = !list.full && toAddCount <= room
+            val enabled = fits && !submitting
             ListRow(
                 title = list.name,
                 summary = null,
                 end = RowEnd.None,
                 icon = AppIcons.SavedList,
-                onClick = { onSelectList(list) },
+                onClick =
+                    if (enabled) {
+                        { onSelectList(list) }
+                    } else {
+                        null
+                    },
                 onClickLabel = "Add to ${list.name}",
                 titleMaxLines = ROW_LINES,
+                enabled = enabled,
                 supporting = {
                     Column {
                         list.description?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -1024,9 +1063,16 @@ private fun AddBookmarksToCollectionPage(
                                 } else {
                                     "Full: ${list.items.size} of ${OwnList.MAX_LIST_ITEMS} places"
                                 }
-                            Text(fullText)
+                            RowFacts(fullText, list.kept.takeIf { it != listsKept }, list.pending)
                         } else {
-                            RowFacts(list.placesText, list.kept.takeIf { it != listsKept }, list.pending)
+                            val roomText =
+                                when {
+                                    !fits && room == 1 -> "only room for 1 more"
+                                    !fits -> "only room for $room more"
+                                    room == 1 -> "room for 1 more"
+                                    else -> "room for $room more"
+                                }
+                            RowFacts("${list.placesText} · $roomText", list.kept.takeIf { it != listsKept }, list.pending)
                         }
                     }
                 },

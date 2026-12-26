@@ -23,11 +23,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -195,9 +197,14 @@ fun ListRow(
     trailing: (@Composable () -> Unit)? = null,
     headline: (@Composable () -> Unit)? = null,
     supporting: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
     val action =
         when {
+            !enabled -> {
+                Modifier.semantics(mergeDescendants = true) { disabled() }
+            }
+
             end is RowEnd.Toggle -> {
                 Modifier.toggleable(value = end.checked, role = Role.Switch, onValueChange = onCheckedChange)
             }
@@ -214,6 +221,7 @@ fun ListRow(
                 Modifier.semantics(mergeDescendants = true) {}
             }
         }
+    val look = if (enabled) modifier else modifier.alpha(DISABLED_ROW_ALPHA)
     ListItem(
         headlineContent = headline ?: { Text(title, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis) },
         supportingContent = supporting ?: summary?.let { { Text(it) } },
@@ -239,9 +247,11 @@ fun ListRow(
                     null
                 }
             },
-        modifier = modifier.then(action),
+        modifier = look.then(action),
     )
 }
+
+private const val DISABLED_ROW_ALPHA = 0.38f
 
 /** A row's chevron or link mark: it shows what the row's tap does, which the row's own label says to TalkBack. */
 @Composable

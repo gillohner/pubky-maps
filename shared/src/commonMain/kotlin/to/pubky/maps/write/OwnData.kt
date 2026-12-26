@@ -303,7 +303,7 @@ internal fun ownData(
                 }
 
                 // Lists sent are stored as the homeserver returned them (in [lists]).
-                op is WriteOp.CreateList || op is WriteOp.EditList || op is WriteOp.ReviseList -> {}
+                op is WriteOp.CreateList || op is WriteOp.EditList || op is WriteOp.EditListMany || op is WriteOp.ReviseList -> {}
 
                 !reflected -> {
                     apply(op, pending = false, tags, saved, ownLists, named, points, summaries, normalize)
@@ -429,6 +429,15 @@ private fun apply(
             val list = lists[op.list] ?: return
             val items = if (op.remove) list.items.filterNot { normalize(it) == place } else (list.items + place).distinct()
             val notes = if (op.remove) list.notes - place else list.notes
+            lists[op.list] = list.copy(items = items, notes = notes, pending = list.pending || pending)
+        }
+
+        is WriteOp.EditListMany -> {
+            val list = lists[op.list] ?: return
+            val targets = op.places.map(normalize)
+            val targetSet = targets.toSet()
+            val items = if (op.remove) list.items.filterNot { normalize(it) in targetSet } else (list.items + targets).distinct()
+            val notes = if (op.remove) list.notes - targetSet else list.notes
             lists[op.list] = list.copy(items = items, notes = notes, pending = list.pending || pending)
         }
 

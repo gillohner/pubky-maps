@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusProperties
@@ -46,6 +47,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -78,6 +80,8 @@ internal fun NewCollectionRow(
     takeFocus: Boolean,
     onFocusTaken: () -> Unit,
     onOpen: () -> Unit,
+    enabled: Boolean = true,
+    summary: String? = null,
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(takeFocus) {
@@ -89,8 +93,21 @@ internal fun NewCollectionRow(
     val interactions = remember { MutableInteractionSource() }
     val inputModes = LocalInputModeManager.current
     val shown = remember(inputModes) { NoFocusInTouchMode(interactions, inputModes) }
+    val actionModifier =
+        if (enabled) {
+            Modifier
+                .focusRequester(focus)
+                .focusProperties { canFocus = true }
+                .indication(shown, ripple())
+                .clickable(interactions, indication = null, role = Role.Button, onClick = onOpen)
+        } else {
+            Modifier
+                .alpha(DISABLED_NEW_COLLECTION_ALPHA)
+                .semantics(mergeDescendants = true) { disabled() }
+        }
     ListItem(
         headlineContent = { Text("New collection") },
+        supportingContent = summary?.let { { Text(it) } },
         leadingContent = {
             // In the checkboxes' column, so the names line up under it.
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -100,14 +117,11 @@ internal fun NewCollectionRow(
         // A clickable takes no focus in touch mode (where Cancel/Close was tapped), so the row says it
         // can: still one focus target, so a keyboard stops on it once. Its ripple draws the focus only
         // for a keyboard: after a tap a grey row would look like a press that stuck.
-        modifier =
-            Modifier
-                .focusRequester(focus)
-                .focusProperties { canFocus = true }
-                .indication(shown, ripple())
-                .clickable(interactions, indication = null, role = Role.Button, onClick = onOpen),
+        modifier = actionModifier,
     )
 }
+
+private const val DISABLED_NEW_COLLECTION_ALPHA = 0.38f
 
 /**
  * [source]'s interactions without focus while the phone is in touch mode, for an indication: the
@@ -216,6 +230,8 @@ internal fun NewCollectionPage(
     defaultKept: Kept,
     onCreate: (name: String, description: String, kept: Kept) -> Unit,
     onClose: () -> Unit,
+    placeCount: Int = 0,
+    submitting: Boolean = false,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
@@ -231,6 +247,7 @@ internal fun NewCollectionPage(
             focused = true
         }
     }
+    val tooManyPlaces = placeCount > OwnList.MAX_LIST_ITEMS
     SystemBack(onBack = onClose)
     Scaffold(
         topBar = {
@@ -258,6 +275,13 @@ internal fun NewCollectionPage(
                         .padding(horizontal = Space.lg, vertical = Space.sm),
                 verticalArrangement = Arrangement.spacedBy(Space.md),
             ) {
+                if (tooManyPlaces) {
+                    Text(
+                        "A collection can hold at most ${OwnList.MAX_LIST_ITEMS} places ($placeCount selected).",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 CollectionFormFields(
                     name = name,
                     description = description,
@@ -270,7 +294,7 @@ internal fun NewCollectionPage(
                 )
                 Button(
                     onClick = { onCreate(name, description, chosenKept) },
-                    enabled = canCreateCollection(name, description),
+                    enabled = !tooManyPlaces && !submitting && canCreateCollection(name, description),
                 ) {
                     Text("Create collection")
                 }

@@ -293,6 +293,16 @@ sealed interface WriteOp {
         val remove: Boolean,
     ) : WriteOp
 
+    /** Adds or removes several [places] from [list] in one collection version. */
+    @Serializable
+    @SerialName("list_edit_many")
+    data class EditListMany(
+        override val place: String = "",
+        val places: List<String>,
+        val list: String,
+        val remove: Boolean,
+    ) : WriteOp
+
     /** Deletes the collection [list] (every version of it on the homeserver). */
     @Serializable
     @SerialName("list_delete")

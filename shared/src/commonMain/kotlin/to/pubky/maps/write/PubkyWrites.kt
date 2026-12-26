@@ -117,6 +117,16 @@ interface PubkyWrites {
     ): OwnList
 
     /**
+     * Adds all [places] to, or with [remove] removes them from, the newest version of [listUri] in
+     * one collection version.
+     */
+    suspend fun editListMany(
+        listUri: String,
+        places: List<String>,
+        remove: Boolean,
+    ): OwnList
+
+    /**
      * Revises the newest version of [listUri]: title, description, item order and/or per-item notes
      * (the core reads that version from the homeserver, never from an indexer).
      */

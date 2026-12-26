@@ -154,9 +154,9 @@ class ListTapTargetsTest {
                     onRemoveFromList = { _, _, _ -> },
                     onDeleteList = {},
                     onUpdateList = { _, _ -> },
-                    onRemoveMany = {},
-                    onAddManyToList = { _, _ -> },
-                    onCreateListWithPlaces = { _, _, _, _ -> },
+                    onRemoveMany = { _, onDone -> onDone(true) },
+                    onAddManyToList = { _, _, onDone -> onDone(true) },
+                    onCreateListWithPlaces = { _, _, _, _, onDone -> onDone(true) },
                 )
             }
         val overviewBadges = badges()

@@ -240,9 +240,11 @@ The **Bookmarks** screen opens from the search page (or from **You**).
     list by category; **Clear filters** resets both filters when nothing matches.
   - **Select** in the top bar, a long press on a row, or the TalkBack **Select** action starts
     multi-select (with **Select all** / **Clear** in the bar and Back leaving selection mode). From
-    the bottom bar, **Add to collection** picks an existing collection (with **Undo**) or creates a
-    new one holding all selected places (up to the 100-item limit), and **Remove** removes the
-    selected bookmarks with **Undo** restoring their names, points, summaries and save times.
+    the bottom bar, **Add to collection** shows how much room each collection has left, switches off
+    full ones or ones that cannot fit the selected places (and disables **New collection** above
+    100 places), adds all in one version (with **Undo**), or creates a new one holding all selected
+    places (keeping the selection and typed details if refused), and **Remove** removes the selected
+    bookmarks with **Undo** restoring their names, points, summaries and save times.
 - A page says once where its rows are kept, at its top: a badge and a sentence ("Kept on your
   homeserver, not public."), when more than half of its rows are kept there. Only a row kept
   elsewhere carries its own badge, and only a row not sent yet its clock and "Not sent yet"
