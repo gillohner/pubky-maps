@@ -1,0 +1,15 @@
+[package]
+name = "pubky-maps-specs"
+version = "0.1.0"
+description = "Pubky Maps sub-spec: places, payments, conditions, hazards, facts, species finds and routes on Pubky social posts"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository = "https://github.com/gillohner/pubky-maps"
+homepage = "https://github.com/gillohner/pubky-maps/tree/main/core/maps-specs"
+publish = false
+
+[dependencies]
+pubky-social-specs = { git = "https://github.com/pubky/pubky-app-specs", rev = "b4c8211aaad1e4aae3158611e68c6b6ae10c55c5", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

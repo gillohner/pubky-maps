@@ -122,7 +122,7 @@ Every CI run also uploads the debug APK as an artifact (`pubky-maps-debug-apk`).
 | Screenshot tests (Roborazzi) | `androidApp/src/test` | Screens |
 | Emulator tests | `scripts/ci/` | The real map, links, search, place pages, offline maps, sign-in, Synonym blocked, updates |
 | Frame timing | `baselineprofile/` (`FrameTimingBenchmark`), `scripts/ci/frame-timing.sh` | How long the frames of the app's main paths take on the shrunk build |
-| Rust tests | `core/` | The core and `map-links`; see the core READMEs |
+| Rust tests | `core/` | The core, `map-links` and `maps-specs`; see the core READMEs |
 
 Recorded server answers for search and place pages are in `shared/src/commonTest/fixtures/`,
 refreshed by `scripts/search/record-fixtures.py` and `scripts/place/record-fixtures.py`.
