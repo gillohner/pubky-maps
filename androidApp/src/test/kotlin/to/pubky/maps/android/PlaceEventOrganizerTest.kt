@@ -175,4 +175,20 @@ class PlaceEventOrganizerTest {
         assertTrue("expected wrap at 200 % font", layout.lineCount > 1)
         compose.onNodeWithText("Organised by $name").assertHeightIsAtLeast(48.dp)
     }
+
+    @Test
+    fun organiserWithNonWebLinkDoesNotOpenAnotherScheme() {
+        show(EventOrganizer("Bitcoin Switzerland", "javascript:alert(1)"))
+        val row = compose.onNodeWithText("Organised by Bitcoin Switzerland")
+        row.assertExists()
+        assertNull(row.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick))
+        row.performClick()
+        assertTrue(openedLinks.isEmpty())
+    }
+
+    @Test
+    fun organiserWithHostlessLinkIsHidden() {
+        show(EventOrganizer(null, "https:///"))
+        assertTrue(compose.onAllNodesWithText("Organised by", substring = true).fetchSemanticsNodes().isEmpty())
+    }
 }

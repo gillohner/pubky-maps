@@ -523,6 +523,8 @@ internal fun parseWikipediaTag(
     httpLink(trimmed)?.let { url ->
         return parseWikipediaUrl(url, site)?.let { (lang, title) -> Triple(lang, title, url) }
     }
+    // A URI rejected by httpLink (such as https:/// or userinfo) must not fall through as "<scheme>:<rest>".
+    if ("://" in trimmed) return null
     val withoutFragment = trimmed.substringBefore('#').trim().ifEmpty { return null }
     val colon = withoutFragment.indexOf(':')
     if (colon in 1..12) {

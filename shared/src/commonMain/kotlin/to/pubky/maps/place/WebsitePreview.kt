@@ -46,7 +46,8 @@ fun websitePreviewFromCard(
     url: String,
     card: PlaceCardInfo,
 ): WebsitePreview? {
-    val siteName = card.site?.trim()?.ifEmpty { null } ?: webHostName(url)
+    val cleanUrl = httpLink(url) ?: return null
+    val siteName = card.site?.trim()?.ifEmpty { null } ?: webHostName(cleanUrl).ifEmpty { null } ?: return null
     val title =
         card.name
             ?.trim()
@@ -57,7 +58,7 @@ fun websitePreviewFromCard(
     val imageUrl = card.image?.takeUnless(::isLikelyGenericImageUrl)
     if (text == null && imageUrl == null) return null
     return WebsitePreview(
-        url = url,
+        url = cleanUrl,
         siteName = siteName,
         text = text,
         imageUrl = imageUrl,
@@ -65,7 +66,7 @@ fun websitePreviewFromCard(
     )
 }
 
-/** Clean host name of an `http://` or `https://` [url], stripping a leading `www.` if present. */
+/** Clean host name of an `http://` or `https://` [url], stripping a leading `www.` when a label remains. */
 internal fun webHostName(url: String): String {
     val afterScheme =
         when {
@@ -73,9 +74,16 @@ internal fun webHostName(url: String): String {
             url.startsWith("http://", ignoreCase = true) -> url.drop(7)
             else -> url
         }
-    val hostPort = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-    val host = hostPort.substringBefore(':').lowercase()
-    return if (host.startsWith("www.")) host.drop(4) else host
+    val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+    val hostPort = authority.substringAfterLast('@')
+    val host =
+        if (hostPort.startsWith('[')) {
+            val close = hostPort.indexOf(']')
+            if (close > 0) hostPort.substring(0, close + 1) else hostPort
+        } else {
+            hostPort.substringBefore(':')
+        }.lowercase()
+    return if (host.startsWith("www.")) host.drop(4).ifEmpty { host } else host
 }
 
 /** Whether [a] and [b] point to the same web address ignoring `http` vs `https` and trailing slashes. */
@@ -83,8 +91,11 @@ internal fun sameWebLink(
     a: String?,
     b: String?,
 ): Boolean {
-    if (a == null || b == null) return false
-    return webUrlDisplayText(a).equals(webUrlDisplayText(b), ignoreCase = true)
+    val cleanA = httpLink(a) ?: return false
+    val cleanB = httpLink(b) ?: return false
+    val displayA = webUrlDisplayText(cleanA)
+    val displayB = webUrlDisplayText(cleanB)
+    return displayA.isNotEmpty() && displayA.equals(displayB, ignoreCase = true)
 }
 
 /**
@@ -115,7 +126,9 @@ internal fun isGenericImageSize(
 }
 
 /** Credit line for a website preview photo shown in the place's photo strip. */
-internal fun WebsitePreview.photoCreditText(): String = imageCredit?.let { creditText("Photo", it) } ?: "Photo: $siteName"
+internal fun WebsitePreview.photoCreditText(): String =
+    imageCredit?.let { creditText("Photo", it) }
+        ?: if (siteName.isBlank()) "Photo" else "Photo: $siteName"
 
 /** Link opened when tapping the website preview photo's credit strip. */
 internal fun WebsitePreview.photoCreditLink(): String = imageCredit?.link ?: url

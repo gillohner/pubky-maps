@@ -1244,7 +1244,7 @@ private fun OrganizerRow(
     actions: PlacePageActions,
 ) {
     val text = organizerText(organizer) ?: return
-    val url = organizer.url
+    val url = httpLink(organizer.url)
     DetailRow(
         icon = AppIcons.Business,
         text = text,

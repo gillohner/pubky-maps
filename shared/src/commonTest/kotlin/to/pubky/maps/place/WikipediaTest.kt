@@ -305,6 +305,7 @@ class WikipediaTest {
                     "https://en.wikipedia.org:8443/wiki/X",
                     "https://en.wikipedia.org:443/wiki/X",
                     "https://--.wikipedia.org/wiki/X",
+                    "https:///",
                 )
             for (bad in badUrls) {
                 assertNull(parseWikipediaUrl(bad), bad)

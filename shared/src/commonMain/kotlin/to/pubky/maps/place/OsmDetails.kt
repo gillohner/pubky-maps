@@ -181,26 +181,18 @@ data class OsmDetails(
         /** A website as OSM has it ("www.example.ch" or "https://..."), as a link the app may open. */
         internal fun webLink(value: String): String? {
             val trimmed = value.trim()
-            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() } || trimmed.lowercase() in NON_LINK_VALUES) return null
-            if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
-                val authority =
-                    trimmed
-                        .substringAfter("://")
-                        .substringBefore('/')
-                        .substringBefore('?')
-                        .substringBefore('#')
-                if (authority.isEmpty() || '@' in authority || '\\' in authority) return null
-                val host = authority.substringBefore(':')
-                return trimmed.takeIf { host.isNotEmpty() }
+            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() } ||
+                trimmed.lowercase() in NON_LINK_VALUES
+            ) {
+                return null
             }
-            if ("://" in trimmed) return null
-            val bareAuthority = trimmed.substringBefore('/').substringBefore('?').substringBefore('#')
-            if (bareAuthority.isEmpty() || '@' in bareAuthority || '\\' in bareAuthority) return null
-            if (':' in bareAuthority) {
-                val port = bareAuthority.substringAfter(':')
-                if (port.isEmpty() || !port.all(Char::isDigit)) return null
-            }
-            return "https://$trimmed"
+            val candidate =
+                when {
+                    trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+                    "://" in trimmed || trimmed.startsWith('/') || trimmed.startsWith('?') || trimmed.startsWith('#') -> return null
+                    else -> "https://$trimmed"
+                }
+            return httpLink(candidate)
         }
 
         /** A `tel:` URI when [phone] contains at least one digit; null otherwise. */
