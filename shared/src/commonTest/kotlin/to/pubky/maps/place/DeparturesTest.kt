@@ -216,6 +216,14 @@ class DeparturesTest {
             "Tram 3 to Zürich, Klusplatz at 14:47, leaving now",
             departureDescription(Departure("Tram 3", "Zürich, Klusplatz", 1796132820, delay = 0), 1796132820, TIMETABLE_ZONE),
         )
+        assertEquals(
+            "Bus 31 to Zürich, Kienastenwies at 14:47, stop C, in 3 min",
+            departureDescription(
+                Departure("Bus 31", "Zürich, Kienastenwies", 1796132820, platform = "C", mode = TransitLegMode.Bus),
+                1796132820 - 3 * 60,
+                TIMETABLE_ZONE,
+            ),
+        )
     }
 
     @Test

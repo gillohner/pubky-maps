@@ -307,6 +307,9 @@ class ScreenshotTest {
     fun youSignedOutPhoneLight() = capture("you-signed-out", Device.Phone, dark = false) { You(account = signedOut) }
 
     @Test
+    fun youSignedOutPhoneDark() = capture("you-signed-out", Device.Phone, dark = true) { You(account = signedOut) }
+
+    @Test
     fun youOfflinePhoneLight() = capture("you-offline", Device.Phone, dark = false) { You(account = offline) }
 
     @Test

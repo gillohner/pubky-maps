@@ -596,13 +596,13 @@ fun YouScreen(
                 }
 
                 item(key = "posts-header") {
-                    SectionHeader(if (isSignedInActive && state.postsKnown) "Posts (${state.posts.size})" else "Posts")
+                    SectionHeader(if (!isSignedInActive || state.postsKnown) "Posts (${state.posts.size})" else "Posts")
                 }
                 if (state.posts.isEmpty()) {
                     item(key = "posts-empty") {
                         PageIntro(
                             when {
-                                !isSignedInActive -> "Sign in to write posts and share photos about places. $PLACE_POSTS_ONLY_LINE"
+                                !isSignedInActive -> "Posts and photos about places are kept on your homeserver."
                                 state.postsKnown -> "No posts about places yet. $PLACE_POSTS_ONLY_LINE"
                                 else -> "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
                             },
@@ -702,7 +702,7 @@ fun YouScreen(
                 if (tagCloud.isEmpty()) {
                     item(key = "tags-empty") {
                         PageIntro(
-                            if (isSignedInActive) "No tags yet." else "Sign in to tag places on Pubky.",
+                            if (isSignedInActive) "No tags yet." else "Tags on places are kept on your homeserver.",
                         )
                     }
                 } else {

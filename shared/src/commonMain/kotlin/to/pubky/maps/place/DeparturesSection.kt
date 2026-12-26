@@ -39,6 +39,8 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.formatPlatformLabel
+import to.pubky.maps.routing.spokenPlatformLabel
 import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapSurfaces
@@ -223,7 +225,7 @@ private fun DepartureRow(
                         color = successColor,
                     )
                 }
-                departure.platform?.let { SmallText(if (it.length <= 3) "Platform\u00A0$it" else "Platform $it") }
+                departure.platform?.let { SmallText(formatPlatformLabel(it, departure.mode ?: TransitLegMode.Rail)) }
             }
             if (loading) {
                 SmallText("Loading route…")
@@ -320,7 +322,7 @@ private fun departureLineSpeech(
     return if (alreadyNamed) line else "${prefixes.first()} $line"
 }
 
-/** What TalkBack says of a departure: "S2 to Ziegelbrücke at 14:47, 2 minutes late, live, platform 32, in 5 min, show route". */
+/** What TalkBack says of a departure: "S2 to Ziegelbrücke at 14:47, 2 minutes late, live, platform 32, in 5 min, show route" (or "stop B" for street-level modes). */
 internal fun departureDescription(
     departure: Departure,
     nowSeconds: Long,
@@ -332,7 +334,7 @@ internal fun departureDescription(
         "${departureLineSpeech(departure.line, departure.mode)} to ${departure.to} at ${clockTime(departure.planned, zone, nowSeconds)}",
         departure.delay?.takeIf { it > 0 }?.let { if (it == 1) "1 minute late" else "$it minutes late" },
         if (departure.live) "live" else null,
-        departure.platform?.let { "platform $it" },
+        departure.platform?.let { spokenPlatformLabel(it, departure.mode ?: TransitLegMode.Rail) },
         minutesUntil(departure, nowSeconds)?.let { if (it == "Now") "leaving now" else "in $it" },
         statusText,
         if (showRoute) "show route" else null,

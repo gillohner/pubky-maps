@@ -53,14 +53,15 @@ with its next departures, as Google Maps lists them on a stop's page.
   `"Train"` instead), where it goes, its timetable time (prefixed with the short weekday such as
   `"Sat 08:18"` when on another calendar day in the stop's time zone) with delay in red
   (`"12:03 +3"`), `"Live"` in green when live real-time data is present (`realTime` on MOTIS or
-  non-null `delay` on Opendata.ch), its platform, and in how many minutes it leaves (`"Now"` in the
+  non-null `delay` on Opendata.ch), its platform (`Pl. 32` for trains and subways, `Stop C` for
+  trams, buses, ferries and cable cars), and in how many minutes it leaves (`"Now"` in the
   clock minute it leaves; none an hour or more ahead).
 - Times are shown in the stop's own time zone (`tz` returned by the server, falling back to the
   place's local zone or the phone's zone), regardless of the phone's time zone.
 - Each departure is a 48 dp+ button whose TalkBack label says the vehicle and line (without
   repeating the vehicle when the line already starts with it), destination, time (with short weekday
-  on another calendar day), delay, `"live"` when live, platform, minutes until departure and
-  `"show route"`.
+  on another calendar day), delay, `"live"` when live, platform (`platform 32` or `stop C`),
+  minutes until departure and `"show route"`.
 - A stop with no departure left in its answer says "No departures soon".
 - Under the list: the source attribution for the server that answered (`"Timetable:
   opentransportdata.swiss"` or `"Timetable: Transitous sources"`, opening `https://transitous.org/sources/`).

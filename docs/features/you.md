@@ -44,9 +44,9 @@ Sections appear in this order:
    cached collections, posts and ratings kept until a full scan completes, cached on the phone in
    `account-cache.db` so they show offline and at start, and merged by post address with waiting
    and just-sent writes plus typed posts written in this session); place ratings stay listed even
-   when typed posts are switched off, each with **Delete** to remove every version. The count
-   appears once the homeserver scan runs; each preview row shows the place name, date, text and a
-   photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens **Posts** (re-scanning on
+   when typed posts are switched off, each with **Delete** to remove every version. When signed out
+   it reads **Posts (`0`)**; when signed in, the count appears once the homeserver scan runs; each
+   preview row shows the place name, date, text and a photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens **Posts** (re-scanning on
    open only when the earlier scan is not yet complete), which shows each post in full with its photo
    grid, opens its place or remote photos on tap, and offers **Retry** when waiting offline or busy.
    A note states that only things about places show here (other Pubky posts stay out).
@@ -62,7 +62,8 @@ Sections appear in this order:
    any open tag page closes.
 
 While signed out, only phone-only Bookmarks, Collections and phone-saved Routes are shown;
-homeserver Posts and Tags stay out and note how signing in adds them.
+**Posts (`0`)** and **Tags (`0`)** note that they are kept on your homeserver without repeating
+sign-in prompts.
 
 On screens wider than 720 dp (tablets and phones in landscape), **You** uses the same centred
 720 dp column as Settings, Account and Bookmarks (`ui/PageBar.kt`).
