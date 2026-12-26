@@ -408,17 +408,28 @@ class OverpassCategoryTest {
             val cafe = assertNotNull(searchCategoryOf("cafe"))
 
             val areaRes = assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(search.search(cafe, area))
-            val corrRes =
+            val corrPoints = listOf(centre, GeoPoint(47.378, 8.542))
+            val narrowRes =
                 assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(
-                    search.searchCorridor(cafe, listOf(CorridorBand(listOf(centre, GeoPoint(47.378, 8.542)), 150)), 500, box, centre),
+                    search.searchCorridor(cafe, listOf(CorridorBand(corrPoints, 300, 100)), box, centre),
                 )
-            assertEquals(2, hits)
+            val wideRes =
+                assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(
+                    search.searchCorridor(cafe, listOf(CorridorBand(corrPoints, 2500, 100)), box, centre),
+                )
+            val cachedNarrow =
+                assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(
+                    search.searchCorridor(cafe, listOf(CorridorBand(corrPoints, 300, 100)), box, centre),
+                )
+            assertEquals(3, hits)
             assertEquals("Area Cafe", areaRes.value.single().name)
-            assertEquals("Corridor Cafe", corrRes.value.single().name)
+            assertEquals("Corridor Cafe", narrowRes.value.single().name)
+            assertEquals("Corridor Cafe", wideRes.value.single().name)
+            assertEquals(narrowRes.value, cachedNarrow.value)
         }
 
     @Test
-    fun corridorQueryAsksPartsNearToFarInOneRequestAndDeduplicatesAcrossParts() =
+    fun corridorQueryAsksNarrowAndWideBandsInOneRequestAndDeduplicatesAcrossParts() =
         runTest {
             val cafe = assertNotNull(searchCategoryOf("cafe"))
             val p1 = GeoPoint(52.5200, 13.4000)
@@ -426,13 +437,17 @@ class OverpassCategoryTest {
             val p3 = GeoPoint(52.5800, 13.4600)
             val bands =
                 listOf(
-                    CorridorBand(listOf(p1, p2), 150),
-                    CorridorBand(listOf(p2, p3), 100),
+                    CorridorBand(listOf(p1, p2), 300, 100),
+                    CorridorBand(listOf(p2, p3), 2500, 60),
                 )
             val box = GeoBox(13.38, 52.50, 13.48, 52.60)
-            val query = overpassCorridorQuery(cafe, bands, 2500, box, p1)
-            assertTrue("""nwr["amenity"="cafe"][name](around:2500,52.52,13.4,52.54,13.42);out center qt 150;""" in query, query)
-            assertTrue("""nwr["amenity"="cafe"][name](around:2500,52.54,13.42,52.58,13.46);out center qt 100;""" in query, query)
+            val query = overpassCorridorQuery(cafe, bands, box, p1)
+            val narrowIdx = query.indexOf("""nwr["amenity"="cafe"][name](around:300,52.52,13.4,52.54,13.42);out center qt 100;""")
+            val ringIdx = query.indexOf("make ring;out;")
+            val wideIdx = query.indexOf("""nwr["amenity"="cafe"][name](around:2500,52.54,13.42,52.58,13.46);out center qt 60;""")
+            val endIdx = query.indexOf("make end;out;")
+            assertTrue(narrowIdx in 0 until ringIdx, query)
+            assertTrue(ringIdx < wideIdx && wideIdx < endIdx, query)
 
             // Duplicate OSM ID returned in both parts is emitted once and >200 unique rows are kept.
             val rows = ArrayList<String>()

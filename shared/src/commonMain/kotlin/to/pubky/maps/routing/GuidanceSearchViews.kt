@@ -58,6 +58,7 @@ import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.successColor
 import kotlin.math.roundToInt
@@ -266,13 +267,14 @@ private fun AlongRouteResultRow(
         remember(schedule, now, place.point) {
             schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
         }
+    val unit = currentDistanceUnit
     val offsetLabel =
         if (item.detourMeters < 50.0) {
             "On route"
         } else {
-            "${formatDistance(item.detourMeters)} off route"
+            "${formatDistance(item.detourMeters, unit)} off route"
         }
-    val aheadLabel = "${formatDistance(item.alongMeters)} ahead"
+    val aheadLabel = "${formatDistance(item.alongMeters, unit)} ahead"
     val largeFont = LocalDensity.current.fontScale >= 1.5f
     val detailText =
         listOfNotNull(

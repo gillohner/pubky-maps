@@ -374,7 +374,7 @@ class GuidanceViewsTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     guidance =
                         ui.copy(
                             onSearchAlongRoute = {

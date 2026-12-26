@@ -1262,6 +1262,7 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             val d = c.directions.value!!
             assertEquals(false, d.canAddStop)
+            assertTrue(d.stopsAhead.isEmpty())
             assertEquals(listOf(here, kunsthaus), d.pointsToFit)
 
             c.addStop(RouteStop("osm:node/12", GeoPoint(47.377, 8.544), "Stop 3"))
@@ -1411,7 +1412,6 @@ class DirectionsControllerTest {
 
             assertEquals(listOf(stop1), c.directions.value?.stops)
             assertEquals(listOf(here, stop1.point, kunsthaus), routing.askedPoints.last().first)
->>>>>>> 71b88d74 (feat(directions): add along-route stops search and editing in guidance)
         }
 
     @Test

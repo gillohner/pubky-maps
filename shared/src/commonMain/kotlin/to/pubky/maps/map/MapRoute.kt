@@ -527,7 +527,7 @@ fun MapRoute(
     LaunchedEffect(linkedPlace.generation) { savedPinJob?.cancel() }
     var onMapRoutePick by remember { mutableStateOf<((PlaceRef) -> Unit)?>(null) }
     var guidedTappedPlace by remember { mutableStateOf<PlaceRef?>(null) }
-    val transitGuiding by rememberUpdatedState(directionsState?.guiding == true && directionsState?.mode == TravelMode.Transit)
+    val transitGuiding by rememberUpdatedState(directionsState?.guiding == true && directionsState.mode == TravelMode.Transit)
 
     fun openMapPlace(place: PlaceRef) {
         val pickHandler = onMapRoutePick
@@ -1595,7 +1595,11 @@ fun MapRoute(
                                 onEvent { event ->
                                     // No position while the map cannot yet convert screen points.
                                     val at = event.position
-                                    if (places == null || mapTapBlocked(transitGuiding, pickingArea) || at == null) return@onEvent ClickResult.Pass
+                                    if (places == null || mapTapBlocked(transitGuiding, pickingArea) ||
+                                        at == null
+                                    ) {
+                                        return@onEvent ClickResult.Pass
+                                    }
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     openTapped(droppedPin(at.latitude, at.longitude))
                                     ClickResult.Consume

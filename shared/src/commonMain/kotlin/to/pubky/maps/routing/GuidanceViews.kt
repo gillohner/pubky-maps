@@ -587,7 +587,7 @@ fun GuidanceBar(
     modifier: Modifier = Modifier,
     showStops: Boolean = true,
 ) {
-    val stopsAhead = ui.directions.stopsAhead
+    val stopsAhead = if (ui.directions.mode == TravelMode.Transit) emptyList() else ui.directions.stopsAhead
     val firstStopNumber = ui.directions.reachedStops + 1
     var stopsExpanded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(stopsAhead.isEmpty(), showStops) {

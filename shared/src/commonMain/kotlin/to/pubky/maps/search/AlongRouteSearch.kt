@@ -44,18 +44,34 @@ private const val MAX_ALONG_RESULTS = 12
 internal const val MAX_DETOUR_CANDIDATES = 6
 private const val METERS_PER_DEGREE_LAT = 111_000.0
 internal const val DETOUR_STEP_METERS = 300.0
-private const val BAND_NEAR_END_METERS = 3_000.0
-private const val BAND_MID_END_METERS = 10_000.0
-private const val BAND_NEAR_LIMIT = 150
-private const val BAND_MID_LIMIT = 100
-private const val BAND_FAR_LIMIT = 100
-private const val BAND_NEAR_SAMPLES = 6
-private const val BAND_MID_SAMPLES = 6
-private const val BAND_FAR_SAMPLES = 8
+private const val NARROW_BAND_RADIUS_METERS = 300
+private const val WIDE_BAND_RADIUS_METERS = 2_500
+private const val NARROW_BAND_LIMIT = 100
+private const val WIDE_NEAR_LIMIT = 100
+private const val WIDE_FAR_LIMIT = 60
 
-/** One distance band of a route corridor with its sampled polyline and Overpass result limit. */
+private data class CorridorBandSpec(
+    val startMeters: Double,
+    val endMeters: Double,
+    val samples: Int,
+    val radiusMeters: Int,
+    val limit: Int,
+)
+
+private val CORRIDOR_BAND_SPECS =
+    listOf(
+        CorridorBandSpec(0.0, 1_000.0, samples = 11, radiusMeters = NARROW_BAND_RADIUS_METERS, limit = NARROW_BAND_LIMIT),
+        CorridorBandSpec(1_000.0, 3_000.0, samples = 14, radiusMeters = NARROW_BAND_RADIUS_METERS, limit = NARROW_BAND_LIMIT),
+        CorridorBandSpec(3_000.0, 10_000.0, samples = 24, radiusMeters = NARROW_BAND_RADIUS_METERS, limit = NARROW_BAND_LIMIT),
+        CorridorBandSpec(0.0, 3_000.0, samples = 6, radiusMeters = WIDE_BAND_RADIUS_METERS, limit = WIDE_NEAR_LIMIT),
+        CorridorBandSpec(3_000.0, 10_000.0, samples = 6, radiusMeters = WIDE_BAND_RADIUS_METERS, limit = WIDE_FAR_LIMIT),
+        CorridorBandSpec(10_000.0, CORRIDOR_LOOKAHEAD_METERS, samples = 8, radiusMeters = WIDE_BAND_RADIUS_METERS, limit = WIDE_FAR_LIMIT),
+    )
+
+/** One distance band of a route corridor with its sampled polyline, search radius, and Overpass result limit. */
 data class CorridorBand(
     val points: List<GeoPoint>,
+    val radiusMeters: Int,
     val limit: Int,
 )
 
@@ -223,7 +239,6 @@ class AlongRouteController(
                                     sources.placeSearch.overpassCorridor(
                                         category,
                                         bands,
-                                        CORRIDOR_RADIUS_METERS.toInt(),
                                         box,
                                         centre,
                                     )
@@ -430,26 +445,32 @@ internal fun distanceToPolylineMeters(
 }
 
 /**
- * Splits [ahead] into near-to-far bands (0–3 km, 3–10 km, 10–30 km) so Overpass returns places
- * near the user first instead of cutting in tile order across the whole 30 km corridor.
+ * Splits [ahead] into narrow 300 m bands (0–1 km, 1–3 km, 3–10 km with dense polyline samples)
+ * followed by wider 2.5 km bands (0–3 km, 3–10 km, 10–30 km) so dense cities return places closest
+ * to the route first without cutting in tile order.
  */
 internal fun corridorBands(ahead: List<GeoPoint>): List<CorridorBand> {
     if (ahead.isEmpty()) return emptyList()
-    if (ahead.size == 1) return listOf(CorridorBand(ahead, BAND_NEAR_LIMIT))
+    if (ahead.size == 1) {
+        return listOf(
+            CorridorBand(ahead, NARROW_BAND_RADIUS_METERS, NARROW_BAND_LIMIT),
+            CorridorBand(ahead, WIDE_BAND_RADIUS_METERS, WIDE_NEAR_LIMIT),
+        )
+    }
     val along = cumulativeMeters(ahead)
     val total = along.last()
-    if (total <= 0.0) return listOf(CorridorBand(listOf(ahead.first()), BAND_NEAR_LIMIT))
-    val specs =
-        listOf(
-            Triple(0.0, BAND_NEAR_END_METERS, BAND_NEAR_SAMPLES to BAND_NEAR_LIMIT),
-            Triple(BAND_NEAR_END_METERS, BAND_MID_END_METERS, BAND_MID_SAMPLES to BAND_MID_LIMIT),
-            Triple(BAND_MID_END_METERS, CORRIDOR_LOOKAHEAD_METERS, BAND_FAR_SAMPLES to BAND_FAR_LIMIT),
+    if (total <= 0.0) {
+        val single = listOf(ahead.first())
+        return listOf(
+            CorridorBand(single, NARROW_BAND_RADIUS_METERS, NARROW_BAND_LIMIT),
+            CorridorBand(single, WIDE_BAND_RADIUS_METERS, WIDE_NEAR_LIMIT),
         )
-    return specs.mapNotNull { (startM, endM, sampleAndLimit) ->
-        if (startM >= total) return@mapNotNull null
-        val sliced = slicePolyline(ahead, along, startM, minOf(endM, total))
+    }
+    return CORRIDOR_BAND_SPECS.mapNotNull { spec ->
+        if (spec.startMeters >= total) return@mapNotNull null
+        val sliced = slicePolyline(ahead, along, spec.startMeters, minOf(spec.endMeters, total))
         if (sliced.isEmpty()) return@mapNotNull null
-        CorridorBand(samplePolyline(sliced, sampleAndLimit.first), sampleAndLimit.second)
+        CorridorBand(samplePolyline(sliced, spec.samples), spec.radiusMeters, spec.limit)
     }
 }
 

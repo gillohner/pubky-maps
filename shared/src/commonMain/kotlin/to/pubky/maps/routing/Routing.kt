@@ -237,29 +237,24 @@ class HttpRouting(
         body: String,
     ): String? {
         waitTurn(server)
-        val response =
-            client.post(url) {
-                contentType(ContentType.Application.Json)
-                header(HttpHeaders.Accept, "application/json")
-                setBody(body)
-            }
-        val text = response.bodyAsText()
-        return when {
-            response.status.isSuccess() -> {
-                text
-            }
+        return client.postLimited(url, ResponseLimits.ROUTE_BYTES, block = {
+            contentType(ContentType.Application.Json)
+            header(HttpHeaders.Accept, "application/json")
+            setBody(body)
+        }) { response ->
+            when {
+                response.status.isSuccess() -> {
+                    response.readLimitedText(ResponseLimits.ROUTE_BYTES)
+                }
 
-            response.status in MATRIX_UNSUPPORTED_STATUSES -> {
-                null
-            }
+                response.status in MATRIX_UNSUPPORTED_STATUSES -> {
+                    null
+                }
 
-            else -> {
-                val retryAfter =
-                    response.headers[HttpHeaders.RetryAfter]
-                        ?.trim()
-                        ?.toLongOrNull()
-                        ?.seconds
-                throw SearchHttpException(response.status.value, retryAfter)
+                else -> {
+                    response.throwIfNotSuccess()
+                    error("Unreachable non-success status ${response.status}")
+                }
             }
         }
     }

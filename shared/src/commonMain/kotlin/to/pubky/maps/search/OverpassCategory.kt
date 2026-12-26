@@ -33,6 +33,12 @@ internal class OverpassCategorySearch(
     private val clock: Clock = Clock.System,
     private val cacheTtl: Duration = DEFAULT_CACHE_TTL,
 ) {
+    private data class CorridorBandKey(
+        val radiusMeters: Int,
+        val limit: Int,
+        val pointsE3: List<Pair<Long, Long>>,
+    )
+
     private data class CacheKey(
         val tags: List<OsmTag>,
         val centreLatE3: Long,
@@ -41,8 +47,7 @@ internal class OverpassCategorySearch(
         val southE2: Long,
         val eastE2: Long,
         val northE2: Long,
-        val corridorRadiusMeters: Int = 0,
-        val corridorHash: Long = 0L,
+        val corridor: List<CorridorBandKey> = emptyList(),
     )
 
     private data class CacheEntry(
@@ -82,11 +87,10 @@ internal class OverpassCategorySearch(
         return fetchAndCache(key, orderedServers, query, category, area.centre)
     }
 
-    /** Queries [category] in near-to-far [bands] of [radiusMeters] around the route inside [box]. */
+    /** Queries [category] in near-to-far [bands] around the route inside [box]. */
     suspend fun searchCorridor(
         category: SearchCategory,
         bands: List<CorridorBand>,
-        radiusMeters: Int,
         box: GeoBox,
         centre: GeoPoint,
     ): SourceAnswer<List<OfflinePlace>> {
@@ -101,15 +105,16 @@ internal class OverpassCategorySearch(
                 southE2 = floor(box.south * 100.0).roundToLong(),
                 eastE2 = floor(box.east * 100.0).roundToLong(),
                 northE2 = floor(box.north * 100.0).roundToLong(),
-                corridorRadiusMeters = radiusMeters,
-                corridorHash =
-                    bands.fold(1L) { acc, band ->
-                        var next = acc * 31L + band.limit
-                        for (point in band.points) {
-                            next = next * 31L + floor(point.lat * 1000.0).roundToLong()
-                            next = next * 31L + floor(point.lon * 1000.0).roundToLong()
-                        }
-                        next
+                corridor =
+                    bands.map { band ->
+                        CorridorBandKey(
+                            radiusMeters = band.radiusMeters,
+                            limit = band.limit,
+                            pointsE3 =
+                                band.points.map { point ->
+                                    floor(point.lat * 1000.0).roundToLong() to floor(point.lon * 1000.0).roundToLong()
+                                },
+                        )
                     },
             )
         val now = clock.now()
@@ -119,7 +124,7 @@ internal class OverpassCategorySearch(
             }
         }
         val orderedServers = serversForBox(list, box)
-        val query = overpassCorridorQuery(category, bands, radiusMeters, box, centre)
+        val query = overpassCorridorQuery(category, bands, box, centre)
         return fetchAndCache(key, orderedServers, query, category, centre, maxPlaces = Int.MAX_VALUE)
     }
 
@@ -139,17 +144,12 @@ internal class OverpassCategorySearch(
                 servers = orderedServers,
                 query = query,
                 timeoutSeconds = QUERY_TIMEOUT_S,
-<<<<<<< HEAD
             ) { text ->
                 val parsed = parseOverpassCategoryResult(text, category, centre, maxPlaces = maxPlaces)
                 outcome.complete = parsed?.complete == true
                 parsed?.answer
             }
         if (answer is SourceAnswer.Answered && outcome.complete) {
-=======
-            ) { text -> parseOverpassCategory(text, category, centre, maxPlaces = maxPlaces) }
-        if (answer is SourceAnswer.Answered) {
->>>>>>> 15c3249 (fix(directions): rank along-route stops near-to-far, fix voice queries, landscape bar, reached rebuilds, and emulator check)
             cacheMutex.withLock {
                 if (cache.size >= MAX_CACHE_ENTRIES) {
                     val oldest = cache.entries.minByOrNull { it.value.at }?.key
@@ -248,19 +248,22 @@ internal fun overpassCategoryQuery(
 internal fun overpassCorridorQuery(
     category: SearchCategory,
     bands: List<CorridorBand>,
-    radiusMeters: Int,
     box: GeoBox,
     centre: GeoPoint,
 ): String {
     val filter = if (category.allowsUnnamed) "" else "[name]"
     val filters =
-        category.tags.joinToString("") { tag ->
-            val selector = "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter"
-            bands.joinToString("") { band ->
+        bands
+            .mapIndexed { idx, band ->
                 val poly = band.points.joinToString(",") { "${formatCoord(it.lat)},${formatCoord(it.lon)}" }
-                "$selector(around:$radiusMeters,$poly);out center qt ${band.limit};"
-            }
-        } + "make $END_LINE;out;"
+                val body =
+                    category.tags.joinToString("") { tag ->
+                        "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter" +
+                            "(around:${band.radiusMeters},$poly);out center qt ${band.limit};"
+                    }
+                val marker = if (idx < bands.lastIndex) "make $RING_LINE;out;" else "make $END_LINE;out;"
+                body + marker
+            }.joinToString("")
     return buildOverpassCsvQuery(category, box, centre, filters)
 }
 

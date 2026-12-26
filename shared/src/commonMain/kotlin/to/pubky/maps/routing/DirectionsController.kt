@@ -295,8 +295,16 @@ data class Directions(
     /** Whether another stop can be inserted while guiding ([stopsAhead] under [MAX_ROUTE_STOPS]). */
     val canAddGuidedStop: Boolean get() = guiding && stopsAhead.size < MAX_ROUTE_STOPS && position != null && status is RouteStatus.Found
 
-    /** The stops still ahead during guidance, or all planned stops while not guiding. */
-    val stopsAhead: List<RouteStop> get() = if (guiding) stops.drop(reachedStops) else stops
+    /** The stops still ahead during guidance, or all planned stops while not guiding (always empty in [TravelMode.Transit]). */
+    val stopsAhead: List<RouteStop>
+        get() =
+            if (mode == TravelMode.Transit) {
+                emptyList()
+            } else if (guiding) {
+                stops.drop(reachedStops)
+            } else {
+                stops
+            }
 
     /** All waypoints' points in the order the route goes (start, stops, end), or null while [origin] is missing. */
     fun routePoints(): List<GeoPoint>? {
@@ -1135,7 +1143,11 @@ class DirectionsController(
     fun skipNextStop() {
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
-        if (!current.guiding || baseStops.isEmpty() || current.position == null) return
+        if (!current.guiding || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found ||
+            baseStops.isEmpty() || current.position == null
+        ) {
+            return
+        }
         val skipped = baseStops.first()
         val target = baseStops.drop(1)
         pendingStops = target
@@ -1157,7 +1169,11 @@ class DirectionsController(
     fun removeGuidedStop(aheadIndex: Int) {
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
-        if (!current.guiding || aheadIndex !in baseStops.indices || current.position == null) return
+        if (!current.guiding || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found ||
+            aheadIndex !in baseStops.indices || current.position == null
+        ) {
+            return
+        }
         val removed = baseStops[aheadIndex]
         val target = baseStops.filterIndexed { i, _ -> i != aheadIndex }
         pendingStops = target

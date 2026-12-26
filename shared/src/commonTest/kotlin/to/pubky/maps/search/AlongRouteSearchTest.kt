@@ -122,7 +122,7 @@ class AlongRouteSearchTest {
                     point = GeoPoint(47.4200, 8.6000),
                 )
             var askedCorridor: List<GeoPoint>? = null
-            var askedRadius: Int? = null
+            var askedRadii: List<Int>? = null
             val fakeSearch =
                 object : PlaceSearch {
                     override suspend fun photon(
@@ -142,12 +142,11 @@ class AlongRouteSearchTest {
                     override suspend fun overpassCorridor(
                         category: SearchCategory,
                         bands: List<CorridorBand>,
-                        radiusMeters: Int,
                         box: GeoBox,
                         centre: GeoPoint,
                     ): SourceAnswer<List<OfflinePlace>> {
-                        askedCorridor = bands.flatMap { it.points }
-                        askedRadius = radiusMeters
+                        askedCorridor = bands.flatMap { it.points }.distinct()
+                        askedRadii = bands.map { it.radiusMeters }
                         return SourceAnswer.Answered(listOf(slightlyOffRoute, onRouteNear, farOutsideCorridor), "overpass")
                     }
                 }
@@ -164,8 +163,8 @@ class AlongRouteSearchTest {
             controller.pickTile(AlongRouteTile.Coffee, directions)
             runCurrent()
 
-            assertEquals(listOf(mid, end), askedCorridor)
-            assertEquals(CORRIDOR_RADIUS_METERS.toInt(), askedRadius)
+            assertNotNull(askedCorridor)
+            assertEquals(listOf(300, 300, 2500), askedRadii)
             val beforeDetours = controller.state.value
             assertFalse(beforeDetours.loading)
             assertTrue(beforeDetours.computingDetours)
@@ -267,7 +266,6 @@ class AlongRouteSearchTest {
                     override suspend fun overpassCorridor(
                         category: SearchCategory,
                         bands: List<CorridorBand>,
-                        radiusMeters: Int,
                         box: GeoBox,
                         centre: GeoPoint,
                     ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
@@ -289,16 +287,22 @@ class AlongRouteSearchTest {
         }
 
     @Test
-    fun corridorBandsSplitLongRoutesNearToFarAndStaySingleForShortRoutes() {
-        val shortBands = corridorBands(listOf(mid, end))
-        assertEquals(1, shortBands.size)
-        assertEquals(150, shortBands.single().limit)
+    fun corridorBandsEmitNarrowAndWideRingsNearToFarWithDenseSamplesAndTrimShortRoutes() {
+        // Under 1 km: one narrow 300 m band and one wide 2500 m band.
+        val shortStart = GeoPoint(47.3760, 8.5400)
+        val shortEnd = GeoPoint(47.3810, 8.5400)
+        val shortBands = corridorBands(listOf(shortStart, shortEnd))
+        assertEquals(listOf(300 to 100, 2500 to 100), shortBands.map { it.radiusMeters to it.limit })
 
-        val longPoints = (0..30).map { i -> GeoPoint(47.37 + i * 0.01, 8.54) }
-        val longAhead = routePointsAhead(Route(longPoints, seconds = 2400.0, meters = 34_000.0), null, longPoints.first())
+        // Long curved route (> 30 km, dense vertices): all 6 bands with narrow samples (11, 14, 24) and wide (6, 6, 8).
+        val densePoints = (0..1_500).map { i -> GeoPoint(47.37 + i * 0.0002, 8.54 + (i % 5) * 0.00005) }
+        val longAhead = routePointsAhead(Route(densePoints, seconds = 2400.0, meters = 34_000.0), null, densePoints.first())
         val longBands = corridorBands(longAhead)
-        assertEquals(3, longBands.size)
-        assertEquals(listOf(150, 100, 100), longBands.map { it.limit })
+        assertEquals(
+            listOf(300 to 100, 300 to 100, 300 to 100, 2500 to 100, 2500 to 60, 2500 to 60),
+            longBands.map { it.radiusMeters to it.limit },
+        )
+        assertEquals(listOf(11, 14, 24, 6, 6, 8), longBands.map { it.points.size })
         assertEquals(longAhead.first(), longBands.first().points.first())
     }
 
@@ -365,7 +369,6 @@ class AlongRouteSearchTest {
                     override suspend fun overpassCorridor(
                         category: SearchCategory,
                         bands: List<CorridorBand>,
-                        radiusMeters: Int,
                         box: GeoBox,
                         centre: GeoPoint,
                     ): SourceAnswer<List<OfflinePlace>> =

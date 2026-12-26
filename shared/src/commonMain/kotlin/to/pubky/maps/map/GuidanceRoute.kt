@@ -236,13 +236,14 @@ internal fun rememberGuidance(
         } else {
             guidanceArrival(open, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
         }
+    val unit = currentDistanceUnit
     val guidedPlaceUi =
         if (isTransit) {
             null
         } else {
             guidedTappedPlace?.let { tappedPlace ->
                 val point = tappedPlace.point
-                val distance = open.position?.let { pos -> point?.let { pt -> formatDistance(metersBetween(pos, pt)) } }
+                val distance = open.position?.let { pos -> point?.let { pt -> formatDistance(metersBetween(pos, pt), unit) } }
                 val detail =
                     listOfNotNull(
                         tappedPlace.category?.takeIf { it.isNotBlank() && it != tappedPlace.title },

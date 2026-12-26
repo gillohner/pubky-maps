@@ -1251,4 +1251,64 @@ class TransitControllerTest {
             assertEquals(leg2DelayedArr, refreshed.legs[1].to.expectedArrivalTime)
             assertEquals(4, refreshed.legs[1].to.computedDelayMinutes)
         }
+
+    @Test
+    fun transitGuidanceHidesPlannedRoadStopsAndIgnoresStopEdits() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.2, 8.4), "Road Stop")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.25, 8.45), "Extra Stop")
+            val t0 = trip("t0", 1798229000, 1798231400, "IR70")
+            var roadRoutes = 0
+            val routing =
+                Routing { _, _ ->
+                    roadRoutes++
+                    RouteAnswer.Unreachable
+                }
+            val transit =
+                object : TransitRouting {
+                    override suspend fun plan(
+                        from: GeoPoint,
+                        to: GeoPoint,
+                        timeChoice: TransitTimeChoice,
+                        pageCursor: String?,
+                    ) = TransitPlanAnswer.Found(TransitPlan(listOf(t0), server = "https://api.transitous.org"))
+                }
+            val controller =
+                DirectionsController(
+                    routing,
+                    backgroundScope,
+                    clock =
+                        object : kotlin.time.Clock {
+                            override fun now(): Instant = Instant.fromEpochSeconds(1798229100)
+                        },
+                    transit = transit,
+                )
+
+            controller.start("osm:node/1", zurich, luzern, stops = listOf(stop1))
+            runCurrent()
+            assertEquals(1, roadRoutes)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+            controller.openTransitTrip(0)
+            controller.startGuidance(luzern)
+
+            val guided = controller.directions.value!!
+            assertTrue(guided.guiding)
+            assertFalse(guided.canAddGuidedStop)
+            assertTrue(guided.stopsAhead.isEmpty())
+
+            controller.addNextStop(stop2)
+            controller.skipNextStop()
+            controller.removeGuidedStop(0)
+            runCurrent()
+
+            assertEquals(1, roadRoutes)
+            assertEquals(listOf(stop1), controller.directions.value?.stops)
+            assertTrue(
+                controller.directions.value
+                    ?.stopsAhead
+                    .orEmpty()
+                    .isEmpty(),
+            )
+        }
 }
