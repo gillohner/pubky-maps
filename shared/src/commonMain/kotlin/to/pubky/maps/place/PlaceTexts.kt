@@ -349,19 +349,20 @@ fun alsoOnShown(
 }
 
 /**
- * [value] when it is an `http://` or `https://` address with a non-empty host (no spaces, control
- * characters, userinfo `@`, or invalid port), else null. Links that come from card data (people's
- * references, Wikidata, credits, event organisers) open only as web pages, never as `intent:`,
- * `javascript:`, `file:`, `pubkyauth:` or any other scheme another app could take.
+ * [value] when it is an `http://` or `https://` address (scheme lowercased) with a non-empty host
+ * (no spaces, control characters, userinfo `@`, or invalid port), else null. Links that come from
+ * card data (people's references, Wikidata, credits, event organisers) and OSM details open only as
+ * web pages, never as `intent:`, `javascript:`, `file:`, `pubkyauth:` or any other scheme another
+ * app could take.
  */
 fun httpLink(value: String?): String? {
     val trimmed = value?.trim() ?: return null
     if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() }) return null
     val scheme = trimmed.substringBefore("://", "").lowercase()
     if (scheme != "https" && scheme != "http") return null
+    val rest = trimmed.drop(scheme.length + 3)
     val authority =
-        trimmed
-            .drop(scheme.length + 3)
+        rest
             .substringBefore('/')
             .substringBefore('?')
             .substringBefore('#')
@@ -381,7 +382,7 @@ fun httpLink(value: String?): String? {
                 colon > 0 && validHttpPort(authority.substring(colon))
             }
         }
-    return if (hostValid) trimmed else null
+    return if (hostValid) "$scheme://$rest" else null
 }
 
 private val ipv6Host = Regex("^\\[[0-9a-fA-F:.]+]$")

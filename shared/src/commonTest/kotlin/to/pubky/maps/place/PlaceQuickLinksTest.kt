@@ -69,8 +69,12 @@ class PlaceQuickLinksTest {
         assertEquals("https://instagram.com/kunsthaus", OsmDetails.instagramLink("instagram.com/kunsthaus"))
         assertEquals("https://www.instagram.com/kunsthaus/", OsmDetails.instagramLink("@kunsthaus"))
         assertEquals("https://www.instagram.com/kunsthaus/", OsmDetails.instagramLink("https://www.instagram.com/kunsthaus/"))
+        assertEquals("https://www.instagram.com/Kunsthaus/", OsmDetails.instagramLink("HTTPS://www.instagram.com/Kunsthaus/"))
+        assertEquals("http://instagram.com/kunsthaus", OsmDetails.instagramLink("HTTP://instagram.com/kunsthaus"))
         assertEquals("https://www.facebook.com/pages/Kunsthaus/12345", OsmDetails.facebookLink("pages/Kunsthaus/12345"))
         assertEquals("https://fb.com/kunsthaus", OsmDetails.facebookLink("https://fb.com/kunsthaus"))
+        assertEquals("https://fb.com/Kunsthaus", OsmDetails.facebookLink("HTTPS://fb.com/Kunsthaus"))
+        assertEquals("http://www.facebook.com/kunsthaus", OsmDetails.facebookLink("HTTP://www.facebook.com/kunsthaus"))
         assertEquals("https://www.facebook.com/profile.php?id=10001", OsmDetails.facebookLink("profile.php?id=10001"))
 
         for (bad in listOf(
@@ -88,6 +92,9 @@ class PlaceQuickLinksTest {
             "https://evil.example@www.instagram.com/a",
             "https://evil.example\\@www.instagram.com/a",
             "https://evil.example/instagram.com/a",
+            "https://instagram.com:bad/kunsthaus",
+            "instagram.com:bad/kunsthaus",
+            "https://instagram.com/a\u0000",
             "javascript:alert(1)",
             "bad handle",
         )) {
@@ -108,6 +115,9 @@ class PlaceQuickLinksTest {
             "https://evil.example@www.facebook.com/a",
             "https://evil.example\\@www.facebook.com/a",
             "https://evil.example/facebook.com/a",
+            "https://facebook.com:99999/a",
+            "facebook.com:bad/a",
+            "https://facebook.com/a\u0000",
             "javascript:alert(1)",
             "bad page",
         )) {
@@ -124,6 +134,10 @@ class PlaceQuickLinksTest {
             "http://",
             "https://evil.example@good.example",
             "javascript:alert(1)",
+            "tel:12345",
+            "tel:12345/foo",
+            "sms:12345",
+            "foo:8080",
             "tel:+41440000000",
             "mailto:a@b.ch",
         )) {

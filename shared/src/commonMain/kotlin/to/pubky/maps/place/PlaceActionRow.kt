@@ -211,11 +211,12 @@ private fun fitsInOneLine(
                     .toDouble()
             }
         }
-    // The button: 16 + 18 dp icon (in sp) + 8 + words + 24, and the 4 dp gap after it.
+    // Labelled button: 16 + 18 dp icon (in sp) + 8 + words + 24; 4 dp gaps sit between primary items.
     val icon = with(density) { 18.sp.toDp() }
-    val buttons = labelled.size * (16.dp + icon + Space.sm + 24.dp + Space.xs).value + words
+    val buttons = labelled.size * (16.dp + icon + Space.sm + 24.dp).value + words
+    val primaryGaps = (items.primary.size - 1).coerceAtLeast(0) * Space.xs.value
     val icons = (items.primary.size - labelled.size) + (if (items.share != null) 1 else 0) + (if (items.more.isNotEmpty()) 1 else 0)
-    return buttons + icons * IconActionSize.value <= width.value
+    return buttons + primaryGaps + icons * IconActionSize.value <= width.value
 }
 
 /**

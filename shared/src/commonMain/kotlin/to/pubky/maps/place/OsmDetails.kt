@@ -198,9 +198,23 @@ data class OsmDetails(
             }
             val candidate =
                 when {
-                    trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true) -> trimmed
-                    "://" in trimmed || trimmed.startsWith('/') || trimmed.startsWith('?') || trimmed.startsWith('#') -> return null
-                    else -> "https://$trimmed"
+                    trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true) -> {
+                        trimmed
+                    }
+
+                    "://" in trimmed || trimmed.startsWith('/') || trimmed.startsWith('?') || trimmed.startsWith('#') -> {
+                        return null
+                    }
+
+                    else -> {
+                        val authority = trimmed.substringBefore('/').substringBefore('?').substringBefore('#')
+                        // Reject schemeless `<scheme>:<digits>` tags (e.g. `tel:12345`) while keeping `host:port`.
+                        if (':' in authority && !authority.startsWith('[')) {
+                            val host = authority.substringBefore(':')
+                            if ('.' !in host && !host.equals("localhost", ignoreCase = true)) return null
+                        }
+                        "https://$trimmed"
+                    }
                 }
             return httpLink(candidate)
         }
@@ -244,14 +258,14 @@ data class OsmDetails(
             trailingSlashForHandle: Boolean,
         ): String? {
             val trimmed = value.trim()
-            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() }) return null
             if (trimmed.lowercase() in NON_LINK_VALUES) return null
             val hasHttpScheme =
                 trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)
             if (hasHttpScheme) {
-                val afterScheme = trimmed.substringAfter("://")
+                val normalized = httpLink(trimmed) ?: return null
+                val afterScheme = normalized.substringAfter("://")
                 val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-                if (authority.isEmpty() || '@' in authority || '\\' in authority) return null
                 val host = authority.substringBefore(':').lowercase()
                 val path =
                     afterScheme
@@ -259,7 +273,7 @@ data class OsmDetails(
                         .substringBefore('?')
                         .substringBefore('#')
                         .trim('/')
-                return trimmed.takeIf { host in allowedHosts && path.isNotEmpty() }
+                return normalized.takeIf { host in allowedHosts && path.isNotEmpty() }
             }
             if ("://" in trimmed) return null
             val bareAuthority = trimmed.substringBefore('/').substringBefore('?').substringBefore('#')
@@ -268,13 +282,14 @@ data class OsmDetails(
             }
             val bareHost = bareAuthority.substringBefore(':').lowercase()
             if (bareHost in allowedHosts) {
+                val normalized = httpLink("https://$trimmed") ?: return null
                 val path =
                     trimmed
                         .substringAfter('/', "")
                         .substringBefore('?')
                         .substringBefore('#')
                         .trim('/')
-                return if (path.isNotEmpty()) "https://$trimmed" else null
+                return normalized.takeIf { path.isNotEmpty() }
             }
             if (":" in trimmed) return null
             val handle = trimmed.removePrefix("@")

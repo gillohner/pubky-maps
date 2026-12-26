@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import kotlinx.datetime.LocalDate
@@ -58,6 +60,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PlacePageSlot
+import to.pubky.maps.place.PlaceHeader
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -364,6 +367,35 @@ class PlaceIconActionsTest {
         iconButton("More").performClick()
         compose.onNode(hasText("Add stop") and hasAnyAncestor(isPopup())).assertIsDisplayed().performClick()
         assertEquals(listOf("Add stop"), tapped)
+    }
+
+    @Test
+    fun theActionBarCountsTheGapBetweenAddStopAndBookmarkIcons() {
+        addStop = true
+        var headerWidth by mutableStateOf(412.dp)
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.width(headerWidth)) {
+                    PlaceHeader(page, context, actions(), expanded = true)
+                }
+            }
+        }
+        compose.waitForIdle()
+        val directionsBounds = compose.onNode(hasText("Directions") and hasClickAction()).getUnclippedBoundsInRoot()
+        val directionsWidth = directionsBounds.right - directionsBounds.left
+        val horizontalPadding = directionsBounds.left * 2
+        val barWidthWithOneGap = directionsWidth + 4.dp + 48.dp * 3
+        // 2 dp wider than a single-gap calculation, 2 dp narrower than the actual row with two 4 dp gaps.
+        headerWidth = horizontalPadding + barWidthWithOneGap + 2.dp
+        compose.waitForIdle()
+        val more = iconButton("More").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(
+            "More ends at ${more.right}, inside ${(headerWidth - directionsBounds.left).value} dp",
+            more.right.value <= (headerWidth - directionsBounds.left).value + 0.5f,
+        )
+        iconButton("Add stop").assertDoesNotExist()
+        iconButton("More").performClick()
+        compose.onNode(hasText("Add stop") and hasAnyAncestor(isPopup())).assertIsDisplayed()
     }
 
     private fun panel(screenshot: String) {
