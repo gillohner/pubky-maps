@@ -585,7 +585,8 @@ layer_switch "Vegan" false
 # Foraging: over Zürich cell (473, 85) centre (47.35, 8.55) at zoom 14, turning Foraging on asks
 # Open-Meteo for the 14-day history and Overpass for forest leaf types, drawing both the cell's
 # badge and the forest badges; tapping the cell badge opens the Foraging forecast sheet. In Northern
-# winter (Dec–Feb) Foraging is hidden in Zürich's panel and shown in the Southern Hemisphere (Sydney).
+# winter (Dec–Feb) Foraging is hidden in Zürich's panel and shown in the Southern Hemisphere (Sydney),
+# so it is turned on there and the map goes back to Zürich.
 xy=$(wait_for "Search" 10) || fail "no search bar for Foraging"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
@@ -629,6 +630,10 @@ else
     wait_for "Coordinates" 15 > /dev/null || fail "Foraging cell geo link did not open a card on return"
     adb shell input keyevent KEYCODE_BACK
     wait_for "Search" 10 > /dev/null || fail "no search bar after returning to Zürich"
+    # Typed coordinates never leave the phone: a layer that is already on asks nothing there until the
+    # map is moved. A slow drag of 60 px, so the map stops where the finger does.
+    sleep 1
+    adb shell input swipe 540 1200 540 1140 800
 fi
 for take in 1 2 3 4 5 6; do
     sleep 2
