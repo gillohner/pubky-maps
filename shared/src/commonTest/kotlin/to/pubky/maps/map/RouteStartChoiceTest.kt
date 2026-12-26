@@ -5,6 +5,7 @@ import org.maplibre.compose.location.LocationPermission
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -137,4 +138,43 @@ class RouteStartChoiceTest {
             routeStartOf(SearchResult(PlaceRef("https://example.invalid/", "A page", null, osm = null, source = PlaceSource.Pinakes))),
         )
     }
+
+    @Test
+    fun startHereIgnoresMapViewPointsUntilCardProvidesPlacePoint() =
+        runTest {
+            val directions = DirectionsController(noRouting, this)
+            val viewPlace =
+                PlaceRef(
+                    uri = "https://maps.google.com/?ll=47.37,8.54",
+                    name = "Kunsthaus",
+                    point = GeoPoint(47.37, 8.54),
+                    osm = null,
+                    source = PlaceSource.LinkText,
+                    pointIsView = true,
+                )
+            assertNull(routeStartChoice(directions, null, PlacePageState(viewPlace)))
+
+            val card =
+                PlaceCardInfo(
+                    id = "c1",
+                    uri = viewPlace.uri,
+                    name = "Kunsthaus",
+                    type = "Museum",
+                    category = "tourism/museum",
+                    address = null,
+                    lat = 47.3702,
+                    lon = 8.5486,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = emptyMap(),
+                )
+            val choice = assertNotNull(routeStartChoice(directions, null, PlacePageState(viewPlace, card = card)))
+            choice.onToggle()
+            assertEquals(GeoPoint(47.3702, 8.5486), directions.chosenStart.value?.point)
+        }
 }

@@ -41,3 +41,23 @@ internal fun eventTimeZone(
     point: GeoPoint?,
     phoneZone: TimeZone,
 ): TimeZone = validTimeZoneId(zone)?.let(TimeZone::of) ?: point?.let(::placeTimeZone) ?: phoneZone
+
+/**
+ * The coordinates a place page uses for its pin, local clock, distance, directions, start-here,
+ * street-level photos, departures, notes and external links: [place]'s own point when pinned
+ * ([PlaceRef.pinned], never a map view or search centre), else its loaded [card]'s point.
+ */
+fun placePagePoint(
+    place: PlaceRef?,
+    card: PlaceCardInfo? = null,
+): GeoPoint? = place?.point?.takeIf { place.pinned } ?: card?.point
+
+/**
+ * The local date and time at a place page ([placePagePoint]), or [clock]'s phone time when neither
+ * [place] nor [card] has a point (or its time zone is unknown).
+ */
+fun placePageNow(
+    clock: PlaceClock,
+    place: PlaceRef?,
+    card: PlaceCardInfo? = null,
+): LocalDateTime = clock.at(placePagePoint(place, card))

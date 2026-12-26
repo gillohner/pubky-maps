@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.MotionDurationScale
@@ -17,6 +18,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -30,18 +37,34 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.rememberAlongRouteSearchUi
 import to.pubky.maps.map.routeCredits
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.GuidedPlaceCardUi
+import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.Routing
+import to.pubky.maps.search.AlongRouteController
 import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.PhotonPlace
+import to.pubky.maps.search.PinakesAnswer
 import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.PlaceSearch
+import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 
@@ -482,6 +505,132 @@ class GuidanceViewsTest {
         compose.onNodeWithText("Stops ahead").assertIsDisplayed()
         compose.onNodeWithContentDescription("Remove Conditorei Schober").performClick()
         assertEquals(listOf("add-tapped", "skip", "remove:0"), tapped)
+    }
+
+    @Test
+    fun alongRouteSearchClockPropagatesTimeZoneVersionUpdates() {
+        runBlocking { PlaceTimeZones.ensureLoaded(Dispatchers.Unconfined) }
+        val zonesVersion = MutableStateFlow(0)
+        val nyPoint = GeoPoint(40.7128, -74.0060)
+        val oceanPoint = GeoPoint(30.0, -40.0)
+        val zurich = TimeZone.of("Europe/Zurich")
+        val newYork = TimeZone.of("America/New_York")
+        // 12:00 in Zürich on Wednesday 2026-11-25 is 06:00 in New York (closed until 08:30).
+        val instant = LocalDateTime(2026, 11, 25, 12, 0).toInstant(zurich)
+        val alongState =
+            AlongRouteState(
+                open = true,
+                query = "Coffee",
+                activeTile = AlongRouteTile.Coffee,
+                results =
+                    listOf(
+                        AlongRoutePlace(
+                            result =
+                                SearchResult(
+                                    place =
+                                        PlaceRef(
+                                            uri = "https://www.openstreetmap.org/node/999",
+                                            name = "NY Espresso",
+                                            point = nyPoint,
+                                            osm = OsmId(OsmType.Node, 999),
+                                            source = PlaceSource.Photon,
+                                            category = "Café",
+                                            address = "Broadway 1",
+                                        ),
+                                    kind = PlaceKind.Cafe,
+                                    openingHours = "Mo-Fr 08:30-17:00",
+                                ),
+                            detourMeters = 100.0,
+                            alongMeters = 500.0,
+                            detourSeconds = 60.0,
+                        ),
+                        AlongRoutePlace(
+                            result =
+                                SearchResult(
+                                    place =
+                                        PlaceRef(
+                                            uri = "https://www.openstreetmap.org/node/1000",
+                                            name = "Ocean Café",
+                                            point = oceanPoint,
+                                            osm = OsmId(OsmType.Node, 1000),
+                                            source = PlaceSource.Photon,
+                                            category = "Café",
+                                            address = "Mid Atlantic",
+                                        ),
+                                    kind = PlaceKind.Cafe,
+                                    openingHours = "Mo-Fr 08:30-17:00",
+                                ),
+                            detourMeters = 150.0,
+                            alongMeters = 700.0,
+                            detourSeconds = 90.0,
+                        ),
+                    ),
+            )
+        var latestClock: PlaceClock? = null
+        val savedDefault = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Zurich"))
+        try {
+            compose.setContent {
+                val scope = rememberCoroutineScope()
+                val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, scope)
+                val emptySearch =
+                    object : PlaceSearch {
+                        override suspend fun photon(
+                            query: String,
+                            area: SearchArea,
+                            within: GeoBox?,
+                        ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Unreachable
+
+                        override suspend fun pinakes(
+                            query: String,
+                            area: SearchArea,
+                            viewer: String?,
+                            within: GeoBox?,
+                            filters: SearchFilters,
+                        ): SourceAnswer<PinakesAnswer> = SourceAnswer.Unreachable
+                    }
+                val alongController = AlongRouteController(AlongRouteSearch(emptySearch), { emptyList() }, scope)
+                val searchUi =
+                    rememberAlongRouteSearchUi(
+                        alongController = alongController,
+                        alongState = alongState,
+                        directions = directions,
+                        voiceInput = null,
+                        now = instant,
+                        zonesVersion = zonesVersion,
+                    )
+                latestClock = searchUi.now
+                PubkyMapsTheme(darkTheme = false) {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = false)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        guidance = GuidanceFixtures.ui(alongRouteSearch = searchUi),
+                    ) {}
+                }
+            }
+            compose.waitForIdle()
+            assertEquals(PlaceClock(instant, zurich, 0), latestClock)
+            compose.onNodeWithText("NY Espresso").assertIsDisplayed()
+            compose.onNodeWithText("Café · Broadway 1 · Closed · Opens 08:30").assertIsDisplayed()
+            compose.onNodeWithText("Café · Mid Atlantic · Open · Closes 17:00").assertIsDisplayed()
+
+            // Switch system default zone while keeping instant unchanged: only zonesVersion triggers recomposition
+            // and AlongRouteResultRow's remember key must invalidate on PlaceClock changes.
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+            zonesVersion.value = 1
+            compose.waitForIdle()
+            assertEquals(PlaceClock(instant, newYork, 1), latestClock)
+            compose.onNodeWithText("Café · Mid Atlantic · Closed · Opens 08:30").assertIsDisplayed()
+        } finally {
+            java.util.TimeZone.setDefault(savedDefault)
+        }
     }
 }
 

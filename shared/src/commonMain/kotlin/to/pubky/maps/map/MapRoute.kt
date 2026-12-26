@@ -158,6 +158,8 @@ import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.place.isTransitStop
+import to.pubky.maps.place.placePageNow
+import to.pubky.maps.place.placePagePoint
 import to.pubky.maps.place.stopKindOf
 import to.pubky.maps.place.summarizeForests
 import to.pubky.maps.place.summary
@@ -1744,7 +1746,7 @@ internal fun rememberPlacePage(
         val zone = TimeZone.currentSystemDefault()
         val context =
             PlacePageContext(
-                now = PlaceClock(now, zone, tzVersion).at(null),
+                now = placePageNow(PlaceClock(now, zone, tzVersion), null),
                 nowMillis = now.toEpochMilliseconds(),
                 timeZone = zone,
                 language = Locale.current.language,
@@ -1767,19 +1769,20 @@ internal fun rememberPlacePage(
     // Only from a card: a page opened offline later, named by its link, does not undo the name.
     val cardName = page.card?.name
     LaunchedEffect(chosenStart, cardName) { if (cardName != null) places.directions?.renameStart(page.place.uri, cardName) }
+    val point = placePagePoint(shown.place, page.card)
     // Built once per place and point (it asks the core and the package manager), not per recomposition.
-    val openInPlace = page.place.copy(point = page.place.point ?: page.card?.point)
+    val openInPlace = page.place.copy(point = point)
     val openInActions =
         remember(openIn, openInPlace.uri, openInPlace.point, openInPlace.name) { openIn?.actions?.invoke(openInPlace).orEmpty() }
     val zone = TimeZone.currentSystemDefault()
     val context =
         PlacePageContext(
             // Opening hours are the place's own times: judged at its local time, not the phone's.
-            now = PlaceClock(now, zone, tzVersion).at(shown.place.point ?: page.card?.point),
+            now = placePageNow(PlaceClock(now, zone, tzVersion), shown.place, page.card),
             nowMillis = now.toEpochMilliseconds(),
             timeZone = zone,
             language = Locale.current.language,
-            distance = distanceText(userLocation, shown.place.point ?: page.card?.point, currentDistanceUnit),
+            distance = distanceText(userLocation, point, currentDistanceUnit),
             provider = shown.provider,
             zonesVersion = tzVersion,
         )
@@ -1804,11 +1807,11 @@ internal fun rememberPlacePage(
                     null
                 },
             onDirections =
-                startDirections?.let { start -> directionsAction(start, shown.place, page.place.point ?: page.card?.point) },
+                startDirections?.let { start -> directionsAction(start, shown.place, point) },
             onAddStop =
                 if (route == null) {
-                    (page.place.point ?: page.card?.point)?.let { point ->
-                        onAddToRoute?.let { add -> { add(shown.place, page.title, point) } }
+                    point?.let { pt ->
+                        onAddToRoute?.let { add -> { add(shown.place, page.title, pt) } }
                     }
                 } else {
                     null
@@ -1945,7 +1948,7 @@ private fun placePageSlot(
  * Where the page's place is, kept with a save for its pin on the map: the place's own point (not a map
  * view or a search centre), else its Pinakes card's.
  */
-internal val PlacePageState.placePoint: GeoPoint? get() = place.point?.takeIf { place.pinned } ?: card?.point
+internal val PlacePageState.placePoint: GeoPoint? get() = placePagePoint(place, card)
 
 /**
  * Where Panoramax is asked for street-level photos of the page's place: its own point, once the page
