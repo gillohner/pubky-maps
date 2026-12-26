@@ -334,15 +334,16 @@ internal fun endsBounds(ends: Pair<GeoPoint, GeoPoint>): BoundingBox = endsBound
 
 /**
  * The box that brings all [points] (a route's start, any intermediate stops, and destination) into view
- * with at least [ENDS_MARGIN_DEGREES] around them.
+ * with at least [ENDS_MARGIN_DEGREES] around them, taking the shorter arc across the antimeridian.
  */
 internal fun endsBounds(points: List<GeoPoint>): BoundingBox =
-    BoundingBox(
-        west = points.minOf { it.lon } - ENDS_MARGIN_DEGREES,
-        south = points.minOf { it.lat } - ENDS_MARGIN_DEGREES,
-        east = points.maxOf { it.lon } + ENDS_MARGIN_DEGREES,
-        north = points.maxOf { it.lat } + ENDS_MARGIN_DEGREES,
-    )
+    fitBoundingBox(points, marginDegrees = ENDS_MARGIN_DEGREES)
+        ?: BoundingBox(west = 0.0, south = 0.0, east = 0.0, north = 0.0)
+
+/**
+ * The box framing a found route's [points] along their shortest longitude arc, or null when empty.
+ */
+internal fun routeBounds(points: List<GeoPoint>): BoundingBox? = fitBoundingBox(points)
 
 /** About 100 m, as around a lone search result: a street's worth around each end. */
 private const val ENDS_MARGIN_DEGREES = 0.001

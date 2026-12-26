@@ -17,6 +17,8 @@ import org.maplibre.compose.camera.CameraUpdate
 import org.maplibre.compose.map.MapState
 import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.wrapLongitude
 import to.pubky.maps.ui.Motion
 import kotlin.math.abs
 import kotlin.math.max
@@ -215,3 +217,67 @@ fun rememberCameraMoves(map: MapState): CameraMoves {
     }
     return moves
 }
+
+/**
+ * The [BoundingBox] framing [points] along their shortest longitude arc (cutting the largest gap
+ * around the globe so points across the antimeridian use an `east` past `180°` instead of spanning
+ * the whole world). Returns null when [points] has no finite points.
+ *
+ * Adds [marginDegrees] on every side, or pads symmetrically up to [minSpanDegrees] when narrower,
+ * and clamps both `south` and `north` to `[-maxLatDegrees, maxLatDegrees]`.
+ */
+internal fun fitBoundingBox(
+    points: List<GeoPoint>,
+    marginDegrees: Double = 0.0,
+    minSpanDegrees: Double = 0.0,
+    maxLatDegrees: Double = 90.0,
+): BoundingBox? {
+    val valid = points.filter { it.lat.isFinite() && it.lon.isFinite() }
+    if (valid.isEmpty()) return null
+
+    val rawSouth = valid.minOf { it.lat }
+    val rawNorth = valid.maxOf { it.lat }
+    val padLat = max(marginDegrees, ((minSpanDegrees - (rawNorth - rawSouth)) / 2).coerceAtLeast(0.0))
+    val south = (rawSouth - padLat).coerceIn(-maxLatDegrees, maxLatDegrees)
+    val north = (rawNorth + padLat).coerceIn(-maxLatDegrees, maxLatDegrees)
+
+    val lons = valid.map { normalizeLongitude(it.lon) }.sorted()
+    var west = lons.first()
+    var east = lons.last()
+    // Start with the gap across the antimeridian so equal gaps keep [-180, 180) without wrapping.
+    var bestGap = (west + FULL_TURN_DEGREES) - east
+    for (i in 0 until lons.lastIndex) {
+        val gap = lons[i + 1] - lons[i]
+        if (gap > bestGap + ANTIPODAL_TIE_EPS) {
+            bestGap = gap
+            west = lons[i + 1]
+            east = lons[i] + FULL_TURN_DEGREES
+        }
+    }
+    val rawSpan = (east - west).coerceIn(0.0, FULL_TURN_DEGREES)
+    val padLon = max(marginDegrees, ((minSpanDegrees - rawSpan) / 2).coerceAtLeast(0.0))
+    val finalWest: Double
+    val finalEast: Double
+    if (rawSpan + 2 * padLon >= FULL_TURN_DEGREES) {
+        finalWest = -180.0
+        finalEast = 180.0
+    } else {
+        finalWest = normalizeLongitude(west - padLon)
+        finalEast = finalWest + rawSpan + 2 * padLon
+    }
+    return BoundingBox(west = finalWest, south = south, east = finalEast, north = north)
+}
+
+/** Projects [lon] onto `[west, west + 360.0)` along the same antimeridian-aware arc. */
+internal fun longitudeAlongArc(
+    lon: Double,
+    west: Double,
+): Double {
+    val normalized = normalizeLongitude(lon)
+    return if (normalized < west) normalized + FULL_TURN_DEGREES else normalized
+}
+
+private fun normalizeLongitude(lon: Double): Double = if (lon >= -180.0 && lon < 180.0) lon else wrapLongitude(lon)
+
+private const val FULL_TURN_DEGREES = 360.0
+private const val ANTIPODAL_TIE_EPS = 1e-12

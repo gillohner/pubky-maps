@@ -79,7 +79,6 @@ import org.maplibre.compose.overlay.ScaleBarMeasures
 import org.maplibre.compose.sources.VectorTileSourceHandle
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.compose.util.DpPadding
-import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
@@ -1467,15 +1466,12 @@ private fun rememberMapSearch(
         // A lone result gets a small box around it, so it too lands clear of the sheet or the panel (the
         // fit padding is for this move only; camera padding would stay for every later move).
         val margin = if (near.size == 1) LONE_RESULT_MARGIN_DEGREES else 0.0
-        moves.toFit(
-            BoundingBox(
-                west = near.minOf { it.lon } - margin,
-                south = near.minOf { it.lat } - margin,
-                east = near.maxOf { it.lon } + margin,
-                north = near.maxOf { it.lat } + margin,
-            ),
-            CameraFit(fitPadding = resultsFitPadding(mapState.viewport?.size)),
-        )
+        fitBoundingBox(near, marginDegrees = margin)?.let { bounds ->
+            moves.toFit(
+                bounds,
+                CameraFit(fitPadding = resultsFitPadding(mapState.viewport?.size)),
+            )
+        }
     }
 
     // A pan or zoom by the user while search is open: the results then offer "Search this area".
@@ -3247,15 +3243,12 @@ private fun rememberMapDirections(
             return@LaunchedEffect
         }
         dir.routeFitted(route)
-        moves.toFit(
-            BoundingBox(
-                west = route.points.minOf { it.lon },
-                south = route.points.minOf { it.lat },
-                east = route.points.maxOf { it.lon },
-                north = route.points.maxOf { it.lat },
-            ),
-            CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)),
-        )
+        routeBounds(route.points)?.let { bounds ->
+            moves.toFit(
+                bounds,
+                CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)),
+            )
+        }
     }
     LaunchedEffect(directionsState?.shownTransitLine?.id, directionsState?.request) {
         val dir = directions ?: return@LaunchedEffect

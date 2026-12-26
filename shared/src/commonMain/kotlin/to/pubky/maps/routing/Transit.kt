@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.fitBoundingBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
@@ -200,16 +201,7 @@ data class TransitLeg(
     fun allStops(): List<TransitStopPoint> = listOf(from) + intermediateStops + listOf(to)
 
     /** Bounding box around this leg's geometry or endpoints. */
-    fun boundingBox(): BoundingBox? {
-        val pts = points.ifEmpty { allStops().mapNotNull { it.point } }
-        if (pts.isEmpty()) return null
-        return BoundingBox(
-            west = pts.minOf { it.lon },
-            south = pts.minOf { it.lat },
-            east = pts.maxOf { it.lon },
-            north = pts.maxOf { it.lat },
-        )
-    }
+    fun boundingBox(): BoundingBox? = fitBoundingBox(points.ifEmpty { allStops().mapNotNull { it.point } })
 }
 
 /** SBB / Opendata.ch train occupancy levels (`1` = low, `2` = medium, `3` = high). */
@@ -296,16 +288,7 @@ data class TransitItinerary(
         return dep to arr
     }
 
-    fun boundingBox(): BoundingBox? {
-        val pts = allPoints
-        if (pts.isEmpty()) return null
-        return BoundingBox(
-            west = pts.minOf { it.lon },
-            south = pts.minOf { it.lat },
-            east = pts.maxOf { it.lon },
-            north = pts.maxOf { it.lat },
-        )
-    }
+    fun boundingBox(): BoundingBox? = fitBoundingBox(allPoints)
 }
 
 /** A page of transit itineraries from [server], with cursors for Earlier and Later. */

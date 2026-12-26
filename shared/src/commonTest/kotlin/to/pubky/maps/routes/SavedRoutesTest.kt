@@ -202,4 +202,17 @@ class SavedRoutesTest {
         assertTrue(sy < ey, "zurich is further north than bern so it maps higher (smaller y)")
         assertTrue(ex < sx, "bern is further west than zurich so it maps left (smaller x)")
     }
+
+    @Test
+    fun miniMapProjectionFramesAntimeridianAlongShorterArc() {
+        val westSide = GeoPoint(-16.80, 179.95)
+        val eastSide = GeoPoint(-16.75, -179.95)
+        val projected = projectMiniMap(listOf(listOf(westSide, eastSide)), listOf(eastSide))
+        val (wx, wy) = projected.lines.first().first()
+        val (ex, ey) = projected.lines.first().last()
+        assertTrue(wx < ex, "179.95 is west of -179.95 across the antimeridian: wx=$wx, ex=$ex")
+        assertTrue(ey < wy, "-16.75 is further north than -16.80: wy=$wy, ey=$ey")
+        assertTrue(ex - wx > 0.8f, "shorter arc fills the horizontal span instead of collapsing at edges: ${ex - wx}")
+        assertEquals(ex, projected.waypoints.first().first)
+    }
 }

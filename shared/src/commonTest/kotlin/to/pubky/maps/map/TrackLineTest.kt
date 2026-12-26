@@ -63,6 +63,28 @@ class TrackLineTest {
     }
 
     @Test
+    fun aTrackAcrossTheAntimeridianTakesTheShorterArc() {
+        val track =
+            Track(
+                name = null,
+                lines =
+                    listOf(
+                        listOf(
+                            GeoPoint(-16.80, 179.95),
+                            GeoPoint(-16.78, 179.99),
+                            GeoPoint(-16.75, -179.95),
+                        ),
+                    ),
+            )
+        val box = trackBounds(track)
+        assertEquals(179.95, box.west, 1e-6)
+        assertEquals(180.05, box.east, 1e-6)
+        assertEquals(-16.80, box.south, 1e-6)
+        assertEquals(-16.75, box.north, 1e-6)
+        assertTrue(box.east - box.west < 1.0, "span=${box.east - box.west}")
+    }
+
+    @Test
     fun theFitLeavesTheBarAndTheCardOut() {
         val phone = trackFitPadding(DpSize(412.dp, 915.dp))
         assertEquals(112.dp, phone.top)
@@ -312,7 +334,9 @@ class TrackLineTest {
     fun aTrackAtThePoleStaysInTheWorld() {
         val box = trackBounds(Track(null, listOf(listOf(GeoPoint(90.0, 180.0), GeoPoint(90.0, 180.0)))))
         assertEquals(90.0, box.north)
-        assertEquals(180.0, box.east)
+        assertEquals(89.999, box.south, 1e-6)
+        assertEquals(179.999, box.west, 1e-6)
+        assertEquals(180.001, box.east, 1e-6)
     }
 
     @Test

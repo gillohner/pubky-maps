@@ -243,6 +243,7 @@ internal const val COLLECTION_PIN_LAYER_PREFIX = "collection-pin-"
 const val NO_COLLECTION_LOCATION_TEXT = "No location on this phone"
 private const val PIN_NUMBER = "n"
 private const val COLLECTION_FIT_MARGIN_DEGREES = 0.001
+private const val COLLECTION_FIT_MAX_LAT_DEGREES = 85.0
 private val COLLECTION_PIN_SIZE = DpSize(28.dp, 28.dp)
 private val COLLECTION_BADGE_SIZE = 28.dp
 private val COLLECTION_FIT_TOP = 136.dp
@@ -442,16 +443,12 @@ internal fun collectionPlaceOfPin(
 ): CollectionMapPlace? = tappedItem(properties, places.filter { it.number != null }) { it.number.toString() }
 
 /** Bounding box framing every placed item of [places], or null when none has a location. */
-internal fun collectionFitBounds(places: List<CollectionMapPlace>): BoundingBox? {
-    val points = places.mapNotNull { it.point }
-    if (points.isEmpty()) return null
-    return BoundingBox(
-        west = (points.minOf { it.lon } - COLLECTION_FIT_MARGIN_DEGREES).coerceAtLeast(-180.0),
-        south = (points.minOf { it.lat } - COLLECTION_FIT_MARGIN_DEGREES).coerceAtLeast(-85.0),
-        east = (points.maxOf { it.lon } + COLLECTION_FIT_MARGIN_DEGREES).coerceAtMost(180.0),
-        north = (points.maxOf { it.lat } + COLLECTION_FIT_MARGIN_DEGREES).coerceAtMost(85.0),
+internal fun collectionFitBounds(places: List<CollectionMapPlace>): BoundingBox? =
+    fitBoundingBox(
+        points = places.mapNotNull { it.point },
+        marginDegrees = COLLECTION_FIT_MARGIN_DEGREES,
+        maxLatDegrees = COLLECTION_FIT_MAX_LAT_DEGREES,
     )
-}
 
 /** Builds the [PlaceRef] to open when tapping [item] on the map or in the collection sheet. */
 internal fun collectionPlaceRef(item: CollectionMapPlace): PlaceRef =

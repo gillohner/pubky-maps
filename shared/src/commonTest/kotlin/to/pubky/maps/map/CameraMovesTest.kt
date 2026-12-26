@@ -13,10 +13,13 @@ import org.maplibre.compose.camera.CameraFit
 import org.maplibre.compose.camera.CameraUpdate
 import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.ui.Motion
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** When My location's move starts following, and which animation each camera move takes. */
@@ -166,4 +169,59 @@ class CameraMovesTest {
             moves.step(CameraUpdate(zoom = 16.0))
             assertEquals(listOf(Motion.cameraToPlace, Motion.cameraToFit, Motion.cameraToPlace), map.animations)
         }
+
+    @Test
+    fun fitBoundingBoxCutsLargestGapAndHandlesEdgeCases() {
+        assertNull(fitBoundingBox(emptyList()))
+
+        // Three points across Eurasia and the Pacific: largest gap is 157.8° across the Americas/Atlantic.
+        val eurasiaPacific =
+            assertNotNull(
+                fitBoundingBox(
+                    listOf(
+                        GeoPoint(51.5, 0.0),
+                        GeoPoint(35.7, 139.7),
+                        GeoPoint(21.3, -157.8),
+                    ),
+                ),
+            )
+        assertEquals(0.0, eurasiaPacific.west, 1e-6)
+        assertEquals(202.2, eurasiaPacific.east, 1e-6)
+        assertEquals(21.3, eurasiaPacific.south, 1e-6)
+        assertEquals(51.5, eurasiaPacific.north, 1e-6)
+
+        // Equal gaps keep [-180, 180) without jumping across the antimeridian (even with ULP-prone decimals).
+        val equal = assertNotNull(fitBoundingBox(listOf(GeoPoint(0.0, -90.0), GeoPoint(10.0, 90.0))))
+        assertEquals(-90.0, equal.west, 1e-6)
+        assertEquals(90.0, equal.east, 1e-6)
+        val antipodalDecimal = assertNotNull(fitBoundingBox(listOf(GeoPoint(0.0, -150.3), GeoPoint(10.0, 29.7))))
+        assertEquals(-150.3, antipodalDecimal.west, 1e-9)
+        assertEquals(29.7, antipodalDecimal.east, 1e-9)
+
+        // Duplicate longitudes across the antimeridian frame the shorter arc cleanly.
+        val dup =
+            assertNotNull(
+                fitBoundingBox(
+                    listOf(GeoPoint(-16.8, 179.95), GeoPoint(-16.8, 179.95), GeoPoint(-16.75, -179.95)),
+                ),
+            )
+        assertEquals(179.95, dup.west, 1e-6)
+        assertEquals(180.05, dup.east, 1e-6)
+
+        // Points spanning all quadrants with padding reaching >= 360° fall back to the whole globe.
+        val globe =
+            assertNotNull(
+                fitBoundingBox(
+                    listOf(GeoPoint(0.0, -180.0), GeoPoint(0.0, -90.0), GeoPoint(0.0, 0.0), GeoPoint(0.0, 90.0)),
+                    marginDegrees = 50.0,
+                ),
+            )
+        assertEquals(-180.0, globe.west, 1e-6)
+        assertEquals(180.0, globe.east, 1e-6)
+
+        // Clamping both ends keeps south <= north even when all points are past maxLatDegrees.
+        val pastNorth = assertNotNull(fitBoundingBox(listOf(GeoPoint(88.0, 10.0)), marginDegrees = 0.001, maxLatDegrees = 85.0))
+        assertEquals(85.0, pastNorth.south, 1e-6)
+        assertEquals(85.0, pastNorth.north, 1e-6)
+    }
 }

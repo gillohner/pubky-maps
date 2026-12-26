@@ -239,6 +239,27 @@ class DirectionsRouteTest {
     }
 
     @Test
+    fun endsBoundsAcrossTheAntimeridianTakesTheShorterPacificArc() {
+        val box = endsBounds(listOf(GeoPoint(-16.80, 179.95), GeoPoint(-16.75, -179.95)))
+        assertEquals(179.949, box.west, 1e-6)
+        assertEquals(180.051, box.east, 1e-6)
+        assertEquals(-16.801, box.south, 1e-6)
+        assertEquals(-16.749, box.north, 1e-6)
+        assertTrue(box.east - box.west < 1.0, "span=${box.east - box.west}")
+    }
+
+    @Test
+    fun routeBoundsFramesFoundRouteAcrossTheAntimeridian() {
+        assertEquals(null, routeBounds(emptyList()))
+        val box = routeBounds(listOf(GeoPoint(-16.80, 179.95), GeoPoint(-16.78, 179.99), GeoPoint(-16.75, -179.95)))
+        requireNotNull(box)
+        assertEquals(179.95, box.west, 1e-6)
+        assertEquals(180.05, box.east, 1e-6)
+        assertEquals(-16.80, box.south, 1e-6)
+        assertEquals(-16.75, box.north, 1e-6)
+    }
+
+    @Test
     fun aRouteIsFittedInsideTheMapThePageLeavesInView() {
         // A phone: under the search bar, above the half-open sheet.
         val padding = routeFitPadding(DpRect(0.dp, 80.dp, 412.dp, 500.dp), DpSize(412.dp, 915.dp))
