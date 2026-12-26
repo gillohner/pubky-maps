@@ -25,10 +25,7 @@ import kotlin.time.Instant
  * `ferry` = `yes` tags (and, when missing or single-mode mismatched, the loaded [departures]) name the
  * vehicles served ("Tram and bus stop") without altering rail/bus/ferry stations.
  */
-fun PlacePageState.categoryText(
-    departures: DeparturesState? = null,
-    nowSeconds: Long? = null,
-): String? {
+fun PlacePageState.categoryText(departures: DeparturesState? = null): String? {
     val osm =
         card?.category?.let { category ->
             val key = category.substringBefore('/', "")
@@ -36,7 +33,7 @@ fun PlacePageState.categoryText(
             categoryOf(key.ifEmpty { null }, value.ifEmpty { null }, photonType = null)
         }
     val base = osm ?: card?.type?.let(::schemaTypeLabel) ?: place.category
-    return stopCategoryText(base, departures, nowSeconds) ?: base
+    return stopCategoryText(base, departures) ?: base
 }
 
 /** OpenStreetMap tags known for this page: kept offline details overridden by the Pinakes card's own facts. */
@@ -51,11 +48,10 @@ private val STOP_CATEGORY_BASES = setOf("Bus stop", "Tram stop", "Stop", "Platfo
 private fun PlacePageState.stopCategoryText(
     base: String?,
     departures: DeparturesState?,
-    nowSeconds: Long?,
 ): String? {
     if (place.source == PlaceSource.Coordinates || base !in STOP_CATEGORY_BASES) return null
     val osmModes = stopVehiclesFromFacts(transitFacts())
-    val depModes = departureVehicles(departures, nowSeconds)
+    val depModes = departureVehicles(departures)
     val chosen =
         when {
             osmModes.size >= 2 -> {
@@ -79,15 +75,14 @@ private fun PlacePageState.stopCategoryText(
     return formatStopVehicles(chosen)
 }
 
-private fun PlacePageState.departureVehicles(
-    departures: DeparturesState?,
-    nowSeconds: Long?,
-): List<StopVehicle> {
-    val board = departures?.board ?: return emptyList()
+private fun PlacePageState.departureVehicles(departures: DeparturesState?): List<StopVehicle> {
+    if (departures?.board == null) return emptyList()
     val point = place.point?.takeIf { place.pinned } ?: card?.point
     if (point == null || departures.stop.point != point) return emptyList()
-    val rows = if (nowSeconds != null) shownDepartures(board, nowSeconds) else board.departures.take(MAX_DEPARTURES_SHOWN)
-    return rows.mapNotNull { stopVehicleOf(it.mode) }.distinct().sortedBy { it.ordinal }
+    return departures.modes
+        .mapNotNull(::stopVehicleOf)
+        .distinct()
+        .sortedBy { it.ordinal }
 }
 
 private fun stopVehicleOf(mode: TransitLegMode?): StopVehicle? =

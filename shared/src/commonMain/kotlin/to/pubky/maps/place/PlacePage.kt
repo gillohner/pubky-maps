@@ -313,7 +313,7 @@ private fun PlaceLine(
         EventPlaceLine(page, event, context, modifier)
         return
     }
-    val facts = listOfNotNull(page.categoryText(departures, context.nowMillis / 1000), context.distance).joinToString(" · ")
+    val facts = listOfNotNull(page.categoryText(departures), context.distance).joinToString(" · ")
     val hours =
         page.osm
             ?.openingHours

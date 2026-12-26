@@ -260,12 +260,12 @@ private fun departureLineSpeech(
 ): String {
     val prefixes =
         when (mode) {
-            TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail -> listOf("Train")
+            TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail -> listOf("Train", "Monorail")
             TransitLegMode.Subway -> listOf("Subway", "Metro")
             TransitLegMode.Tram -> listOf("Tram")
             TransitLegMode.Bus -> listOf("Bus")
             TransitLegMode.Ferry -> listOf("Ferry")
-            TransitLegMode.CableCar -> listOf("Cable car")
+            TransitLegMode.CableCar -> listOf("Cable car", "Funicular")
             TransitLegMode.Walk, TransitLegMode.Other, null -> return line
         }
     val alreadyNamed =

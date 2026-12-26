@@ -869,7 +869,7 @@ class PlaceTextsTest {
                 ),
                 loading = false,
             )
-        assertEquals("Tram and bus stop", damCombinedPage.categoryText(damTramBoard, now))
+        assertEquals("Tram and bus stop", damCombinedPage.categoryText(damTramBoard))
         // Also works from kept offline details when the Pinakes card brings no facts.
         val damOfflinePage =
             PlacePageState(
@@ -904,7 +904,7 @@ class PlaceTextsTest {
             )
         assertEquals("Bus stop", damBusNodePage.categoryText())
         val damBusNodeTramBoard = damTramBoard.copy(stop = TransitStop("Dam", damBusNodePoint, StopKind.Bus))
-        assertEquals("Tram stop", damBusNodePage.categoryText(damBusNodeTramBoard, now))
+        assertEquals("Tram stop", damBusNodePage.categoryText(damBusNodeTramBoard))
         // Without facts (e.g. Pinakes card has facts: null), tram + bus departures say "Tram and bus stop".
         val damNoFactsMixedBoard =
             DeparturesState(
@@ -918,7 +918,7 @@ class PlaceTextsTest {
                 ),
                 loading = false,
             )
-        assertEquals("Tram and bus stop", damBusNodePage.copy(card = null).categoryText(damNoFactsMixedBoard, now))
+        assertEquals("Tram and bus stop", damBusNodePage.copy(card = null).categoryText(damNoFactsMixedBoard))
 
         // 3. A bus-only stop stays "Bus stop" both with bus=yes and with BUS departures.
         val busOnlyBoard =
@@ -927,7 +927,7 @@ class PlaceTextsTest {
                 StopBoard("Dam", listOf(Departure("22", "Sloterdijk", now + 60, mode = TransitLegMode.Bus))),
                 loading = false,
             )
-        assertEquals("Bus stop", damBusNodePage.categoryText(busOnlyBoard, now))
+        assertEquals("Bus stop", damBusNodePage.categoryText(busOnlyBoard))
 
         // 4. A rail station with a tram stop stays "Station".
         val stationPoint = GeoPoint(52.5255, 13.3695)
@@ -964,13 +964,13 @@ class PlaceTextsTest {
                 ),
                 loading = false,
             )
-        assertEquals("Station", stationPage.categoryText(stationMixedBoard, now))
-        assertEquals("Station", stationPage.categoryText(damTramBoard.copy(stop = TransitStop("Berlin", stationPoint)), now))
+        assertEquals("Station", stationPage.categoryText(stationMixedBoard))
+        assertEquals("Station", stationPage.categoryText(damTramBoard.copy(stop = TransitStop("Berlin", stationPoint))))
 
         // An unpinned link without a resolved card point ignores stale departures from another point.
         val unpinnedLink =
             PlacePageState(PlaceRef("https://www.openstreetmap.org/node/5", "Dam", null, null, PlaceSource.LinkText, category = "Bus stop"))
-        assertEquals("Bus stop", unpinnedLink.categoryText(damTramBoard, now))
+        assertEquals("Bus stop", unpinnedLink.categoryText(damTramBoard))
 
         // Multi-mode formatting covers all six OSM tags in canonical order.
         val multiPlatform =

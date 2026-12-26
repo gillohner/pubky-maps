@@ -3,6 +3,7 @@ package to.pubky.maps.map
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceFixtures
 import to.pubky.maps.place.PlacePageState
@@ -162,5 +163,13 @@ class DepartureStopTest {
                 facts = mapOf("railway" to "station", "train" to "yes", "tram" to "yes", "bus" to "yes"),
             )
         assertEquals(TransitStop("Zürich HB", bahnhofplatz, StopKind.Rail), PlacePageState(stationLink, card = station).departureStop)
+
+        // The same station offline, known only from the map and the details kept on the phone.
+        val offline =
+            PlacePageState(
+                PlaceRef("https://www.openstreetmap.org/node/3", "Zürich HB", bahnhofplatz, null, PlaceSource.Map, category = "Station"),
+                keptDetails = KeptDetails(mapOf("train" to "yes", "tram" to "yes", "bus" to "yes"), fetchedAt = 1_000L),
+            )
+        assertEquals(TransitStop("Zürich HB", bahnhofplatz, StopKind.Rail), offline.departureStop)
     }
 }

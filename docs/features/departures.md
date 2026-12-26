@@ -36,7 +36,8 @@ with its next departures, as Google Maps lists them on a stop's page.
   and `ferry` = `yes` tags from the card or kept offline details (`"Tram and bus stop"`). When
   those tags are absent or list only a single mismatched mode (such as a `highway=bus_stop`
   platform serving trams), the modes of the loaded departures update the kind on the page once
-  they arrive. Rail, bus and ferry stations (`Station`, `Halt`, `Bus station`, `Ferry terminal`)
+  they arrive, and vehicles seen while the stop stays open keep their place in it. Rail, bus and
+  ferry stations (`Station`, `Halt`, `Bus station`, `Ferry terminal`)
   keep their station category.
 - When the page calls the stop by another name, the timetable's name shows under the section's
   title ("From Zürich, Bahnhofplatz/HB").

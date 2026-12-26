@@ -459,6 +459,27 @@ class DeparturesTest {
             assertNull(controller.state.value)
         }
 
+    @Test
+    fun anOpenStopKeepsEveryVehicleSeenWhileItsRowsChange() =
+        runTest {
+            val tram = Departure("Tram 3", "Zürich, Klusplatz", 1796132820, mode = TransitLegMode.Tram)
+            val bus = Departure("N1", "Zürich, Zoo", 1796133120, mode = TransitLegMode.Bus)
+            var answer = StopBoard("Zürich, Bahnhofplatz/HB", listOf(tram, bus))
+            val controller = DeparturesController({ DeparturesAnswer.Found(answer) }, backgroundScope)
+            watch(controller)
+            controller.open(tramStop)
+            runCurrent()
+            answer = StopBoard("Zürich, Bahnhofplatz/HB", listOf(tram))
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(answer, controller.state.value?.board)
+            assertEquals(setOf(TransitLegMode.Tram, TransitLegMode.Bus), controller.state.value?.modes)
+            // Another stop starts with its own vehicles.
+            controller.open(central)
+            runCurrent()
+            assertEquals(setOf(TransitLegMode.Tram), controller.state.value?.modes)
+        }
+
     /** The page on screen: the map collects the departures. */
     private fun TestScope.watch(controller: DeparturesController): Job = backgroundScope.launch { controller.state.collect {} }
 
@@ -1533,6 +1554,14 @@ class DeparturesTest {
         assertEquals(
             "Metro to U Turmstr. at 07:11, in 2 min",
             departureDescription(Departure("Metro", "U Turmstr.", now + 120, mode = TransitLegMode.Subway), now, brussels),
+        )
+        assertEquals(
+            "Monorail to Haneda at 07:11, in 2 min",
+            departureDescription(Departure("Monorail", "Haneda", now + 120, mode = TransitLegMode.Rail), now, brussels),
+        )
+        assertEquals(
+            "Funicular to Polybahn at 07:11, in 2 min",
+            departureDescription(Departure("Funicular", "Polybahn", now + 120, mode = TransitLegMode.CableCar), now, brussels),
         )
     }
 }

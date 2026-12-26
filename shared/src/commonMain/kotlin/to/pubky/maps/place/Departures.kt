@@ -1041,7 +1041,9 @@ fun stopKindOf(
     category: String?,
     facts: Map<String, String>? = null,
 ): StopKind? {
+    // A station stays a rail station whatever else stops there, with or without a card.
     if (cardCategory == "railway/station" || cardCategory == "railway/halt") return StopKind.Rail
+    if (cardCategory == null && cardTypes.isEmpty() && category in STATION_CATEGORIES) return StopKind.Rail
     val vehicles = stopVehiclesFromFacts(facts)
     if (vehicles.isNotEmpty()) {
         val hasRail = vehicles.any { it == StopVehicle.Tram || it == StopVehicle.Subway || it == StopVehicle.Train }
@@ -1128,6 +1130,7 @@ private val SWISS_RAIL_CATEGORIES =
         "REX",
     )
 
+private val STATION_CATEGORIES = setOf("Station", "Halt")
 private val RAIL_CATEGORIES =
     setOf("Station", "Halt", "Stop", "Tram stop", "Subway entrance", "Subway", "Light rail", "Monorail", "Train station", "Subway station")
 private val BUS_CATEGORIES = setOf("Bus stop", "Bus station")
@@ -1156,7 +1159,11 @@ data class DeparturesState(
     val loading: Boolean = true,
     /** Why the last question left [board] as it was; null when it brought the board shown. */
     val notUpdated: NotUpdated? = null,
+    /** Every vehicle mode seen here while the stop is open, so its kind does not change back as rows leave. */
+    val modes: Set<TransitLegMode> = board.vehicleModes(),
 )
+
+private fun StopBoard?.vehicleModes(): Set<TransitLegMode> = this?.departures.orEmpty().mapNotNullTo(mutableSetOf()) { it.mode }
 
 /** Why a stop's departures were not updated. */
 enum class NotUpdated {
@@ -1242,10 +1249,12 @@ class DeparturesController(
                     mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.Unreachable)
                     return
                 }
-            val shown = mutableState.value?.board
+            val before = mutableState.value
+            val shown = before?.board
             when {
                 answer is DeparturesAnswer.Found && (answer.board != null || shown == null) -> {
-                    val next = DeparturesState(stop, answer.board, loading = false)
+                    val modes = before?.modes.orEmpty() + answer.board.vehicleModes()
+                    val next = DeparturesState(stop, answer.board, loading = false, modes = modes)
                     mutableState.value = next
                     putCache(stop, CachedBoard(key, clock.now(), next))
                     health?.recovered(ServicePart.Departures)
