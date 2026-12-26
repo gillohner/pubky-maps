@@ -19,6 +19,7 @@ import to.pubky.maps.BuildConfig
 import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
+import to.pubky.maps.account.EncryptedFileSecretStore
 import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.androidWebPagePlaces
 import to.pubky.maps.account.coreServersForTheRun
@@ -28,9 +29,11 @@ import to.pubky.maps.android.crypto.Ed25519Verifier
 import to.pubky.maps.android.tracks.AndroidTrackReader
 import to.pubky.maps.android.update.startUpdater
 import to.pubky.maps.cache.SqlNotPlacePages
+import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.InMemoryServerConfigRepository
 import to.pubky.maps.config.RUN_SETTINGS_WAIT
 import to.pubky.maps.config.ServerConfigRepository
+import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.androidSettingsRepository
 import to.pubky.maps.config.registerBundledAssets
@@ -59,6 +62,9 @@ import to.pubky.maps.offline.startOfflinePlaceDetails
 import to.pubky.maps.offline.startOfflinePlaceIndexer
 import to.pubky.maps.offline.startOfflinePubkyPlaces
 import to.pubky.maps.osm.NoteController
+import to.pubky.maps.osm.OsmAccountController
+import to.pubky.maps.osm.OsmAccountUi
+import to.pubky.maps.osm.osmAuthClient
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.TypedPostsInputs
@@ -180,6 +186,8 @@ class PubkyMapsApplication : Application() {
             core = core::get,
             findOverturePlace = offlineSources::overturePlace,
             tileUrlRewrite = benchmarkSatelliteRewrite(this),
+            osmAuth = { osmAccount.controller.currentAuth() },
+            onOsmUnauthorized = { token -> osmAccount.controller.onTokenRejected(token) },
         )
     }
 
@@ -226,6 +234,12 @@ class PubkyMapsApplication : Application() {
 
     lateinit var account: AccountUi
         private set
+
+    /** Optional OpenStreetMap OAuth 2 sign-in for map notes (and later OSM updates). */
+    lateinit var osmAccount: OsmAccountUi
+        private set
+
+    private val secrets: EncryptedFileSecretStore by lazy { androidSecretStore(this) }
 
     /** Set once [offlineMaps] exists; MapLibre's threads read it for every request. */
     @Volatile
@@ -315,6 +329,19 @@ class PubkyMapsApplication : Application() {
                 typedPosts = { settingsRepository.settings.value?.typedPosts == true },
                 // Read at each tap; settings are read long before anyone reaches the Account page.
                 passportOrigin = { passportOrigin(settingsRepository.settings.value) },
+                secrets = secrets,
+            )
+        val osmController =
+            OsmAccountController(
+                authClient = osmAuthClient(BuildConfig.VERSION_NAME),
+                secrets = secrets,
+                scope = scope,
+                io = Dispatchers.IO,
+            ).also { it.start() }
+        osmAccount =
+            OsmAccountUi(
+                controller = osmController,
+                activeServer = { (settingsRepository.settings.value ?: AppSettings()).servers[Service.OsmApi].first() },
             )
         writes =
             androidWriteController(

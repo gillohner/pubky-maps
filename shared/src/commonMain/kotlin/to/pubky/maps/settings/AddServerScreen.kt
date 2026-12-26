@@ -55,6 +55,7 @@ fun AddServerScreen(
 ) {
     var url by rememberSaveable { mutableStateOf("https://") }
     var name by rememberSaveable { mutableStateOf("") }
+    var clientId by rememberSaveable { mutableStateOf("") }
     var departuresApi by rememberSaveable { mutableStateOf(DeparturesApi.Motis) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     // The address did not answer its check: it may still be added, by the user's choice.
@@ -63,18 +64,20 @@ fun AddServerScreen(
     var checking by remember { mutableStateOf<Job?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val selectedApi = departuresApi.takeIf { service == Service.Departures }
+    val enteredClientId = clientId.takeIf { service == Service.OsmApi }
     val add: () -> Unit = {
         checking?.cancel()
         checking = null
         val (address, label) = url to name
         onUpdate { current ->
-            (current.withServerAdded(service, address, label, selectedApi) as? AppSettings.AddServerResult.Added)?.settings ?: current
+            (current.withServerAdded(service, address, label, selectedApi, enteredClientId) as? AppSettings.AddServerResult.Added)
+                ?.settings ?: current
         }
         onDone()
     }
     val submit: () -> Unit = submit@{
         if (checking != null) return@submit
-        when (val result = settings.withServerAdded(service, url, name, selectedApi)) {
+        when (val result = settings.withServerAdded(service, url, name, selectedApi, enteredClientId)) {
             is AppSettings.AddServerResult.Refused -> {
                 error = result.reason
             }
@@ -152,10 +155,24 @@ fun AddServerScreen(
                 label = { Text("Name (optional)") },
                 supportingText = { Text("Shown in the list. Without one, the server's host is shown.") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
+                keyboardOptions = KeyboardOptions(imeAction = if (service == Service.OsmApi) ImeAction.Next else ImeAction.Done),
+                keyboardActions = if (service == Service.OsmApi) KeyboardActions.Default else KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
+        }
+        if (service == Service.OsmApi) {
+            item {
+                OutlinedTextField(
+                    value = clientId,
+                    onValueChange = { clientId = it },
+                    label = { Text("OAuth client ID (optional)") },
+                    supportingText = { Text("Built-in OpenStreetMap servers use their own ID.") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
         }
         if (service == Service.Departures) {
             item {

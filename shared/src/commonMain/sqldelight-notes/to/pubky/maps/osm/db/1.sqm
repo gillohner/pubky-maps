@@ -1,0 +1,2 @@
+-- Track whether a waiting map note should be sent under the user's OpenStreetMap account (1) or anonymously (0).
+ALTER TABLE waiting_note ADD COLUMN signed_in INTEGER NOT NULL DEFAULT 0;

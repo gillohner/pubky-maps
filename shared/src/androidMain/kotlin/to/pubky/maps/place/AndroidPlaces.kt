@@ -16,6 +16,7 @@ import to.pubky.maps.map.StyleIcons
 import to.pubky.maps.map.TileLayers
 import to.pubky.maps.offline.KeptPubkyPlaces
 import to.pubky.maps.offline.LocalMapFiles
+import to.pubky.maps.osm.OsmNoteAuth
 import to.pubky.maps.osm.SqlNoteOutbox
 import to.pubky.maps.osm.db.NoteOutboxDatabase
 import to.pubky.maps.osm.osmHttpClient
@@ -95,6 +96,10 @@ fun androidPlaceServices(
     findOverturePlace: (suspend (uri: String) -> PlaceRef?)? = null,
     /** Optional URL rewrite used only by benchmark builds to probe fixture tiles behind built-in entries. */
     tileUrlRewrite: ((String) -> String?)? = null,
+    /** Current OpenStreetMap OAuth 2 bearer credentials for signed-in notes, if any. */
+    osmAuth: suspend () -> OsmNoteAuth? = { null },
+    /** Notifies the OpenStreetMap account controller when a token is rejected with 401. */
+    onOsmUnauthorized: (String) -> Unit = {},
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -228,6 +233,8 @@ fun androidPlaceServices(
                         AndroidSqliteDriver(NoteOutboxDatabase.Schema, context, File(context.noBackupFilesDir, "note-outbox.db").path),
                     ),
                 io = Dispatchers.IO,
+                osmAuth = osmAuth,
+                onOsmUnauthorized = onOsmUnauthorized,
             ),
         styleIcons = StyleIcons(client, localMapFiles),
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),

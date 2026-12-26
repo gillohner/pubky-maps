@@ -15,6 +15,8 @@ data class WaitingNote(
     val writtenAt: Long,
     /** A try to send it was under way and its answer never came back: it may be on the map. */
     val onItsWay: Boolean = false,
+    /** Whether the note was written to go under the user's OpenStreetMap account instead of anonymously. */
+    val signedIn: Boolean = false,
 )
 
 /** The notes waiting for a connection, oldest first. Calls block on disk. */
@@ -30,9 +32,12 @@ interface NoteOutbox {
         id: String,
         onItsWay: Boolean,
     )
+
+    /** Removes waiting notes tied to a signed-in OpenStreetMap account, except [exceptId] while in flight. */
+    fun deleteSignedIn(exceptId: String? = null) {}
 }
 
-/** [NoteOutbox] in its own SQLite database: kept when the user signs out (notes are anonymous). */
+/** [NoteOutbox] in its own SQLite database: anonymous notes stay at sign-out; signed-in notes leave. */
 class SqlNoteOutbox(
     driver: SqlDriver,
 ) : NoteOutbox {
@@ -40,8 +45,15 @@ class SqlNoteOutbox(
 
     override fun waiting(): List<WaitingNote> =
         queries
-            .waitingNotes { id, lat, lon, name, osm, body, writtenAt, onItsWay ->
-                WaitingNote(id, NoteTarget(GeoPoint(lat, lon), name, osm?.let(::osmIdOfRouteText)), body, writtenAt, onItsWay != 0L)
+            .waitingNotes { id, lat, lon, name, osm, body, writtenAt, onItsWay, signedIn ->
+                WaitingNote(
+                    id = id,
+                    target = NoteTarget(GeoPoint(lat, lon), name, osm?.let(::osmIdOfRouteText)),
+                    text = body,
+                    writtenAt = writtenAt,
+                    onItsWay = onItsWay != 0L,
+                    signedIn = signedIn != 0L,
+                )
             }.executeAsList()
 
     override fun put(note: WaitingNote) {
@@ -53,6 +65,7 @@ class SqlNoteOutbox(
             note.target.osm?.routeText,
             note.text,
             note.writtenAt,
+            if (note.signedIn) 1L else 0L,
         )
     }
 
@@ -65,5 +78,9 @@ class SqlNoteOutbox(
         onItsWay: Boolean,
     ) {
         queries.setOnItsWay(if (onItsWay) 1L else 0L, id)
+    }
+
+    override fun deleteSignedIn(exceptId: String?) {
+        queries.deleteSignedInWaitingNotes(exceptId ?: "")
     }
 }

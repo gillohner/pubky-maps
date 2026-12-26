@@ -274,6 +274,7 @@ data class AppSettings(
         url: String,
         name: String = "",
         departuresApi: DeparturesApi? = null,
+        oauthClientId: String? = null,
     ): AddServerResult {
         val parsed = ServerUrl.parse(url)
         if (parsed is ServerUrl.Invalid) return AddServerResult.Refused(parsed.reason)
@@ -331,8 +332,14 @@ data class AppSettings(
                     emptyList()
                 }
             }
+        val clientId =
+            if (service == Service.OsmApi) {
+                oauthClientId?.trim()?.ifEmpty { null } ?: ServerDefaults.defaultOsmOAuthClientId(parsed.url)
+            } else {
+                null
+            }
         return AddServerResult.Added(
-            withServerList(service, list + ServerEntry(shownName, parsed.url, attribution, departuresApi = api)),
+            withServerList(service, list + ServerEntry(shownName, parsed.url, attribution, departuresApi = api, oauthClientId = clientId)),
         )
     }
 

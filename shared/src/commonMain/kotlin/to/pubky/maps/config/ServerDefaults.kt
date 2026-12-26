@@ -434,6 +434,36 @@ object ServerDefaults {
     const val CC_BY_SA_4_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
     const val CC_BY_SA_3_URL = "https://creativecommons.org/licenses/by-sa/3.0/"
 
+    /**
+     * Public OAuth 2 client IDs for OpenStreetMap's own API servers (PKCE, no client secret; each ID
+     * works only on its server).
+     */
+    const val OSM_LIVE_CLIENT_ID = "RekpK3d1Th9I494tRPyKZKbXcgsDNaMZTbHHaxAwfjg"
+    const val OSM_DEV_CLIENT_ID = "VqpR6kQpEWdqhCzsNwhK9Q4fJdLl1BZBgu94LIBq-DM"
+    const val OSM_DEV_SERVER_URL = "https://master.apis.dev.openstreetmap.org"
+
+    /** Built-in OAuth 2 client ID for [serverUrl] when it is an official OpenStreetMap API server. */
+    fun defaultOsmOAuthClientId(serverUrl: String): String? =
+        when (ServerUrl.hostOf(serverUrl)) {
+            "api.openstreetmap.org", "www.openstreetmap.org" -> OSM_LIVE_CLIENT_ID
+            "master.apis.dev.openstreetmap.org", "api06.dev.openstreetmap.org" -> OSM_DEV_CLIENT_ID
+            else -> null
+        }
+
+    /**
+     * Base URL holding OpenStreetMap's OAuth 2 endpoints (`/oauth2/authorize`, `/oauth2/token`,
+     * `/oauth2/revoke`) for [apiServerUrl]: `api.openstreetmap.org` redirects `/oauth2/` requests to
+     * `www.openstreetmap.org`, which would turn POST requests into GETs if followed as a 301.
+     */
+    fun osmOAuthBaseUrl(apiServerUrl: String): String {
+        val trimmed = apiServerUrl.trimEnd('/')
+        return if (ServerUrl.hostOf(trimmed) == "api.openstreetmap.org") {
+            "https://www.openstreetmap.org"
+        } else {
+            trimmed
+        }
+    }
+
     val lists =
         ServerLists(
             mapOf(
@@ -507,10 +537,11 @@ object ServerDefaults {
                 Service.PublicTransport to
                     listOf(ServerEntry("Transitous (MOTIS)", "https://api.transitous.org", listOf(transitous, openStreetMap))),
                 // The OpenStreetMap API, for notes about map problems: it takes a note without an
-                // account (shown as anonymous), asks apps for a User-Agent of their own and modest use
+                // account (shown as anonymous) or with an OAuth 2 token under the user's account,
+                // asks apps for a User-Agent of their own and modest use
                 // (operations.osmfoundation.org/policies/api). There is one OSM database, so no
                 // fallback holds the same notes; the list lets a user point the app elsewhere.
-                Service.OsmApi to listOf(ServerEntry("OpenStreetMap", "https://api.openstreetmap.org")),
+                Service.OsmApi to listOf(ServerEntry("OpenStreetMap", "https://api.openstreetmap.org", oauthClientId = OSM_LIVE_CLIENT_ID)),
                 // Street-level photos: Panoramax is a federation of keyless open instances (photos under
                 // CC BY-SA 4.0 or Etalab 2.0, credited on the page). Its federation index searches every
                 // instance; the two largest instances answer for their own photos when it is down.

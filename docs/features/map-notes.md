@@ -1,8 +1,10 @@
 # Report a map problem
 
 **Report a map problem** at the end of a place page (also of a dropped pin) opens a note to
-OpenStreetMap's mappers. The note is public and anonymous: it goes through the OpenStreetMap API
-without an account. A note that cannot be sent yet waits on the phone.
+OpenStreetMap's mappers. Notes are public and anonymous by default; if you sign in under
+Settings → **Accounts** → [OpenStreetMap](osm-account.md), notes go under your OpenStreetMap
+name unless you turn on **Stay anonymous** on the note page. A note that cannot be sent yet waits
+on the phone.
 
 ## What you can do
 
@@ -27,12 +29,17 @@ centre has no button.
 
 ## Sending
 
-Notes go through the OpenStreetMap API list (`api.openstreetmap.org` by default).
+Notes go through the OpenStreetMap API list (`api.openstreetmap.org` by default). Anonymous notes
+try each server in the list in order. Notes sent under your OpenStreetMap account go only to the
+server you signed in on (never to another server on the list); if that server rejects your token
+(`401 Unauthorized`), the stored sign-in is cleared and the page offers signing in again or
+tapping **Send** again without an account.
 
 | What happens | Result |
 | --- | --- |
-| A server cannot be reached, fails, or answers not as the API does (also a success that is not the new note, such as a web page answering every address) | The next server takes over |
+| A server cannot be reached, fails, or answers not as the API does (also a success that is not the new note, such as a web page answering every address) | The next server takes over (anonymous notes) |
 | The API refuses the note | The refusal is shown with its reason |
+| The OpenStreetMap sign-in token is no longer accepted (`401`) | Stored sign-in is cleared; sign in again in Settings or send without an account |
 | A request gets no answer in time | Not sent elsewhere; the page says the note may be on the map already |
 
 A note not sent at once keeps its text on the page, to send again.
@@ -40,9 +47,12 @@ A note not sent at once keeps its text on the page, to send again.
 ## Waiting notes
 
 A note whose request reached no server at all waits on the phone (`note-outbox.db` in the no-backup
-folder, kept at sign-out), and the page says so. "Reached no server" means: no connection, no name,
-refused, or timed out connecting. A server error, an answer that is not the API's, or a connection
-broken after sending is "the server had a problem" instead, as that server may have the note.
+folder), and the page says so. Anonymous waiting notes stay when you sign out; waiting notes set to
+use your OpenStreetMap account are marked as signed in, shown as such under **Notes waiting**, and
+deleted if you confirm OpenStreetMap sign-out instead of going without your account. "Reached no
+server" means: no connection, no name, refused, or timed out connecting. A server error, an answer
+that is not the API's, or a connection broken after sending is "the server had a problem" instead, as
+that server may have the note.
 
 A waiting note is sent, oldest first, and only to the OpenStreetMap API servers of your own list,
 once the settings were read from the phone:

@@ -106,6 +106,15 @@
                     android:host="auth"
                     android:scheme="pubkymaps" />
             </intent-filter>
+            <!-- OpenStreetMap OAuth 2 sends the user back with pubkymaps://osm?code=...&state=... -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="osm"
+                    android:scheme="pubkymaps" />
+            </intent-filter>
             <!-- geo: links, the Android standard for a point. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

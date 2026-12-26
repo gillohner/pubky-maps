@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
                 tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow()),
                 onMapRenderStats = benchmarkMapRenderStats(this),
                 voiceQueryInput = voiceQueryInput,
+                osmAccount = app.osmAccount,
             )
         }
     }
@@ -118,6 +119,10 @@ class MainActivity : ComponentActivity() {
         when (val incoming = intent?.incoming()) {
             is IncomingIntent.RingReturn -> {
                 app.account.onRingCallback(incoming.url)
+            }
+
+            is IncomingIntent.OsmReturn -> {
+                app.osmAccount.onCallback(incoming.url)
             }
 
             is IncomingIntent.MapLink -> {

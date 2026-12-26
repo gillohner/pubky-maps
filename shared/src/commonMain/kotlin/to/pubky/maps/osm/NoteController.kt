@@ -135,6 +135,7 @@ class NoteController(
         pageId: String,
         target: NoteTarget,
         text: String,
+        signedIn: Boolean = false,
     ) {
         val earlier = _sends.value[pageId]
         if (!canSendNote(target, text) || earlier == NoteSend.Sending || earlier == NoteSend.Sent || earlier == NoteSend.Waiting) {
@@ -142,14 +143,15 @@ class NoteController(
         }
         _sends.update { it + (pageId to NoteSend.Sending) }
         scope.launch {
-            val answer = notes.create(target, text)
+            val answer = notes.create(target, text, signedIn)
             val send =
                 when {
                     answer == NoteAnswer.Sent -> {
                         NoteSend.Sent
                     }
 
-                    answer == NoteAnswer.Unreachable && keep(WaitingNote(pageId, target, text, clock.now().toEpochMilliseconds())) -> {
+                    answer == NoteAnswer.Unreachable &&
+                        keep(WaitingNote(pageId, target, text, clock.now().toEpochMilliseconds(), signedIn = signedIn)) -> {
                         NoteSend.Waiting
                     }
 
@@ -186,6 +188,24 @@ class NoteController(
                 publish()
             }
             _sends.update { it - id }
+        }
+    }
+
+    /** Drops every waiting note tied to a signed-in OpenStreetMap account when the user signs out. */
+    fun dropSignedInWaiting() {
+        val box = outbox ?: return
+        scope.launch {
+            val removedIds =
+                outboxLock.withLock {
+                    if (onDisk { box.deleteSignedIn(exceptId = trying) } == null) return@launch
+                    val removed = kept.filter { it.signedIn && it.id != trying }.map { it.id }.toSet()
+                    kept = kept.filterNot { it.id in removed }
+                    notTried = notTried - removed
+                    settled = settled - removed
+                    publish()
+                    removed
+                }
+            if (removedIds.isNotEmpty()) _sends.update { it - removedIds }
         }
     }
 
@@ -229,7 +249,7 @@ class NoteController(
                     }
                 }
             if (!marked) continue
-            val answer = waitingNotes.create(note.target, note.text)
+            val answer = waitingNotes.create(note.target, note.text, note.signedIn)
             if (answer == NoteAnswer.Unreachable) {
                 outboxLock.withLock {
                     // A mark left on a note that reached no server would settle it as maybe sent: remember it.
@@ -310,14 +330,27 @@ fun settingsNoteController(
     outbox: NoteOutbox,
     io: CoroutineDispatcher,
     clock: Clock = Clock.System,
+    osmAuth: suspend () -> OsmNoteAuth? = { null },
+    onOsmUnauthorized: (String) -> Unit = {},
 ): NoteController =
     NoteController(
-        HttpOsmNotes(client, servers = { settings.settings.filterNotNull().loadedServers(Service.OsmApi) }),
+        HttpOsmNotes(
+            client,
+            servers = { settings.settings.filterNotNull().loadedServers(Service.OsmApi) },
+            auth = osmAuth,
+            onUnauthorized = onOsmUnauthorized,
+        ),
         scope,
         outbox = outbox,
         io = io,
         clock = clock,
         // Before any note is marked: one stopped while it waits for its servers would look maybe sent.
         ready = { settings.stored.first() },
-        waitingNotes = HttpOsmNotes(client, servers = { settings.stored.loadedServers(Service.OsmApi) }),
+        waitingNotes =
+            HttpOsmNotes(
+                client,
+                servers = { settings.stored.loadedServers(Service.OsmApi) },
+                auth = osmAuth,
+                onUnauthorized = onOsmUnauthorized,
+            ),
     )

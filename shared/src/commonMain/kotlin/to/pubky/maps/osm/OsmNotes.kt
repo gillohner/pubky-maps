@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -76,6 +77,9 @@ sealed interface NoteAnswer {
      * of another server, so one note never becomes two.
      */
     data object NoAnswer : NoteAnswer
+
+    /** The signed-in OpenStreetMap OAuth 2 token was missing, revoked, or rejected with 401. */
+    data object Unauthorized : NoteAnswer
 }
 
 /** Leaves notes on the map for OpenStreetMap's mappers. */
@@ -84,6 +88,13 @@ fun interface OsmNotes {
         target: NoteTarget,
         text: String,
     ): NoteAnswer
+
+    /** Sends a note either anonymously (`signedIn = false`) or with the user's OSM account (`signedIn = true`). */
+    suspend fun create(
+        target: NoteTarget,
+        text: String,
+        signedIn: Boolean,
+    ): NoteAnswer = create(target, text)
 }
 
 /** OpenStreetMap's limit for a note's text, in characters. */
@@ -157,11 +168,39 @@ fun osmNotesUrl(server: String): String = URLBuilder(server).apply { appendPathS
 class HttpOsmNotes(
     private val client: HttpClient,
     private val servers: suspend () -> List<String>,
+    private val auth: suspend () -> OsmNoteAuth? = { null },
+    private val onUnauthorized: (String) -> Unit = {},
 ) : OsmNotes {
+    constructor(
+        client: HttpClient,
+        servers: suspend () -> List<String>,
+    ) : this(client, servers, { null }, {})
+
     override suspend fun create(
         target: NoteTarget,
         text: String,
+    ): NoteAnswer = create(target, text, signedIn = false)
+
+    override suspend fun create(
+        target: NoteTarget,
+        text: String,
+        signedIn: Boolean,
     ): NoteAnswer {
+        val activeAuth =
+            if (signedIn) {
+                auth() ?: return NoteAnswer.Unauthorized
+            } else {
+                null
+            }
+        val candidateServers =
+            if (activeAuth != null) {
+                val authParsed = ServerUrl.parse(activeAuth.serverUrl)
+                servers()
+                    .filter { server -> ServerUrl.parse(server) == authParsed }
+                    .ifEmpty { return NoteAnswer.Refused("Your OpenStreetMap sign-in is for another server") }
+            } else {
+                servers()
+            }
         val form =
             parameters {
                 append("lat", target.point.lat.toString())
@@ -169,16 +208,24 @@ class HttpOsmNotes(
                 append("text", noteText(target, text))
             }
         var reachedOne = false
-        for (server in servers()) {
+        for (server in candidateServers) {
             try {
                 val answered =
                     client.submitFormLimited(osmNotesUrl(server), form, ResponseLimits.SMALL_JSON_BYTES, block = {
                         header(HttpHeaders.Accept, "application/json")
+                        if (activeAuth != null) {
+                            header(HttpHeaders.Authorization, "Bearer ${activeAuth.accessToken}")
+                        }
                     }) { response ->
                         val status = response.status
                         // The API says why it refuses in its "Error" header ("No text was given", "Text is too long").
                         val error = response.headers["Error"]?.trim()?.ifEmpty { null }
                         when {
+                            activeAuth != null && status == HttpStatusCode.Unauthorized -> {
+                                onUnauthorized(activeAuth.accessToken)
+                                NoteAnswer.Unauthorized
+                            }
+
                             // A 2xx that is not a new note (a web page, an empty answer) made none: the next server.
                             status.isSuccess() && isNewNote(response) -> {
                                 NoteAnswer.Sent

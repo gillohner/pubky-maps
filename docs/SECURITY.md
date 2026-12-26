@@ -24,9 +24,9 @@ in [Privacy](features/privacy.md#what-servers-learn). Paths are under
 | Risk | What the app does | Where |
 | --- | --- | --- |
 | The session is read from the phone's files | AES-256-GCM with a Keystore key that cannot be exported; the secret's name is bound in; stored outside backups | `shared/src/androidMain/.../account/EncryptedFileSecretStore.kt` |
-| The session or sign-in link lands in a log | The types that hold them print `<redacted>`; the core cuts secrets out of error messages | `core/src/secret.rs`, `core/src/error.rs`, `account/PubkyCore.kt` |
-| The app gets more access than it needs | Sign-in asks only for the social folders it writes and its own private folder; the typed posts folder only while that experiment is on | [core/README.md](../core/README.md#api-in-short) |
-| Another app fakes the return from Pubky Ring | The return link must carry the running sign-in's random nonce; the session itself comes through the relay, never in that link | `core/src/auth.rs` (`parse_auth_callback`) |
+| The session, OpenStreetMap token or sign-in link lands in a log | The types that hold them print `<redacted>`; the core cuts secrets out of error messages | `core/src/secret.rs`, `core/src/error.rs`, `account/PubkyCore.kt`, `osm/OsmAuth.kt`, `osm/OsmAccountController.kt` |
+| The app gets more access than it needs | Pubky sign-in asks only for the social folders it writes and its own private folder; OpenStreetMap sign-in asks only for `read_prefs write_api write_notes` | [core/README.md](../core/README.md#api-in-short), `osm/OsmAuth.kt` |
+| Another app fakes the return from Pubky Ring or OpenStreetMap | Return links check the running sign-in's random `nonce` / OAuth `state` (with PKCE `S256`); the tokens/session never travel in the return link | `core/src/auth.rs` (`parse_auth_callback`), `osm/OsmAuth.kt`, `osm/OsmAccountController.kt` |
 | Traffic is read or changed | HTTPS only; plain HTTP only to `localhost` and `127.0.0.1` | `androidApp/src/main/res/xml/network_security_config.xml`, `config/ServerUrl.kt` |
 | A forged update | Ed25519 signature over the feed, for this package and channel and a newer version; size, SHA-256, package and version of the APK, checked again before the installer; Android checks the signing key | `update/UpdateFeed.kt`, `update/UpdateChecker.kt`, `androidApp/src/direct/.../update/ApkUpdater.kt` |
 | A forged or older offline region list | The same signature check; a list older than the kept one is refused; each file must match its SHA-256, and its name cannot leave the folder or replace the app's own files | `offline/regions/RegionManifest.kt`, `RegionCatalog.kt`, `RegionDownloads.kt` |
@@ -63,7 +63,7 @@ in [Privacy](features/privacy.md#what-servers-learn). Paths are under
 - **The session opens without a screen lock,** so it can be restored when the app starts.
 - **One key signs the update feed and the region list.** The list names its kind and the feed names
   none, and the app refuses one in place of the other.
-- **Tags and Posts stay public.** Deleting one does not reach copies others made.
+- **OpenStreetMap notes and edits under your OpenStreetMap account are public under your OSM name for good.** Staying anonymous keeps notes unattributed, and Pubky and OSM identities are never cross-posted.
 
 ## Not a concern
 

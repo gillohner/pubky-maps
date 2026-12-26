@@ -40,6 +40,8 @@ import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.UpdateNotice
+import to.pubky.maps.osm.OsmAccountState
+import to.pubky.maps.osm.OsmUser
 import to.pubky.maps.search.PinakesInfo
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
@@ -161,6 +163,7 @@ class ScreenshotTest {
     @Composable
     private fun Settings(
         account: AccountState = AccountState.SignedOut(),
+        osmAccount: OsmAccountState = OsmAccountState.SignedOut(),
         status: UpdateStatus = UpdateStatus.UpToDate("0.1.0-edge.11"),
     ) {
         SettingsScreen(
@@ -180,6 +183,7 @@ class ScreenshotTest {
                     dialog = null,
                 ),
             account = account,
+            osmAccount = osmAccount,
             recentSearchCount = 12,
             offlineMaps = "2 areas on this phone",
         )

@@ -85,6 +85,9 @@ import to.pubky.maps.offline.regions.RegionsUi
 import to.pubky.maps.osm.NoteRoute
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.osm.NotesWaitingRoute
+import to.pubky.maps.osm.OsmAccountRoute
+import to.pubky.maps.osm.OsmAccountState
+import to.pubky.maps.osm.OsmAccountUi
 import to.pubky.maps.osm.notesWaitingSummary
 import to.pubky.maps.osm.osmIdOfRouteText
 import to.pubky.maps.osm.routeText
@@ -177,6 +180,9 @@ private data class RegionPageDestination(
 
 @Serializable
 private data object AccountDestination
+
+@Serializable
+private data object OsmAccountDestination
 
 @Serializable
 private data class SavedDestination(
@@ -303,6 +309,7 @@ fun App(
     onDarkChange: (Boolean) -> Unit = {},
     onMapRenderStats: ((MapRenderStats) -> Unit)? = null,
     voiceQueryInput: VoiceQueryInput? = null,
+    osmAccount: OsmAccountUi? = null,
 ) {
     val loaded by settingsRepository.settings.collectAsStateWithLifecycle()
     // Place photos and profile pictures, with the app's User-Agent like every other request. Coil
@@ -338,6 +345,7 @@ fun App(
                 tracks,
                 onMapRenderStats,
                 voiceQueryInput,
+                osmAccount,
             )
         }
         val dialog = updatesState?.dialog
@@ -418,6 +426,7 @@ private fun AppNavigation(
     tracks: AppTracks?,
     onMapRenderStats: ((MapRenderStats) -> Unit)?,
     voiceQueryInput: VoiceQueryInput? = null,
+    osmAccount: OsmAccountUi? = null,
 ) {
     val update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } }
     // Outlives SettingsDestination so an in-flight reset finishes its post-write update even if the user leaves.
@@ -451,6 +460,20 @@ private fun AppNavigation(
             account.showAccount.filter { it }.collect {
                 navController.open(AccountDestination)
                 account.accountShown()
+            }
+        }
+    }
+    val osmAccountState: OsmAccountState? =
+        osmAccount
+            ?.controller
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    if (osmAccount != null) {
+        LaunchedEffect(osmAccount) {
+            osmAccount.showAccount.filter { it }.collect {
+                navController.open(OsmAccountDestination)
+                osmAccount.accountShown()
             }
         }
     }
@@ -810,6 +833,8 @@ private fun AppNavigation(
                 onInstallUpdate = { updates?.install() },
                 account = accountState,
                 onOpenAccount = { navController.open(AccountDestination) },
+                osmAccount = osmAccountState,
+                onOpenOsmAccount = { navController.open(OsmAccountDestination) },
                 recentSearchCount = recentSearches?.size,
                 onClearRecentSearches = { search?.recents?.clear() },
                 offlineMaps =
@@ -966,6 +991,17 @@ private fun AppNavigation(
                 )
             }
         }
+        if (osmAccount != null) {
+            composable<OsmAccountDestination> {
+                OsmAccountRoute(
+                    osmAccount = osmAccount,
+                    notes = places?.notes,
+                    onOpenMapNotesServers = { navController.open(ServerListDestination(Service.OsmApi.key)) },
+                    onBack = back,
+                    activeServer = settings.servers[Service.OsmApi].firstOrNull() ?: osmAccount.activeServer(),
+                )
+            }
+        }
         if (writes != null) {
             composable<WriteDestination> { entry ->
                 val route = entry.toRoute<WriteDestination>()
@@ -1108,7 +1144,12 @@ private fun AppNavigation(
         }
         places?.notes?.let { notes ->
             composable<NoteDestination> { entry ->
-                NoteRoute(notes, entry.toRoute<NoteDestination>().target, onClose = back)
+                NoteRoute(
+                    notes,
+                    entry.toRoute<NoteDestination>().target,
+                    onClose = back,
+                    osmUser = (osmAccountState as? OsmAccountState.SignedIn)?.takeUnless { it.signingOut }?.user,
+                )
             }
             composable<NotesWaitingDestination> { NotesWaitingRoute(notes, onBack = back) }
         }

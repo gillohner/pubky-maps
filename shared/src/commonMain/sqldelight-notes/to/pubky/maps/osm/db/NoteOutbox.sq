@@ -1,5 +1,5 @@
 -- Notes to OpenStreetMap that no server of the list could take (no connection): they go out when the
--- phone is online again. Anonymous notes, not tied to an account: sign-out keeps them.
+-- phone is online again. Notes written anonymously stay on sign-out; signed-in notes leave on sign-out.
 CREATE TABLE waiting_note (
     -- The note page's id, so a page still open shows when its note went.
     id TEXT NOT NULL PRIMARY KEY,
@@ -16,17 +16,22 @@ CREATE TABLE waiting_note (
     written_at INTEGER NOT NULL,
     -- 1 while a try to send it is under way: a note still marked when the app starts may be on the
     -- map (the app stopped before the answer), so it is not sent again.
-    on_its_way INTEGER NOT NULL DEFAULT 0
+    on_its_way INTEGER NOT NULL DEFAULT 0,
+    -- 1 when the user chose to send under their signed-in OpenStreetMap account; 0 when anonymous.
+    signed_in INTEGER NOT NULL DEFAULT 0
 );
 
 waitingNotes:
 SELECT * FROM waiting_note ORDER BY written_at, id;
 
 putWaitingNote:
-INSERT OR REPLACE INTO waiting_note(id, lat, lon, name, osm, body, written_at, on_its_way) VALUES (?, ?, ?, ?, ?, ?, ?, 0);
+INSERT OR REPLACE INTO waiting_note(id, lat, lon, name, osm, body, written_at, on_its_way, signed_in) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?);
 
 setOnItsWay:
 UPDATE waiting_note SET on_its_way = ? WHERE id = ?;
 
 deleteWaitingNote:
 DELETE FROM waiting_note WHERE id = ?;
+
+deleteSignedInWaitingNotes:
+DELETE FROM waiting_note WHERE signed_in = 1 AND id != :exceptId;

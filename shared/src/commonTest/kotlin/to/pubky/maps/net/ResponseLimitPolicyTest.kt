@@ -19,9 +19,12 @@ import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OVERPASS_DETAIL_KEYS
 import to.pubky.maps.offline.OfflineMapResources
 import to.pubky.maps.offline.OverpassPlaceDetails
+import to.pubky.maps.osm.HttpOsmAuthClient
 import to.pubky.maps.osm.HttpOsmNotes
 import to.pubky.maps.osm.NoteAnswer
 import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.osm.OsmTokenResult
+import to.pubky.maps.osm.OsmUserResult
 import to.pubky.maps.place.DeparturesAnswer
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.GeoBox
@@ -422,6 +425,22 @@ class ResponseLimitPolicyTest {
             val failed = assertIs<MapResourceLoad.Failed>(loaded)
             assertEquals(MapResourceError.Connection, failed.reason)
             assertTrue(failed.message.isNotEmpty())
+
+            // HttpOsmAuthClient
+            val osmAuthOverClient =
+                HttpClient(
+                    MockEngine {
+                        respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SMALL_JSON_BYTES))
+                    },
+                )
+            assertEquals(
+                OsmTokenResult.Unreachable,
+                HttpOsmAuthClient(osmAuthOverClient).exchangeCode("https://osm.example", "cid", "code", "verifier"),
+            )
+            assertEquals(
+                OsmUserResult.Unreachable,
+                HttpOsmAuthClient(osmAuthOverClient).fetchUser("https://osm.example", "tok"),
+            )
         }
 }
 

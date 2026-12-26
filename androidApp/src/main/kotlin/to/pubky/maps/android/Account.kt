@@ -22,6 +22,12 @@ import java.io.File
 /** The Keystore key the secrets are encrypted with. */
 private const val SECRETS_KEY_ALIAS = "pubky-maps-secrets"
 
+/** Keystore-encrypted secrets kept in the no-backup folder for Pubky and OpenStreetMap sign-ins. */
+internal fun androidSecretStore(context: Context): EncryptedFileSecretStore {
+    val key by lazy { androidKeystoreKey(SECRETS_KEY_ALIAS) }
+    return EncryptedFileSecretStore(File(context.noBackupFilesDir, "secrets"), { key }, Dispatchers.IO)
+}
+
 /**
  * The account of this process: secrets (session, running sign-in) encrypted with a Keystore key,
  * the cache of the user's data in SQLite, both in the no-backup folder (they never leave the
@@ -40,9 +46,8 @@ internal fun startAccount(
     webPages: WebPagePlaces,
     typedPosts: () -> Boolean,
     passportOrigin: () -> String,
+    secrets: EncryptedFileSecretStore = androidSecretStore(context),
 ): AccountUi {
-    val key by lazy { androidKeystoreKey(SECRETS_KEY_ALIAS) }
-    val secrets = EncryptedFileSecretStore(File(context.noBackupFilesDir, "secrets"), { key }, Dispatchers.IO)
     val cache = SqlAccountCache(driver)
     val avatars = AndroidAvatarStore(File(context.noBackupFilesDir, "avatars"))
     val controller =
