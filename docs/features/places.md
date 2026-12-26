@@ -12,7 +12,8 @@ on Pubky. It opens from search, from the map, and from links of other apps.
 - Share it or open it in another map app (**Open in**).
 - Signed in: Bookmark it, Tag it, write a Post, add a photo, add it to a collection (see
   [Pubky social](pubky-social.md)).
-- [Report a map problem](map-notes.md) to OpenStreetMap's mappers (for OpenStreetMap places,
+- [Correct this place](osm-account.md#correcting-a-place) (for OpenStreetMap places) or
+  [Report a map problem](map-notes.md) to OpenStreetMap's mappers (for OpenStreetMap places,
   links and dropped pins; Overture Maps places offer **Not here?** instead).
 - See [street-level photos](street-level-photos.md) of it.
 - At a public transport stop, see its next [departures](departures.md).
@@ -207,7 +208,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     stored `place.uri` never ask. Reviews are cached in `place-cache.db` for offline reopening
     and off in Offline mode.
 13. [Street-level photos](street-level-photos.md), after "Also on", "Look it up on" and any Mangrove reviews.
-14. **Report a map problem**, at the end.
+14. **Correct this place** (for OpenStreetMap places) and **Report a map problem**, at the end.
+    After sending or queuing a correction, the page shows the updated values immediately with
+    **"The map updates later."**
 
 Each part loads on its own. While it loads, static grey bars of its shape stand in its place (the
 card's photo, text and details; the Tags row; **Posts**), and they cross-fade to it when it comes;

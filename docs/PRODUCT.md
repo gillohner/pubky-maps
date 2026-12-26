@@ -66,9 +66,11 @@ made is in [docs/decisions/](decisions/README.md).
 
 ## What it does not do
 
-- **No OpenStreetMap editing.** A map problem goes out as a note—anonymously by default, or
-  under your OpenStreetMap account when signed in ([Map notes](features/map-notes.md),
-  [OpenStreetMap account](features/osm-account.md)).
+- **OpenStreetMap corrections only.** You can correct place details (opening hours, phone,
+  website, wheelchair access, diet, payment, closed for good) under your OpenStreetMap account, or
+  leave a map note—anonymously by default, or under your OpenStreetMap account when signed in
+  ([Map notes](features/map-notes.md), [OpenStreetMap account](features/osm-account.md)). Moving
+  or deleting objects and drawing lines or areas are out.
 - **No live location sharing and no location history.**
 - **No analytics or crash reporting.** What each server learns is listed in
   [Privacy](features/privacy.md#what-servers-learn).

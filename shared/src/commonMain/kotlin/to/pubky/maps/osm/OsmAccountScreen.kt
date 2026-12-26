@@ -88,6 +88,7 @@ fun OsmAccountScreen(
     onBack: () -> Unit,
     browserMissing: Boolean = false,
     waitingSignedInNotes: Int = 0,
+    waitingOsmEdits: Int = 0,
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     Scaffold(
@@ -246,10 +247,24 @@ fun OsmAccountScreen(
             title = { Text("Sign out of OpenStreetMap?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    Text("This phone forgets your OpenStreetMap sign-in. Notes you already sent stay on OpenStreetMap.")
-                    if (waitingSignedInNotes > 0) {
-                        val noun = if (waitingSignedInNotes == 1) "waiting note is" else "waiting notes are"
-                        Text("$waitingSignedInNotes $noun set to use your account and will be deleted instead of going without it.")
+                    Text("This phone forgets your OpenStreetMap sign-in. Notes and edits you already sent stay on OpenStreetMap.")
+                    val totalWaiting = waitingSignedInNotes + waitingOsmEdits
+                    if (totalWaiting > 0) {
+                        val what =
+                            when {
+                                waitingSignedInNotes > 0 && waitingOsmEdits > 0 -> {
+                                    "$waitingSignedInNotes waiting notes and $waitingOsmEdits waiting edits are"
+                                }
+
+                                waitingOsmEdits > 0 -> {
+                                    if (waitingOsmEdits == 1) "1 waiting edit is" else "$waitingOsmEdits waiting edits are"
+                                }
+
+                                else -> {
+                                    if (waitingSignedInNotes == 1) "1 waiting note is" else "$waitingSignedInNotes waiting notes are"
+                                }
+                            }
+                        Text("$what set to use your account and will be deleted instead of going without it.")
                     }
                 }
             },
@@ -272,14 +287,18 @@ fun OsmAccountRoute(
     onOpenMapNotesServers: () -> Unit,
     onBack: () -> Unit,
     activeServer: ServerEntry = osmAccount.activeServer(),
+    osmEdits: OsmEditController? = null,
 ) {
     val state by osmAccount.controller.state.collectAsStateWithLifecycle()
     val waiting by notes?.notesWaiting?.collectAsStateWithLifecycle() ?: androidx.compose.runtime.remember { mutableStateOf(null) }
+    val waitingEdits by osmEdits?.editsWaiting?.collectAsStateWithLifecycle()
+        ?: androidx.compose.runtime.remember { mutableStateOf(null) }
     val scope = rememberCoroutineScope()
     val openTab = rememberBrowserTabOpener()
     var browserMissing by rememberSaveable { mutableStateOf(false) }
     val openBrowser: (String) -> Unit = { url -> browserMissing = !openTab(url) }
     val waitingSignedInNotes = waiting?.notes?.count { it.signedIn } ?: 0
+    val waitingOsmEdits = waitingEdits?.edits?.size ?: 0
     OsmAccountScreen(
         state = state,
         activeServer = activeServer,
@@ -296,11 +315,17 @@ fun OsmAccountRoute(
         },
         onRefresh = osmAccount.controller::refresh,
         onSignOut = {
-            osmAccount.controller.signOut(afterSignedOut = { notes?.dropSignedInWaiting() })
+            osmAccount.controller.signOut(
+                afterSignedOut = {
+                    notes?.dropSignedInWaiting()
+                    osmEdits?.dropSignedInWaiting()
+                },
+            )
         },
         onOpenMapNotesServers = onOpenMapNotesServers,
         onBack = onBack,
         browserMissing = browserMissing,
         waitingSignedInNotes = waitingSignedInNotes,
+        waitingOsmEdits = waitingOsmEdits,
     )
 }

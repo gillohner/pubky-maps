@@ -173,6 +173,8 @@ data class PlacePageActions(
     val directions: DirectionsUi? = null,
     /** Opens a note to OpenStreetMap about a problem with the map at the place; null where notes are not available or the place has no point. */
     val onReportProblem: (() -> Unit)? = null,
+    /** Opens the short form to correct this OpenStreetMap place's details; null for non-OSM places. */
+    val onEditPlace: (() -> Unit)? = null,
     /** The place as the start of directions to other places; null where [onDirections] is. */
     val routeStart: RouteStartChoice? = null,
     /** Street-level photos that show the place, from Panoramax; empty while none are known. */
@@ -337,19 +339,27 @@ private fun PlaceLine(
         return
     }
     val facts = listOfNotNull(page.categoryText(departures), context.distance).joinToString(" · ")
+    val closedForGood = page.localOsmEdit?.patch?.closedForGood == true
     val hours =
-        page.osm
-            ?.openingHours
-            ?.let(OpeningSchedule::parse)
-            ?.let { openingLine(it.status(context.now), context.now) }
-    val loading = hours == null && page.holdsHoursLine
-    if (facts.isEmpty() && hours == null && !loading) return
+        if (closedForGood) {
+            null
+        } else {
+            page.osm
+                ?.openingHours
+                ?.let(OpeningSchedule::parse)
+                ?.let { openingLine(it.status(context.now), context.now) }
+        }
+    val loading = !closedForGood && hours == null && page.holdsHoursLine
+    if (facts.isEmpty() && hours == null && !loading && !closedForGood) return
     val style = MaterialTheme.typography.bodyMedium
     val hoursColor = if (hours?.open == true) successColor else MaterialTheme.colorScheme.error
     val text =
         buildAnnotatedString {
             append(facts)
-            if (hours != null) {
+            if (closedForGood) {
+                if (facts.isNotEmpty()) append(" · ")
+                withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Closed for good") }
+            } else if (hours != null) {
                 if (facts.isNotEmpty()) append(" · ")
                 withStyle(SpanStyle(color = hoursColor)) { append(hours.text) }
             } else if (loading && facts.isNotEmpty()) {
@@ -795,7 +805,16 @@ fun PlaceSections(
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
         if (!page.cardLoading) {
             if (page.place.source != PlaceSource.Overture) {
-                actions.onReportProblem?.let { ReportProblemButton(it) }
+                if (actions.onEditPlace != null || actions.onReportProblem != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        verticalArrangement = Arrangement.spacedBy(Space.sm),
+                        modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl),
+                    ) {
+                        actions.onEditPlace?.let { EditPlaceButton(it) }
+                        actions.onReportProblem?.let { ReportProblemButton(it) }
+                    }
+                }
             } else {
                 actions.onNotHere?.let { NotHereButton(it) }
             }
@@ -818,10 +837,20 @@ private fun PlaceIntro(
     val detail = page.detailText(context.provider)
     val overture = page.place.source == PlaceSource.Overture
     val start = actions.routeStart?.chosen == true
-    if (detail == null && !page.offline && !overture && !start) return
+    val localEdit = page.localOsmEdit
+    if (detail == null && !page.offline && !overture && !start && localEdit == null) return
     Column(Modifier.padding(horizontal = Space.lg).padding(bottom = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         detail?.let { DetailLine(it, page.streetAddress) }
         if (overture) NoteWithIcon(AppIcons.Info, OVERTURE_NOTE)
+        if (localEdit != null) {
+            val editNote =
+                if (localEdit.sent) {
+                    "Updated on OpenStreetMap. The map updates later."
+                } else {
+                    "Your OpenStreetMap edit waits to send. The map updates later."
+                }
+            NoteWithIcon(AppIcons.Schedule, editNote)
+        }
         OfflineNote(page, context)
         if (start) SmallText("Directions to other places start here.")
     }
@@ -1348,8 +1377,10 @@ private fun OsmDetailRows(
         osm.surface?.let { DetailRow(AppIcons.Landscape, "Surface: $it") }
         if (osm.cuisine.isNotEmpty()) DetailRow(AppIcons.Restaurant, osm.cuisine.joinToString(", "))
         osm.vegan?.let { DetailRow(AppIcons.Eco, it.text) }
+        osm.vegetarian?.let { DetailRow(AppIcons.Eco, it.text) }
         osm.level?.let { DetailRow(AppIcons.Floor, it) }
         osm.operator?.let { DetailRow(AppIcons.Business, "Run by $it") }
+        if (osm.payments.isNotEmpty()) DetailRow(AppIcons.Check, "Accepts " + osm.payments.joinToString(", "))
         if (osm.bitcoin.isNotEmpty()) DetailRow(AppIcons.Bolt, "Accepts " + osm.bitcoin.joinToString(", "))
     }
 }
@@ -2569,13 +2600,27 @@ private fun MangroveReviewPhotos(
     }
 }
 
+/** Opens the short form to correct an OpenStreetMap place's details. */
+@Composable
+private fun EditPlaceButton(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
+        modifier = Modifier.heightIn(min = TouchTarget),
+    ) {
+        LabelIcon(AppIcons.Edit)
+        Spacer(Modifier.width(Space.sm))
+        Text("Correct this place")
+    }
+}
+
 /** Google Maps' "Suggest an edit" at the end of a place: here a note to OpenStreetMap's mappers. */
 @Composable
 private fun ReportProblemButton(onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
         contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
-        modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl).heightIn(min = TouchTarget),
+        modifier = Modifier.heightIn(min = TouchTarget),
     ) {
         LabelIcon(AppIcons.Flag)
         Spacer(Modifier.width(Space.sm))

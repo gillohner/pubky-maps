@@ -124,6 +124,7 @@ import to.pubky.maps.offline.regions.regionsStyle
 import to.pubky.maps.offline.regions.rememberRegionQuestions
 import to.pubky.maps.offline.wholeAreaBounds
 import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.CellRegionLookup
@@ -314,6 +315,7 @@ data class MapWriteConfig(
     val typedPostsGrant: TypedPostsGrant = TypedPostsGrant.Unknown,
     val collectionMap: CollectionMapConfig? = null,
     val onUserLocation: (GeoPoint?) -> Unit = {},
+    val onEditOsmPlace: ((OsmEditTarget) -> Unit)? = null,
 )
 
 /** One MapLibre render frame measurement and the number of raster layers in the live style. */
@@ -1719,6 +1721,7 @@ fun rememberPlacePage(
     directions: DirectionsUi?,
     onAddToRoute: ((PlaceRef, String, GeoPoint) -> Unit)?,
     onReportProblem: ((NoteTarget) -> Unit)?,
+    onEditOsmPlace: ((OsmEditTarget) -> Unit)? = null,
     onNotHere: (() -> Unit)? = null,
     onOpenStreetView: (StreetViewStart) -> Unit,
     typedPosts: Boolean,
@@ -1910,6 +1913,22 @@ fun rememberPlacePage(
                 },
             directions = route,
             onReportProblem = page.noteTarget?.let { target -> onReportProblem?.let { open -> { open(target) } } },
+            onEditPlace =
+                page.place.osm
+                    ?.takeIf { !page.place.pointIsView && page.place.source != PlaceSource.Overture }
+                    ?.let { osm ->
+                        onEditOsmPlace?.let { open ->
+                            {
+                                open(
+                                    OsmEditTarget(
+                                        osm = osm,
+                                        name = page.place.name ?: page.card?.name,
+                                        point = placeActionPoint(page.place, page.card),
+                                    ),
+                                )
+                            }
+                        }
+                    },
             onNotHere = onNotHere,
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),

@@ -36,6 +36,22 @@ fun notesWaitingSummary(waiting: NotesWaiting?): String? =
         else -> "$count notes wait for a connection"
     }
 
+/** Summary line for Settings → Notes waiting when both notes and OSM place edits may be queued. */
+fun notesAndEditsWaitingSummary(
+    notes: NotesWaiting?,
+    edits: OsmEditsWaiting?,
+): String? {
+    val noteCount = notes?.notes?.size ?: 0
+    val editCount = edits?.edits?.size ?: 0
+    if (editCount == 0) return notesWaitingSummary(notes)
+    if (noteCount == 0) {
+        return if (editCount == 1) "1 place edit waits for a connection" else "$editCount place edits wait for a connection"
+    }
+    val noteWord = if (noteCount == 1) "1 note" else "$noteCount notes"
+    val editWord = if (editCount == 1) "1 place edit" else "$editCount place edits"
+    return "$noteWord, $editWord wait for a connection"
+}
+
 /** Where a waiting note is about, in words: the place's name, else its point. */
 private fun WaitingNote.placeText(): String = target.placeText()
 
@@ -52,54 +68,103 @@ fun NotesWaitingScreen(
     onDelete: (String) -> Unit,
     onBack: () -> Unit,
     zone: TimeZone = TimeZone.currentSystemDefault(),
+    waitingEdits: OsmEditsWaiting? = null,
+    onDeleteEdit: (String) -> Unit = {},
 ) {
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
-    SettingsPage(title = "Notes waiting", onBack = onBack) {
+    var deletingIsEdit by rememberSaveable { mutableStateOf(false) }
+    val edits = waitingEdits?.edits.orEmpty()
+    val hasEdits = edits.isNotEmpty()
+    val sendingNow = waiting?.sending != null || waitingEdits?.sending?.isNotEmpty() == true
+    SettingsPage(title = if (hasEdits) "Notes & edits waiting" else "Notes waiting", onBack = onBack) {
         val notes = waiting?.notes
         when {
-            notes == null -> {
+            notes == null && waitingEdits == null -> {
                 item { PageIntro("Reading the notes on this phone…") }
             }
 
-            notes.isEmpty() -> {
+            notes.orEmpty().isEmpty() && edits.isEmpty() -> {
                 item { PageIntro("No notes wait on this phone. Those that went are on the map for OpenStreetMap's mappers.") }
             }
 
             else -> {
                 item {
                     PageIntro(
-                        "No OpenStreetMap server could be reached when you sent these notes. They wait on this phone and go " +
-                            "by themselves once one can be, also when the app is closed.",
+                        if (hasEdits) {
+                            "No OpenStreetMap server could be reached when you sent these notes and edits. They wait on this phone " +
+                                "and go by themselves once one can be, also when the app is closed."
+                        } else {
+                            "No OpenStreetMap server could be reached when you sent these notes. They wait on this phone and go " +
+                                "by themselves once one can be, also when the app is closed."
+                        },
                     )
                 }
                 item {
                     OutlinedButton(
                         onClick = onTryNow,
-                        enabled = waiting.sending == null,
+                        enabled = !sendingNow,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) { Text(if (waiting.sending == null) "Try now" else "Sending…") }
+                    ) { Text(if (!sendingNow) "Try now" else "Sending…") }
                 }
-                for (note in notes) {
-                    item(key = note.id) {
-                        WaitingNoteRow(note, sending = note.id == waiting.sending, zone = zone, onDelete = { deleting = note.id })
+                for (note in notes.orEmpty()) {
+                    item(key = "note:${note.id}") {
+                        WaitingNoteRow(
+                            note,
+                            sending = note.id == waiting?.sending,
+                            zone = zone,
+                            onDelete = {
+                                deleting = note.id
+                                deletingIsEdit = false
+                            },
+                        )
+                    }
+                }
+                for (edit in edits) {
+                    item(key = "edit:${edit.id}") {
+                        WaitingOsmEditRow(
+                            edit,
+                            sending = edit.id in waitingEdits?.sending.orEmpty(),
+                            zone = zone,
+                            onDelete = {
+                                deleting = edit.id
+                                deletingIsEdit = true
+                            },
+                        )
                     }
                 }
             }
         }
     }
-    val confirming = waiting?.notes?.firstOrNull { it.id == deleting && it.id != waiting.sending }
-    // A note that went on its way or left while asked about is no longer asked about: the question
-    // does not come back by itself once its try reached no server.
-    LaunchedEffect(confirming == null) { if (confirming == null) deleting = null }
-    if (confirming != null) {
+    val confirmingNote =
+        if (!deletingIsEdit) waiting?.notes?.firstOrNull { it.id == deleting && it.id != waiting.sending } else null
+    val confirmingEdit =
+        if (deletingIsEdit) edits.firstOrNull { it.id == deleting && it.id !in waitingEdits?.sending.orEmpty() } else null
+    LaunchedEffect(confirmingNote == null && confirmingEdit == null) {
+        if (confirmingNote == null && confirmingEdit == null) deleting = null
+    }
+    if (confirmingNote != null) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete this note?") },
-            text = { Text("Your note about ${confirming.placeText()} is deleted from this phone and never goes to OpenStreetMap.") },
+            text = { Text("Your note about ${confirmingNote.placeText()} is deleted from this phone and never goes to OpenStreetMap.") },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
-                    onDelete(confirming.id)
+                    onDelete(confirmingNote.id)
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    } else if (confirmingEdit != null) {
+        val editPlace = confirmingEdit.target.name ?: confirmingEdit.target.osm.routeText
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete this edit?") },
+            text = { Text("Your edit for $editPlace is deleted from this phone and never goes to OpenStreetMap.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    onDeleteEdit(confirmingEdit.id)
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
@@ -147,12 +212,60 @@ private fun WaitingNoteRow(
     )
 }
 
-/** The Notes waiting page on the live [notes]. */
+@Composable
+private fun WaitingOsmEditRow(
+    edit: WaitingOsmEdit,
+    sending: Boolean,
+    zone: TimeZone,
+    onDelete: () -> Unit,
+) {
+    val written = savedText(Instant.fromEpochMilliseconds(edit.writtenAt).toLocalDateTime(zone))
+    val placeLabel = edit.target.name ?: edit.target.osm.routeText
+    ListItem(
+        headlineContent = { Text(placeLabel, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                Text(edit.comment, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (sending) "Sending…" else "Written $written · under your OpenStreetMap account · waits for a connection",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        },
+        trailingContent =
+            if (sending) {
+                null
+            } else {
+                {
+                    IconButton(onClick = onDelete) {
+                        Icon(AppIcons.Delete, contentDescription = "Delete the edit for $placeLabel")
+                    }
+                }
+            },
+    )
+}
+
+/** The Notes waiting page on the live [notes] and optional [osmEdits]. */
 @Composable
 fun NotesWaitingRoute(
     notes: NoteController,
     onBack: () -> Unit,
+    osmEdits: OsmEditController? = null,
 ) {
     val waiting by notes.notesWaiting.collectAsStateWithLifecycle()
-    NotesWaitingScreen(waiting = waiting, onTryNow = notes::flush, onDelete = notes::withdraw, onBack = onBack)
+    val waitingEdits by osmEdits?.editsWaiting?.collectAsStateWithLifecycle()
+        ?: androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(null) }
+    NotesWaitingScreen(
+        waiting = waiting,
+        onTryNow = {
+            notes.flush()
+            osmEdits?.flush()
+        },
+        onDelete = notes::withdraw,
+        onBack = onBack,
+        waitingEdits = waitingEdits,
+        onDeleteEdit = { id -> osmEdits?.withdraw(id) },
+    )
 }

@@ -57,10 +57,20 @@ internal val GUARD_DELAY: Duration = SEND_WINDOW + 30.seconds
 internal fun anyWaiting(
     writes: Boolean?,
     notes: Boolean?,
+): Boolean? = anyWaiting(writes, notes, false)
+
+/**
+ * Whether anything waits, from whether writes ([writes]), notes ([notes]), and OpenStreetMap place
+ * edits ([osmEdits]) wait: true when one does, null while one of them is not known yet.
+ */
+internal fun anyWaiting(
+    writes: Boolean?,
+    notes: Boolean?,
+    osmEdits: Boolean?,
 ): Boolean? =
     when {
-        writes == true || notes == true -> true
-        writes == null || notes == null -> null
+        writes == true || notes == true || osmEdits == true -> true
+        writes == null || notes == null || osmEdits == null -> null
         else -> false
     }
 

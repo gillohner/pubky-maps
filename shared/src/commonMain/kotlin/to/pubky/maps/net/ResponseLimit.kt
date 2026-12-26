@@ -6,6 +6,7 @@ import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.forms.prepareForm
 import io.ktor.client.request.prepareGet
 import io.ktor.client.request.preparePost
+import io.ktor.client.request.preparePut
 import io.ktor.client.statement.HttpReceivePipeline
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
@@ -235,6 +236,21 @@ suspend inline fun <T> HttpClient.postLimited(
     crossinline handle: suspend (HttpResponse) -> T,
 ): T =
     preparePost(url) {
+        maxResponseBytes(maxBytes)
+        block()
+    }.execute { response -> handle(response) }
+
+/**
+ * Executes a streaming PUT with [maxResponseBytes] set to [maxBytes], bypassing Ktor's automatic
+ * `SaveBody` buffering.
+ */
+suspend inline fun <T> HttpClient.putLimited(
+    url: String,
+    maxBytes: Long,
+    crossinline block: HttpRequestBuilder.() -> Unit = {},
+    crossinline handle: suspend (HttpResponse) -> T,
+): T =
+    preparePut(url) {
         maxResponseBytes(maxBytes)
         block()
     }.execute { response -> handle(response) }

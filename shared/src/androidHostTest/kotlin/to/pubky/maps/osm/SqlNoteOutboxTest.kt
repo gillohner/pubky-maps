@@ -90,6 +90,16 @@ class SqlNoteOutboxTest {
         val migrated = outbox.waiting().single()
         assertEquals("v1", migrated.id)
         assertEquals(false, migrated.signedIn)
+        // v3 waiting_osm_edit and local_osm_edit tables exist after migration.
+        val editOutbox = SqlOsmEditOutbox(upgradedDriver)
+        val target = OsmEditTarget(OsmId(OsmType.Node, 42), "Test Café", GeoPoint(47.37, 8.54))
+        val patch = OsmEditPatch(setTags = mapOf("opening_hours" to "Mo-Fr 09:00-18:00"))
+        editOutbox.put(WaitingOsmEdit("e1", target, patch, "Update hours", surveyed = true, writtenAt = 200))
+        editOutbox.putLocalEdit(LocalOsmEdit(target.osm, patch, sent = false, editedAt = 200))
+        assertEquals(listOf("e1"), editOutbox.waiting().map { it.id })
+        assertEquals(false, editOutbox.localEdits()[target.osm]?.sent)
+        editOutbox.markLocalEditSent(target.osm)
+        assertEquals(true, editOutbox.localEdits()[target.osm]?.sent)
         upgradedDriver.close()
     }
 }

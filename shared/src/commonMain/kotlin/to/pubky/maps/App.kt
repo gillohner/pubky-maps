@@ -89,7 +89,9 @@ import to.pubky.maps.osm.NotesWaitingRoute
 import to.pubky.maps.osm.OsmAccountRoute
 import to.pubky.maps.osm.OsmAccountState
 import to.pubky.maps.osm.OsmAccountUi
-import to.pubky.maps.osm.notesWaitingSummary
+import to.pubky.maps.osm.OsmEditRoute
+import to.pubky.maps.osm.OsmEditTarget
+import to.pubky.maps.osm.notesAndEditsWaitingSummary
 import to.pubky.maps.osm.osmIdOfRouteText
 import to.pubky.maps.osm.routeText
 import to.pubky.maps.place.OpenInApps
@@ -241,6 +243,34 @@ internal data class NoteDestination(
         this(target.point.lat.toString(), target.point.lon.toString(), target.name, target.osm?.routeText)
 
     val target: NoteTarget get() = NoteTarget(GeoPoint(lat.toDouble(), lon.toDouble()), name, osm?.let(::osmIdOfRouteText))
+}
+
+/**
+ * The OpenStreetMap place-correction page for [osm] (`Node/123`), named [name] at [lat], [lon].
+ */
+@Serializable
+internal data class OsmEditDestination(
+    val osm: String,
+    val name: String? = null,
+    val lat: String? = null,
+    val lon: String? = null,
+) {
+    constructor(target: OsmEditTarget) :
+        this(
+            osm = target.osm.routeText,
+            name = target.name,
+            lat = target.point?.lat?.toString(),
+            lon = target.point?.lon?.toString(),
+        )
+
+    fun target(): OsmEditTarget? {
+        val parsedOsm = osmIdOfRouteText(osm) ?: return null
+        val point =
+            lat?.toDoubleOrNull()?.let { la ->
+                lon?.toDoubleOrNull()?.let { lo -> GeoPoint(la, lo) }
+            }
+        return OsmEditTarget(osm = parsedOsm, name = name, point = point)
+    }
 }
 
 /**
@@ -733,6 +763,10 @@ fun AppNavigation(
                                 )
                             },
                         onUserLocation = { lastUserLocation = it },
+                        onEditOsmPlace =
+                            places?.osmEdits?.let {
+                                { target -> navController.open(OsmEditDestination(target)) }
+                            },
                     )
                 }
             val mapLayers =
@@ -961,12 +995,18 @@ fun AppNavigation(
                         },
                 onOpenOfflineMaps = { navController.open(OfflineMapsDestination) },
                 notesWaiting =
-                    places
-                        ?.notes
-                        ?.notesWaiting
-                        ?.collectAsStateWithLifecycle()
-                        ?.value
-                        ?.let(::notesWaitingSummary),
+                    notesAndEditsWaitingSummary(
+                        places
+                            ?.notes
+                            ?.notesWaiting
+                            ?.collectAsStateWithLifecycle()
+                            ?.value,
+                        places
+                            ?.osmEdits
+                            ?.editsWaiting
+                            ?.collectAsStateWithLifecycle()
+                            ?.value,
+                    ),
                 onOpenNotesWaiting = { navController.open(NotesWaitingDestination) },
                 onOpenExperimental = { navController.open(ExperimentalDestination) },
                 onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
@@ -1104,6 +1144,7 @@ fun AppNavigation(
                     onOpenMapNotesServers = { navController.open(ServerListDestination(Service.OsmApi.key)) },
                     onBack = back,
                     activeServer = settings.servers[Service.OsmApi].firstOrNull() ?: osmAccount.activeServer(),
+                    osmEdits = places?.osmEdits,
                 )
             }
         }
@@ -1292,7 +1333,26 @@ fun AppNavigation(
                     osmUser = (osmAccountState as? OsmAccountState.SignedIn)?.takeUnless { it.signingOut }?.user,
                 )
             }
-            composable<NotesWaitingDestination> { NotesWaitingRoute(notes, onBack = back) }
+            composable<NotesWaitingDestination> { NotesWaitingRoute(notes, onBack = back, osmEdits = places.osmEdits) }
+        }
+        places?.osmEdits?.let { osmEdits ->
+            composable<OsmEditDestination> { entry ->
+                val target = entry.toRoute<OsmEditDestination>().target()
+                if (target == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                } else {
+                    val activeOsm = settings.servers[Service.OsmApi].firstOrNull() ?: osmAccount?.activeServer()
+                    OsmEditRoute(
+                        osmEdits = osmEdits,
+                        target = target,
+                        onClose = back,
+                        onOpenOsmAccount = { navController.open(OsmAccountDestination) },
+                        osmAccount = osmAccount,
+                        activeServerName = activeOsm?.name ?: "OpenStreetMap",
+                        activeServerUrl = activeOsm?.url.orEmpty(),
+                    )
+                }
+            }
         }
         places?.streetWalk?.let { walk ->
             composable<StreetViewDestination> { entry ->

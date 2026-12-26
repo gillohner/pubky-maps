@@ -23,6 +23,16 @@ enum class Vegan(
     Limited("Limited vegan options"),
 }
 
+/** How a place caters for vegetarians, from OSM `diet:vegetarian`. */
+enum class Vegetarian(
+    val text: String,
+) {
+    Only("Vegetarian only"),
+    Yes("Vegetarian options"),
+    Limited("Limited vegetarian options"),
+    No("No vegetarian options"),
+}
+
 /** Difficulty tier of an OpenStreetMap `sac_scale` hiking trail. */
 enum class TrailDifficultyTier {
     /** Strolling and T1 hiking trails (yellow). */
@@ -70,6 +80,9 @@ data class OsmDetails(
     /** Payments in bitcoin, as OSM `payment:lightning`, `payment:onchain` and `currency:XBT` say. */
     val bitcoin: List<String>,
     val vegan: Vegan? = null,
+    val vegetarian: Vegetarian? = null,
+    /** Payment methods accepted (`payment:cash`, `payment:credit_cards`, `payment:debit_cards`, `payment:contactless`). */
+    val payments: List<String> = emptyList(),
     val sacScale: SacScale? = null,
     val trailVisibility: String? = null,
     val surface: String? = null,
@@ -100,8 +113,8 @@ data class OsmDetails(
         get() =
             openingHours != null || phone != null || website != null || email != null ||
                 wheelchair != null || cuisine.isNotEmpty() || operator != null || level != null ||
-                bitcoin.isNotEmpty() || vegan != null || sacScale != null || trailVisibility != null ||
-                surface != null
+                bitcoin.isNotEmpty() || vegan != null || vegetarian != null || payments.isNotEmpty() ||
+                sacScale != null || trailVisibility != null || surface != null
 
     companion object {
         /** Every OSM tag [from] reads: the offline areas keep these of their places. */
@@ -166,6 +179,8 @@ data class OsmDetails(
                     level = first("level")?.let { "Floor $it" },
                     bitcoin = bitcoinPayments(facts),
                     vegan = veganOf(facts["diet:vegan"]),
+                    vegetarian = vegetarianOf(facts["diet:vegetarian"]),
+                    payments = standardPayments(facts),
                     sacScale = sacScale,
                     trailVisibility = trailVisibility,
                     surface = surface,
@@ -178,6 +193,15 @@ data class OsmDetails(
                 )
             return details.takeUnless { it.isEmpty }
         }
+
+        /** Standard payment methods recorded in [facts]. */
+        internal fun standardPayments(facts: Map<String, String>): List<String> =
+            buildList {
+                if (facts["payment:cash"] == "yes") add("Cash")
+                if (facts["payment:credit_cards"] == "yes") add("Credit cards")
+                if (facts["payment:debit_cards"] == "yes") add("Debit cards")
+                if (facts["payment:contactless"] == "yes") add("Contactless")
+            }
 
         /** Bitcoin payment methods recorded in [facts] (`payment:lightning*`, `payment:onchain`, `currency:XBT`). */
         internal fun bitcoinPayments(facts: Map<String, String>): List<String> =
@@ -322,6 +346,16 @@ data class OsmDetails(
                 "only" -> Vegan.Only
                 "yes" -> Vegan.Yes
                 "limited" -> Vegan.Limited
+                else -> null
+            }
+
+        /** How [value] (an OpenStreetMap `diet:vegetarian` tag) maps to [Vegetarian]; null when unknown. */
+        internal fun vegetarianOf(value: String?): Vegetarian? =
+            when (value?.trim()) {
+                "only" -> Vegetarian.Only
+                "yes" -> Vegetarian.Yes
+                "limited" -> Vegetarian.Limited
+                "no" -> Vegetarian.No
                 else -> null
             }
 

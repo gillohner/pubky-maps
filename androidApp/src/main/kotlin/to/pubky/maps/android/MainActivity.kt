@@ -100,9 +100,10 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.account.controller.onForeground()
-        // Writes and notes that waited for a connection are tried again.
+        // Writes, notes, and OSM place edits that waited for a connection are tried again.
         app.writes.flush()
         app.places.notes?.flush()
+        app.places.osmEdits?.flush()
     }
 
     override fun onStop() {

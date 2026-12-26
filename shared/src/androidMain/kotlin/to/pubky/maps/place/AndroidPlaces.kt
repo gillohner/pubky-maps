@@ -20,9 +20,11 @@ import to.pubky.maps.offline.KeptPubkyPlaces
 import to.pubky.maps.offline.LocalMapFiles
 import to.pubky.maps.osm.OsmNoteAuth
 import to.pubky.maps.osm.SqlNoteOutbox
+import to.pubky.maps.osm.SqlOsmEditOutbox
 import to.pubky.maps.osm.db.NoteOutboxDatabase
 import to.pubky.maps.osm.osmHttpClient
 import to.pubky.maps.osm.settingsNoteController
+import to.pubky.maps.osm.settingsOsmEditController
 import to.pubky.maps.place.db.OverpassCacheDatabase
 import to.pubky.maps.place.db.PlaceCacheDatabase
 import to.pubky.maps.routing.DirectionsController
@@ -220,6 +222,19 @@ fun androidPlaceServices(
             servers = { (settings.settings.value ?: AppSettings()).servers[Service.Departures] },
             extraMotisServers = { servers(Service.PublicTransport) },
         )
+    val osmHttp = osmHttpClient(appVersion)
+    val noteDriver = AndroidSqliteDriver(NoteOutboxDatabase.Schema, context, File(context.noBackupFilesDir, "note-outbox.db").path)
+    val osmEdits =
+        settingsOsmEditController(
+            osmHttp,
+            appVersion,
+            settings,
+            main,
+            outbox = SqlOsmEditOutbox(noteDriver),
+            io = Dispatchers.IO,
+            osmAuth = osmAuth,
+            onOsmUnauthorized = onOsmUnauthorized,
+        )
     return PlaceServices(
         pages =
             PlacePageController(
@@ -250,6 +265,7 @@ fun androidPlaceServices(
                 mangrove = HttpMangrove(client, { servers(Service.Mangrove) }),
                 language = { Locale.getDefault().language },
                 followed = followed,
+                localOsmEdits = osmEdits.localEdits,
             ),
         layer = MapPlacesLayer(data, main, health = health, offline = offline, followed = followed, viewer = viewer),
         data = data,
@@ -266,17 +282,15 @@ fun androidPlaceServices(
             ),
         notes =
             settingsNoteController(
-                osmHttpClient(appVersion),
+                osmHttp,
                 settings,
                 main,
-                outbox =
-                    SqlNoteOutbox(
-                        AndroidSqliteDriver(NoteOutboxDatabase.Schema, context, File(context.noBackupFilesDir, "note-outbox.db").path),
-                    ),
+                outbox = SqlNoteOutbox(noteDriver),
                 io = Dispatchers.IO,
                 osmAuth = osmAuth,
                 onOsmUnauthorized = onOsmUnauthorized,
             ),
+        osmEdits = osmEdits,
         styleIcons = StyleIcons(client, localMapFiles),
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),
         streetPhotoLayer = StreetPhotoLayer(HttpStreetPhotoTiles(client), main, health),

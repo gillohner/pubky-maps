@@ -14,7 +14,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import to.pubky.maps.links.OsmId
 import to.pubky.maps.net.OfflineMode
+import to.pubky.maps.osm.LocalOsmEdit
 import to.pubky.maps.search.SourceAnswer
 import kotlin.time.Clock
 
@@ -90,6 +92,8 @@ data class PlacePageState(
      * the homeservers of people the signed-in user follows.
      */
     val followedFallback: Boolean = false,
+    /** Optimistic OpenStreetMap edit applied or queued on this phone, shown until the map catches up. */
+    val localOsmEdit: LocalOsmEdit? = null,
 ) {
     /** Some part could not be loaded: the page shows saved data, or less. */
     val offline: Boolean get() = failed.isNotEmpty()
@@ -122,10 +126,22 @@ data class PlacePageState(
                 social != null && social.tags.isEmpty() && posts.isEmpty() && photos.isEmpty()
 
     /**
-     * The OSM details of the card, else those kept for the offline areas; null when neither has any.
-     * A card with details wins as a whole, so the page never mixes two sources' fields.
+     * The OSM details of the card, else those kept for the offline areas, with any optimistic
+     * [localOsmEdit] applied on top; null when none has any. A card with details wins as a whole
+     * before any local edit, so the page never mixes two sources' fields.
      */
-    val osm: OsmDetails? get() = cardOsm ?: keptDetails?.facts?.let(OsmDetails::from)
+    val osm: OsmDetails?
+        get() {
+            val baseFacts = card?.facts?.takeIf { it.isNotEmpty() } ?: keptDetails?.facts
+            val local = localOsmEdit
+            val merged =
+                when {
+                    local != null -> local.patch.applyTo(baseFacts.orEmpty())
+                    baseFacts != null -> baseFacts
+                    else -> return null
+                }
+            return OsmDetails.from(merged)
+        }
 
     private val cardOsm: OsmDetails? get() = card.osmDetails()
 
@@ -174,6 +190,7 @@ class PlacePageController(
      */
     private val followed: FollowedPlaceSource? = null,
     private val offlineMode: () -> Boolean = { OfflineMode.on },
+    private val localOsmEdits: StateFlow<Map<OsmId, LocalOsmEdit>>? = null,
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
 
@@ -184,6 +201,7 @@ class PlacePageController(
     private var moreJob: Job? = null
     private var localityJob: Job? = null
     private var websiteJob: Job? = null
+    private var localEditsJob: Job? = null
 
     /** Per Nexus resource and stream (replies vs embeds): how many items it has and how many were loaded. */
     private val postPages = mutableMapOf<PostStream, PageProgress>()
@@ -232,11 +250,24 @@ class PlacePageController(
         moreJob?.cancel()
         localityJob?.cancel()
         websiteJob?.cancel()
+        localEditsJob?.cancel()
         localityJob = null
         websiteJob = null
+        localEditsJob = null
         postPages.clear()
         beforeFollowed = null
-        _state.value = PlacePageState(place, viewer = viewer())
+        _state.value = PlacePageState(place, viewer = viewer(), localOsmEdit = place.osm?.let { localOsmEdits?.value?.get(it) })
+        if (localOsmEdits != null && place.osm != null) {
+            localEditsJob =
+                scope.launch {
+                    localOsmEdits.collect { edits ->
+                        val match = edits[place.osm]
+                        update(place) { state ->
+                            if (state.localOsmEdit == match) state else state.copy(localOsmEdit = match)
+                        }
+                    }
+                }
+        }
         job = scope.launch { load(place) }
     }
 
@@ -246,9 +277,11 @@ class PlacePageController(
         moreJob?.cancel()
         localityJob?.cancel()
         websiteJob?.cancel()
+        localEditsJob?.cancel()
         job = null
         localityJob = null
         websiteJob = null
+        localEditsJob = null
         beforeFollowed = null
         _state.value = null
     }
