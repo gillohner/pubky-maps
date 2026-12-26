@@ -413,7 +413,7 @@ class PubkyPoisTest {
 
         init {
             scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) {
-                poisFoundOf(zooms, places, idle) {
+                poisFoundOf(zooms, places, idle, empty = emptyMap()) {
                     asks++
                     val read = tiles
                     held?.also { held = null }?.await()
@@ -606,6 +606,71 @@ class PubkyPoisTest {
             assertEquals(map.baseOf(DARK), map.answers.last())
             assertEquals(listOf(LIBERTY, DARK), map.reads)
         }
+
+    @Test
+    fun onlyHighlightsWhoseBaseSourceIsDrawnAreReturnedForTaps() {
+        val hb = place("https://www.openstreetmap.org/node/1236383343")
+        val found =
+            mapOf(
+                2708030951 to mapOf("class" to "cafe", "subclass" to "cafe"),
+                37681273L to mapOf("subclass" to "museum"),
+                12363833430 to mapOf("kind" to "station", "name" to "Zürich HB"),
+            )
+        val foundSources =
+            mapOf(
+                2708030951 to setOf("openmaptiles"),
+                37681273L to setOf("other"),
+                12363833430 to setOf("openmaptiles", "other"),
+            )
+        val places = listOf(schober, kunsthaus, hb, grossmuenster)
+        val pois = pubkyPois(places, found, foundSources)
+        assertEquals(
+            listOf(setOf("openmaptiles"), setOf("other"), setOf("openmaptiles", "other")),
+            pois.highlights.map { it.sources },
+        )
+        assertEquals(listOf(schober, hb), drawnHighlights(pois.highlights, setOf("openmaptiles")).map { it.place })
+        assertEquals(listOf(kunsthaus, hb), drawnHighlights(pois.highlights, setOf("other")).map { it.place })
+        assertEquals(emptyList(), drawnHighlights(pois.highlights, emptySet()))
+        // A highlight with no recorded source is never treated as drawn.
+        assertEquals(emptyList(), drawnHighlights(pubkyPois(places, found).highlights, setOf("openmaptiles")))
+
+        val tiles = PoiTiles()
+        tiles.base =
+            PoiBase(
+                listOf(PoiSource("openmaptiles", "poi"), PoiSource("other", "pois")),
+                font = null,
+                styleUrl = LIBERTY,
+                placeNames = null,
+            )
+        tiles.found = FoundTiles(found, foundSources)
+        tiles.drawnSources = setOf("openmaptiles")
+        assertEquals(listOf(schober, hb), tiles.drawnHighlights(places).map { it.place })
+        // Mid style switch: getBaseSource returned null, so drawnSources is empty while found still holds highlights.
+        tiles.drawnSources = emptySet()
+        assertEquals(listOf(schober, kunsthaus, hb), tiles.split(places).highlights.map { it.place })
+        assertEquals(emptyList(), tiles.drawnHighlights(places))
+        tiles.drawnSources = setOf("openmaptiles")
+        tiles.base = null
+        assertEquals(emptyList(), tiles.drawnHighlights(places))
+    }
+
+    @Test
+    fun resolveVectorSourcesDeduplicatesAndSkipsMissingSources() {
+        val lookups = mutableListOf<String>()
+        val resolved =
+            resolveVectorSources(
+                listOf(
+                    PoiSource("openmaptiles", "poi"),
+                    PoiSource("openmaptiles", "poi_detail"),
+                    PoiSource("missing", "pois"),
+                ),
+            ) { id ->
+                lookups += id
+                if (id == "openmaptiles") "vector:$id" else null
+            }
+        assertEquals(listOf("openmaptiles", "missing"), lookups)
+        assertEquals(mapOf("openmaptiles" to "vector:openmaptiles"), resolved)
+    }
 
     private companion object {
         const val LIBERTY = "https://tiles.openfreemap.org/styles/liberty"

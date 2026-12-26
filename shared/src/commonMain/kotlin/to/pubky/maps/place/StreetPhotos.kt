@@ -1,14 +1,9 @@
 package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
 import io.ktor.http.appendPathSegments
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,16 +23,16 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.time.Duration.Companion.seconds
 
 /** A street-level photo that shows a place, from a Panoramax instance. */
 data class StreetPhoto(
@@ -117,12 +112,12 @@ class HttpPanoramax(
         when (
             val answer =
                 fallback.first(servers()) { server ->
-                    val response = client.get(panoramaxSearchUrl(server, point)) { header(HttpHeaders.Accept, "application/geo+json") }
-                    if (!response.status.isSuccess()) {
-                        val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
-                        throw SearchHttpException(response.status.value, retryAfter?.seconds)
-                    }
-                    val text = response.bodyAsText()
+                    val text =
+                        client.getSearchText(
+                            panoramaxSearchUrl(server, point),
+                            ResponseLimits.SMALL_API_BYTES,
+                            accept = "application/geo+json",
+                        )
                     withContext(Dispatchers.Default) { parsePanoramaxSearch(text, server) }
                 }
         ) {

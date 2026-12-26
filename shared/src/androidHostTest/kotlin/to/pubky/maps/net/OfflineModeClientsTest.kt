@@ -13,9 +13,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * Every client of the map's services, as the app makes it, carries the Offline mode gate: search and
- * places (Photon, Pinakes, Nexus, Panoramax, departures, images), routing, Overpass and map notes.
- * The region downloads' client and the custom areas' download client do not: the user starts those.
+ * Every client of the map's services, as the app makes it, carries the Offline mode gate (except
+ * the region and offline download clients, which the user starts) and the response size cap.
  */
 class OfflineModeClientsTest {
     @Test
@@ -28,8 +27,10 @@ class OfflineModeClientsTest {
             departuresHttpClient("t"),
         )) {
             assertNotNull(client.pluginOrNull(OfflineModeGate))
+            assertNotNull(client.pluginOrNull(ResponseSizeLimit))
         }
         assertNull(regionHttpClient("t").pluginOrNull(OfflineModeGate))
         assertNull(offlineHttpClient("t").pluginOrNull(OfflineModeGate))
+        assertNotNull(offlineHttpClient("t").pluginOrNull(ResponseSizeLimit))
     }
 }

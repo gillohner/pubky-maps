@@ -1,0 +1,372 @@
+package to.pubky.maps.net
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.get
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.test.runTest
+import org.maplibre.compose.resource.MapResourceError
+import org.maplibre.compose.resource.MapResourceLoad
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.HttpTileProbe
+import to.pubky.maps.map.PoiSource
+import to.pubky.maps.map.StyleIcons
+import to.pubky.maps.offline.AreaBounds
+import to.pubky.maps.offline.OVERPASS_DETAIL_KEYS
+import to.pubky.maps.offline.OfflineMapResources
+import to.pubky.maps.offline.OverpassPlaceDetails
+import to.pubky.maps.osm.HttpOsmNotes
+import to.pubky.maps.osm.NoteAnswer
+import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.place.DeparturesAnswer
+import to.pubky.maps.place.ForagingCell
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.HttpBtcMap
+import to.pubky.maps.place.HttpForagingFindSource
+import to.pubky.maps.place.HttpForagingRegionSource
+import to.pubky.maps.place.HttpMangrove
+import to.pubky.maps.place.HttpOpenMeteo
+import to.pubky.maps.place.HttpPanoramax
+import to.pubky.maps.place.HttpPlaceData
+import to.pubky.maps.place.HttpStreetPhotoTiles
+import to.pubky.maps.place.HttpStreetWalk
+import to.pubky.maps.place.HttpTransportApi
+import to.pubky.maps.place.HttpWikipedia
+import to.pubky.maps.place.OverpassWheelchair
+import to.pubky.maps.place.StreetPhotosAnswer
+import to.pubky.maps.place.TransitStop
+import to.pubky.maps.place.wikipediaTargets
+import to.pubky.maps.routing.HttpRouting
+import to.pubky.maps.routing.RouteAnswer
+import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.Fixtures
+import to.pubky.maps.search.HttpPlaceSearch
+import to.pubky.maps.search.PinakesInfoRead
+import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.readPinakesInfo
+import to.pubky.maps.search.registerTestSearchAssets
+import to.pubky.maps.typed.HttpTypedNexus
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Verifies exact response byte limits on [readLimitedText], [readLimitedBytes], [ResponseSizeLimit],
+ * and every Kotlin HTTP caller across search, places, Overpass, routing, Wikipedia, weather,
+ * departures, street photos, BTC Map, map notes, typed nexus, style icons, and offline resources.
+ */
+class ResponseLimitPolicyTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
+    private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
+
+    private fun declaredTooLargeHeaders(maxBytes: Long) =
+        headersOf(
+            HttpHeaders.ContentType to listOf("application/json"),
+            HttpHeaders.ContentLength to listOf("${maxBytes + 1}"),
+        )
+
+    @Test
+    fun readLimitedTextAndBytesAcceptExactCapAndRejectOneByteOver() =
+        runTest {
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        when (request.url.encodedPath) {
+                            "/exact-declared" -> {
+                                respond("abcd", HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, "4"))
+                            }
+
+                            "/over-declared" -> {
+                                respond("abcde", HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, "5"))
+                            }
+
+                            "/exact-stream" -> {
+                                respond(ByteReadChannel("abcd".encodeToByteArray()), HttpStatusCode.OK)
+                            }
+
+                            "/over-stream" -> {
+                                respond(ByteReadChannel("abcde".encodeToByteArray()), HttpStatusCode.OK)
+                            }
+
+                            "/latin1" -> {
+                                respond(
+                                    ByteReadChannel(byteArrayOf('C'.code.toByte(), 'a'.code.toByte(), 'f'.code.toByte(), 0xE9.toByte())),
+                                    HttpStatusCode.OK,
+                                    headersOf(HttpHeaders.ContentType, "text/plain; charset=ISO-8859-1"),
+                                )
+                            }
+
+                            else -> {
+                                respond("", HttpStatusCode.NotFound)
+                            }
+                        }
+                    },
+                )
+            assertEquals("abcd", client.getLimited("https://test.example/exact-declared", 4) { it.readLimitedText(4) })
+            assertContentEquals(
+                "abcd".encodeToByteArray(),
+                client.getLimited("https://test.example/exact-stream", 4) { it.readLimitedBytes(4) },
+            )
+            assertFailsWith<ResponseTooLargeException> {
+                client.getLimited("https://test.example/over-declared", 4) { it.readLimitedText(4) }
+            }
+            assertFailsWith<ResponseTooLargeException> {
+                client.getLimited("https://test.example/over-stream", 4) { it.readLimitedBytes(4) }
+            }
+            assertEquals("Café", client.getLimited("https://test.example/latin1", 16) { it.readLimitedText(16) })
+        }
+
+    @Test
+    fun responseSizeLimitPluginRejectsDeclaredContentLengthOnPlainGet() =
+        runTest {
+            val client =
+                HttpClient(
+                    MockEngine {
+                        respond("hello", HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, "5"))
+                    },
+                ) {
+                    install(ResponseSizeLimit) { maxBytes = 4 }
+                }
+            assertFailsWith<ResponseTooLargeException> {
+                client.get("https://test.example/oversized")
+            }
+        }
+
+    @Test
+    fun searchPlaceTypedAndNotesServicesRejectStreamedBodiesAboveTheirCap() =
+        runTest {
+            val smallOver = ByteArray(ResponseLimits.SMALL_JSON_BYTES.toInt() + 1) { ' '.code.toByte() }
+            val apiOver = ByteArray(ResponseLimits.SMALL_API_BYTES.toInt() + 1) { ' '.code.toByte() }
+            val searchOver = ByteArray(ResponseLimits.SEARCH_AND_PLACE_BYTES.toInt() + 1) { ' '.code.toByte() }
+
+            val infoClient = HttpClient(MockEngine { respond(ByteReadChannel(smallOver), HttpStatusCode.OK, jsonHeaders) })
+            assertEquals(PinakesInfoRead.NotPinakes, readPinakesInfo(infoClient, "https://oversized.example"))
+
+            val noteClient = HttpClient(MockEngine { respond(ByteReadChannel(smallOver), HttpStatusCode.OK, jsonHeaders) })
+            val noteResult =
+                HttpOsmNotes(
+                    noteClient,
+                ) { listOf("https://oversized.example") }.create(NoteTarget(GeoPoint(47.37, 8.54)), "Note")
+            assertEquals(NoteAnswer.Failed, noteResult)
+
+            val nexusClient = HttpClient(MockEngine { respond(ByteReadChannel(apiOver), HttpStatusCode.OK, jsonHeaders) })
+            val nexus = HttpTypedNexus(nexusClient) { listOf("https://oversized.example") }
+            assertEquals(SourceAnswer.Unreachable, nexus.posts("https://place.example", 10))
+            assertEquals(SourceAnswer.Unreachable, nexus.counts("https://place.example"))
+
+            val searchClient =
+                HttpClient(
+                    MockEngine { request ->
+                        if (request.url.host == "oversized.example") {
+                            respond(ByteReadChannel(searchOver), HttpStatusCode.OK, jsonHeaders)
+                        } else {
+                            respond(Fixtures.read("kunsthaus.photon.json"), HttpStatusCode.OK, jsonHeaders)
+                        }
+                    },
+                )
+            val search =
+                HttpPlaceSearch(
+                    client = searchClient,
+                    photonServers = { listOf("https://oversized.example", "https://ok.example") },
+                    pinakesServers = { emptyList() },
+                    language = { "en" },
+                )
+            val found =
+                assertIs<SourceAnswer.Answered<*>>(
+                    search.photon("kunsthaus", SearchArea(GeoPoint(47.3769, 8.5417), zoom = 14.0, halfDiagonalMeters = 1_500.0)),
+                )
+            assertEquals("https://ok.example", found.server)
+        }
+
+    @Test
+    fun allRemainingHttpServicesRespectTheirDeclaredCapsAndFallBack() =
+        runTest {
+            val point = GeoPoint(47.3769, 8.5417)
+            val box = GeoBox(8.53, 47.37, 8.55, 47.38)
+
+            // PlaceData
+            val placeClient =
+                HttpClient(
+                    MockEngine {
+                        respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SEARCH_AND_PLACE_BYTES))
+                    },
+                )
+            val placeData = HttpPlaceData(placeClient, { listOf("https://bad.example") }, { listOf("https://bad.example") })
+            assertEquals(SourceAnswer.Unreachable, placeData.card(listOf("https://place.example")))
+            assertEquals(SourceAnswer.Unreachable, placeData.cards(listOf("https://place.example")))
+            assertEquals(SourceAnswer.Unreachable, placeData.resolve("https://place.example"))
+            assertEquals(SourceAnswer.Unreachable, placeData.views(listOf("https://place.example"), viewer = null))
+            assertEquals(SourceAnswer.Unreachable, placeData.posts("id", embeds = false, skip = 0, limit = 10))
+            assertEquals(SourceAnswer.Unreachable, placeData.people(listOf("user"), viewer = null))
+
+            // Routing (both 2xx > ROUTE_BYTES and 400 > SMALL_JSON_BYTES)
+            val routeClient =
+                HttpClient(
+                    MockEngine { request ->
+                        if (request.url.host == "huge200.example") {
+                            respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.ROUTE_BYTES))
+                        } else {
+                            respond("", HttpStatusCode.BadRequest, declaredTooLargeHeaders(ResponseLimits.SMALL_JSON_BYTES))
+                        }
+                    },
+                )
+            val routing = HttpRouting(routeClient, servers = { listOf("https://huge200.example", "https://huge400.example") })
+            assertEquals(RouteAnswer.Unreachable, routing.route(listOf(point, GeoPoint(47.38, 8.55)), TravelMode.Walk))
+
+            // Wikipedia
+            val wikiClient =
+                HttpClient(MockEngine { respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SMALL_API_BYTES)) })
+            val wikiTargets =
+                wikipediaTargets(
+                    card = null,
+                    facts = mapOf("wikipedia" to "en:Zurich"),
+                    language = "en",
+                )
+            assertEquals(
+                SourceAnswer.Unreachable,
+                HttpWikipedia(wikiClient, { listOf("https://wikipedia.org") }).summary(wikiTargets, "en"),
+            )
+
+            // Mangrove
+            val mangroveClient =
+                HttpClient(MockEngine { respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SMALL_API_BYTES)) })
+            assertEquals(
+                SourceAnswer.Unreachable,
+                HttpMangrove(mangroveClient) { listOf("https://mangrove.example") }.reviews("geo:47.37,8.54", null),
+            )
+
+            // StreetPhotos, StreetPhotoLayer, StreetWalk
+            val panoClient =
+                HttpClient(MockEngine { respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SMALL_API_BYTES)) })
+            assertEquals(StreetPhotosAnswer.Unreachable, HttpPanoramax(panoClient) { listOf("https://pano.example") }.near(point))
+            assertEquals(SourceAnswer.Unreachable, HttpStreetPhotoTiles(panoClient).tiles(listOf("https://pano.example")))
+            assertEquals(SourceAnswer.Unreachable, HttpStreetWalk(panoClient) { listOf("https://pano.example") }.around(point, 20.0, null))
+
+            // Departures
+            val departuresClient =
+                HttpClient(MockEngine { respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SMALL_API_BYTES)) })
+            val stop = TransitStop("HB", point)
+            assertEquals(
+                DeparturesAnswer.Unreachable,
+                HttpTransportApi(departuresClient) { listOf("https://dep.example") }.from(stop),
+            )
+
+            // Foraging forecast, rules, finds
+            val apiOverClient =
+                HttpClient(MockEngine { respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SMALL_API_BYTES)) })
+            assertEquals(
+                SourceAnswer.Unreachable,
+                HttpOpenMeteo(apiOverClient).weatherIn(listOf("https://meteo.example"), listOf(ForagingCell(473, 85))),
+            )
+            val smallJsonOverClient =
+                HttpClient(MockEngine { respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.SMALL_JSON_BYTES)) })
+            assertEquals(
+                SourceAnswer.Unreachable,
+                HttpForagingRegionSource(smallJsonOverClient).regionOf(listOf("https://photon.example"), ForagingCell(473, 85)),
+            )
+            assertEquals(
+                SourceAnswer.Unreachable,
+                HttpForagingFindSource(placeClient, { listOf("https://pinakes.example") }).findsIn(box, cursor = null),
+            )
+
+            // BTC Map (allows >4.3 MB up to 16 MiB, rejects 16 MiB + 1)
+            val btcOverClient =
+                HttpClient(MockEngine { respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.BULK_FEED_BYTES)) })
+            assertEquals(SourceAnswer.Unreachable, HttpBtcMap(btcOverClient).changes(listOf("https://btcmap.example"), since = null))
+
+            // Overpass cells & area details
+            assertEquals(32L * 1024 * 1024, ResponseLimits.OVERPASS_AREA_BYTES)
+            assertEquals(
+                SourceAnswer.Unreachable,
+                OverpassWheelchair(placeClient).placesIn(listOf("https://overpass.example"), box),
+            )
+            val areaOverClient =
+                HttpClient(MockEngine { respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.OVERPASS_AREA_BYTES)) })
+            assertEquals(
+                SourceAnswer.Unreachable,
+                OverpassPlaceDetails(areaOverClient, { listOf("https://overpass.example") }).detailsIn(
+                    AreaBounds(south = 47.3, west = 8.5, north = 47.4, east = 8.6),
+                ),
+            )
+            val seventeenMibBody = seventeenMibOverpassDetailsBody()
+            val area17MibClient =
+                HttpClient(
+                    MockEngine {
+                        respond(
+                            ByteReadChannel(seventeenMibBody.encodeToByteArray()),
+                            HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentLength, seventeenMibBody.length.toString()),
+                        )
+                    },
+                ) {
+                    install(ResponseSizeLimit) { maxBytes = ResponseLimits.OVERPASS_AREA_BYTES }
+                }
+            val areaAnswer =
+                assertIs<SourceAnswer.Answered<List<*>>>(
+                    OverpassPlaceDetails(area17MibClient, { listOf("https://overpass.example") }).detailsIn(
+                        AreaBounds(south = 47.3, west = 8.5, north = 47.4, east = 8.6),
+                    ),
+                )
+            assertEquals(1, areaAnswer.value.size)
+
+            // StyleIcons
+            assertNull(
+                StyleIcons(placeClient).of(
+                    "https://tiles.example/style.json",
+                    listOf(PoiSource("poi", "openmaptiles")),
+                ),
+            )
+
+            // HttpTileProbe with ResponseSizeLimit plugin
+            val tileProbeClient =
+                HttpClient(
+                    MockEngine {
+                        respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.MAP_RESOURCE_BYTES))
+                    },
+                ) {
+                    install(ResponseSizeLimit) { maxBytes = ResponseLimits.MAP_RESOURCE_BYTES }
+                }
+            assertFailsWith<ResponseTooLargeException> {
+                HttpTileProbe(tileProbeClient).probe("https://tiles.example/{z}/{x}/{y}.pbf")
+            }
+
+            // OfflineMapResources
+            val offlineClient =
+                HttpClient(
+                    MockEngine {
+                        respond("", HttpStatusCode.OK, declaredTooLargeHeaders(ResponseLimits.MAP_RESOURCE_BYTES))
+                    },
+                ) {
+                    expectSuccess = false
+                }
+            val loaded =
+                OfflineMapResources(
+                    { offlineClient },
+                    downloading = { false },
+                ).load(offline = false, url = "https://tiles.example/style.json")
+            val failed = assertIs<MapResourceLoad.Failed>(loaded)
+            assertEquals(MapResourceError.Connection, failed.reason)
+            assertTrue(failed.message.isNotEmpty())
+        }
+}
+
+internal fun seventeenMibOverpassDetailsBody(): String {
+    val cols = 2 + OVERPASS_DETAIL_KEYS.size
+    val validRow = (listOf("node", "1", "yes") + List(cols - 3) { "" }).joinToString("\t")
+    val endRow = (listOf("end") + List(cols - 1) { "" }).joinToString("\t")
+    return "$validRow\n${" ".repeat(17 * 1024 * 1024)}\n$endRow\n"
+}

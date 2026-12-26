@@ -36,7 +36,7 @@ internal fun settingsToReset(
         if (settings.regionsOnRemovable) add("Keep new regions on the SD card")
         if (settings.openInChoices.any { (app, on) -> on != app.onByDefault }) add("Open in other apps")
         storedOnlineToReset(settings)?.let(::add)
-        if (!settings.followLocalRules) add("Follow local rules")
+        if (!settings.mushroomPickingBans) add("Mushroom picking bans")
         if (!settings.voiceGuidance) add("Voice guidance")
         val lists = settings.serverOverrides.size
         if (lists > 0) add(if (lists == 1) "1 server list" else "$lists server lists")

@@ -13,7 +13,9 @@ against a fake adb that serves PNG screenshots in turn:
   drawing", keeping place-half.png and removing place-half-prev.png;
 - wait_route_drawn retries every 2 s up to 8 tries until the route's #0b4fb3 pixels appear, and
   fails when they never do;
-- emulator-place.sh calls wait_place_map_drawn before the drag and keeps its 0.9 limit after it.
+- emulator-place.sh calls wait_place_map_drawn before the drag, keeps its 0.9 limit after it, and
+  switches to Walk with the route sheet at the top before tapping a step and checking
+  expect_step_view.
 
 CI: android.yml, build job.
 
@@ -207,7 +209,46 @@ expect("wait_place_map_drawn place-half" in PLACE_TEXT, "emulator-place.sh does 
 expect("wait_route_drawn" in PLACE_TEXT, "emulator-place.sh does not call wait_route_drawn")
 expect("float(sys.argv[1]) < 0.9" in PLACE_TEXT, "emulator-place.sh did not keep the 0.9 limit")
 
+
+def check_walk_at_full_step_order(text):
+    """Checks that emulator-place.sh raises the route sheet to the top, switches to Walk there so
+    its route fit waits on the sheet, and then taps a step and checks expect_step_view."""
+    markers = [
+        ('the handle did not raise the route sheet to the top', text.find('the handle did not raise the route sheet to the top')),
+        ('wait_for "Walk"', text.find('wait_for "Walk"')),
+        ('wait_routes 2', text.find('wait_routes 2')),
+        ('wait_for "Turn left onto Rudolf-Brun-Brücke."', text.find('wait_for "Turn left onto Rudolf-Brun-Brücke."')),
+        ('expect_step_view rudolf-brun', text.find('expect_step_view rudolf-brun')),
+    ]
+    missing = [name for name, pos in markers if pos < 0]
+    if missing:
+        return f"missing Walk-at-Full step-fit marker(s): {', '.join(missing)}"
+    positions = [pos for _, pos in markers]
+    if positions != sorted(positions):
+        return f"Walk-at-Full step-fit markers out of order: {[(n, p) for n, p in markers]}"
+    return None
+
+
+if err := check_walk_at_full_step_order(PLACE_TEXT):
+    failures.append(err)
+
+# Self-tests for check_walk_at_full_step_order: moving Walk before Full or dropping wait_routes 2 must fail.
+expect(
+    check_walk_at_full_step_order(
+        'wait_for "Walk"\nwait_routes 2\nthe handle did not raise the route sheet to the top\n'
+        'wait_for "Turn left onto Rudolf-Brun-Brücke."\nexpect_step_view rudolf-brun'
+    ) is not None,
+    "check_walk_at_full_step_order accepted Walk before Full",
+)
+expect(
+    check_walk_at_full_step_order(
+        'the handle did not raise the route sheet to the top\nwait_for "Walk"\n'
+        'wait_for "Turn left onto Rudolf-Brun-Brücke."\nexpect_step_view rudolf-brun'
+    ) is not None,
+    "check_walk_at_full_step_order accepted missing wait_routes 2",
+)
+
 if failures:
     print("\n".join(failures))
     sys.exit(1)
-print("emulator-place.sh: all settle checks passed")
+print("emulator-place.sh: all settle and Walk-at-Full checks passed")

@@ -1,22 +1,17 @@
 package to.pubky.maps.typed
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
-import io.ktor.http.isSuccess
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
 import to.pubky.maps.write.TypedKind
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * A typed post as the Experimental Nexus lists it: where it is and what kind, never what it says
@@ -84,18 +79,7 @@ class HttpTypedNexus(
             parseNexusTypedCounts(get(url))
         }
 
-    private suspend fun get(url: String): String {
-        val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
-        if (!response.status.isSuccess()) {
-            val retryAfter =
-                response.headers[HttpHeaders.RetryAfter]
-                    ?.trim()
-                    ?.toLongOrNull()
-                    ?.seconds
-            throw SearchHttpException(response.status.value, retryAfter)
-        }
-        return response.bodyAsText()
-    }
+    private suspend fun get(url: String): String = client.getSearchText(url, ResponseLimits.SMALL_API_BYTES)
 
     private companion object {
         const val NAMESPACE = "maps"

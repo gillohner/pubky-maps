@@ -397,4 +397,54 @@ class ForagingRulesTest {
             )
             assertEquals(2, calls)
         }
+
+    @Test
+    fun coveredRuleSourcesListEveryCountryAll26CantonsAndCheckDates() {
+        assertEquals(7, FORAGING_RULE_SOURCES.size)
+        for (entry in FORAGING_RULE_SOURCES) {
+            assertTrue(entry.region.isNotBlank(), "blank region")
+            assertTrue(entry.detail.isNotBlank(), "blank detail for ${entry.region}")
+            assertTrue(entry.source.isNotBlank(), "blank source for ${entry.region}")
+            assertTrue(entry.checkedDate.isNotBlank(), "blank date for ${entry.region}")
+        }
+        val ch = FORAGING_RULE_SOURCES.first { "Switzerland" in it.region }
+        val cantons =
+            listOf(
+                "Aargau",
+                "Appenzell Ausserrhoden",
+                "Appenzell Innerrhoden",
+                "Basel-Landschaft",
+                "Basel-Stadt",
+                "Bern",
+                "Fribourg",
+                "Geneva",
+                "Glarus",
+                "Graubünden",
+                "Jura",
+                "Luzern",
+                "Neuchâtel",
+                "Nidwalden",
+                "Obwalden",
+                "Schaffhausen",
+                "Schwyz",
+                "Solothurn",
+                "St. Gallen",
+                "Thurgau",
+                "Ticino",
+                "Uri",
+                "Valais",
+                "Vaud",
+                "Zug",
+                "Zürich",
+            )
+        for (canton in cantons) {
+            assertTrue(canton in ch.detail, "Missing Swiss canton $canton in ${ch.detail}")
+        }
+        for (country in listOf("Liechtenstein", "Austria", "Tyrol", "France", "Germany", "Italy", "United Kingdom")) {
+            assertTrue(
+                FORAGING_RULE_SOURCES.any { country in it.region || country in it.detail },
+                "Missing $country in FORAGING_RULE_SOURCES",
+            )
+        }
+    }
 }

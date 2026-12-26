@@ -3,11 +3,14 @@ package to.pubky.maps.search
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
-import io.ktor.client.request.get
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -20,6 +23,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import to.pubky.maps.net.OfflineModeGate
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.ResponseSizeLimit
+import to.pubky.maps.net.getLimited
+import to.pubky.maps.net.postLimited
+import to.pubky.maps.net.readLimitedText
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import kotlin.time.Clock
@@ -215,19 +223,53 @@ class HttpPlaceSearch(
         const val TAG_FACET = "tags"
     }
 
-    private suspend fun getText(url: String): String {
-        val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
-        if (!response.status.isSuccess()) {
-            val retryAfter =
-                response.headers[HttpHeaders.RetryAfter]
-                    ?.trim()
-                    ?.toLongOrNull()
-                    ?.seconds
-            throw SearchHttpException(response.status.value, retryAfter)
-        }
-        return response.bodyAsText()
-    }
+    private suspend fun getText(url: String): String = client.getSearchText(url, ResponseLimits.SEARCH_AND_PLACE_BYTES)
 }
+
+/** Throws [SearchHttpException] (with `Retry-After` if present) when this response is not 2xx. */
+internal fun HttpResponse.throwIfNotSuccess() {
+    if (status.isSuccess()) return
+    val retryAfter =
+        headers[HttpHeaders.RetryAfter]
+            ?.trim()
+            ?.toLongOrNull()
+            ?.seconds
+    throw SearchHttpException(status.value, retryAfter)
+}
+
+/** Reads this response's text up to [maxBytes], throwing [SearchHttpException] when not 2xx. */
+internal suspend fun HttpResponse.readSearchTextOrThrow(maxBytes: Long): String {
+    throwIfNotSuccess()
+    return readLimitedText(maxBytes)
+}
+
+/** Streaming GET returning text up to [maxBytes], or throwing [SearchHttpException] when not 2xx. */
+internal suspend fun HttpClient.getSearchText(
+    url: String,
+    maxBytes: Long,
+    accept: String? = "application/json",
+    block: HttpRequestBuilder.() -> Unit = {},
+): String =
+    getLimited(url, maxBytes, block = {
+        accept?.let { header(HttpHeaders.Accept, it) }
+        block()
+    }) { response ->
+        response.readSearchTextOrThrow(maxBytes)
+    }
+
+/** Streaming JSON POST returning text up to [maxBytes], or throwing [SearchHttpException] when not 2xx. */
+internal suspend fun HttpClient.postSearchText(
+    url: String,
+    json: String,
+    maxBytes: Long,
+): String =
+    postLimited(url, maxBytes, block = {
+        header(HttpHeaders.Accept, "application/json")
+        contentType(ContentType.Application.Json)
+        setBody(json)
+    }) { response ->
+        response.readSearchTextOrThrow(maxBytes)
+    }
 
 /**
  * Photon's answers for the view and near it as one list: the view's, then the near ones it does not
@@ -363,6 +405,7 @@ fun searchHttpClient(appVersion: String): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
         install(OfflineModeGate)
+        install(ResponseSizeLimit) { maxBytes = ResponseLimits.BULK_FEED_BYTES }
         install(UserAgent) { agent = searchUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = CONNECT_TIMEOUT_MS

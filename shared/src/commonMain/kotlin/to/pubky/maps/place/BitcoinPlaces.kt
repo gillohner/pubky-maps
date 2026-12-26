@@ -2,12 +2,8 @@ package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -25,16 +21,16 @@ import kotlinx.serialization.json.Json
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** A place BTC Map lists as taking bitcoin: an OpenStreetMap element tagged for it. */
@@ -159,12 +155,11 @@ class HttpBtcMap(
             // Off the caller's thread: the whole set is a 4 MB text before it is read.
             withContext(Dispatchers.Default) {
                 val timeoutMillis = if (since == null) WHOLE_SET_TIMEOUT_MS else CHANGES_TIMEOUT_MS
-                val response = client.get(btcMapPlacesUrl(server, since)) { timeout { requestTimeoutMillis = timeoutMillis } }
-                if (!response.status.isSuccess()) {
-                    val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
-                    throw SearchHttpException(response.status.value, retryAfter?.seconds)
-                }
-                parseBtcMapPlaces(response.bodyAsText())
+                val text =
+                    client.getSearchText(btcMapPlacesUrl(server, since), ResponseLimits.BULK_FEED_BYTES, accept = null) {
+                        timeout { requestTimeoutMillis = timeoutMillis }
+                    }
+                parseBtcMapPlaces(text)
             }
         }
 }

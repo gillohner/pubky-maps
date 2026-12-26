@@ -4,7 +4,8 @@
 # theme and check it stays after a restart (a second start held to a budget), open the
 # open-source licences and swipe to their end, then go back with the system back button; move the
 # map with a link and check that the next start opens it there, then switch the theme during a pan
-# or press Back right after one and check that the panned view is stored. Before that, turn the
+# (finger down), after a fast fling (finger lifted) and press Back right after a pan and check that
+# the panned view is stored. Before that, turn the
 # street-level photo layer on over Paris and off again. Fails on a crash or when the app is not in front.
 # Screenshots, the UI dumps, the start times and the log go to <out dir>.
 # Usage: emulator-smoke.sh <apk> <out dir> [--boot-again-without-network]
@@ -398,10 +399,13 @@ switch_street_photos false
 # the app stores the view; after a restart the stored view is still Zürich (a map that opened at
 # the whole world would store that once its camera rested). The file is read through run-as, so
 # only on a debug APK; release.yml's run on the published release APK skips this part.
-# expect_view NAME [LAT_FROM LAT_TO]: the stored view is at Zürich's longitude and zoom 14, with
-# its latitude in the range (Zürich's 47.37 by default); a copy of the file is kept as NAME.
-expect_view() {
+# save_view NAME: copies the phone's stored map view into $out/map-view-NAME.json.
+save_view() {
     adb shell run-as "$pkg" cat no_backup/map-view.json > "$out/map-view-$1.json" 2> /dev/null || true
+}
+# check_view_file NAME [LAT_FROM LAT_TO]: checks that map-view-NAME.json is at Zürich's longitude
+# and zoom 14, with its latitude in the range (Zürich's 47.37 by default).
+check_view_file() {
     python3 -I -c "
 import json, sys
 try:
@@ -413,12 +417,23 @@ ok = lat_from <= view.get('lat', 0) <= lat_to and abs(view.get('lon', 0) - 8.54)
 print(sys.argv[2] + ':', view)
 sys.exit(0 if ok else 1)" "$out/map-view-$1.json" "$1" "${2:-47.36}" "${3:-47.38}"
 }
+# expect_view NAME [LAT_FROM LAT_TO]: reads the stored view and checks it with check_view_file.
+expect_view() {
+    save_view "$1"
+    check_view_file "$@"
+}
 # The latitude of the view kept as map-view-NAME.json.
 view_lat() {
     python3 -I -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8'))['view']['lat'])" "$out/map-view-$1.json"
 }
+# south_range LAT MIN_DEG: latitude range [LAT - 0.1, LAT - MIN_DEG] south of LAT.
+south_range() { python3 -I -c "import sys; lat = float(sys.argv[1]); min_deg = float(sys.argv[2]); print(lat - 0.1, lat - min_deg)" "$1" "$2"; }
 # The latitude range of a pan's view: 0.005-0.1 degrees south of LAT (a pan that flings goes further).
-south_of() { python3 -I -c "import sys; lat = float(sys.argv[1]); print(lat - 0.1, lat - 0.005)" "$1"; }
+south_of() { south_range "$1" 0.005; }
+# The latitude range of a fast 800 px fling's view: >0.012 degrees south of LAT (an 800 px drag
+# without a post-lift fling moves at most ~0.0092 degrees at zoom 14, so passing requires keeping
+# the fling's updates after the finger lifted).
+flung_south_of() { south_range "$1" 0.012; }
 # mark_to_destroy NAME [WORD]: "MS EPOCH", milliseconds from the log line "WORD NAME" (WORD is
 # "lift" unless given) to the next destroy of MainActivity, and the destroy's time in seconds since
 # 1970; nothing before that destroy.
@@ -445,6 +460,67 @@ day, time, zone = sys.argv[1].split()
 whole, _, frac = time.partition('.')
 at = datetime.datetime.strptime(day + ' ' + whole + ' ' + zone, '%Y-%m-%d %H:%M:%S %z').timestamp()
 print(round((at + float('0.' + (frac or '0')) - float(sys.argv[2])) * 1000))" "$1" "$2"
+}
+# A pan down (moves the finger up so the map pans south).
+pan_down() {
+    adb shell "input motionevent DOWN 540 1800; input motionevent MOVE 540 1400; input motionevent MOVE 540 1000; input motionevent MOVE 540 600"
+}
+pan_up() {
+    pan_down
+    adb shell "log -t PubkyMapsSmoke 'lift $1'; input motionevent UP 540 600; $2"
+}
+# Switches the theme up to 5 times during a move of KIND ("switch" with the finger down, or "fling"
+# after a fast 800 px fling's finger has lifted) until a try first writes the stored view within 1 s
+# of MainActivity's destroy and in the expected south range. Updates night ("yes"/"no") and last.
+switch_theme_during_move() {
+    local kind=$1 label=$2 proved=false try before written destroy switch_ms destroyed_at write_ms range moved
+    for try in 1 2 3 4 5; do
+        if [ "$night" = no ]; then night=yes; else night=no; fi
+        before=$(written_at)
+        if [ "$kind" = switch ]; then
+            pan_down
+            adb shell "log -t PubkyMapsSmoke 'switch switch-$try'; cmd uimode night $night"
+        else
+            adb shell "input swipe 540 1600 540 800 60; sleep 0.2; log -t PubkyMapsSmoke 'switch $kind-$try'; cmd uimode night $night"
+        fi
+        # Polled at once: the new map may write the view again after its rest (its camera comes back
+        # from the saved state a few bits apart), so only the first write tells when it was stored.
+        written=$(first_write_after "$before" 6 || true)
+        if [ "$kind" = fling ]; then
+            # Read immediately before the new map's 1 s rest can overwrite a frozen pre-lift write.
+            save_view "$label-$try"
+        else
+            adb shell input motionevent UP 540 600
+        fi
+        destroy=""
+        for _ in $(seq 1 15); do
+            sleep 1
+            destroy=$(mark_to_destroy "$kind-$try" switch)
+            [ -z "$destroy" ] || break
+        done
+        [ -n "$destroy" ] || fail "MainActivity was not recreated after a theme switch"
+        wait_for "Show my location" 60 > /dev/null || fail "the map did not come back after a theme switch"
+        check_alive "theme switch ($kind)"
+        # The new map draws before the next pan (and has rested long since).
+        sleep 8
+        read -r switch_ms destroyed_at <<< "$destroy"
+        write_ms=""
+        if [ -n "$written" ]; then write_ms=$(ms_after "$written" "$destroyed_at"); fi
+        echo "theme switch ($kind) $try: switch to destroy $switch_ms ms, destroy to the view's first write ${write_ms:-unknown} ms"
+        moved=false
+        if [ "$kind" = fling ]; then
+            range=$(flung_south_of "$last")
+            if check_view_file "$label-$try" $range; then moved=true; fi
+            save_view "$label-$try-after"
+            last=$(view_lat "$label-$try-after" 2> /dev/null || echo "$last")
+        else
+            range=$(south_of "$last")
+            if expect_view "$label-$try" $range; then moved=true; fi
+            last=$(view_lat "$label-$try" 2> /dev/null || echo "$last")
+        fi
+        if $moved && ((${write_ms:-1000} < 1000 && ${write_ms:-1000} > -1000)); then proved=true; break; fi
+    done
+    $proved || fail "no theme switch ($kind) first wrote the view within 1 s of the destroy in 5 tries; see map-view-$label-*.json"
 }
 check_reopened_view() {
     started=$(adb shell am start -W -a android.intent.action.VIEW -d "'geo:47.37,8.54?z=14'" -p "$pkg" 2>&1) || true
@@ -475,13 +551,6 @@ check_reopened_view() {
     # leaves). That pan flings too when it lands in the stall (2 and 4 pans' worth in runs
     # 45879166390 and 45879110548, each with an 8 s frame at the lift), so its range is south_of's.
     # The "lift" line is logged just before the finger lifts, so the camera's rest starts after it.
-    pan_down() {
-        adb shell "input motionevent DOWN 540 1800; input motionevent MOVE 540 1400; input motionevent MOVE 540 1000; input motionevent MOVE 540 600"
-    }
-    pan_up() {
-        pan_down
-        adb shell "log -t PubkyMapsSmoke 'lift $1'; input motionevent UP 540 600; $2"
-    }
     pan_up first ""
     range=$(south_of "$(view_lat reopened)")
     stored=false
@@ -492,48 +561,17 @@ check_reopened_view() {
     $stored || fail "the view after a pan was not stored once the camera rested; see map-view-rested.json"
     last=$(view_lat rested)
     sleep 5
-    # A theme switch during a pan, the finger still down: Android recreates MainActivity while the
-    # map reports its camera as moving, as it does for a moment after the finger lifts (longer when
-    # it flings or a frame stalls), and the map that leaves must still store where the user's
-    # gesture had it. The new map opens at the panned camera (the map keeps it in its saved state)
-    # and would store it after its own 1 s rest, so the view alone does not show the save on
-    # leaving; the file's write time does. A try shows it when the view was first written less than
-    # 1 s after the destroy (the new map's rest ends later) and not more than 1 s before it (the
-    # save on leaving can land just before Android logs the destroy). The finger lifts once that write is seen, in the
-    # new activity, which never had it down. A try that does not show it is tried again; each pans
-    # further south.
-    proved=false
-    for try in 1 2 3 4 5; do
-        if ((try % 2)); then night=yes; else night=no; fi
-        before=$(written_at)
-        pan_down
-        adb shell "log -t PubkyMapsSmoke 'switch switch-$try'; cmd uimode night $night"
-        # Polled at once: the new map may write the view again after its rest (its camera comes back
-        # from the saved state a few bits apart), so only the first write tells when it was stored.
-        written=$(first_write_after "$before" 6 || true)
-        adb shell input motionevent UP 540 600
-        destroy=""
-        for _ in $(seq 1 15); do
-            sleep 1
-            destroy=$(mark_to_destroy "switch-$try" switch)
-            [ -z "$destroy" ] || break
-        done
-        [ -n "$destroy" ] || fail "MainActivity was not recreated after a theme switch"
-        wait_for "Show my location" 60 > /dev/null || fail "the map did not come back after a theme switch"
-        check_alive "theme switch during a pan"
-        # The new map draws before the next pan (and has rested long since).
-        sleep 8
-        read -r switch_ms destroyed_at <<< "$destroy"
-        write_ms=""
-        if [ -n "$written" ]; then write_ms=$(ms_after "$written" "$destroyed_at"); fi
-        echo "theme switch $try: switch to destroy $switch_ms ms, destroy to the view's first write ${write_ms:-unknown} ms"
-        range=$(south_of "$last")
-        moved=false
-        if expect_view "switched-$try" $range; then moved=true; fi
-        last=$(view_lat "switched-$try" 2> /dev/null || echo "$last")
-        if $moved && ((${write_ms:-1000} < 1000 && ${write_ms:-1000} > -1000)); then proved=true; break; fi
-    done
-    $proved || fail "no theme switch during a pan first wrote the view within 1 s of the destroy in 5 tries; see map-view-switched-*.json"
+    # Two theme switches (Android recreates MainActivity while the map reports its camera moving):
+    # 1) during a pan with the finger still down (gestureActive = true), and
+    # 2) right after a fast 800 px fling's finger has lifted (gestureActive = false, fling active).
+    # Together they prove both halves of saveRestingViews on leaving: the second check requires
+    # >0.012 deg south (>~0.0092 deg max touch drag of an 800 px swipe at zoom 14) read before the
+    # recreated map's 1 s rest, so a library change that resets cameraMoveReason at gesture end fails.
+    # A try proves the save on leaving when the view is first written within 1 s of MainActivity's
+    # destroy (the new map's rest ends later).
+    night=no
+    switch_theme_during_move switch switched
+    switch_theme_during_move fling fling
     if [ "$night" = yes ]; then
         adb shell cmd uimode night no
         sleep 3

@@ -446,7 +446,14 @@ impl TypedPostFolder for FakeFolder {
 
     fn read(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
         let found = self.files.lock().unwrap().get(path).cloned();
-        async move { Ok(found) }
+        async move {
+            match found {
+                Some(bytes) if bytes.len() > MAX_TYPED_POST_BYTES => {
+                    Err(CoreError::validation("oversized typed post"))
+                }
+                other => Ok(other),
+            }
+        }
     }
 }
 
@@ -475,9 +482,21 @@ async fn a_scan_reads_the_newest_posts_first_and_counts_unreadable_ones() {
     )
     .unwrap();
     folder.put_raw(broken.path.clone(), "{\"kind\":\"paid\"}");
+    let oversized = build_typed_post(
+        AUTHOR.into(),
+        PLACE.into(),
+        TypedPostDraft::Paid {
+            method: PaidMethod::Onchain,
+        },
+    )
+    .unwrap();
+    folder.put_raw(
+        oversized.path.clone(),
+        &"x".repeat(MAX_TYPED_POST_BYTES + 1),
+    );
 
     let scan = scan_typed_posts(folder.clone(), AUTHOR, 100).await.unwrap();
-    assert_eq!(scan.unreadable, 1);
+    assert_eq!(scan.unreadable, 2);
     let ratings: Vec<u8> = scan
         .posts
         .iter()

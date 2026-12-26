@@ -111,7 +111,8 @@ class MapLayersTest {
     private var searchState by mutableStateOf(SearchState())
     private var foragingCell by mutableStateOf<ForagingForecast?>(null)
     private var foragingRegion by mutableStateOf<CellRegionLookup?>(null)
-    private var followLocalRules by mutableStateOf(true)
+    private var mushroomPickingBans by mutableStateOf(true)
+    private var openedMushroomPickingBans = 0
     private var foragingNow by mutableStateOf<Instant?>(null)
 
     private fun show(layers: Boolean = true) {
@@ -131,7 +132,8 @@ class MapLayersTest {
                     snackbarHostState = snackbars,
                     foragingCell = foragingCell,
                     foragingRegion = foragingRegion,
-                    followLocalRules = followLocalRules,
+                    mushroomPickingBans = mushroomPickingBans,
+                    onOpenMushroomPickingBans = { openedMushroomPickingBans++ },
                     foragingNow = foragingNow,
                     onCloseForagingCell = { foragingCell = null },
                     search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
@@ -618,7 +620,7 @@ class MapLayersTest {
         foragingCell = sampleForagingForecast()
         foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
         foragingNow = Instant.parse("2026-09-05T10:00:00Z")
-        followLocalRules = true
+        mushroomPickingBans = true
         show()
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Picking closed today")).assertIsDisplayed()
         compose.onNodeWithText("Canton Zürich, Switzerland").assertIsDisplayed()
@@ -627,12 +629,41 @@ class MapLayersTest {
             .assertIsDisplayed()
         captureScreenRoboImage("screenshots/foraging-forecast-closed-phone-light.png")
 
-        followLocalRules = false
+        mushroomPickingBans = false
         compose.waitForIdle()
         compose
-            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Local rule (Follow local rules is off)"))
-            .assertIsDisplayed()
+            .onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and
+                    hasText("Sharing is on although picking is banned today"),
+            ).assertIsDisplayed()
         compose.onNodeWithText("Picking closed today").assertDoesNotExist()
+        captureScreenRoboImage("screenshots/foraging-forecast-closed-off-phone-light.png")
+        compose.onNodeWithText("Change").performClick()
+        assertEquals(1, openedMushroomPickingBans)
+    }
+
+    @Test
+    fun foragingForecastShowsNightBanBannerAndOverrideToggle() {
+        foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Fribourg"))
+        foragingNow = Instant.parse("2026-09-15T19:30:00Z") // 21:30 CEST (closed 20:00–07:00)
+        mushroomPickingBans = true
+        show()
+        compose
+            .onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Picking closed at night"),
+            ).assertIsDisplayed()
+
+        mushroomPickingBans = false
+        compose.waitForIdle()
+        compose
+            .onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and
+                    hasText("Sharing is on although picking is banned at night"),
+            ).assertIsDisplayed()
+        compose.onNodeWithText("Picking closed at night").assertDoesNotExist()
+        compose.onNodeWithText("Change").performClick()
+        assertEquals(1, openedMushroomPickingBans)
     }
 
     @Test
@@ -641,7 +672,7 @@ class MapLayersTest {
         foragingCell = sampleForagingForecast()
         foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
         foragingNow = Instant.parse("2026-09-05T10:00:00Z")
-        followLocalRules = true
+        mushroomPickingBans = true
         show()
         captureScreenRoboImage("screenshots/foraging-forecast-closed-phone-dark.png")
     }
@@ -652,7 +683,7 @@ class MapLayersTest {
         foragingCell = sampleForagingForecast()
         foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
         foragingNow = Instant.parse("2026-09-05T10:00:00Z")
-        followLocalRules = true
+        mushroomPickingBans = true
         show()
         captureScreenRoboImage("screenshots/foraging-forecast-closed-tablet-light.png")
     }
@@ -663,7 +694,7 @@ class MapLayersTest {
         foragingCell = sampleForagingForecast()
         foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
         foragingNow = Instant.parse("2026-09-05T10:00:00Z")
-        followLocalRules = true
+        mushroomPickingBans = true
         show()
         captureScreenRoboImage("screenshots/foraging-forecast-closed-tablet-dark.png")
     }

@@ -81,7 +81,8 @@ class ForagingFindsScreenshotTest {
     private var sharedFromSheet = false
     private var foragingPicker by mutableStateOf<ForagingGridPickerUi?>(null)
     private var foragingRegion by mutableStateOf<CellRegionLookup?>(null)
-    private var followLocalRules by mutableStateOf(true)
+    private var mushroomPickingBans by mutableStateOf(true)
+    private var openedMushroomPickingBans = 0
     private var foragingNow by mutableStateOf<Instant?>(null)
     private var placePage by mutableStateOf<PlacePageSlot?>(null)
     private var layers by mutableStateOf<MapLayersUi?>(null)
@@ -115,7 +116,8 @@ class ForagingFindsScreenshotTest {
                     foragingPicker = foragingPicker,
                     onOpenForagingPlace = { openedPlace = it },
                     foragingRegion = foragingRegion,
-                    followLocalRules = followLocalRules,
+                    mushroomPickingBans = mushroomPickingBans,
+                    onOpenMushroomPickingBans = { openedMushroomPickingBans++ },
                     foragingNow = foragingNow,
                     onCloseForagingCell = {
                         foragingCell = null
@@ -166,7 +168,7 @@ class ForagingFindsScreenshotTest {
             ForagingGridPickerUi(
                 cell = pickedOffCentre,
                 region = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich")),
-                followLocalRules = true,
+                mushroomPickingBans = true,
                 now = Instant.parse("2026-09-15T10:00:00Z"),
                 onShareHere = { openedPlace = pickedOffCentre.toPlaceRef() },
                 onCancel = { foragingPicker = null },
@@ -190,17 +192,22 @@ class ForagingFindsScreenshotTest {
             ForagingGridPickerUi(
                 cell = pickedOffCentre,
                 region = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich")),
-                followLocalRules = true,
+                mushroomPickingBans = true,
                 now = Instant.parse("2026-09-05T10:00:00Z"),
                 onShareHere = { openedPlace = pickedOffCentre.toPlaceRef() },
                 onCancel = { foragingPicker = null },
             )
         compose.waitForIdle()
         compose.onNodeWithText("Share here").assertIsNotEnabled()
+        compose.onNodeWithText("Sharing is paused here.", substring = true).assertIsDisplayed()
 
-        foragingPicker = foragingPicker?.copy(followLocalRules = false)
+        foragingPicker = foragingPicker?.copy(mushroomPickingBans = false)
         compose.waitForIdle()
         compose.onNodeWithText("Share here").assertIsEnabled()
+        compose.onNodeWithText("Sharing is on although picking is banned today").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/foraging-finds-picker-off-phone-light.png")
+        compose.onNodeWithText("Change").performClick()
+        assertEquals(1, openedMushroomPickingBans)
     }
 
     @Test
@@ -211,7 +218,7 @@ class ForagingFindsScreenshotTest {
             ForagingGridPickerUi(
                 cell = pickedOffCentre,
                 region = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich")),
-                followLocalRules = true,
+                mushroomPickingBans = true,
                 now = Instant.parse("2026-09-15T10:00:00Z"),
                 onShareHere = {},
                 onCancel = {},
@@ -247,7 +254,7 @@ class ForagingFindsScreenshotTest {
             )
         foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
         foragingNow = Instant.parse("2026-09-15T10:00:00Z")
-        followLocalRules = true
+        mushroomPickingBans = true
         show()
 
         sharedFromSheet = false
@@ -329,7 +336,7 @@ class ForagingFindsScreenshotTest {
             ForagingGridPickerUi(
                 cell = ForagingFindCell(4739, 859),
                 region = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich")),
-                followLocalRules = true,
+                mushroomPickingBans = true,
                 now = Instant.parse("2026-09-15T10:00:00Z"),
                 onShareHere = {},
                 onCancel = {},
@@ -379,6 +386,6 @@ class ForagingFindsScreenshotTest {
             )
         foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
         foragingNow = Instant.parse("2026-09-15T10:00:00Z")
-        followLocalRules = true
+        mushroomPickingBans = true
     }
 }

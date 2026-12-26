@@ -125,7 +125,9 @@ So a tap on a name opens that place, not the neighbour whose icon is next to the
 
 A highlighted place's point within 12 dp of the tap (either way) counts too when the place is an
 OSM node. So a highlighted place whose ring is not drawn yet opens itself, not a neighbour's icon or
-name beside it. (The map lays out its labels a moment after the place stops being a dot.)
+name beside it. (The map lays out its labels a moment after the place stops being a dot.) Only
+highlights whose base style source is currently drawn count on a tap, so a highlight left out while
+switching styles cannot open unseen.
 
 A tap on a Pubky place's dot, a bookmark's badge or a search result's pin opens that place, also
 when its list changed just before the map drew it again: the area's places read again after a pan,
@@ -413,8 +415,8 @@ green for vegan options, and yellow for limited options.
 - Online with Offline mode off, the layer asks Overpass per 1/64° grid cell in view the same way
   [Wheelchair access](#wheelchair-access) does, keeping up to 32 cells for a day, and falls back
   to the `diet:vegan` tags kept in your downloaded [regions](offline.md) and custom offline areas
-  while cells load or fail. In Offline mode and without a connection it draws only those kept
-  details without asking Overpass or reporting an outage.
+  while cells load or fail (newest fetch winning per element). In Offline mode and without a
+  connection it draws only those kept details without asking Overpass or reporting an outage.
 - Where they crowd, vegan-only places win over vegan options, and those over limited options.
   Street and place names and the Pubky places' highlights stay above them.
 - **Map data** credits OpenStreetMap while the badges are drawn.
@@ -483,8 +485,10 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   **Share a find (~1 km grid)**; the forest sheet offers **Share find (~1 km)** beside **View
   place**. Both share actions open a map picker showing the 0.01° square under the map's centre
   (starting at your location when known and inside the cell), evaluate local picking rules for the
-  picked square, and disable **Share here** when Settings → Privacy → **Follow local rules** is on
-  and picking is closed.
+  picked square, and disable **Share here** when Settings → Local rules → **Mushroom picking bans**
+  is on and picking is closed. With **Mushroom picking bans** off, the picker keeps the rule and
+  shows "Sharing is on although picking is banned today" (or "at night") with a **Change** link to
+  that page.
 - **Map data** and the forecast sheet credit Open-Meteo (CC BY 4.0) while shown, and credit
   OpenStreetMap while forest leaf types are shown.
 - Tapping a 0.1° cell's centre badge opens **Foraging forecast**, showing the 14-day rain and 7-day
@@ -499,10 +503,13 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   data is available, in-season species sorted with species matching that forest type first, local
   picking rules, and **View place** to open its OpenStreetMap page).
 - When a cell is tapped online, the app looks up the country and state/canton of that 0.1° cell's
-  centre once per session via Search (Photon `/reverse`). When Settings → Privacy → **Follow local
-  rules** is on (the default) and local law closes picking today or at night, the sheet highlights
+  centre once per session via Search (Photon `/reverse`). The local rule itself is always shown,
+  whether **Mushroom picking bans** is on or off. When Settings → Local rules → **Mushroom picking
+  bans** is on (the default) and local law closes picking today or at night, the sheet highlights
   **Picking closed today** (or **Picking closed at night**) and mutes the rating pill; turning
-  **Follow local rules** off shows the same rule as a reminder without marking the sheet closed.
+  **Mushroom picking bans** off shows the same rule under "Sharing is on although picking is banned
+  today" (or "at night") with a **Change** link to Settings → Local rules → **Mushroom picking
+  bans**, without marking the sheet closed or disabling **Share here**.
   When Photon cannot be reached or the app has no rule for that region, the general reminder stays.
 - When no Open-Meteo server answers for a cell in view, or no Overpass server answers for a
   forest cell at zoom 14 or closer, the map's notice says "Can't reach the foraging forecast" and

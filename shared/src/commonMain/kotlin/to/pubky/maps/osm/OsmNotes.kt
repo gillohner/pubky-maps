@@ -6,10 +6,8 @@ import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
-import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
@@ -24,7 +22,11 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.net.OfflineModeGate
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.ResponseSizeLimit
 import to.pubky.maps.net.isOfflineMode
+import to.pubky.maps.net.readLimitedText
+import to.pubky.maps.net.submitFormLimited
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
 import to.pubky.maps.write.codePointCount
@@ -169,27 +171,32 @@ class HttpOsmNotes(
         var reachedOne = false
         for (server in servers()) {
             try {
-                val response =
-                    client.submitForm(osmNotesUrl(server), form) {
+                val answered =
+                    client.submitFormLimited(osmNotesUrl(server), form, ResponseLimits.SMALL_JSON_BYTES, block = {
                         header(HttpHeaders.Accept, "application/json")
-                    }
-                val status = response.status
-                // The API says why it refuses in its "Error" header ("No text was given", "Text is too long").
-                val error = response.headers["Error"]?.trim()?.ifEmpty { null }
-                when {
-                    // A 2xx that is not a new note (a web page, an empty answer) made none: the next server.
-                    status.isSuccess() && isNewNote(response) -> {
-                        return NoteAnswer.Sent
-                    }
+                    }) { response ->
+                        val status = response.status
+                        // The API says why it refuses in its "Error" header ("No text was given", "Text is too long").
+                        val error = response.headers["Error"]?.trim()?.ifEmpty { null }
+                        when {
+                            // A 2xx that is not a new note (a web page, an empty answer) made none: the next server.
+                            status.isSuccess() && isNewNote(response) -> {
+                                NoteAnswer.Sent
+                            }
 
-                    status.value in 400..499 && status != HttpStatusCode.TooManyRequests && error != null -> {
-                        return NoteAnswer.Refused(error)
-                    }
+                            status.value in 400..499 && status != HttpStatusCode.TooManyRequests && error != null -> {
+                                NoteAnswer.Refused(
+                                    error,
+                                )
+                            }
 
-                    else -> {
-                        reachedOne = true
+                            else -> {
+                                null
+                            }
+                        }
                     }
-                }
+                if (answered != null) return answered
+                reachedOne = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: HttpRequestTimeoutException) {
@@ -216,11 +223,12 @@ class HttpOsmNotes(
 
 /**
  * Whether a 2xx is the note the API made: its body is a GeoJSON `Feature` (the API answers a new note
- * with it). Anything else, such as a web page or an empty answer, made no note. The body is already
- * read when the request returns (Ktor keeps a non-streamed body), so reading it here cannot time out.
+ * with it). Anything else, such as a web page or an empty answer, made no note. Reading is streamed
+ * up to [ResponseLimits.SMALL_JSON_BYTES], so an oversized body fails instead of buffering, and a
+ * stalled body read times out cleanly into [NoteAnswer.NoAnswer].
  */
 private suspend fun isNewNote(response: HttpResponse): Boolean {
-    val body = response.bodyAsText()
+    val body = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
     val feature = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()
     return (feature?.get("type") as? JsonPrimitive)?.content == "Feature"
 }
@@ -250,6 +258,7 @@ internal fun osmHttpClient(
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
         install(OfflineModeGate)
+        install(ResponseSizeLimit) { maxBytes = ResponseLimits.SMALL_JSON_BYTES }
         install(UserAgent) { agent = searchUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = connectTimeoutMs

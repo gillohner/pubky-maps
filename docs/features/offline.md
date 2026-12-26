@@ -405,8 +405,8 @@ How the query works:
 - It keeps the place-details tags together with `wikipedia`, `wikidata` and `wikivoyage` tags so
   **About** and **Travel guide** work for places without a Pinakes card (fetched online when the
   page opens).
-- It is one query that answers only those tags as CSV (a few MB for the largest area one download
-  may take) and ends with an end line.
+- It is one query that answers only those tags as CSV (up to 32 MiB; the largest 46×46 z14 area
+  measured 16,515,295 B in Paris) and ends with an end line.
 - An answer a server cut off goes to the next server, and so does an empty one. A server may hold
   one region only: the first default, dresel.systems, holds Europe.
 - An area is kept with no details only when every server answered it empty.

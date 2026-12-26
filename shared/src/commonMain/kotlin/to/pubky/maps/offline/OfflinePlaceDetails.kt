@@ -4,10 +4,6 @@ import app.cash.sqldelight.db.SqlDriver
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
-import io.ktor.client.request.forms.submitForm
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -31,6 +27,9 @@ import kotlinx.serialization.builtins.serializer
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.net.OfflineModeGate
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.ResponseSizeLimit
+import to.pubky.maps.net.submitFormLimited
 import to.pubky.maps.offline.db.DetailsInBox
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import to.pubky.maps.place.GeoBox
@@ -51,10 +50,10 @@ import to.pubky.maps.place.isWheelchairPlaceKind
 import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.place.veganFromFacts
 import to.pubky.maps.place.wheelchairFromFacts
-import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.readSearchTextOrThrow
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
 import kotlin.math.abs
@@ -241,8 +240,8 @@ class OfflinePlaceDetails(
 /**
  * The details of an area's places from Overpass, through its server list ([servers], read at every
  * request, so a settings change applies to the next one): one query for the named elements in the
- * area with any of [OVERPASS_DETAIL_KEYS], as tab-separated lines of only those tags (a few MB for the
- * largest area one download may take, where JSON of all their tags is several times more). An answer
+ * area with any of [OVERPASS_DETAIL_KEYS], as tab-separated lines of only those tags (up to 32 MiB; the
+ * largest 46×46 z14 area measured 16,515,295 B in Paris, where JSON of all tags is several times more). An answer
  * that does not end with the query's end line was cut off (a timeout or memory limit on the server)
  * and moves on to the next server, as does an error status; a 429 skips the server for a while
  * ([ServerFallback]). An empty answer moves on too, as a server may hold one region only
@@ -261,16 +260,14 @@ class OverpassPlaceDetails(
         var empty = 0
         val answer =
             fallback.first(servers) { server ->
-                val response = client.submitForm(server, parameters { append("data", overpassDetailsQuery(tileBounds(bounds))) })
-                if (!response.status.isSuccess()) {
-                    val retryAfter =
-                        response.headers[HttpHeaders.RetryAfter]
-                            ?.trim()
-                            ?.toLongOrNull()
-                            ?.seconds
-                    throw SearchHttpException(response.status.value, retryAfter)
-                }
-                val text = response.bodyAsText()
+                val text =
+                    client.submitFormLimited(
+                        server,
+                        parameters { append("data", overpassDetailsQuery(tileBounds(bounds))) },
+                        ResponseLimits.OVERPASS_AREA_BYTES,
+                    ) { response ->
+                        response.readSearchTextOrThrow(ResponseLimits.OVERPASS_AREA_BYTES)
+                    }
                 val details = withContext(Dispatchers.Default) { parseOverpassDetails(text) } ?: throw OverpassCutOff()
                 if (details.isEmpty()) {
                     empty++
@@ -433,12 +430,13 @@ internal fun overpassRecords(text: String): Sequence<List<String>> =
 /**
  * The HTTP client for Overpass: the platform engine and the app's User-Agent (`PubkyMaps/<version>`,
  * as the public Overpass servers ask apps to identify themselves), with room for a query of up to
- * [QUERY_TIMEOUT_S] seconds and its answer of a few MB.
+ * [QUERY_TIMEOUT_S] seconds and its answer up to [ResponseLimits.OVERPASS_AREA_BYTES].
  */
 fun overpassHttpClient(appVersion: String): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
         install(OfflineModeGate)
+        install(ResponseSizeLimit) { maxBytes = ResponseLimits.OVERPASS_AREA_BYTES }
         install(UserAgent) { agent = searchUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = 15_000

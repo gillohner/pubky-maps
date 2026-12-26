@@ -1,25 +1,22 @@
 package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.request.post
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.contentType
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.getLimited
+import to.pubky.maps.net.postLimited
 import to.pubky.maps.search.PINAKES_RESOLVES_OSM
 import to.pubky.maps.search.PINAKES_RESOLVES_WEB
 import to.pubky.maps.search.PinakesLimits
@@ -28,9 +25,10 @@ import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.mayResolve
 import to.pubky.maps.search.parameter
+import to.pubky.maps.search.postSearchText
+import to.pubky.maps.search.readSearchTextOrThrow
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * What the place page and the map's Pubky places layer read: Pinakes (cards, places in an area) and
@@ -237,18 +235,18 @@ class HttpPlaceData(
         // would end the read there: it is not asked, and the next one that reads them is.
         previews.first(pinakesServers().filter { mayResolve(pinakesResolves(it), kind) }) { server ->
             val body = JsonObject(mapOf("uri" to JsonPrimitive(uri)))
-            val response =
-                client.post(url(server, "v1", "resolve")) {
-                    header(HttpHeaders.Accept, "application/json")
-                    contentType(ContentType.Application.Json)
-                    setBody(body.toString())
+            client.postLimited(url(server, "v1", "resolve"), ResponseLimits.SEARCH_AND_PLACE_BYTES, block = {
+                headers.append(HttpHeaders.Accept, "application/json")
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }) { response ->
+                // A link it refuses (no scheme, too long): no card, not a failure. A server without the route (404, 405) hands over.
+                if (response.status.value in NO_PREVIEW) {
+                    null
+                } else {
+                    val json = response.readSearchTextOrThrow(ResponseLimits.SEARCH_AND_PLACE_BYTES)
+                    withContext(Dispatchers.Default) { parseResolvedCard(json) }
                 }
-            // A link it refuses (no scheme, too long): no card, not a failure. A server without the route (404, 405) hands over.
-            if (response.status.value in NO_PREVIEW) {
-                null
-            } else {
-                val json = response.bodyOrThrow()
-                withContext(Dispatchers.Default) { parseResolvedCard(json) }
             }
         }
 
@@ -323,34 +321,17 @@ class HttpPlaceData(
         }
 
     /** The body of a 2xx answer, null on 404; any other status is a failure of the server. */
-    private suspend fun getOrNull(url: String): String? {
-        val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
-        if (response.status == HttpStatusCode.NotFound) return null
-        return response.bodyOrThrow()
-    }
+    private suspend fun getOrNull(url: String): String? =
+        client.getLimited(url, ResponseLimits.SEARCH_AND_PLACE_BYTES, block = {
+            headers.append(HttpHeaders.Accept, "application/json")
+        }) { response ->
+            if (response.status == HttpStatusCode.NotFound) null else response.readSearchTextOrThrow(ResponseLimits.SEARCH_AND_PLACE_BYTES)
+        }
 
     private suspend fun post(
         url: String,
         json: String,
-    ): String =
-        client
-            .post(url) {
-                header(HttpHeaders.Accept, "application/json")
-                contentType(ContentType.Application.Json)
-                setBody(json)
-            }.bodyOrThrow()
-
-    private suspend fun HttpResponse.bodyOrThrow(): String {
-        if (!status.isSuccess()) {
-            val retryAfter =
-                headers[HttpHeaders.RetryAfter]
-                    ?.trim()
-                    ?.toLongOrNull()
-                    ?.seconds
-            throw SearchHttpException(status.value, retryAfter)
-        }
-        return bodyAsText()
-    }
+    ): String = client.postSearchText(url, json, ResponseLimits.SEARCH_AND_PLACE_BYTES)
 
     private fun url(
         server: String,

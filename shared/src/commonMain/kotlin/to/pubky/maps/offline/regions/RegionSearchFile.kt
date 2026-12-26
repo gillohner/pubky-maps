@@ -13,6 +13,9 @@ import to.pubky.maps.offline.WordSearch
 import to.pubky.maps.offline.until
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.TimedBitcoin
+import to.pubky.maps.place.TimedVegan
+import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.hasBitcoinFromFacts
@@ -833,18 +836,32 @@ internal class RegionSearchFile private constructor(
      * hold a `wheelchair` value the app reads (`yes`, `designated`, `limited`, `no`), read through
      * the file's place grid cells and joined with `details`. Streets, paths and platforms are left out.
      */
-    fun wheelchairIn(box: GeoBox): List<WheelchairPlace> =
-        detailsPlacesIn(box, "d.facts LIKE '%\"wheelchair\"%'") { osm, lat, lon, name, kind, facts ->
-            if (kind != null && !isWheelchairPlaceKind(kind.key, kind.value, kind.line)) return@detailsPlacesIn null
-            val access = wheelchairFromFacts(facts) ?: return@detailsPlacesIn null
-            WheelchairPlace(
-                osm = osm,
-                lat = lat,
-                lon = lon,
-                name = name,
-                access = access,
-                toilets = kind?.key == "amenity" && kind.value == "toilets",
-            )
+    fun wheelchairIn(box: GeoBox): List<WheelchairPlace> = timedWheelchairIn(box, 0L).mapNotNull { it.place }
+
+    /**
+     * Every qualifying element in [box] (`south <= lat < north`, `west <= lon < east`) with kept
+     * `details`, paired with [fetchedAt] (`place = null` when its `details` hold no readable
+     * `wheelchair` value, so a newer region suppresses older sources' badges for that element).
+     * Streets, paths and platforms are left out.
+     */
+    fun timedWheelchairIn(
+        box: GeoBox,
+        fetchedAt: Long,
+    ): List<TimedWheelchair> =
+        timedDetailsIn(box, "d.facts LIKE '%\"wheelchair\"%'") { osm, lat, lon, name, kind, facts ->
+            if (kind != null && !isWheelchairPlaceKind(kind.key, kind.value, kind.line)) return@timedDetailsIn null
+            val place =
+                facts?.let(::wheelchairFromFacts)?.let { access ->
+                    WheelchairPlace(
+                        osm = osm,
+                        lat = lat,
+                        lon = lon,
+                        name = name,
+                        access = access,
+                        toilets = kind?.key == "amenity" && kind.value == "toilets",
+                    )
+                }
+            TimedWheelchair(osm, place, fetchedAt)
         }.distinctBy { it.osm }
 
     /**
@@ -852,10 +869,22 @@ internal class RegionSearchFile private constructor(
      * hold a bitcoin acceptance tag (`currency:XBT`, `payment:lightning*`, `payment:onchain`), read
      * through the file's place grid cells and joined with `details`. Lines and routes are left out.
      */
-    fun bitcoinIn(box: GeoBox): List<BitcoinPlace> =
-        detailsPlacesIn(box, BITCOIN_FACTS_SQL) { osm, lat, lon, name, kind, facts ->
-            if (kind?.line == true || kind?.key == "route") return@detailsPlacesIn null
-            if (hasBitcoinFromFacts(facts)) osmBitcoinPlace(osm, lat, lon, name) else null
+    fun bitcoinIn(box: GeoBox): List<BitcoinPlace> = timedBitcoinIn(box, 0L).mapNotNull { it.place }
+
+    /**
+     * Every qualifying element in [box] (`south <= lat < north`, `west <= lon < east`) with kept
+     * `details`, paired with [fetchedAt] (`place = null` when its `details` hold no bitcoin
+     * acceptance tag, so a newer region suppresses older sources' badges for that element). Lines
+     * and routes are left out.
+     */
+    fun timedBitcoinIn(
+        box: GeoBox,
+        fetchedAt: Long,
+    ): List<TimedBitcoin> =
+        timedDetailsIn(box, BITCOIN_FACTS_SQL) { osm, lat, lon, name, kind, facts ->
+            if (kind?.line == true || kind?.key == "route") return@timedDetailsIn null
+            val place = if (facts != null && hasBitcoinFromFacts(facts)) osmBitcoinPlace(osm, lat, lon, name) else null
+            TimedBitcoin(osm, place, fetchedAt)
         }.distinctBy { it.osm }
 
     /**
@@ -863,17 +892,33 @@ internal class RegionSearchFile private constructor(
      * hold a `diet:vegan` value the app reads (`only`, `yes`, `limited`), read through the file's
      * place grid cells and joined with `details`. Streets, paths and platforms are left out.
      */
-    fun veganIn(box: GeoBox): List<VeganPlace> =
-        detailsPlacesIn(box, "d.facts LIKE '%\"diet:vegan\"%'") { osm, lat, lon, name, kind, facts ->
-            if (kind != null && !isPoiDetailsKind(kind.key, kind.value, kind.line)) return@detailsPlacesIn null
-            val vegan = veganFromFacts(facts) ?: return@detailsPlacesIn null
-            VeganPlace(osm = osm, lat = lat, lon = lon, name = name, vegan = vegan)
+    fun veganIn(box: GeoBox): List<VeganPlace> = timedVeganIn(box, 0L).mapNotNull { it.place }
+
+    /**
+     * Every qualifying element in [box] (`south <= lat < north`, `west <= lon < east`) with kept
+     * `details`, paired with [fetchedAt] (`place = null` when its `details` hold no readable
+     * `diet:vegan` value, so a newer region suppresses older sources' badges for that element).
+     * Streets, paths and platforms are left out.
+     */
+    fun timedVeganIn(
+        box: GeoBox,
+        fetchedAt: Long,
+    ): List<TimedVegan> =
+        timedDetailsIn(box, "d.facts LIKE '%\"diet:vegan\"%'") { osm, lat, lon, name, kind, facts ->
+            if (kind != null && !isPoiDetailsKind(kind.key, kind.value, kind.line)) return@timedDetailsIn null
+            val place =
+                facts?.let(::veganFromFacts)?.let { vegan ->
+                    VeganPlace(osm = osm, lat = lat, lon = lon, name = name, vegan = vegan)
+                }
+            TimedVegan(osm, place, fetchedAt)
         }.distinctBy { it.osm }
 
-    private inline fun <T : Any> detailsPlacesIn(
+    // SQLite filters the JSON string in C and leaves non-matching rows as NULL so large detail
+    // blobs without the layer's tag are neither allocated nor parsed while still yielding a decision.
+    private inline fun <T : Any> timedDetailsIn(
         box: GeoBox,
         factsFilterSql: String,
-        crossinline build: (osm: OsmId, lat: Double, lon: Double, name: String?, kind: Kind?, facts: String) -> T?,
+        crossinline build: (osm: OsmId, lat: Double, lon: Double, name: String?, kind: Kind?, facts: String?) -> T?,
     ): List<T> {
         val cells = Cells.of(box, this) ?: return emptyList()
         val southE7 = e7(box.south)
@@ -882,10 +927,11 @@ internal class RegionSearchFile private constructor(
         val eastE7 = e7(box.east)
         return db
             .query(
-                "$BAND SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.kind, d.facts " +
+                "$BAND SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.kind, " +
+                    "CASE WHEN ($factsFilterSql) THEN d.facts ELSE NULL END " +
                     "FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
                     "CROSS JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type " +
-                    "WHERE p.lat >= ? AND p.lat < ? AND p.lon >= ? AND p.lon < ? AND ($factsFilterSql)",
+                    "WHERE p.lat >= ? AND p.lat < ? AND p.lon >= ? AND p.lon < ?",
                 cells.args + listOf(southE7, northE7, westE7, eastE7),
             ) { row ->
                 val osm = osmOf(row.long(0), row.long(1)) ?: return@query null
@@ -893,7 +939,7 @@ internal class RegionSearchFile private constructor(
                 val lon = (row.long(3) ?: return@query null) / E7
                 val name = row.text(4)?.trim()?.ifEmpty { null }
                 val kind = kinds[row.long(5)]
-                val facts = row.text(6) ?: return@query null
+                val facts = row.text(6)
                 build(osm, lat, lon, name, kind, facts)
             }.filterNotNull()
     }

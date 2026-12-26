@@ -7,10 +7,8 @@ import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.fromHttpToGmtDate
 import io.ktor.http.toHttpDate
@@ -30,6 +28,10 @@ import to.pubky.maps.config.AerialBorderColor
 import to.pubky.maps.config.aerialBorderColorOf
 import to.pubky.maps.config.isBlankAerialTileCandidate
 import to.pubky.maps.net.OfflineMode
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.ResponseSizeLimit
+import to.pubky.maps.net.getLimited
+import to.pubky.maps.net.readLimitedBytes
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
 import kotlin.time.Clock
@@ -226,9 +228,9 @@ class OfflineMapResources(
         shortTimeout: Boolean,
     ): FetchResult {
         val targetUrl = rewriteUrl?.invoke(url) ?: url
-        val response =
+        val load =
             try {
-                client.get(targetUrl) {
+                client.getLimited(targetUrl, ResponseLimits.MAP_RESOURCE_BYTES, block = {
                     priorEtag?.let { header(HttpHeaders.IfNoneMatch, it) }
                     priorModified?.let { header(HttpHeaders.IfModifiedSince, GMTDate(it.toEpochMilliseconds()).toHttpDate()) }
                     range?.let { header(HttpHeaders.Range, "bytes=${it.first}-${it.last}") }
@@ -239,6 +241,88 @@ class OfflineMapResources(
                             socketTimeoutMillis = STYLE_WITH_COPY_REQUEST_TIMEOUT_MS
                         }
                     }
+                }) { response ->
+                    val modified = response.date(HttpHeaders.LastModified)
+                    val expires = response.expires()
+                    // As MapLibre reads Cache-Control (http_header.cpp): no-cache does not hold a copy back.
+                    val mustRevalidate = response.cacheControl().any { it == "must-revalidate" }
+                    when (val status = response.status.value) {
+                        200, 206 -> {
+                            val bytes = response.readLimitedBytes(ResponseLimits.MAP_RESOURCE_BYTES)
+                            val filtered =
+                                if (isBlankAerialTileCandidate(url)) {
+                                    withContext(Dispatchers.Default) { aerialTileFilter(url, bytes) }
+                                } else {
+                                    AerialTileFilter.Keep
+                                }
+                            when (filtered) {
+                                AerialTileFilter.Empty -> {
+                                    MapResourceLoad.NoContent(modified, expires)
+                                }
+
+                                is AerialTileFilter.TransparentPng -> {
+                                    MapResourceLoad.Bytes(
+                                        bytes = filtered.bytes,
+                                        etag = response.headers[HttpHeaders.ETag],
+                                        mustRevalidate = mustRevalidate,
+                                        modified = modified,
+                                        expires = expires,
+                                    )
+                                }
+
+                                AerialTileFilter.Keep -> {
+                                    MapResourceLoad.Bytes(
+                                        bytes = bytes,
+                                        etag = response.headers[HttpHeaders.ETag],
+                                        mustRevalidate = mustRevalidate,
+                                        modified = modified,
+                                        expires = expires,
+                                    )
+                                }
+                            }
+                        }
+
+                        // The map has no copy yet (it was held back to revalidate): unchanged, it is the data,
+                        // as MapLibre's own client answers (online_file_source.cpp).
+                        304 if priorData != null -> {
+                            MapResourceLoad.Bytes(
+                                bytes = priorData,
+                                etag = response.headers[HttpHeaders.ETag] ?: priorEtag,
+                                mustRevalidate = mustRevalidate,
+                                modified = modified ?: priorModified,
+                                expires = expires,
+                            )
+                        }
+
+                        204 -> {
+                            MapResourceLoad.NoContent(modified, expires)
+                        }
+
+                        304 -> {
+                            MapResourceLoad.NotModified(modified, expires)
+                        }
+
+                        404 -> {
+                            MapResourceLoad.Failed(MapResourceError.NotFound, "Not found", modified = modified, expires = expires)
+                        }
+
+                        429 -> {
+                            val retryAfter =
+                                response.headers[HttpHeaders.RetryAfter]
+                                    ?.trim()
+                                    ?.toLongOrNull()
+                                    ?.let { clock.now() + it.seconds }
+                            MapResourceLoad.Failed(MapResourceError.RateLimit, "The map server is busy", retryAfter)
+                        }
+
+                        in 500..599 -> {
+                            MapResourceLoad.Failed(MapResourceError.Server, "The map server failed (HTTP $status)")
+                        }
+
+                        else -> {
+                            MapResourceLoad.Failed(MapResourceError.Other, "The map server refused (HTTP $status)")
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -247,88 +331,6 @@ class OfflineMapResources(
                     MapResourceLoad.Failed(MapResourceError.Connection, e.message ?: "No connection"),
                     timedOut = isTimeout(e),
                 )
-            }
-        val modified = response.date(HttpHeaders.LastModified)
-        val expires = response.expires()
-        // As MapLibre reads Cache-Control (http_header.cpp): no-cache does not hold a copy back.
-        val mustRevalidate = response.cacheControl().any { it == "must-revalidate" }
-        val load =
-            when (val status = response.status.value) {
-                200, 206 -> {
-                    val bytes = response.readRawBytes()
-                    val filtered =
-                        if (isBlankAerialTileCandidate(url)) {
-                            withContext(Dispatchers.Default) { aerialTileFilter(url, bytes) }
-                        } else {
-                            AerialTileFilter.Keep
-                        }
-                    when (filtered) {
-                        AerialTileFilter.Empty -> {
-                            MapResourceLoad.NoContent(modified, expires)
-                        }
-
-                        is AerialTileFilter.TransparentPng -> {
-                            MapResourceLoad.Bytes(
-                                bytes = filtered.bytes,
-                                etag = response.headers[HttpHeaders.ETag],
-                                mustRevalidate = mustRevalidate,
-                                modified = modified,
-                                expires = expires,
-                            )
-                        }
-
-                        AerialTileFilter.Keep -> {
-                            MapResourceLoad.Bytes(
-                                bytes = bytes,
-                                etag = response.headers[HttpHeaders.ETag],
-                                mustRevalidate = mustRevalidate,
-                                modified = modified,
-                                expires = expires,
-                            )
-                        }
-                    }
-                }
-
-                // The map has no copy yet (it was held back to revalidate): unchanged, it is the data,
-                // as MapLibre's own client answers (online_file_source.cpp).
-                304 if priorData != null -> {
-                    MapResourceLoad.Bytes(
-                        bytes = priorData,
-                        etag = response.headers[HttpHeaders.ETag] ?: priorEtag,
-                        mustRevalidate = mustRevalidate,
-                        modified = modified ?: priorModified,
-                        expires = expires,
-                    )
-                }
-
-                204 -> {
-                    MapResourceLoad.NoContent(modified, expires)
-                }
-
-                304 -> {
-                    MapResourceLoad.NotModified(modified, expires)
-                }
-
-                404 -> {
-                    MapResourceLoad.Failed(MapResourceError.NotFound, "Not found", modified = modified, expires = expires)
-                }
-
-                429 -> {
-                    val retryAfter =
-                        response.headers[HttpHeaders.RetryAfter]
-                            ?.trim()
-                            ?.toLongOrNull()
-                            ?.let { clock.now() + it.seconds }
-                    MapResourceLoad.Failed(MapResourceError.RateLimit, "The map server is busy", retryAfter)
-                }
-
-                in 500..599 -> {
-                    MapResourceLoad.Failed(MapResourceError.Server, "The map server failed (HTTP $status)")
-                }
-
-                else -> {
-                    MapResourceLoad.Failed(MapResourceError.Other, "The map server refused (HTTP $status)")
-                }
             }
         return FetchResult(load)
     }
@@ -411,6 +413,7 @@ expect fun filterAerialTileBorder(
 fun offlineHttpClient(appVersion: String): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
+        install(ResponseSizeLimit) { maxBytes = ResponseLimits.MAP_RESOURCE_BYTES }
         install(UserAgent) { agent = searchUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = 10_000

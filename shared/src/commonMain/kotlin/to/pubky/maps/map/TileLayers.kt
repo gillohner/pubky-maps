@@ -1,9 +1,7 @@
 package to.pubky.maps.map
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
 import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -19,14 +17,15 @@ import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.isRegionalSatellite
 import to.pubky.maps.config.regionalProbeTile
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.getLimited
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.throwIfNotSuccess
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
 import kotlin.math.roundToLong
-import kotlin.time.Duration.Companion.seconds
 
 /** Half the Web Mercator world width in metres (EPSG:3857). */
 private const val MERCATOR_HALF_WORLD_M = 20037508.342789244
@@ -103,13 +102,11 @@ class HttpTileProbe(
 ) : TileProbe {
     override suspend fun probe(template: String) {
         val url = tileUrl(template, PROBE_Z, PROBE_X, PROBE_Y)
-        val response = client.get(rewriteUrl?.invoke(url) ?: url)
-        if (!response.status.isSuccess()) {
-            val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
-            throw SearchHttpException(response.status.value, retryAfter?.seconds)
+        client.getLimited(rewriteUrl?.invoke(url) ?: url, ResponseLimits.MAP_RESOURCE_BYTES) { response ->
+            response.throwIfNotSuccess()
+            val type = response.headers[HttpHeaders.ContentType].orEmpty()
+            require(type.startsWith("image/") || type.startsWith("application/octet-stream")) { "Not a tile: $type" }
         }
-        val type = response.headers[HttpHeaders.ContentType].orEmpty()
-        require(type.startsWith("image/") || type.startsWith("application/octet-stream")) { "Not a tile: $type" }
     }
 }
 

@@ -154,11 +154,15 @@ fun tileIdOf(id: JsonPrimitive?): Long? {
 /** The tile ids of every place of [places] that is an OpenStreetMap element. */
 fun tileIdsOf(places: List<MapPlace>): List<Long> = places.mapNotNull { osmIdFromUrl(it.uri) }.flatMap(::tileIdsOf).distinct()
 
-/** A base map point of interest drawn highlighted: the Pubky place it is, its tile ids and its kind. */
+/**
+ * A base map point of interest drawn highlighted: the Pubky place it is, its tile ids, its kind,
+ * and the base style [sources] whose tiles held it.
+ */
 data class PoiHighlight(
     val place: MapPlace,
     val tileIds: List<Long>,
     val kind: PlaceKind,
+    val sources: Set<String> = emptySet(),
 )
 
 /** The Pubky places in view: those the base map has as a point of interest, highlighted, and the others, as dots. */
@@ -173,11 +177,13 @@ data class PubkyPois(
 /**
  * Splits [places] by [found], the base map's features (by tile id, with their properties) that are
  * one of them: a place found there is highlighted, once, with the kind Pinakes gives it (its OSM
- * category, else its schema.org type), else the tile's; every other place stays a dot.
+ * category, else its schema.org type), else the tile's, and the base style sources in
+ * [foundSources]; every other place stays a dot.
  */
 fun pubkyPois(
     places: List<MapPlace>,
     found: Map<Long, Map<String, String>>,
+    foundSources: Map<Long, Set<String>> = emptyMap(),
 ): PubkyPois {
     if (found.isEmpty()) return PubkyPois(dots = places)
     val highlights = mutableListOf<PoiHighlight>()
@@ -187,12 +193,48 @@ fun pubkyPois(
         val osm = osmIdFromUrl(place.uri)
         val ids = osm?.let(::tileIdsOf).orEmpty().filter { it in found }
         when {
-            ids.isEmpty() -> dots += place
-            seen.add(osm!!) -> highlights += PoiHighlight(place, ids, place.kind() ?: kindOfTileFeature(found.getValue(ids.first())))
+            ids.isEmpty() -> {
+                dots += place
+            }
+
+            seen.add(osm!!) -> {
+                val sources = ids.flatMap { foundSources[it].orEmpty() }.toSet()
+                highlights +=
+                    PoiHighlight(
+                        place = place,
+                        tileIds = ids,
+                        kind = place.kind() ?: kindOfTileFeature(found.getValue(ids.first())),
+                        sources = sources,
+                    )
+            }
         }
     }
     return PubkyPois(highlights, dots)
 }
+
+/**
+ * The [highlights] whose base style source is among [drawnSources]. Highlights without a known
+ * source or whose source is not drawn (for example when `getBaseSource` returns null mid style
+ * switch) are left out so an unhandled tap cannot open an undrawn highlight by its point.
+ */
+fun drawnHighlights(
+    highlights: List<PoiHighlight>,
+    drawnSources: Set<String>,
+): List<PoiHighlight> = highlights.filter { it.sources.any(drawnSources::contains) }
+
+/** The distinct base source ids from [poiSources] that [lookup] currently resolves as vector sources. */
+internal inline fun <S> resolveVectorSources(
+    poiSources: List<PoiSource>,
+    lookup: (String) -> S?,
+): Map<String, S> =
+    buildMap {
+        val seen = HashSet<String>()
+        for (poiSource in poiSources) {
+            if (!seen.add(poiSource.source)) continue
+            val resolved = lookup(poiSource.source) ?: continue
+            put(poiSource.source, resolved)
+        }
+    }
 
 /**
  * The kind Pinakes gives a place: its OSM category, or its schema.org type with its ancestors (a

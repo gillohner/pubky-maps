@@ -18,7 +18,7 @@ class SettingsCodecTest {
             .withServerRemoved(Service.PkarrRelay, "https://pkarr.pubky.org")
             .withStorage(DataKind.CheckIns, StorageChoice.Public)
             .withOpenIn(OpenInApp.Waze, false)
-            .copy(followLocalRules = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark, typedPosts = true)
+            .copy(mushroomPickingBans = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark, typedPosts = true)
             .copy(regionsWifiOnly = false, regionsOnRemovable = true)
             .copy(mapType = MapType.Satellite)
             .withDetail(MapDetail.Hiking, true)
@@ -76,8 +76,9 @@ class SettingsCodecTest {
         val text = codec.encode(AppSettings().withOpenIn(OpenInApp.Waze, false).withOpenIn(OpenInApp.Waze, true))
 
         assertFalse("waze" in text, text)
+        assertFalse("mushroomPickingBans" in text, text)
         assertFalse("followLocalRules" in text, text)
-        assertTrue("\"followLocalRules\": false" in codec.encode(AppSettings(followLocalRules = false)))
+        assertTrue("\"mushroomPickingBans\": false" in codec.encode(AppSettings(mushroomPickingBans = false)))
         assertFalse("voiceGuidance" in text, text)
         assertTrue("\"voiceGuidance\": false" in codec.encode(AppSettings(voiceGuidance = false)))
         assertFalse("streetPhotosLayer" in text, text)
@@ -198,7 +199,7 @@ class SettingsCodecTest {
               },
               "storage": { "lists": "public", "voice_notes": "public" },
               "openIn": { "waze": false, "magic_earth": true },
-              "followLocalRules": false,
+              "mushroomPickingBans": false,
               "theme": "sepia"
             }
             """.trimIndent()
@@ -208,7 +209,7 @@ class SettingsCodecTest {
         assertEquals(listOf(ServerEntry("Own", "https://photon.example.org")), settings.servers[Service.Photon])
         assertEquals(StorageChoice.Public, settings.storage(DataKind.Lists))
         assertFalse(settings.isOpenInEnabled(OpenInApp.Waze))
-        assertFalse(settings.followLocalRules)
+        assertFalse(settings.mushroomPickingBans)
         assertEquals(setOf(Service.Photon), settings.serverOverrides.keys)
     }
 
@@ -243,8 +244,27 @@ class SettingsCodecTest {
     }
 
     @Test
+    fun version1FollowLocalRulesMigratesToMushroomPickingBansOnly() {
+        val migratedOff = codec.decode("""{ "schemaVersion": 1, "followLocalRules": false }""")
+        assertFalse(migratedOff.mushroomPickingBans)
+        val reencodedOff = codec.encode(migratedOff)
+        assertTrue("\"schemaVersion\": $SETTINGS_SCHEMA_VERSION" in reencodedOff, reencodedOff)
+        assertTrue("\"mushroomPickingBans\": false" in reencodedOff, reencodedOff)
+        assertFalse("followLocalRules" in reencodedOff, reencodedOff)
+
+        val migratedOn = codec.decode("""{ "schemaVersion": 1, "followLocalRules": true }""")
+        assertTrue(migratedOn.mushroomPickingBans)
+        val reencodedOn = codec.encode(migratedOn)
+        assertFalse("followLocalRules" in reencodedOn, reencodedOn)
+        assertFalse("mushroomPickingBans" in reencodedOn, reencodedOn)
+
+        val explicitWins = codec.decode("""{ "schemaVersion": 1, "followLocalRules": false, "mushroomPickingBans": true }""")
+        assertTrue(explicitWins.mushroomPickingBans)
+    }
+
+    @Test
     fun olderFilesAreMigratedOneVersionAtATime() {
-        // A future version 3 that renamed "follow_local_rules" (version 1) to "followLocalRules" in
+        // A future version 3 that renamed "follow_local_rules" (version 1) to "mushroomPickingBans" in
         // version 2, and "open_in" to "openIn" in version 3.
         val steps = mutableListOf<Int>()
         val migrations =
@@ -256,7 +276,7 @@ class SettingsCodecTest {
                                 .getValue("schemaVersion")
                                 .jsonPrimitive.content
                                 .toInt()
-                        JsonObject(doc - "follow_local_rules" + ("followLocalRules" to doc.getValue("follow_local_rules")))
+                        JsonObject(doc - "follow_local_rules" + ("mushroomPickingBans" to doc.getValue("follow_local_rules")))
                     },
                 2 to
                     SettingsMigration { doc ->
@@ -274,7 +294,7 @@ class SettingsCodecTest {
         val settings = v3.decode(v1File)
 
         assertEquals(listOf(1, 2), steps)
-        assertFalse(settings.followLocalRules)
+        assertFalse(settings.mushroomPickingBans)
         assertFalse(settings.isOpenInEnabled(OpenInApp.OsmAnd))
         assertTrue("\"schemaVersion\": 3" in v3.encode(settings))
     }
@@ -284,10 +304,10 @@ class SettingsCodecTest {
         val v2 =
             SettingsCodec(
                 schemaVersion = 2,
-                migrations = mapOf(1 to SettingsMigration { JsonObject(it + ("followLocalRules" to JsonPrimitive(false))) }),
+                migrations = mapOf(1 to SettingsMigration { JsonObject(it + ("mushroomPickingBans" to JsonPrimitive(false))) }),
             )
 
-        assertFalse(v2.decode("{}").followLocalRules)
+        assertFalse(v2.decode("{}").mushroomPickingBans)
     }
 
     @Test

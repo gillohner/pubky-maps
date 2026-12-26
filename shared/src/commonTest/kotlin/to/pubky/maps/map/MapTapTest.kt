@@ -114,9 +114,10 @@ class MapTapTest {
         uri: String,
         name: String,
         lon: Double = 16.3687,
+        sources: Set<String> = setOf("openmaptiles"),
     ): PoiHighlight {
         val place = MapPlace(uri = uri, name = name, lat = 48.2085, lon = lon, type = null, category = "amenity/cafe")
-        return PoiHighlight(place, tileIdsOf(listOf(place)), PlaceKind.Food)
+        return PoiHighlight(place, tileIdsOf(listOf(place)), PlaceKind.Food, sources)
     }
 
     private val cafeNode = highlight("https://www.openstreetmap.org/node/1520893645", "Conditorei Schober", lon = 16.3690)
@@ -153,5 +154,21 @@ class MapTapTest {
         assertNull(highlightOf(267370131, highlighted))
         assertNull(highlightOf(null, highlighted))
         assertNull(highlightOf(15208936451, emptyList()))
+    }
+
+    @Test
+    fun anUndrawnHighlightDoesNotCountByItsPointOnAnUnhandledTap() {
+        val highlighted = listOf(cafeNode)
+        val project: (Double, Double) -> DpOffset = { _, _ -> DpOffset(205.0.dp, 457.5.dp) }
+        val neighbour = listOf(at(205.0, 448.0, shoes))
+        // Drawn on openmaptiles: the highlight wins at its point.
+        assertEquals(
+            cafeNode.place.toPlaceRef(),
+            tapTarget(tap, slop, highlightsByPoint(drawnHighlights(highlighted, setOf("openmaptiles")), project), neighbour),
+        )
+        // Missing base source (e.g. getBaseSource returned null mid style switch): falls back to the neighbour or null.
+        val undrawn = highlightsByPoint(drawnHighlights(highlighted, emptySet()), project)
+        assertEquals(shoes, tapTarget(tap, slop, undrawn, neighbour))
+        assertNull(tapTarget(tap, slop, undrawn, emptyList()))
     }
 }

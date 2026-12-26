@@ -1,7 +1,10 @@
 package to.pubky.maps.offline
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -11,6 +14,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -46,6 +50,15 @@ class OfflineMapsTest {
 
         /** While set, a delete waits until it is completed (MapLibre's delete runs on its own thread). */
         var deleteGate: CompletableDeferred<Unit>? = null
+
+        /** While true, [delete] yields before deleting, as an async store call does. */
+        var suspendOnDelete = false
+
+        /** Gates [create] for a style URL until completed. */
+        val createGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
+        /** A style whose [resume] throws [CancellationException]. */
+        var cancelOnResume: String? = null
 
         /** While true, metadata set is listed only at [listHeld], as MapLibre lists it after the call returns. */
         var holdListing = false
@@ -84,6 +97,7 @@ class OfflineMapsTest {
             metadata: PackMetadata,
         ): Any {
             if (failCreate == styleUrl) error("disk full")
+            createGates[styleUrl]?.await()
             whileCreating(styleUrl)
             val pack = Pack(styleUrl)
             packs.value = PackStoreState.Ready(ready + StoredPack(pack, metadata, PackProgress(PackState.Paused), styleUrl))
@@ -104,6 +118,7 @@ class OfflineMapsTest {
 
         override fun resume(handle: Any) {
             val pack = ready.first { it.handle === handle }
+            if (cancelOnResume == pack.style) throw CancellationException("cancelled")
             val old = ready.firstOrNull { it.style == pack.style && it.metadata?.replacing != true }
             if (pack.metadata?.replacing == true && old != null) {
                 update(handle) {
@@ -121,6 +136,7 @@ class OfflineMapsTest {
         }
 
         override suspend fun delete(handle: Any) {
+            if (suspendOnDelete) yield()
             deleteGate?.await()
             if (failDelete || handle === failDeleteOf) error("disk full")
             deleted += (handle as Pack).styleUrl
@@ -650,6 +666,7 @@ class OfflineMapsTest {
             val (store, offline) = readyArea()
             store.linksAtOnce = false
             updateBothStyles(store)
+            val mostLight = mostShownOf(store, light)
             store.failDeleteOf = store.all().single { it.metadata?.replacing == true }.handle
             advanceTimeBy(REPLACE_TIMEOUT)
             runCurrent()
@@ -659,6 +676,48 @@ class OfflineMapsTest {
             store.replacementProgress(light, PackProgress(PackState.Paused, 10, 100))
             assertFalse(offline.downloading)
             assertEquals(OfflineMapStatus.Ready, offline.maps().single().status)
+
+            // The next update skips the light style while the given-up replacement stays marked replacing.
+            store.linksAtOnce = true
+            advanceTimeBy(CHECK_INTERVAL - QUIET_CHECK * 2 - REPLACE_TIMEOUT)
+            runCurrent()
+            offline.fetchedNewData()
+            advanceTimeBy(QUIET_CHECK * 2)
+            runCurrent()
+            assertEquals(listOf(light, dark), store.replacements)
+            assertEquals(1, mostLight())
+            assertEquals(OfflineMapStatus.Ready, offline.maps().single().status)
+            assertFalse(offline.downloading)
+        }
+
+    @Test
+    fun anUpdateDoesNotReplaceAStyleWhoseReplacementCouldNotBeUnmarked() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (store, offline) = readyArea()
+            store.linksAtOnce = false
+            updateBothStyles(store)
+            val left = store.all().single { it.metadata?.replacing == true }
+            store.failMetadataOf = left.handle
+            val mostLight = mostShownOf(store, light)
+            store.linksAtOnce = true
+            store.replacementProgress(light, PackProgress(PackState.Complete, 100, 100, 3_000_000, 80, 2_500_000))
+            assertEquals(listOf(light, dark), store.replacements)
+            assertEquals(listOf(light, dark), store.deleted)
+            assertEquals(listOf(left.handle), store.all().filter { it.style == light }.map { it.handle })
+            assertEquals(true, left.metadata?.replacing)
+
+            // The next update skips the light style while its unmarked-failed replacement stays marked replacing.
+            advanceTimeBy(CHECK_INTERVAL - QUIET_CHECK * 2)
+            runCurrent()
+            advanceTimeBy(QUIET_CHECK)
+            runCurrent()
+            offline.fetchedNewData()
+            advanceTimeBy(QUIET_CHECK)
+            runCurrent()
+            assertEquals(listOf(light, dark, dark), store.replacements)
+            assertEquals(1, mostLight())
+            assertEquals(OfflineMapStatus.Ready, offline.maps().single().status)
+            assertFalse(offline.downloading)
         }
 
     @Test
@@ -1390,6 +1449,56 @@ class OfflineMapsTest {
             assertEquals(emptyList(), store.resumed)
             assertEquals(emptyList(), offline.maps())
             assertFalse(offline.downloading)
+        }
+
+    @Test
+    fun cancellingWhileCreatingStylesDeletesAlreadyCreatedPacksWithoutAProblem() =
+        runTest(UnconfinedTestDispatcher()) {
+            val store = FakeStore()
+            store.createGates[dark] = CompletableDeferred()
+            store.suspendOnDelete = true
+            val job = Job()
+            var ids = 0
+            val offline = OfflineMaps(store, CoroutineScope(backgroundScope.coroutineContext + job), clock, { "area-${++ids}" })
+            offline.download(zurich, listOf(light, dark))
+            assertEquals(listOf(light), store.all().map { it.style })
+
+            job.cancel()
+            runCurrent()
+            assertNull(offline.problem.value)
+            assertEquals(listOf(light), store.deleted)
+            assertEquals(emptyList(), store.all())
+        }
+
+    @Test
+    fun cancellingWhileDeletingAnAreaDoesNotReportAProblem() =
+        runTest(UnconfinedTestDispatcher()) {
+            val store = FakeStore()
+            val job = Job()
+            var ids = 0
+            val offline = OfflineMaps(store, CoroutineScope(backgroundScope.coroutineContext + job), clock, { "area-${++ids}" })
+            offline.download(zurich, listOf(light, dark))
+            store.progress(light, PackProgress(PackState.Complete, 100, 100))
+            store.progress(dark, PackProgress(PackState.Downloading, 10, 100))
+            store.deleteGate = CompletableDeferred()
+            offline.delete("area-1")
+
+            job.cancel()
+            runCurrent()
+            assertNull(offline.problem.value)
+            assertFalse(offline.downloading)
+        }
+
+    @Test
+    fun aCancelledResumeDoesNotReportAProblem() =
+        runTest(UnconfinedTestDispatcher()) {
+            val store = FakeStore()
+            val offline = offlineMaps(store)
+            store.cancelOnResume = light
+            offline.download(zurich, listOf(light, dark))
+            assertNull(offline.problem.value)
+            assertFalse(offline.downloading)
+            assertEquals(emptyList(), store.resumed)
         }
 
     @Test

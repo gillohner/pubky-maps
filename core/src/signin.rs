@@ -44,6 +44,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const PROBE_INTERVAL: Duration = Duration::from_secs(25);
 /// What pubky's http-relay answers on `/inbox/{unknown id}/ack`.
 const RELAY_NOT_FOUND_BODY: &str = "Not found";
+/// Maximum bytes read for a relay probe 404 body (`Not found` plus optional whitespace).
+const MAX_RELAY_PROBE_BYTES: usize = 4 * 1024;
 /// A listener that ran this long before failing had a working relay: the count restarts.
 const RELAY_HEALTHY_AFTER: Duration = Duration::from_secs(60);
 /// Listener restarts allowed for errors that name no URL (relay or exchange, unknown).
@@ -303,7 +305,18 @@ impl SignIns {
             return false;
         };
         let status = response.status().as_u16();
-        let body = response.text().await.unwrap_or_default();
+        let body = match status {
+            200 => String::new(),
+            404 => {
+                let Ok(bytes) =
+                    crate::core::read_body_limited(response, MAX_RELAY_PROBE_BYTES).await
+                else {
+                    return false;
+                };
+                String::from_utf8(bytes).unwrap_or_default()
+            }
+            _ => return false,
+        };
         relay_answer_ok(status, &body)
     }
 
@@ -957,5 +970,124 @@ mod tests {
         assert_eq!(backoff(2), BACKOFF_BASE * 2);
         assert_eq!(backoff(3), BACKOFF_BASE * 4);
         assert!(backoff(30) <= MAX_BACKOFF);
+    }
+
+    #[tokio::test]
+    async fn relay_probe_rejects_oversized_404_and_skips_body_on_200() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn start_probe_server(
+            response_head: &'static str,
+            body_bytes: usize,
+            stall_after_head: bool,
+        ) -> String {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        let mut buf = vec![0_u8; 4096];
+                        let _ = socket.read(&mut buf).await;
+                        let _ = socket.write_all(response_head.as_bytes()).await;
+                        if stall_after_head {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                        } else if body_bytes > 0 {
+                            let chunk = vec![b' '; 8192];
+                            let mut sent = 0;
+                            while sent < body_bytes {
+                                let n = (body_bytes - sent).min(chunk.len());
+                                if socket.write_all(&chunk[..n]).await.is_err() {
+                                    break;
+                                }
+                                sent += n;
+                            }
+                        }
+                        let _ = socket.shutdown().await;
+                    });
+                }
+            });
+            format!("http://{address}/inbox")
+        }
+
+        // 1. A 404 padded past MAX_RELAY_PROBE_BYTES with spaces after "Not found" must be
+        //    rejected instead of buffering unbounded whitespace.
+        let padded_head = "HTTP/1.1 404 Not Found\r\nContent-Length: 65545\r\n\r\nNot found";
+        let padded_relay = start_probe_server(padded_head, 65536, false).await;
+        let mut config = crate::config::default_core_config();
+        config.dht_enabled = false;
+        config.pkarr_relays = vec!["http://127.0.0.1:9".into()];
+        config.auth_relay_urls = vec![padded_relay.clone()];
+        let client = crate::config::build_client(&config.validate().unwrap()).unwrap();
+        let sign_ins =
+            SignIns::new(client.clone(), vec![Url::parse(&padded_relay).unwrap()]).unwrap();
+        let _flow = sign_ins.start(FlowSpec::SignIn, false).unwrap();
+        let flow = lock(&sign_ins.pending).clone().unwrap();
+        assert!(
+            !sign_ins.relay_healthy(&flow).await,
+            "oversized 404 probe response must not pass"
+        );
+
+        // 2. A chunked 404 without Content-Length streaming past MAX_RELAY_PROBE_BYTES is
+        //    rejected as soon as the cap is crossed.
+        let chunked_head = "HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nNot found\r\n2000\r\n";
+        let chunked_relay = start_probe_server(chunked_head, 8192, false).await;
+        let sign_ins_chunked =
+            SignIns::new(client.clone(), vec![Url::parse(&chunked_relay).unwrap()]).unwrap();
+        let _flow_chunked = sign_ins_chunked.start(FlowSpec::SignIn, false).unwrap();
+        let flow_chunked = lock(&sign_ins_chunked.pending).clone().unwrap();
+        assert!(
+            !sign_ins_chunked.relay_healthy(&flow_chunked).await,
+            "chunked oversized 404 probe response must not pass"
+        );
+
+        // 3. A valid small 404 "Not found" still passes.
+        let ok_404_relay = start_probe_server(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nNot found",
+            0,
+            false,
+        )
+        .await;
+        let sign_ins_ok =
+            SignIns::new(client.clone(), vec![Url::parse(&ok_404_relay).unwrap()]).unwrap();
+        let _flow_ok = sign_ins_ok.start(FlowSpec::SignIn, false).unwrap();
+        let flow_ok = lock(&sign_ins_ok.pending).clone().unwrap();
+        assert!(sign_ins_ok.relay_healthy(&flow_ok).await);
+
+        // 4. A 200 OK returns healthy immediately without waiting for or reading a stalled body.
+        let stalled_200 = start_probe_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n",
+            0,
+            true,
+        )
+        .await;
+        let sign_ins_200 =
+            SignIns::new(client.clone(), vec![Url::parse(&stalled_200).unwrap()]).unwrap();
+        let _flow_200 = sign_ins_200.start(FlowSpec::SignIn, false).unwrap();
+        let flow_200 = lock(&sign_ins_200.pending).clone().unwrap();
+        let started = Instant::now();
+        assert!(sign_ins_200.relay_healthy(&flow_200).await);
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "200 probe should not wait for body: {:?}",
+            started.elapsed()
+        );
+
+        // 5. A 502 returns unhealthy immediately without reading a stalled body.
+        let stalled_502 = start_probe_server(
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 1048576\r\n\r\n",
+            0,
+            true,
+        )
+        .await;
+        let sign_ins_502 = SignIns::new(client, vec![Url::parse(&stalled_502).unwrap()]).unwrap();
+        let _flow_502 = sign_ins_502.start(FlowSpec::SignIn, false).unwrap();
+        let flow_502 = lock(&sign_ins_502.pending).clone().unwrap();
+        let started = Instant::now();
+        assert!(!sign_ins_502.relay_healthy(&flow_502).await);
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "502 probe should not wait for body: {:?}",
+            started.elapsed()
+        );
     }
 }

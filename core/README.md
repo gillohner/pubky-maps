@@ -48,7 +48,10 @@ Typed posts (experimental) come from the namespaced-posts fork of the specs, a s
   `currentSessionSecret()` returns it again. `signOut()` revokes the
   grant, and `forgetSession()` only drops it locally.
 - Storage: `put`, `get`, `exists`, `delete` and `list` (with cursor pages) on `/pub/…` and
-  `/priv/…`, plus `publicGet`, `publicGetBounded` and `publicList` for other users' `/pub` data.
+  `/priv/…`, plus `publicGet`, `publicGetBounded` and `publicList` for other users' `/pub` data
+  (`get` caps at 4 MiB, `publicGet` at 1 MiB, `publicGetBounded` at the caller's limit, and internal
+  social object reads at 256 KiB; larger replies fail with `Validation` without being buffered
+  whole).
 - Places: `normalizePlaceUri`, `osmPlaceUri` and `geoPlaceUri`. Places are canonical OSM URLs,
   `geo:lat,lon` with at most 5 fraction digits, or the link the user pasted (an Android
   search link `geo:0,0?q=<name or address>` is kept as it is, never moved to 0,0).
@@ -98,7 +101,7 @@ Typed posts (experimental) come from the namespaced-posts fork of the specs, a s
   review) about the place link (normalised as for tags), its id minted, for the outbox;
   `putTypedPost(path, json)` writes it, refused with `Validation` when the grant lacks
   `/pub/maps/v1/posts/`; `deleteTypedPost(uri)` deletes every version of one of the user's posts;
-  `listTypedPosts(limit)` reads the user's newest (at most 500), newest first, each checked by the
+  `listTypedPosts(limit)` reads the user's newest (at most 500, at most 64 KiB each), newest first, each checked by the
   specs (`readTypedPost(versionUri, bytes)` does the same for one stored version).
   `foundSpotUri` gives the place link a find gets (the place's own link, only an OpenStreetMap
   way or relation, its point rounded to about 1 km with `;u=1000`, or the exact point),
@@ -107,7 +110,7 @@ Typed posts (experimental) come from the namespaced-posts fork of the specs, a s
   typed post of the user before writing.
   Other users' typed posts, read without a session: `listPublicTypedPosts(user, limit)` (newest
   first), `readPublicTypedPost(versionUri)` (the newest version of the post an indexer names, from
-  its author's homeserver, only at an exact typed post address, at most 64 KB), and
+  its author's homeserver, only at an exact typed post address, at most 64 KiB), and
   `listFollows()` (the user's Follows in `/pub/social/v1/follows/` and `/pub/pubky.app/follows/`).
   `startSignInFor(true)` also asks for `/pub/maps/v1/posts/:rw` (`requestedCapabilitiesFor`);
   `startSignIn()` is `startSignInFor(false)`.

@@ -1,12 +1,8 @@
 package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,12 +20,12 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import to.pubky.maps.config.ServerUrl
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Where a Panoramax server serves the vector tiles of its photos: the `sequences` layer (the lines a
@@ -64,12 +60,7 @@ class HttpStreetPhotoTiles(
 
     override suspend fun tiles(servers: List<String>): SourceAnswer<StreetPhotoTiles> =
         fallback.first(servers) { server ->
-            val response = client.get(panoramaxStyleUrl(server))
-            if (!response.status.isSuccess()) {
-                val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
-                throw SearchHttpException(response.status.value, retryAfter?.seconds)
-            }
-            val text = response.bodyAsText()
+            val text = client.getSearchText(panoramaxStyleUrl(server), ResponseLimits.SMALL_API_BYTES, accept = null)
             withContext(Dispatchers.Default) { parsePanoramaxStyle(text, server) }
         }
 }

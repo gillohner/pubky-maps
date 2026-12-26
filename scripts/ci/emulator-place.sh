@@ -5,10 +5,11 @@
 # map with the card's name and kind, the Pubky tags and the posts. Directions, with location granted
 # and the emulator's GPS at Zürich HB, change the screen to route planning: the route panel in the
 # search bar's place names the two ends, the fixture Valhalla is asked for a route by car from the
-# fix to the place, the sheet shows its time and the map draws it; the Walk tab asks again on foot,
-# the swap button from the place back to the fix and again to the place. The sheet's handle raises it
-# to the route's steps; a tapped step lowers it and the map moves to that turn, as does the sheet's
-# next step. Back in the panel returns to the place's page. The lists holding the place show at the
+# fix to the place, the sheet shows its time and the map draws it. The sheet's handle raises it to
+# the route's steps; with the sheet at the top, the Walk tab asks again on foot and a tapped step
+# lowers it and moves the map to that turn at zoom 17 without fitting the whole route over it, as
+# does the sheet's next step; the swap button then routes from the place back to the fix and again
+# to the place. Back in the panel returns to the place's page. The lists holding the place show at the
 # top; back closes it. A long-press on the map then drops a pin: its page is named by its
 # coordinates and asks no server; its Start here makes it the start of the next directions: the link
 # opened again, Directions route from the pin to the place, and Your location in the search for the
@@ -226,20 +227,28 @@ wait_route_drawn() {
 }
 wait_route_drawn
 check_alive "directions"
-xy=$(wait_for "Walk" 5) || fail "no Walk tab in the route panel"
-adb shell input tap $xy  # not tap_to: a choice
-sleep 4
-wait_for "5 min · 1.4 km" 20 > /dev/null || fail "no route on foot"
-check_alive "directions on foot"
-# Swapped, the route goes from the place back to the GPS fix; swapped again, to the place.
-xy=$(wait_for "Swap start and destination" 5) || fail "no swap button in the route panel"
-adb shell input tap $xy  # not tap_to: it swaps back on a second tap
-wait_for "Destination: Your location" 20 > /dev/null || fail "the swapped route does not say it goes to the user's location"
-wait_for "Start: Conditorei schober" 5 > /dev/null || fail "the swapped route does not say it starts at the place"
-check_alive "swapped directions"
-adb shell input tap $xy  # not tap_to: it swaps back on a second tap
-wait_for "Start: Your location" 20 > /dev/null || fail "swapping again did not route from the user's location"
-wait_for "5 min · 1.4 km" 20 > /dev/null || fail "no route after swapping again"
+# routes_asked: how many routes the fixture server was asked for so far (a line still being
+# written is not counted).
+routes_asked() {
+    python3 -I -c "
+import json, sys
+n = 0
+for line in open(sys.argv[1], encoding='utf-8'):
+    try:
+        n += json.loads(line).get('path') == '/route'
+    except ValueError:
+        pass
+print(n)" "$log"
+}
+# wait_routes N: until the fixture server was asked for N routes, at most 20 s.
+wait_routes() {
+    local deadline=$((SECONDS + 20))
+    while ((SECONDS < deadline)); do
+        [ "$(routes_asked)" -ge "$1" ] && return 0
+        sleep 1
+    done
+    return 1
+}
 # The route's steps are the sheet's page (the fixture's turn instructions, as FOSSGIS gave them; the
 # fixture answers every mode with the same route): the handle raises the sheet a stop at a time, to
 # half, where the first steps show, and to the top, where the sheet takes the controls that ride on
@@ -253,6 +262,15 @@ check_alive "steps"
 xy=$(wait_for "Drag handle" 5) || fail "no handle on the route sheet at half"
 adb shell input tap $xy  # not tap_to: each tap raises the sheet a stop
 wait_gone "Show my location" 5 || fail "the handle did not raise the route sheet to the top"
+# Switch to Walk while the sheet covers the map: its new route arrives with routeToFit pending
+# until the sheet lowers, so tapping a step right here must clear the pending route fit and keep
+# the camera on the turn at zoom 17 (DirectionsController.showStep).
+xy=$(wait_for "Walk" 5) || fail "no Walk tab in the route panel"
+adb shell input tap $xy  # not tap_to: a choice
+wait_routes 2 || fail "Walk at Full did not ask for a pedestrian route"
+wait_for "5 min · 1.4 km" 20 > /dev/null || fail "no route on foot"
+wait_for "Turn left onto Rudolf-Brun-Brücke." 5 > /dev/null || fail "no Rudolf-Brun-Brücke step after Walk at Full"
+check_alive "directions on foot"
 # A tapped step lowers the sheet and the map moves to the turn at zoom 17 (DirectionsController
 # .showStep, MapRoute's moveToStep), the sheet showing it at its lowest stop; the next step from
 # there moves the map on. The view the camera rests at is stored (no_backup/map-view.json), so it
@@ -292,6 +310,15 @@ adb shell input tap $xy  # not tap_to: each tap goes a step on
 wait_for "Step 6 of 9 · 210 m" 5 > /dev/null || fail "Next step did not show the next step"
 expect_step_view seilergraben 47.374664 8.545873
 check_alive "next step"
+# Swapped, the route goes from the place back to the GPS fix; swapped again, to the place.
+xy=$(wait_for "Swap start and destination" 5) || fail "no swap button in the route panel"
+adb shell input tap $xy  # not tap_to: it swaps back on a second tap
+wait_for "Destination: Your location" 20 > /dev/null || fail "the swapped route does not say it goes to the user's location"
+wait_for "Start: Conditorei schober" 5 > /dev/null || fail "the swapped route does not say it starts at the place"
+check_alive "swapped directions"
+adb shell input tap $xy  # not tap_to: it swaps back on a second tap
+wait_for "Start: Your location" 20 > /dev/null || fail "swapping again did not route from the user's location"
+wait_for "5 min · 1.4 km" 20 > /dev/null || fail "no route after swapping again"
 # Back in the route panel leaves route planning: the place's page is back in the sheet, at the
 # lowest stop it was dragged to before Directions, and the search bar over the map.
 xy=$(wait_for "Back" 5) || fail "no Back in the route panel"
@@ -408,7 +435,7 @@ centre_of "$dump" "Show my location" > /dev/null || fail "back did not return to
 check_alive "after back"
 
 # A long-press on the map drops a pin there: the point's page, named by its coordinates (the map is
-# at the route's last shown step, in Zürich), with Directions. The point is asked of no server.
+# in Zürich, showing the route after the second swap), with Directions. The point is asked of no server.
 before_dropped_pin=$(wc -l < "$log")
 adb shell input swipe 540 900 540 900 1500
 wait_for_start "Dropped pin" 15 > /dev/null || fail "a long-press on the map dropped no pin"
@@ -519,28 +546,6 @@ if wait_for_start "Dropped pin" 2 > /dev/null; then fail "a long-press while gui
 wait_for "End" 5 > /dev/null || fail "a long-press while guiding ended the guidance"
 wait_for "Turn left onto Rudolf-Brun-Brücke." 5 > /dev/null || fail "the guidance banner went after a long-press"
 check_alive "long-press while guiding"
-# routes_asked: how many routes the fixture server was asked for so far (a line still being
-# written is not counted).
-routes_asked() {
-    python3 -I -c "
-import json, sys
-n = 0
-for line in open(sys.argv[1], encoding='utf-8'):
-    try:
-        n += json.loads(line).get('path') == '/route'
-    except ValueError:
-        pass
-print(n)" "$log"
-}
-# wait_routes N: until the fixture server was asked for N routes, at most 20 s.
-wait_routes() {
-    local deadline=$((SECONDS + 20))
-    while ((SECONDS < deadline)); do
-        [ "$(routes_asked)" -ge "$1" ] && return 0
-        sleep 1
-    done
-    return 1
-}
 geo_loop 8.543611 47.377685
 wait_routes 7 || fail "150 m off the route no new route was asked for by itself ($(routes_asked) routes)"
 wait_for "You're off the route" 20 > /dev/null || fail "150 m from the route the guidance does not say the user is off it"

@@ -346,6 +346,31 @@ class AccountLoaderTest {
                 assertEquals(listOf("coffee"), loaded.account.tags.map { it.label })
             }
         }
+
+    @Test
+    fun oversizedOrRejectedProfileAndTagFilesAreSkippedWithoutFailingTheRefresh() =
+        runTest {
+            core.files["pubky://$USER/pub/pubky.app/profile.json"] = """{"name":"Fallback Ada"}""".encodeToByteArray()
+            tag("good", "https://www.openstreetmap.org/node/1", "coffee", 30)
+            core.tagPaths = listOf(path("good"), path("oversized"))
+            val guarded =
+                object : PubkyCore by core {
+                    override suspend fun publicGet(uri: String): ByteArray {
+                        if (uri.endsWith("/pub/social/v1/profile.json")) throw CoreFailure.Other("too large")
+                        return core.publicGet(uri)
+                    }
+
+                    override suspend fun get(path: String): ByteArray {
+                        if (path == path("oversized")) throw CoreFailure.Other("too large")
+                        return core.get(path)
+                    }
+                }
+
+            val loaded = AccountLoader(guarded) { 0 }.load(USER)
+
+            assertEquals("Fallback Ada", loaded.name)
+            assertEquals(listOf("coffee"), loaded.tags.map { it.label })
+        }
 }
 
 private class MemoryAvatarStore : AvatarStore {

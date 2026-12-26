@@ -2,10 +2,6 @@ package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -24,9 +20,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.ceil
@@ -37,7 +34,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -383,19 +379,10 @@ class HttpOpenMeteo(
     ): SourceAnswer<Map<ForagingCell, ForagingWeather>> {
         if (cells.isEmpty()) return SourceAnswer.Answered(emptyMap(), servers.firstOrNull().orEmpty())
         return fallback.first(servers) { server ->
-            val response =
-                client.get(openMeteoForecastUrl(server, cells)) {
+            val text =
+                client.getSearchText(openMeteoForecastUrl(server, cells), ResponseLimits.SMALL_API_BYTES, accept = null) {
                     timeout { requestTimeoutMillis = REQUEST_TIMEOUT_MS }
                 }
-            if (!response.status.isSuccess()) {
-                val retryAfter =
-                    response.headers[HttpHeaders.RetryAfter]
-                        ?.trim()
-                        ?.toLongOrNull()
-                        ?.seconds
-                throw SearchHttpException(response.status.value, retryAfter)
-            }
-            val text = response.bodyAsText()
             withContext(Dispatchers.Default) { parseOpenMeteoResponse(text, cells) }
         }
     }

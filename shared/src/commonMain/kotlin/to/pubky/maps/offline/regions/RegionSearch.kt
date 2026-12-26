@@ -54,7 +54,8 @@ interface Lock {
  * this app does not read, or one SQLite finds damaged, is left out and not tried again until its
  * region changes: the region then draws but is not searched. A file that could not be opened or
  * read for another reason (its SD card is out of the phone) is tried again at a question
- * [retryAfter] later. [detailsOf], [localityOf] and [timedWheelchairIn] block on disk.
+ * [retryAfter] later. [detailsOf], [localityOf], [timedWheelchairIn], [timedBitcoinIn] and
+ * [timedVeganIn] block on disk.
  */
 class RegionSearch(
     private val phone: StateFlow<RegionsState>,
@@ -219,35 +220,31 @@ class RegionSearch(
                 KeptDetails(facts, fetchedAt = open.pack.mapData ?: open.pack.built)
             }
 
-    /** The places in [box] whose wheelchair access the regions keep, paired with each region's data time. */
-    override fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair> =
+    private inline fun <T> timedFromRegions(crossinline read: (RegionSearchFile, Long) -> List<T>): List<T> =
         files()
             .sortedByDescending { it.pack.mapData ?: it.pack.built }
             .flatMap { open ->
                 val at = open.pack.mapData ?: open.pack.built
-                runCatching { open.file?.wheelchairIn(box) }.getOrNull().orEmpty().map { TimedWheelchair(it.osm, it, at) }
+                runCatching { open.file?.let { read(it, at) } }.getOrNull().orEmpty()
             }
 
-    /** The places in [box] whose OpenStreetMap bitcoin tags the regions keep, paired with each region's data time. */
-    override fun timedBitcoinIn(box: GeoBox): List<TimedBitcoin> =
-        files()
-            .sortedByDescending { it.pack.mapData ?: it.pack.built }
-            .flatMap { open ->
-                val at = open.pack.mapData ?: open.pack.built
-                runCatching { open.file?.bitcoinIn(box) }
-                    .getOrNull()
-                    .orEmpty()
-                    .mapNotNull { place -> place.osmId?.let { TimedBitcoin(it, place, at) } }
-            }
+    /**
+     * The qualifying elements in [box] whose details the regions keep, paired with each region's
+     * data time (`place = null` when `wheelchair` is absent).
+     */
+    override fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair> = timedFromRegions { file, at -> file.timedWheelchairIn(box, at) }
 
-    /** The places in [box] whose `diet:vegan` tag the regions keep, paired with each region's data time. */
-    override fun timedVeganIn(box: GeoBox): List<TimedVegan> =
-        files()
-            .sortedByDescending { it.pack.mapData ?: it.pack.built }
-            .flatMap { open ->
-                val at = open.pack.mapData ?: open.pack.built
-                runCatching { open.file?.veganIn(box) }.getOrNull().orEmpty().map { TimedVegan(it.osm, it, at) }
-            }
+    /**
+     * The qualifying elements in [box] whose details the regions keep, paired with each region's
+     * data time (`place = null` when bitcoin tags are absent).
+     */
+    override fun timedBitcoinIn(box: GeoBox): List<TimedBitcoin> = timedFromRegions { file, at -> file.timedBitcoinIn(box, at) }
+
+    /**
+     * The qualifying elements in [box] whose details the regions keep, paired with each region's
+     * data time (`place = null` when `diet:vegan` is absent).
+     */
+    override fun timedVeganIn(box: GeoBox): List<TimedVegan> = timedFromRegions { file, at -> file.timedVeganIn(box, at) }
 
     /** The district and town of [point] by the labels of the first region that has places around it; null when none has. */
     override fun localityOf(

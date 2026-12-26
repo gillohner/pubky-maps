@@ -55,16 +55,17 @@ private const val SOURCE_URL = ServerDefaults.APP_SOURCE_URL
 private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
 
 /**
- * Settings: five groups. Account (the [account] where there is one); Map (Theme, Zoom buttons, the
+ * Settings: six groups. Account (the [account] where there is one); Map (Theme, Zoom buttons, the
  * offline maps where there are ([offlineMaps], their line, not null), Open in other apps and Map
  * data, which opens the map's own Map data sheet); Privacy (What is stored online, "Clear search
  * history" where search keeps one ([recentSearchCount] not null) and the notes to OpenStreetMap
- * waiting on the phone while some do ([notesWaiting], their line, not null)); Servers (Server lists,
- * Experimental); About, with the update rows in builds that update themselves ([updates] not null)
- * and, last, Reset settings where settings can be changed ([onUpdateSettings] not null): it asks
- * first, listing what goes back to its default, then puts every setting back and offers Undo. While
- * the settings file cannot be read from the phone ([settingsStored] is false), Reset settings says
- * so and takes no tap instead of reading the stand-in as a changed setting.
+ * waiting on the phone while some do ([notesWaiting], their line, not null)); Local rules
+ * (Mushroom picking bans, opening its own page); Servers (Server lists, Experimental); About, with
+ * the update rows in builds that update themselves ([updates] not null) and, last, Reset settings
+ * where settings can be changed ([onUpdateSettings] not null): it asks first, listing what goes back
+ * to its default, then puts every setting back and offers Undo. While the settings file cannot be
+ * read from the phone ([settingsStored] is false), Reset settings says so and takes no tap instead
+ * of reading the stand-in as a changed setting.
  * An update ready to install also shows as a card above every group, with Install
  * ([onInstallUpdate]). Every row is a [ListRow]: its end says whether a tap opens a page, a link,
  * flips a switch or (nothing) opens a dialog or only informs.
@@ -93,7 +94,7 @@ fun SettingsScreen(
     onOpenNotesWaiting: () -> Unit = {},
     onOpenExperimental: () -> Unit = {},
     onZoomButtonsChange: (Boolean) -> Unit = {},
-    onFollowLocalRulesChange: (Boolean) -> Unit = {},
+    onOpenMushroomPickingBans: () -> Unit = {},
     onUpdateSettings: (suspend ((AppSettings) -> AppSettings, afterStored: () -> Unit) -> Boolean)? = null,
     settingsStored: Boolean = true,
 ) {
@@ -186,15 +187,6 @@ fun SettingsScreen(
                 item {
                     LinkRow("What is stored online", "Phone, homeserver or public, for each kind", onOpenStoredOnline, AppIcons.Cloud)
                 }
-                item {
-                    SwitchRow(
-                        title = "Follow local rules",
-                        summary = FOLLOW_LOCAL_RULES_SUMMARY,
-                        checked = settings.followLocalRules,
-                        onCheckedChange = onFollowLocalRulesChange,
-                        icon = AppIcons.Forest,
-                    )
-                }
                 if (recentSearchCount != null) {
                     item {
                         ListRow(
@@ -210,6 +202,15 @@ fun SettingsScreen(
                 }
                 if (notesWaiting != null) {
                     item { LinkRow("Notes waiting", notesWaiting, onOpenNotesWaiting, AppIcons.Schedule) }
+                }
+                item { SectionHeader("Local rules") }
+                item {
+                    LinkRow(
+                        title = MUSHROOM_PICKING_BANS_TITLE,
+                        summary = if (settings.mushroomPickingBans) MUSHROOM_PICKING_BANS_SUMMARY else MUSHROOM_PICKING_BANS_OFF_SUMMARY,
+                        onClick = onOpenMushroomPickingBans,
+                        icon = AppIcons.Forest,
+                    )
                 }
                 item { SectionHeader("Servers") }
                 item {
@@ -357,9 +358,6 @@ fun SettingsScreen(
 
 /** The Zoom buttons switch's line. */
 internal const val ZOOM_BUTTONS_SUMMARY = "Always shown with assistive apps"
-
-/** The Follow local rules switch's line. */
-internal const val FOLLOW_LOCAL_RULES_SUMMARY = "Apply local foraging closed days and limits; off shows them as reminders"
 
 /** The Open in other apps row's line: how many of the apps a place offers. */
 internal fun openInSummary(

@@ -456,14 +456,10 @@ async fn lookup(client: &reqwest::Client, servers: &[Url], uri: &str) -> Lookup 
     Lookup::Unreachable
 }
 
-async fn read_card(mut response: reqwest::Response) -> Option<Card> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if body.len() + chunk.len() > MAX_CARD_BYTES {
-            return None;
-        }
-        body.extend_from_slice(&chunk);
-    }
+async fn read_card(response: reqwest::Response) -> Option<Card> {
+    let body = crate::core::read_body_limited(response, MAX_CARD_BYTES)
+        .await
+        .ok()?;
     serde_json::from_slice(&body).ok()
 }
 
@@ -959,5 +955,42 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CoreError::Validation { .. }));
         assert!(server_urls(&["ftp://x".into()]).is_err());
+    }
+
+    #[tokio::test]
+    async fn oversized_card_content_length_fails_over_without_reading_body() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = vec![0_u8; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                        MAX_CARD_BYTES + 1
+                    );
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                });
+            }
+        });
+        let oversized = format!("http://{address}");
+        let (good, _) = server(&[(&by_uri("geo:47.37,8.54"), CARD)]).await;
+        let quick = link_client(Duration::from_millis(800)).unwrap();
+        let started = std::time::Instant::now();
+        let place = open(
+            quick,
+            "geo:47.37,8.54".into(),
+            server_urls(&[oversized, good]).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(place.from_pinakes);
+        assert!(
+            started.elapsed() < Duration::from_millis(400),
+            "should reject Content-Length before waiting for body: {:?}",
+            started.elapsed()
+        );
     }
 }

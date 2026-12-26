@@ -501,7 +501,7 @@ impl TypedPostFolder for OwnTypedPosts {
     }
 
     fn read(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
-        crate::core::get_optional_owned(self.0.clone(), path.to_string())
+        crate::core::get_optional_owned(self.0.clone(), path.to_string(), MAX_TYPED_POST_BYTES)
     }
 }
 
@@ -683,8 +683,13 @@ async fn newest_version<F: TypedPostFolder>(
         if !entry.path.ends_with(".json") {
             continue;
         }
-        let Some(bytes) = folder.read(&entry.path).await? else {
-            continue;
+        let bytes = match folder.read(&entry.path).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            // An oversized newest version is counted as unreadable without falling back to an older
+            // version or failing the rest of the scan.
+            Err(CoreError::Validation { .. }) => return Ok(None),
+            Err(other) => return Err(other),
         };
         let uri = format!("pubky://{author}{}", entry.path);
         return Ok(read_typed_post(uri, bytes).ok());

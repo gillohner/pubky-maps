@@ -220,10 +220,11 @@ check them against a fake adb).
   missing network if DNS still fails; checked by `scripts/ci/emulator-smoke-check.py`).
 - The map draws, Settings opens, back returns.
 - After a map link moved the map to Zürich, the next start opens it there.
-- A theme switch during a pan (the finger still down, so the map reports its camera moving) and Back
-  right after a pan still store the new view. For the theme switch, the view must be first written
-  within 1 s of MainActivity's destroy, so it was stored on leaving and not by the new map's 1 s
-  rest.
+- A theme switch during a pan (the finger still down), a second theme switch right after a fast
+  800 px fling's finger has lifted (requiring >0.012° south read immediately on write, beyond an
+  800 px drag's ~0.0092° max), and Back right after a pan still store the new view. For both theme
+  switches, the view must be first written within 1 s of MainActivity's destroy, so it was stored on
+  leaving and not by the new map's 1 s rest.
 - Start time: the app calls `reportFullyDrawn` once the map has drawn its first whole view (MapLibre
   idle with a style from the list). The test reads Android's "Displayed" and "Fully drawn" times of
   the first start and of a restart (`scripts/ci/start_time.py`), and fails when the map took longer
@@ -268,8 +269,9 @@ and a trail tap opening its page with its SAC difficulty grade.
 ### Place page (`scripts/ci/emulator-place.sh`)
 
 Against recorded Pinakes and Nexus answers and a fixture Valhalla: the place page, route planning
-(the route panel's ends, the Walk tab, the swap, the steps on the raised sheet, a step on the map,
-Back to the place), street view from the place's first photo (its Report, its arrow to the next
+(the route panel's ends, the steps on the raised sheet, the Walk tab at the top followed by a tapped
+step on the map at zoom 17 so the skipped route fit is covered, the swap, Back to the place),
+street view from the place's first photo (its Report, its arrow to the next
 photo, a step that asks for the photo after it ahead, Back to the page), a dropped pin, Start here,
 Your location in the search for the start, and guidance with rerouting as the GPS moves. The place
 sheet is found by its handle ("Drag handle"); its stop is told by what it shows, as uiautomator
@@ -278,8 +280,8 @@ under the top. A slow drag from half to the lowest stop leaves the map above the
 (`png_same.py` on the two screenshots, at least 90 % alike). Before the drag, `place-half` is
 taken again every 2 s (at most 30 s) until the area holds drawn map content (at least 40 colours,
 none over 90 %) and two shots in a row are at least 97 % alike (`scripts/ci/emulator-place-check.py`
-checks this settle loop and the route-line retry), so street names and icons have finished drawing
-first.
+checks this settle loop, the route-line retry and the Walk-at-top step order), so street names and
+icons have finished drawing first.
 
 ### Pubky places (`scripts/ci/emulator-pubky-pois.sh`)
 

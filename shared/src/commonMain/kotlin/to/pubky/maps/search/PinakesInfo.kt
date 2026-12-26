@@ -1,9 +1,7 @@
 package to.pubky.maps.search
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
@@ -18,6 +16,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import to.pubky.maps.config.ServerCheck
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.ResponseTooLargeException
+import to.pubky.maps.net.getLimited
+import to.pubky.maps.net.readLimitedText
 
 /**
  * The card shape the app reads: Pinakes' `api_shape` 2, one flat object per card. A server that
@@ -132,10 +134,16 @@ suspend fun readPinakesInfo(
 ): PinakesInfoRead {
     val (status, body) =
         try {
-            val response = client.get(pinakesInfoUrl(server)) { header(HttpHeaders.Accept, "application/json") }
-            response.status to response.bodyAsText()
+            client.getLimited(pinakesInfoUrl(server), ResponseLimits.SMALL_JSON_BYTES, block = {
+                header(HttpHeaders.Accept, "application/json")
+            }) { response ->
+                val text = if (response.status.isSuccess()) response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES) else ""
+                response.status to text
+            }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: ResponseTooLargeException) {
+            return PinakesInfoRead.NotPinakes
         } catch (e: Exception) {
             return PinakesInfoRead.Unreachable(status = null)
         }

@@ -459,7 +459,7 @@ class MapSnackbarHostTest {
             ForagingGridPickerUi(
                 cell = ForagingFindCell(4737, 854),
                 region = null,
-                followLocalRules = true,
+                mushroomPickingBans = true,
                 onShareHere = {},
                 onCancel = {},
             )
@@ -475,7 +475,7 @@ class MapSnackbarHostTest {
             ForagingGridPickerUi(
                 cell = ForagingFindCell(4737, 854),
                 region = null,
-                followLocalRules = true,
+                mushroomPickingBans = true,
                 onShareHere = {},
                 onCancel = {},
             )
@@ -491,7 +491,7 @@ class MapSnackbarHostTest {
             ForagingGridPickerUi(
                 cell = ForagingFindCell(4737, 854),
                 region = null,
-                followLocalRules = true,
+                mushroomPickingBans = true,
                 onShareHere = {},
                 onCancel = {},
             )

@@ -6,7 +6,7 @@ information about the app.
 
 ## What you can do
 
-Settings has five groups. Each row has an icon, a title and one line under it, and its end says
+Settings has six groups. Each row has an icon, a title and one line under it, and its end says
 what a tap does: a chevron opens a page, `open_in_new` opens a link in the browser, a switch flips,
 and a row without an end opens a dialog (its line shows the current choice) or only informs.
 
@@ -19,9 +19,9 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Map | Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
 | Privacy | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
-| Privacy | Follow local rules | Apply local foraging closed days and limits; off shows them as reminders (on by default, a switch) | [Map](map.md#foraging) |
 | Privacy | Clear search history | Delete recent searches (asks first). With none, the row only says so | [Search](search.md#recent-searches) |
 | Privacy | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
+| Local rules | Mushroom picking bans | Opens its page: switch whether banned days or hours mark an area closed and turn off sharing finds (on by default), list covered countries and cantons with sources and check dates | [Map](map.md#foraging) |
 | Servers | Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
 | Servers | Experimental | Typed posts (experimental), off by default, and the Experimental Nexus server list | [Typed posts](typed-posts.md) |
 | About | Pubky Maps, Check for updates, Check automatically, Licence, Source code, Open-source licences | Version, updates, licence, source code, open-source licences | [About](#about) |
@@ -229,7 +229,7 @@ tap.
 
 A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Zoom buttons, the map's type and layers, Offline mode, Download on Wi-Fi only,
 Keep new regions on the SD card, Open in other apps, What is stored online (naming where each kind
-goes, "Bookmarks to Homeserver, private"), Follow local rules, Voice guidance, the server lists you changed ("2 server
+goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:
 your sign-in, Bookmarks, Collections, Tags and Posts, downloaded maps, recent searches and what waits
 to be sent. **Reset** resets, **Cancel** changes nothing. If saving the reset fails, nothing changes
@@ -268,7 +268,7 @@ Settings are one JSON file with a schema version, written by AndroidX DataStore
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `settings/SettingsScreen.kt`, `settings/SettingsReset.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
+- `settings/SettingsScreen.kt`, `settings/SettingsReset.kt`, `settings/MushroomPickingBansScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
   `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`,
   `settings/ExperimentalScreen.kt`.
 - `ui/ListParts.kt` (the rows, group titles, intro paragraphs, badges and radio rows of every list

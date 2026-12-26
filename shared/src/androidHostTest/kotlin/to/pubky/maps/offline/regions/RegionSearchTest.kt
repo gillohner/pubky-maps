@@ -520,15 +520,18 @@ class RegionSearchTest {
         assertEquals(Wheelchair.No, mergedNewArea[node(999)]?.access)
 
         // Older area yields to the region's newer map data for node(10) and way(100), while area-only places stay.
+        // Node(13) (Bäckerei Weiß) has details in the region without wheelchair, so the newer region suppresses it too.
         areaWheelchair =
             listOf(
                 TimedWheelchair(node(10), WheelchairPlace(node(10), 47.0012, 8.0012, "Café Zürcher Stübli", Wheelchair.No), 500L),
                 TimedWheelchair(OsmId(OsmType.Way, 100), null, 500L),
+                TimedWheelchair(node(13), WheelchairPlace(node(13), 47.0011, 8.0011, "Bäckerei Weiß", Wheelchair.Yes), 500L),
                 TimedWheelchair(extra.osm, extra, 500L),
             )
         val mergedNewRegion = sources.wheelchairIn(box).associateBy { it.osm }
         assertEquals(Wheelchair.Yes, mergedNewRegion[node(10)]?.access)
         assertEquals(Wheelchair.Limited, mergedNewRegion[OsmId(OsmType.Way, 100)]?.access)
+        assertNull(mergedNewRegion[node(13)], "newer region details without wheelchair suppress older area")
         assertEquals(Wheelchair.No, mergedNewRegion[node(999)]?.access)
     }
 
@@ -550,15 +553,59 @@ class RegionSearchTest {
         assertNull(mergedNewArea[node(10)], "newer area without bitcoin tags suppresses older region")
         assertEquals("Extra XBT", mergedNewArea[node(999)]?.name)
 
-        // Older area yields to the region's newer map data for node(10), while area-only places stay.
+        // Older area yields to the region's newer map data for node(10) and way(100), while area-only places stay.
         areaBitcoin =
             listOf(
                 TimedBitcoin(node(10), null, 500L),
+                TimedBitcoin(OsmId(OsmType.Way, 100), osmBitcoinPlace(OsmId(OsmType.Way, 100), 47.001, 8.001, "Gasthaus Krone"), 500L),
                 TimedBitcoin(node(999), extra, 500L),
             )
         val mergedNewRegion = sources.bitcoinIn(box).associateBy { it.osmId }
         assertEquals("Café Zürcher Stübli", mergedNewRegion[node(10)]?.name)
+        assertNull(mergedNewRegion[OsmId(OsmType.Way, 100)], "newer region details without bitcoin suppress older area")
         assertEquals("Extra XBT", mergedNewRegion[node(999)]?.name)
+    }
+
+    @Test
+    fun veganPlacesInViewMergeRegionsAndAreasByNewestFetch() {
+        val box = seldwyla.view!!
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", mapData = 1_000)))
+        val extra = VeganPlace(node(999), 47.001, 8.001, "Extra Vegan", Vegan.Only)
+        areaVegan =
+            listOf(
+                TimedVegan(node(10), VeganPlace(node(10), 47.0012, 8.0012, "Café Zürcher Stübli", Vegan.Yes), 500L),
+                TimedVegan(node(999), extra, 500L),
+            )
+        val mergedNewRegion = sources.veganIn(box).associateBy { it.osm }
+        assertNull(mergedNewRegion[node(10)], "newer region details without diet:vegan suppress older area")
+        assertEquals(Vegan.Only, mergedNewRegion[node(999)]?.vegan)
+    }
+
+    @Test
+    fun newerRegionSuppressesOlderRegionWhenDetailsDropLayerTags() {
+        val box = seldwyla.view!!
+        val newer = region("seldwyla-new", sha256 = "b".repeat(64), mapData = 2_000)
+        // Drop wheelchair, payment:lightning, and diet:vegan from node(10) in the newer region's details.
+        java.sql.DriverManager.getConnection("jdbc:sqlite:${File(dir, "seldwyla-new.search.db").path}").use { db ->
+            db.createStatement().use { st ->
+                st.executeUpdate(
+                    "UPDATE details SET facts = '{\"opening_hours\":\"Mo-Fr 07:00-18:30\"}' WHERE osm_type = 0 AND osm_id = 10",
+                )
+            }
+        }
+        val older = region("seldwyla-old", sha256 = "a".repeat(64), mapData = 1_000)
+        java.sql.DriverManager.getConnection("jdbc:sqlite:${File(dir, "seldwyla-old.search.db").path}").use { db ->
+            db.createStatement().use { st ->
+                st.executeUpdate(
+                    "UPDATE details SET facts = '{\"wheelchair\":\"yes\",\"payment:lightning\":\"yes\",\"diet:vegan\":\"only\"}' " +
+                        "WHERE osm_type = 0 AND osm_id = 10",
+                )
+            }
+        }
+        phone.value = RegionsState(loaded = true, installed = listOf(older, newer))
+        assertNull(regions.wheelchairIn(box).firstOrNull { it.osm == node(10) })
+        assertNull(regions.bitcoinIn(box).firstOrNull { it.osmId == node(10) })
+        assertNull(regions.veganIn(box).firstOrNull { it.osm == node(10) })
     }
 
     @Test

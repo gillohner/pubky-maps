@@ -24,6 +24,13 @@ use crate::signin::{Outcome, SignInEvent, SignIns};
 const DEFAULT_LIST_LIMIT: u16 = 100;
 const MAX_LIST_LIMIT: u16 = 1000;
 
+/// Largest file [`PubkyMapsCore::get`] buffers (matches the `pubky` SDK's 4 MiB reply limit).
+const MAX_OWN_FILE_BYTES: usize = 4 * 1024 * 1024;
+/// Largest public file [`PubkyMapsCore::public_get`] buffers.
+const MAX_PUBLIC_FILE_BYTES: usize = 1024 * 1024;
+/// Largest own social JSON object (tag, bookmark, collection post) read before editing or listing.
+const MAX_OWN_SOCIAL_BYTES: usize = 256 * 1024;
+
 /// The signed-in user's session as the app shows it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SessionInfo {
@@ -381,14 +388,56 @@ fn body_error(error: impl std::fmt::Display) -> CoreError {
     }
 }
 
-async fn read_body(response: reqwest::Response) -> Result<Vec<u8>, CoreError> {
-    Ok(response.bytes().await.map_err(body_error)?.to_vec())
+/// Reads a response body up to `max_bytes`. A response whose `Content-Length` or streamed
+/// chunks exceed `max_bytes` is refused (`Validation`) without buffering past `max_bytes`.
+pub(crate) async fn read_body_limited(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, CoreError> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(CoreError::validation(format!(
+            "the file is larger than {max_bytes} bytes"
+        )));
+    }
+    let reserve = response
+        .content_length()
+        .and_then(|length| usize::try_from(length).ok())
+        .map_or(0, |length| length.min(64 * 1024));
+    let mut body = Vec::with_capacity(reserve);
+    while let Some(chunk) = response.chunk().await.map_err(body_error)? {
+        if chunk.len() > max_bytes - body.len() {
+            return Err(CoreError::validation(format!(
+                "the file is larger than {max_bytes} bytes"
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// Maps an oversized-file `Validation` error to `Ok(None)` so one too-large file in a shared
+/// folder is skipped instead of failing the whole listing or scan.
+pub(crate) fn skip_oversized(
+    result: Result<Option<Vec<u8>>, CoreError>,
+) -> Result<Option<Vec<u8>>, CoreError> {
+    match result {
+        Ok(bytes) => Ok(bytes),
+        Err(CoreError::Validation { .. }) => Ok(None),
+        Err(other) => Err(other),
+    }
 }
 
 /// The bytes at `path`, or `None` when nothing is stored there.
-async fn get_optional(storage: &SessionStorage, path: &str) -> Result<Option<Vec<u8>>, CoreError> {
+async fn get_optional(
+    storage: &SessionStorage,
+    path: &str,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>, CoreError> {
     match storage.get(path).await {
-        Ok(response) => read_body(response).await.map(Some),
+        Ok(response) => read_body_limited(response, max_bytes).await.map(Some),
         Err(error) => match CoreError::from(error) {
             CoreError::NotFound { .. } => Ok(None),
             other => Err(other),
@@ -463,8 +512,9 @@ pub(crate) async fn list_own_dir(
 pub(crate) async fn get_optional_owned(
     storage: SessionStorage,
     path: String,
+    max_bytes: usize,
 ) -> Result<Option<Vec<u8>>, CoreError> {
-    get_optional(&storage, &path).await
+    get_optional(&storage, &path, max_bytes).await
 }
 
 /// [`delete_idempotent`] on owned arguments.
@@ -497,27 +547,6 @@ pub(crate) async fn list_public_dir(
     Ok(to_page(builder.send().await?))
 }
 
-async fn read_body_limited(
-    mut response: reqwest::Response,
-    max_bytes: usize,
-    too_large: &str,
-) -> Result<Vec<u8>, CoreError> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_bytes as u64)
-    {
-        return Err(CoreError::validation(too_large));
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(body_error)? {
-        if body.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(CoreError::validation(too_large));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
-}
-
 /// The bytes of another user's public file `pubky://<user>/pub/...`, `None` when it is gone; a
 /// body over `max_bytes` is refused (`Validation`) without being read whole.
 pub(crate) async fn get_public_optional(
@@ -527,13 +556,7 @@ pub(crate) async fn get_public_optional(
 ) -> Result<Option<Vec<u8>>, CoreError> {
     let address = public_address(&uri)?;
     match pubky.public_storage().get(address).await {
-        Ok(response) => read_body_limited(
-            response,
-            max_bytes,
-            "the file is larger than a typed post can be",
-        )
-        .await
-        .map(Some),
+        Ok(response) => read_body_limited(response, max_bytes).await.map(Some),
         Err(error) => match CoreError::from(error) {
             CoreError::NotFound { .. } => Ok(None),
             other => Err(other),
@@ -581,7 +604,9 @@ impl BookmarkFolder for OwnBookmarks {
     }
 
     fn read(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
-        get_optional(&self.storage, path)
+        let storage = self.storage.clone();
+        let path = path.to_string();
+        async move { skip_oversized(get_optional(&storage, &path, MAX_OWN_SOCIAL_BYTES).await) }
     }
 }
 
@@ -731,7 +756,8 @@ async fn newest_post_version(storage: &SessionStorage, root: Root, id: &str) -> 
     }) else {
         return Ok(None);
     };
-    let Some(bytes) = get_optional(storage, &path).await? else {
+    let Some(bytes) = skip_oversized(get_optional(storage, &path, MAX_OWN_SOCIAL_BYTES).await)?
+    else {
         return Ok(None);
     };
     Ok(String::from_utf8(bytes).ok().map(|json| (edit_id, json)))
@@ -1048,7 +1074,7 @@ impl PubkyMapsCore {
         self.run(async move {
             let path = own_path(&path)?;
             let response = inner.session()?.storage().get(path.as_str()).await?;
-            read_body(response).await
+            read_body_limited(response, MAX_OWN_FILE_BYTES).await
         })
         .await
     }
@@ -1091,7 +1117,7 @@ impl PubkyMapsCore {
         self.run(async move {
             let address = public_address(&uri)?;
             let response = inner.pubky.public_storage().get(address).await?;
-            read_body(response).await
+            read_body_limited(response, MAX_PUBLIC_FILE_BYTES).await
         })
         .await
     }
@@ -1108,7 +1134,7 @@ impl PubkyMapsCore {
         self.run(async move {
             let address = public_address(&uri)?;
             let response = inner.pubky.public_storage().get(address).await?;
-            read_body_limited(response, limit, "the file is larger than allowed").await
+            read_body_limited(response, limit).await
         })
         .await
     }
@@ -1149,7 +1175,7 @@ impl PubkyMapsCore {
             let (tag, id) = tag_object(&place, &label)?;
             let path = PubkySocialTag::create_path(&id);
             let storage = session.storage();
-            let existing = get_optional(&storage, &path).await?;
+            let existing = get_optional(&storage, &path, MAX_OWN_SOCIAL_BYTES).await?;
             let (built, write) = merge_tag(&author, tag, id, existing.as_deref())?;
             if write {
                 storage.put(built.path.as_str(), built.json.clone()).await?;
@@ -1317,9 +1343,11 @@ impl PubkyMapsCore {
                 .ok_or_else(|| CoreError::NotFound {
                     reason: format!("collection {post_id}"),
                 })?;
-            let head_json =
-                String::from_utf8(read_body(storage.get(head_path.as_str()).await?).await?)
-                    .map_err(|_| CoreError::validation("stored collection is not UTF-8"))?;
+            let head_json = String::from_utf8(
+                read_body_limited(storage.get(head_path.as_str()).await?, MAX_OWN_SOCIAL_BYTES)
+                    .await?,
+            )
+            .map_err(|_| CoreError::validation("stored collection is not UTF-8"))?;
             let (edit_id, json) = match objects::edit_collection_in(
                 root,
                 author.clone(),
@@ -1419,7 +1447,7 @@ impl PubkyMapsCore {
             let author = session.public_key().z32();
             let created = bookmark_object(&place)?;
             let storage = session.storage();
-            let existing = get_optional(&storage, &created.path).await?;
+            let existing = get_optional(&storage, &created.path, MAX_OWN_SOCIAL_BYTES).await?;
             let (built, write) = merge_bookmark(&author, created, existing.as_deref())?;
             if write {
                 storage.put(built.path.as_str(), built.json.clone()).await?;
@@ -1778,6 +1806,99 @@ mod tests {
         assert!(matches!(
             collection_scan(Root::Pub, SCAN_AUTHOR, false, reads),
             Err(CoreError::Auth { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn read_body_limited_enforces_exact_cap_without_buffering_oversized_responses() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn start_raw_server(chunks: Vec<&'static [u8]>, stall_before_close: bool) -> String {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    let chunks = chunks.clone();
+                    tokio::spawn(async move {
+                        let mut buf = vec![0_u8; 4096];
+                        let _ = socket.read(&mut buf).await;
+                        for chunk in chunks {
+                            if socket.write_all(chunk).await.is_err() {
+                                break;
+                            }
+                            tokio::task::yield_now().await;
+                        }
+                        if stall_before_close {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                        }
+                        let _ = socket.shutdown().await;
+                    });
+                }
+            });
+            format!("http://{address}/")
+        }
+
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+
+        // 1. Exact cap succeeds (Content-Length == max_bytes).
+        let exact_url = start_raw_server(
+            vec![b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"],
+            false,
+        )
+        .await;
+        let exact = read_body_limited(http.get(&exact_url).send().await.unwrap(), 5)
+            .await
+            .unwrap();
+        assert_eq!(exact, b"hello");
+
+        // 2. Oversized Content-Length fails immediately without waiting for the stalled body.
+        let oversized_cl_url =
+            start_raw_server(vec![b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n"], true).await;
+        let started = std::time::Instant::now();
+        let err = read_body_limited(http.get(&oversized_cl_url).send().await.unwrap(), 5)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Validation { .. }), "{err:?}");
+        assert!(
+            started.elapsed() < Duration::from_millis(400),
+            "Content-Length should fail without waiting for body: {:?}",
+            started.elapsed()
+        );
+
+        // 3. Oversized chunked stream (no Content-Length) fails as soon as chunks cross the cap.
+        let chunked_url = start_raw_server(
+            vec![
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+                b"3\r\nabc\r\n",
+                b"3\r\ndef\r\n",
+            ],
+            true,
+        )
+        .await;
+        let started = std::time::Instant::now();
+        let err = read_body_limited(http.get(&chunked_url).send().await.unwrap(), 5)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Validation { .. }), "{err:?}");
+        assert!(
+            started.elapsed() < Duration::from_millis(400),
+            "chunked stream should stop without waiting for EOF: {:?}",
+            started.elapsed()
+        );
+
+        // 4. skip_oversized turns oversized-file Validation into None while keeping other errors.
+        assert_eq!(
+            skip_oversized(Err(CoreError::validation("too large"))).unwrap(),
+            None
+        );
+        assert!(matches!(
+            skip_oversized(Err(CoreError::Network {
+                reason: "offline".into()
+            })),
+            Err(CoreError::Network { .. })
         ));
     }
 
@@ -2143,47 +2264,6 @@ mod tests {
             )
             .unwrap_err();
         assert!(!err.to_string().contains("garbage"), "{err}");
-    }
-
-    #[test]
-    fn read_body_limited_accepts_under_and_rejects_over_limit() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap();
-            tokio::spawn(async move {
-                for response in [
-                    "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello".to_string(),
-                    "HTTP/1.1 200 OK\r\ncontent-length: 9\r\nconnection: close\r\n\r\ntoo-large".to_string(),
-                    "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n9\r\ntoo-large\r\n0\r\n\r\n".to_string(),
-                ] {
-                    let (mut socket, _) = listener.accept().await.unwrap();
-                    let mut buf = [0_u8; 1024];
-                    let _ = socket.read(&mut buf).await;
-                    let _ = socket.write_all(response.as_bytes()).await;
-                }
-            });
-            let client = reqwest::Client::new();
-            let url = format!("http://{address}/");
-
-            let ok = read_body_limited(client.get(&url).send().await.unwrap(), 5, "too big")
-                .await
-                .unwrap();
-            assert_eq!(ok, b"hello");
-
-            let err_header =
-                read_body_limited(client.get(&url).send().await.unwrap(), 5, "too big")
-                    .await
-                    .unwrap_err();
-            assert!(matches!(err_header, CoreError::Validation { .. }), "{err_header:?}");
-
-            let err_chunked =
-                read_body_limited(client.get(&url).send().await.unwrap(), 5, "too big")
-                    .await
-                    .unwrap_err();
-            assert!(matches!(err_chunked, CoreError::Validation { .. }), "{err_chunked:?}");
-        });
     }
 
     mod exchange {

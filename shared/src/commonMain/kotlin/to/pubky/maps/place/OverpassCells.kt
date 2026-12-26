@@ -2,10 +2,6 @@ package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.forms.submitForm
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,9 +17,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import to.pubky.maps.links.OsmId
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.submitFormLimited
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.readSearchTextOrThrow
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.floor
@@ -31,7 +29,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -134,19 +131,15 @@ internal suspend fun <T> fetchOverpassCell(
     var unmapped = 0
     val answer =
         fallback.first(servers) { server ->
-            val response =
-                client.submitForm(server, parameters { append("data", query) }) {
-                    timeout { requestTimeoutMillis = (timeoutSeconds + 5) * 1_000L }
+            val text =
+                client.submitFormLimited(
+                    server,
+                    parameters { append("data", query) },
+                    ResponseLimits.SEARCH_AND_PLACE_BYTES,
+                    block = { timeout { requestTimeoutMillis = (timeoutSeconds + 5) * 1_000L } },
+                ) { response ->
+                    response.readSearchTextOrThrow(ResponseLimits.SEARCH_AND_PLACE_BYTES)
                 }
-            if (!response.status.isSuccess()) {
-                val retryAfter =
-                    response.headers[HttpHeaders.RetryAfter]
-                        ?.trim()
-                        ?.toLongOrNull()
-                        ?.seconds
-                throw SearchHttpException(response.status.value, retryAfter)
-            }
-            val text = response.bodyAsText()
             val parsed = withContext(Dispatchers.Default) { parse(text) } ?: throw OverpassCellCutOff()
             if (!parsed.mapped && parsed.places.isEmpty()) {
                 unmapped++

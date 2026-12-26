@@ -70,8 +70,8 @@ class SettingsRepositoryTest {
                 repository.update { it.withOpenIn(OpenInApp.Waze, false) }
                 repository.update { it.withStorage(DataKind.Lists, StorageChoice.Public) }
                 repository.update { it.withServerMoved(Service.MapStyleDark, "https://tiles.openfreemap.org/styles/dark", 1) }
-                repository.update { it.copy(followLocalRules = false) }.join()
-                assertFalse(repository.settings.first { it?.followLocalRules == false }!!.followLocalRules)
+                repository.update { it.copy(mushroomPickingBans = false) }.join()
+                assertFalse(repository.settings.first { it?.mushroomPickingBans == false }!!.mushroomPickingBans)
             }
             assertTrue(fileSystem.exists(path))
 
@@ -80,7 +80,7 @@ class SettingsRepositoryTest {
                 assertFalse(settings.isOpenInEnabled(OpenInApp.Waze))
                 assertEquals(StorageChoice.Public, settings.storage(DataKind.Lists))
                 assertEquals("VersaTiles Colorful Dark", settings.servers[Service.MapStyleDark].first().name)
-                assertFalse(settings.followLocalRules)
+                assertFalse(settings.mushroomPickingBans)
             }
         }
 
@@ -119,6 +119,22 @@ class SettingsRepositoryTest {
                 )
                 assertEquals(StorageChoice.Public, repository.loaded().storage(DataKind.Tags))
             }
+        }
+
+    @Test
+    fun version1FollowLocalRulesOffIsMigratedOnRead() =
+        runTest {
+            fileSystem.createDirectories(path.parent!!)
+            fileSystem.write(path) { writeUtf8("""{ "schemaVersion": 1, "followLocalRules": false }""") }
+
+            withRepository { repository ->
+                assertFalse(repository.loaded().mushroomPickingBans)
+                repository.update { it.withOpenIn(OpenInApp.Waze, false) }.join()
+            }
+            val stored = fileSystem.read(path) { readUtf8() }
+            assertTrue("\"schemaVersion\": $SETTINGS_SCHEMA_VERSION" in stored, stored)
+            assertTrue("\"mushroomPickingBans\": false" in stored, stored)
+            assertFalse("followLocalRules" in stored, stored)
         }
 
     @Test

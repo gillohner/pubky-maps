@@ -2,22 +2,18 @@ package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
 import to.pubky.maps.search.parsePhoton
 import to.pubky.maps.search.photonReverseUrl
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** Coarse administrative region of a 0.1° foraging cell from reverse geocoding its centre. */
@@ -139,19 +135,10 @@ class HttpForagingRegionSource(
         if (servers.isEmpty()) return SourceAnswer.Unreachable
         return fallback.first(servers) { server ->
             val url = photonReverseUrl(server, GeoPoint(cell.centerLat, cell.centerLon), language = "en")
-            val response =
-                client.get(url) {
+            val text =
+                client.getSearchText(url, ResponseLimits.SMALL_JSON_BYTES, accept = null) {
                     timeout { requestTimeoutMillis = REQUEST_TIMEOUT_MS }
                 }
-            if (!response.status.isSuccess()) {
-                val retryAfter =
-                    response.headers[HttpHeaders.RetryAfter]
-                        ?.trim()
-                        ?.toLongOrNull()
-                        ?.seconds
-                throw SearchHttpException(response.status.value, retryAfter)
-            }
-            val text = response.bodyAsText()
             withContext(Dispatchers.Default) { parsePhotonRegion(text) }
         }
     }
@@ -597,3 +584,65 @@ private fun normalizeKey(raw: String): String =
             }
         }
     }
+
+/** One jurisdiction or group of jurisdictions with verified mushroom picking rules in the app. */
+data class ForagingRuleSource(
+    val region: String,
+    val detail: String,
+    val source: String,
+    val checkedDate: String,
+)
+
+private const val FORAGING_RULES_CHECKED = "23 Dec 2026"
+
+/**
+ * Countries and cantons the app holds verified mushroom picking rules for, with the source and
+ * check date of each entry. Any place outside these shows the general reminder instead.
+ */
+val FORAGING_RULE_SOURCES: List<ForagingRuleSource> =
+    listOf(
+        ForagingRuleSource(
+            region = "Switzerland (all 26 cantons)",
+            detail =
+                "Cantons: ${SWISS_CANTON_NAMES.values.sorted().joinToString(", ")}. " +
+                    "Closed days or night bans apply in Fribourg, Glarus, Graubünden, Luzern, Obwalden, Ticino, Vaud and Zürich.",
+            source = "VAPKO (vapko.ch)",
+            checkedDate = FORAGING_RULES_CHECKED,
+        ),
+        ForagingRuleSource(
+            region = "Liechtenstein",
+            detail = "Closed 1st–10th of each month and 20:00–08:00; daily limits.",
+            source = "VAPKO (vapko.ch)",
+            checkedDate = FORAGING_RULES_CHECKED,
+        ),
+        ForagingRuleSource(
+            region = "Austria (national and Tyrol)",
+            detail = "Tyrol closes picking 19:00–07:00; national rules set daily limits.",
+            source = "Forstgesetz § 174 & Tiroler Pilzschutzverordnung 2005 (ris.bka.gv.at)",
+            checkedDate = FORAGING_RULES_CHECKED,
+        ),
+        ForagingRuleSource(
+            region = "France",
+            detail = "State-forest tolerance, private-forest permission and municipal decrees.",
+            source = "Code forestier Art. R163-5 (onf.fr)",
+            checkedDate = FORAGING_RULES_CHECKED,
+        ),
+        ForagingRuleSource(
+            region = "Germany",
+            detail = "Small personal-use amounts and protected areas.",
+            source = "BNatSchG § 39(3) (gesetze-im-internet.de)",
+            checkedDate = FORAGING_RULES_CHECKED,
+        ),
+        ForagingRuleSource(
+            region = "Italy",
+            detail = "National framework for regional daily limits and permits.",
+            source = "Law 352/1993",
+            checkedDate = FORAGING_RULES_CHECKED,
+        ),
+        ForagingRuleSource(
+            region = "United Kingdom",
+            detail = "Non-commercial personal picking rule and local byelaws.",
+            source = "Theft Act 1968 s. 4(3) (legislation.gov.uk)",
+            checkedDate = FORAGING_RULES_CHECKED,
+        ),
+    )

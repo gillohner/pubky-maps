@@ -49,8 +49,9 @@ made is in [docs/decisions/](decisions/README.md).
 - Search, places and directions work signed out. Sign-in is asked for when a write needs the homeserver.
 - A write made offline is kept and sent later, also with the app closed.
 - A control is shown only when it works. No stubs, no "coming soon".
-- A rule that depends on the country (closed days for picking mushrooms) follows **Follow local
-  rules**: on by default, a reminder when off.
+- A rule that depends on the country (closed days for picking mushrooms) follows **Mushroom picking
+  bans** under Settings → Local rules: on by default, and the rule stays shown with a Change link
+  when off.
 - A forecast says it is one. The Foraging layer never suggests that a mushroom is safe to eat, and
   shares a find only as a grid cell of about 1 km.
 - Experimental features are off until switched on in Settings → Experimental, and change nothing

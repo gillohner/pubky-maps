@@ -98,6 +98,7 @@ import to.pubky.maps.search.searchHttpClient
 import to.pubky.maps.settings.AddServerScreen
 import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.LicencesRoute
+import to.pubky.maps.settings.MushroomPickingBansScreen
 import to.pubky.maps.settings.OpenInAppsScreen
 import to.pubky.maps.settings.ServerListScreen
 import to.pubky.maps.settings.ServersScreen
@@ -149,6 +150,9 @@ private data class AddServerDestination(
 
 @Serializable
 private data object StoredOnlineDestination
+
+@Serializable
+private data object MushroomPickingBansDestination
 
 @Serializable
 private data object OpenInAppsDestination
@@ -707,7 +711,8 @@ private fun AppNavigation(
                 tracks = mapTracks,
                 zoomButtons = settings.zoomButtons,
                 regions = mapRegions,
-                followLocalRules = settings.followLocalRules,
+                mushroomPickingBans = settings.mushroomPickingBans,
+                onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
                 onPickRouteBookmark =
                     writes?.let {
                         { choice ->
@@ -791,7 +796,7 @@ private fun AppNavigation(
                 onOpenNotesWaiting = { navController.open(NotesWaitingDestination) },
                 onOpenExperimental = { navController.open(ExperimentalDestination) },
                 onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
-                onFollowLocalRulesChange = { on -> update { it.copy(followLocalRules = on) } },
+                onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
                 onUpdateSettings = { transform, afterStored ->
                     val result = CompletableDeferred<Boolean>()
                     appScope.launch {
@@ -1106,6 +1111,13 @@ private fun AppNavigation(
         }
         composable<StoredOnlineDestination> {
             StoredOnlineScreen(settings = settings, onUpdate = update, onBack = back)
+        }
+        composable<MushroomPickingBansDestination> {
+            MushroomPickingBansScreen(
+                settings = settings,
+                onMushroomPickingBansChange = { on -> update { it.copy(mushroomPickingBans = on) } },
+                onBack = back,
+            )
         }
         composable<OpenInAppsDestination> {
             OpenInAppsScreen(settings = settings, onUpdate = update, onBack = back)
