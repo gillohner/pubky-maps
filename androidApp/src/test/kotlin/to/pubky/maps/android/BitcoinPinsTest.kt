@@ -179,7 +179,14 @@ class BitcoinPinsTest {
                 val def = getDefinition.invoke(layerNode)!!
                 val id = def.javaClass.getMethod("getId").invoke(def) as String
                 val value = def.javaClass.getMethod("getValue").invoke(def)!!
-                id to JSONObject(value.toString())
+                val layer = JSONObject(value.toString())
+                // MapLibre refuses a layer whose filter is a plain value such as `true`, and the whole
+                // style goes with it: the map turns blank.
+                assertTrue(
+                    "filter of $id must be left out or an array: $layer",
+                    !layer.has("filter") || layer.optJSONArray("filter") != null,
+                )
+                id to layer
             }
         }
 

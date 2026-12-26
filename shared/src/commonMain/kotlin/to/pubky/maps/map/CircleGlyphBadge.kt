@@ -25,7 +25,8 @@ private val LayerDotHitPadding = 8.dp
 
 /**
  * Draws a small coloured map dot (with a crisp white rim and 8 dp hit padding) for zoom ranges
- * before full 20 dp glyph badges kick in.
+ * before full 20 dp glyph badges kick in. Without a [filter] the layer has none: MapLibre refuses
+ * `const(true)`, and the whole map turns blank.
  */
 @Composable
 internal fun PlaceDotLayer(
@@ -33,7 +34,7 @@ internal fun PlaceDotLayer(
     source: GeoJsonSource,
     minZoom: Float = 0f,
     maxZoom: Float,
-    filter: Expression<BooleanValue> = const(true),
+    filter: Expression<BooleanValue>? = null,
     color: Color,
     onClick: ClickEvent.(List<Feature<*, JsonObject?>>) -> ClickResult,
 ) {
