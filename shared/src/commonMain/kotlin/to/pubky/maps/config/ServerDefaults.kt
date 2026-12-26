@@ -1073,10 +1073,11 @@ object ServerDefaults {
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 20,
                                     // Lombardy (Milan, Bergamo, Brescia, Como; transparent outside Lombardy
-                                    // via png32).
+                                    // via png32); two boxes, so a start in Lucerne does not ask it for Ticino.
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 8.49, south = 44.67, east = 11.43, north = 46.64),
+                                            GeoBox(west = 8.49, south = 44.67, east = 11.43, north = 46.25),
+                                            GeoBox(west = 9.20, south = 46.25, east = 11.43, north = 46.64),
                                         ),
                                 ),
                         ),

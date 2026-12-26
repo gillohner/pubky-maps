@@ -599,6 +599,8 @@ class SatelliteImageryTest {
         val lombardySpec = satelliteSpecOf(ServerDefaults.LOMBARDY_URL)
         assertTrue(lombardySpec.covers(milan))
         assertTrue(lombardySpec.covers(bergamo))
+        assertTrue(lombardySpec.covers(GeoPoint(46.5363, 10.1335)), "Livigno, the northernmost town")
+        assertFalse(lombardySpec.covers(GeoPoint(46.50, 8.75)), "Leventina, Ticino")
         assertFalse(lombardySpec.covers(rome))
         assertEquals(20, lombardySpec.maxZoom)
 
@@ -693,7 +695,7 @@ class SatelliteImageryTest {
         val lucerneBoxes = listOf(fallbackSatelliteViewBox(lucerne))
         val lucerneDrawn = satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = lucerneBoxes, includeRegional = true)
         assertEquals(
-            listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.LOMBARDY_URL, ServerDefaults.SWISSTOPO_URL),
+            listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.SWISSTOPO_URL),
             lucerneDrawn.map { it.url },
         )
 
