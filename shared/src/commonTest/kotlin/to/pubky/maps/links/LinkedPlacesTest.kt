@@ -375,4 +375,59 @@ class LinkedPlacesTest {
         assertEquals("-0.00001", formatCoordinate(-0.00001))
         assertEquals("180", formatCoordinate(180.0))
     }
+
+    @Test
+    fun routeLinksIgnoreViewportDestinationPointAndOpenOriginRoutes() =
+        runTest(StandardTestDispatcher()) {
+            val dirUrl = "https://www.google.com/maps/dir/Home/Kunsthaus/Bellevue/@47.373,8.545,14z"
+            val links =
+                FakeMapLinks {
+                    OpenedLink(
+                        sourceUri = "geo:47.37,8.54",
+                        provider = LinkProvider.Google,
+                        name = "Bellevue",
+                        point = GeoPoint(47.373, 8.545),
+                        pointIsView = true,
+                        osm = null,
+                        zoom = 14.0,
+                        query = null,
+                        fromPinakes = false,
+                        origin = LinkStop(null, null, "Home"),
+                        waypoints = listOf(LinkStop(null, null, "Kunsthaus")),
+                        travelMode = TravelMode.Driving,
+                    )
+                }
+            val places = linkedPlaces(links)
+            places.open(dirUrl, emptyList())
+            runCurrent()
+            val route = places.state.value.route!!
+            assertNull(route.destination.point, "viewport center must not become route destination")
+            assertEquals("Bellevue", route.destination.name)
+
+            val twoStopLinks =
+                FakeMapLinks {
+                    OpenedLink(
+                        sourceUri = "geo:47.3702,8.5486",
+                        provider = LinkProvider.Google,
+                        name = "Kunsthaus",
+                        point = GeoPoint(47.3702, 8.5486),
+                        pointIsView = false,
+                        osm = null,
+                        zoom = null,
+                        query = null,
+                        fromPinakes = false,
+                        origin = LinkStop(null, null, "Home"),
+                        waypoints = emptyList(),
+                        travelMode = TravelMode.Walking,
+                    )
+                }
+            val twoStopPlaces = linkedPlaces(twoStopLinks)
+            twoStopPlaces.open("https://www.google.com/maps/dir/Home/47.3702,8.5486", emptyList())
+            runCurrent()
+            assertEquals(
+                LinkStop(null, null, "Home"),
+                twoStopPlaces.state.value.route
+                    ?.origin,
+            )
+        }
 }

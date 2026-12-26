@@ -17,6 +17,10 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkProvider
+import to.pubky.maps.links.LinkStop
+import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.links.LinkedRoute
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.PlaceRef
@@ -46,6 +50,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import to.pubky.maps.links.TravelMode as LinkTravelMode
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DirectionsRouteTest {
@@ -545,4 +550,62 @@ class DirectionsRouteTest {
         start.again(open)
         assertEquals(listOf<Any?>("osm:node/22", florist, OsmId(OsmType.Node, 22), true), asked.last())
     }
+
+    @Test
+    fun resolveLinkedRouteFallsBackToNameAndNeverUsesRouteUrlAsDestinationUri() =
+        runTest {
+            val destPoint = GeoPoint(47.3702, 8.5486)
+            val routeWithNameOnly =
+                LinkedPlaceState(
+                    place = PlaceRef("https://www.google.com/maps/dir/Home/Stop/Kunsthaus", "Kunsthaus", null, null, PlaceSource.LinkText),
+                    provider = LinkProvider.Google,
+                    placedAt = 1L,
+                    route =
+                        LinkedRoute(
+                            origin = LinkStop(null, null, "42 Private Lane"),
+                            waypoints = listOf(LinkStop(GeoPoint(47.3748, 8.5435), "Central", null)),
+                            destination = LinkStop(point = null, name = "Kunsthaus", query = null),
+                            mode = LinkTravelMode.Walking,
+                        ),
+                )
+            // Never opens a place page for the raw route link while stops resolve.
+            assertNull(shownLinkedPlace(routeWithNameOnly))
+
+            val geocoded = mutableListOf<String>()
+            val resolved =
+                resolveLinkedRoute(routeWithNameOnly) { q ->
+                    geocoded += q
+                    when (q) {
+                        "Kunsthaus" -> {
+                            PlaceRef(
+                                "https://www.openstreetmap.org/way/1",
+                                "Kunsthaus",
+                                destPoint,
+                                OsmId(OsmType.Way, 1),
+                                PlaceSource.Photon,
+                            )
+                        }
+
+                        "42 Private Lane" -> {
+                            PlaceRef("geo:47.3779,8.5403", "Home", GeoPoint(47.3779, 8.5403), null, PlaceSource.Photon)
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
+                }!!
+            assertEquals(listOf("Kunsthaus", "42 Private Lane"), geocoded)
+            assertEquals("https://www.openstreetmap.org/way/1", resolved.destination.uri)
+            assertEquals(TravelMode.Walk, resolved.mode)
+            assertEquals(GeoPoint(47.3779, 8.5403), resolved.origin?.point)
+
+            // When destination already has coordinates, uri is osm or geo:, never the raw route link.
+            val directCoordState =
+                routeWithNameOnly.copy(
+                    route = routeWithNameOnly.route!!.copy(destination = LinkStop(destPoint, "Kunsthaus", null)),
+                )
+            val direct = resolveLinkedRoute(directCoordState, geocode = null)!!
+            assertEquals("geo:47.3702,8.5486", direct.destination.uri)
+        }
 }

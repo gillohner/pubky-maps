@@ -127,8 +127,13 @@ pub struct RouteStop {
     pub query: Option<String>,
 }
 
+fn is_numeric_pair(s: &str) -> bool {
+    s.split_once(',')
+        .is_some_and(|(lat, lon)| coord::number(lat).is_some() && coord::number(lon).is_some())
+}
+
 /// Parses one waypoint/origin text (`lat,lon`, `label@lat,lon`, `loc:lat,lon`, `lat,lon(Name)`, or a query).
-/// Returns `None` for empty strings or placeholders meaning the user's current position.
+/// Returns `None` for empty strings, out-of-range numeric coordinates, or placeholders meaning the user's current position.
 pub(crate) fn parse_stop_text(raw: &str) -> Option<RouteStop> {
     let trimmed = raw.trim();
     let trimmed = trimmed.strip_prefix("loc:").unwrap_or(trimmed).trim();
@@ -140,19 +145,18 @@ pub(crate) fn parse_stop_text(raw: &str) -> Option<RouteStop> {
     {
         return None;
     }
-    let (label, at) = match trimmed.rsplit_once('@') {
-        Some((label, at)) if coord::lat_lon(at).is_some() => (label, Some(at)),
-        _ => (trimmed, None),
-    };
-    if let Some(point) = at.and_then(coord::lat_lon) {
-        return Some(RouteStop {
+    if let Some((label, at)) = trimmed.rsplit_once('@')
+        && is_numeric_pair(at)
+    {
+        return coord::lat_lon(at).map(|point| RouteStop {
             point: Some(point),
             name: text::clean(label),
             query: None,
         });
     }
-    if let Some((point, name)) = labelled_point(trimmed) {
-        return Some(RouteStop {
+    let coords = trimmed.split_once('(').map_or(trimmed, |(c, _)| c);
+    if is_numeric_pair(coords) {
+        return labelled_point(trimmed).map(|(point, name)| RouteStop {
             point: Some(point),
             name: name.and_then(text::clean),
             query: None,
@@ -218,15 +222,13 @@ impl MapLink {
         }
     }
 
-    /// True when the link tells anything about a place or route.
+    /// True when the link tells anything about a place or route destination.
     fn says_something(&self) -> bool {
         self.point.is_some()
             || self.osm.is_some()
             || self.query.is_some()
             || self.name.is_some()
             || self.provider_id.is_some()
-            || self.origin.is_some()
-            || !self.waypoints.is_empty()
             || self.needs_redirect
     }
 
@@ -366,5 +368,17 @@ mod tests {
         );
         let search = parse("geo:0,0?q=Bahnhofstrasse+1").unwrap();
         assert_eq!(canonical_place_uri(&search), None);
+    }
+
+    #[test]
+    fn out_of_range_stop_coords_and_origin_only_links_are_rejected() {
+        assert_eq!(parse_stop_text("91.0,8.0"), None);
+        assert_eq!(parse_stop_text("47.37,181.0"), None);
+        assert_eq!(parse_stop_text("91.0,8.0(Bad)"), None);
+        assert_eq!(parse_stop_text("Place@91.0,8.0"), None);
+        assert_eq!(
+            parse("https://www.google.com/maps/dir/?api=1&origin=47.37,8.54"),
+            None
+        );
     }
 }

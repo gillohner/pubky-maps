@@ -112,7 +112,6 @@ import to.pubky.maps.config.satelliteCreditsOf
 import to.pubky.maps.config.showNoSharperImageryNote
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
-import to.pubky.maps.links.LinkStop
 import to.pubky.maps.links.LinkTarget
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.net.OfflineMode
@@ -171,7 +170,6 @@ import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
 import to.pubky.maps.place.formatCoordinate
-import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.isTransitStop
 import to.pubky.maps.place.stopKindOf
 import to.pubky.maps.place.summarizeForests
@@ -185,7 +183,6 @@ import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.KeptRoute
 import to.pubky.maps.routing.KeptRouteState
 import to.pubky.maps.routing.LastRouteStore
-import to.pubky.maps.routing.MAX_ROUTE_STOPS
 import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
@@ -485,12 +482,12 @@ fun MapRoute(
             }.distinctUntilChanged()
             .collect { value = it }
     }
+    val linkedShownPlace = shownLinkedPlace(linkedPlace)
     val currentShownPlace =
         when {
             places == null -> null
             selected != null -> selected.place
-            linkedPlace.opening -> null
-            linkedPlace.place != null && !linkedPlace.place.viewOnly -> linkedPlace.place
+            linkedShownPlace != null -> linkedShownPlace
             else -> tapped
         }
     // Only a place is pinned: a map view or a search near a point only moves the camera.
@@ -980,8 +977,8 @@ fun MapRoute(
     // Searching closes a tapped place.
     val searchOpen = searchState != null && searchState.mode != SearchMode.Idle
     LaunchedEffect(searchOpen) { if (searchOpen) tapped = null }
-    LaunchedEffect(searchOpen, linkedPlace.opening, place, tapped, guiding) {
-        if (searchOpen || linkedPlace.opening || (place != null && !place.viewOnly) || tapped != null || guiding) {
+    LaunchedEffect(searchOpen, linkedPlace.opening, linkedShownPlace, tapped, guiding) {
+        if (searchOpen || linkedPlace.opening || linkedShownPlace != null || tapped != null || guiding) {
             foraging.clearSelection()
         }
     }
@@ -1010,13 +1007,13 @@ fun MapRoute(
                 null
             }
 
-            place != null && !place.viewOnly -> {
+            linkedShownPlace != null -> {
                 ShownPlace(
-                    place,
+                    linkedShownPlace,
                     SheetStop.Half,
                     onClose = {
                         links.onClosePlace()
-                        if (directionsState != null && place.uri != directionsState.placeUri && routeHostPlace != null) {
+                        if (directionsState != null && linkedShownPlace.uri != directionsState.placeUri && routeHostPlace != null) {
                             tapped = routeHostPlace
                         }
                     },
@@ -1279,94 +1276,24 @@ fun MapRoute(
         centredCardUri = current.uri
         mapState.moveToPlace(moves, point, current.zoom ?: PLACE_ZOOM, rooms = roomsOf(current.uri))
     }
-    var openedRouteAt by rememberSaveable { mutableLongStateOf(0L) }
-    LaunchedEffect(linkedPlace.placedAt, linkedPlace.route, directions, startDirections) {
-        val linkedRoute = linkedPlace.route ?: return@LaunchedEffect
-        if (linkedPlace.placedAt == openedRouteAt) return@LaunchedEffect
-        val dir = directions ?: return@LaunchedEffect
-        val startDir = startDirections ?: return@LaunchedEffect
-        if (searchOpen) {
-            openedRouteAt = linkedPlace.placedAt
-            links.onClosePlace()
-            return@LaunchedEffect
-        }
-        openedRouteAt = linkedPlace.placedAt
-        val area = mapState.searchArea()
-        val geocode = search?.geocodeStop
-
-        suspend fun resolveStop(stop: LinkStop): Pair<GeoPoint, PlaceRef?>? {
-            stop.point?.let { return it to null }
-            val q = stop.query?.takeIf { it.isNotBlank() } ?: return null
-            val found = geocode?.invoke(q, area) ?: return null
-            val pt = found.point ?: return null
-            return pt to found
-        }
-        val resolvedDest = resolveStop(linkedRoute.destination)
-        if (searchOpen) {
-            links.onClosePlace()
-            return@LaunchedEffect
-        }
-        if (resolvedDest == null) {
-            links.onClosePlace()
-            snackbarHostState.showOnly("Could not find the destination")
-            return@LaunchedEffect
-        }
-        val destPoint = resolvedDest.first
-        val destRef =
-            resolvedDest.second ?: PlaceRef(
-                uri = place?.uri ?: geoUri(destPoint),
-                name = place?.name ?: linkedRoute.destination.name ?: linkedRoute.destination.query,
-                point = destPoint,
-                osm = place?.osm,
-                source = place?.source ?: PlaceSource.LinkText,
-            )
-        var unresolvedStops = 0
-        val originStart =
-            linkedRoute.origin?.let { orig ->
-                val resolved = resolveStop(orig)
-                if (resolved == null) {
-                    unresolvedStops++
-                    null
-                } else {
-                    val (pt, ref) = resolved
-                    RouteStart(
-                        placeUri = ref?.uri ?: geoUri(pt),
-                        point = pt,
-                        name = ref?.title ?: orig.name ?: orig.query ?: formatCoordLabel(pt),
-                        osm = ref?.osm,
-                    )
-                }
-            }
-        val stops =
-            linkedRoute.waypoints.take(MAX_ROUTE_STOPS).mapNotNull { wp ->
-                val resolved = resolveStop(wp)
-                if (resolved == null) {
-                    unresolvedStops++
-                    null
-                } else {
-                    val (pt, ref) = resolved
-                    RouteStop(
-                        placeUri = ref?.uri ?: geoUri(pt),
-                        point = pt,
-                        name = ref?.title ?: wp.name ?: wp.query ?: formatCoordLabel(pt),
-                        osm = ref?.osm,
-                    )
-                }
-            }
-        if (searchOpen) {
-            links.onClosePlace()
-            return@LaunchedEffect
-        }
-        if (originStart != null) dir.chooseStart(originStart) else dir.clearStart()
-        val mode = linkedRoute.mode?.toRoutingMode()
-        tapped = destRef
-        routeHostPlace = destRef
-        links.onClosePlace()
-        startDir(destRef.uri, destPoint, destRef.osm, false, stops, mode)
-        if (unresolvedStops > 0) {
-            snackbarHostState.showOnly("Could not find one or more stops")
-        }
-    }
+    IncomingLinkedRouteEffect(
+        linkedPlace = linkedPlace,
+        searchOpen = searchOpen,
+        closeSearch = {
+            search?.controller?.close()
+            search?.start?.close()
+        },
+        directions = directions,
+        ready = startDirections != null,
+        geocode = search?.geocodeStop?.let { geocode -> { q -> geocode(q, mapState.searchArea()) } },
+        closeLinkedPlace = links.onClosePlace,
+        onResolved = { destRef, destPoint, stops, mode ->
+            tapped = destRef
+            routeHostPlace = destRef
+            startDirections?.invoke(destRef.uri, destPoint, destRef.osm, false, stops, mode)
+        },
+        showMessage = { snackbarHostState.showOnly(it) },
+    )
     // A picked search result: the map moves to it, the same way, once per pick (SearchState.pickToMoveTo):
     // going back to its card or coming back from Settings keeps where the user has moved the map since.
     // Leaving the card (Back, the bar, a pin, a link) stops a move still waiting for the page's room.
@@ -1654,12 +1581,12 @@ fun MapRoute(
             shown = collectionData,
             findOverturePlace = places?.findOverturePlace,
             searchOpen = searchOpen,
-            linkedPlaceOpening = linkedPlace.opening || (place != null && !place.viewOnly),
+            linkedPlaceOpening = linkedPlace.opening || linkedShownPlace != null,
             linkedPlaceGeneration = linkedPlace.generation,
             latestLinkedPlaceGeneration = { currentLinkedPlace.generation },
             trackOpenedAt = tracks.track?.openedAt,
             mapTaken = mapTaken,
-            hasPlacePage = placePage != null || selected != null || linkedPlace.opening || (place != null && !place.viewOnly),
+            hasPlacePage = placePage != null || selected != null || linkedPlace.opening || linkedShownPlace != null,
             onPrepareFit = {
                 links.onClosePlace()
                 tapped = null
@@ -1685,7 +1612,7 @@ fun MapRoute(
             onShareTrack = tracks.onShare,
             trackSaved = tracks.saved,
             onSaveTrack = tracks.onSave,
-            placeOpen = placePage != null || selected != null || linkedPlace.opening || (place != null && !place.viewOnly),
+            placeOpen = placePage != null || selected != null || linkedPlace.opening || linkedShownPlace != null,
             searchOpen = searchOpen,
             mapTaken = mapTaken,
             hasPlacePage = placePage != null,
@@ -4319,9 +4246,9 @@ internal fun mapTapBlocked(
     pickingArea: Boolean,
 ): Boolean = guiding || pickingArea
 
-private fun formatCoordLabel(point: GeoPoint): String = "${formatCoordinate(point.lat)}, ${formatCoordinate(point.lon)}"
+internal fun formatCoordLabel(point: GeoPoint): String = "${formatCoordinate(point.lat)}, ${formatCoordinate(point.lon)}"
 
-private fun LinkTravelMode.toRoutingMode(): TravelMode =
+internal fun LinkTravelMode.toRoutingMode(): TravelMode =
     when (this) {
         LinkTravelMode.Driving -> TravelMode.Car
         LinkTravelMode.Walking -> TravelMode.Walk

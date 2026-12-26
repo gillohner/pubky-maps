@@ -566,7 +566,7 @@ fun resolvedPinnedPoint(
 ): GeoPoint? {
     if (pickingMapEnd) return null
     linkedPlace.place
-        ?.takeIf { it.pinned }
+        ?.takeIf { linkedPlace.route == null && it.pinned }
         ?.point
         ?.let { return it }
     tapped?.point?.let { return it }

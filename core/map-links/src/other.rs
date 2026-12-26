@@ -25,6 +25,7 @@ pub(crate) fn parse_apple(url: &Url, host: &str, original: &str) -> Option<MapLi
     let mut address = None;
     let mut view = None;
     let mut text_point = None;
+    let mut daddr_point = None;
     let mut daddrs: Vec<String> = Vec::new();
     for (key, value) in url.query_pairs() {
         let value = value.trim();
@@ -63,7 +64,14 @@ pub(crate) fn parse_apple(url: &Url, host: &str, original: &str) -> Option<MapLi
             }
             "coordinate" | "ll" | "destination" | "q" | "query" => {
                 match labelled_point(value) {
-                    Some((point, _)) => text_point = text_point.or(Some(point)),
+                    Some((point, name)) => {
+                        text_point = text_point.or(Some(point));
+                        if key.as_ref() == "destination"
+                            && let Some(name) = name
+                        {
+                            link.set_name(name);
+                        }
+                    }
                     None => match key.as_ref() {
                         // Legacy `q` next to `ll` is the pin's label; on its own a search.
                         "q" if path.is_empty() => {
@@ -113,12 +121,25 @@ pub(crate) fn parse_apple(url: &Url, host: &str, original: &str) -> Option<MapLi
             }
         }
         if let Some(dest) = daddrs.last() {
-            match labelled_point(dest) {
-                Some((point, _)) => text_point = text_point.or(Some(point)),
-                None => link.set_query(dest),
+            let trimmed = dest.strip_prefix("loc:").unwrap_or(dest).trim();
+            let (label, at) = match trimmed.rsplit_once('@') {
+                Some((label, at)) if lat_lon(at).is_some() => (label, Some(at)),
+                _ => (trimmed, None),
+            };
+            if let Some(point) = at.and_then(lat_lon) {
+                daddr_point = Some(point);
+                link.set_name(label);
+            } else if let Some((point, name)) = labelled_point(trimmed) {
+                daddr_point = Some(point);
+                if let Some(name) = name {
+                    link.set_name(name);
+                }
+            } else {
+                link.set_query(trimmed);
             }
         }
     }
+    let text_point = daddr_point.or(text_point);
     match path {
         "" | "/place" | "/directions" | "/search" | "/frame" | "/look-around" => {}
         _ => return None,
@@ -432,5 +453,16 @@ mod tests {
         let trailing_empty = parse("https://maps.apple.com/?daddr=47.37,8.54&daddr=").unwrap();
         assert_eq!(trailing_empty.point, Point::new(47.37, 8.54));
         assert!(trailing_empty.waypoints.is_empty());
+
+        // daddr takes priority over ll in any parameter order and keeps its label.
+        for url in [
+            "https://maps.apple.com/?daddr=47.37,8.54(Kunsthaus)&ll=47.38,8.55",
+            "https://maps.apple.com/?ll=47.38,8.55&daddr=47.37,8.54(Kunsthaus)",
+        ] {
+            let link = parse(url).unwrap();
+            assert_eq!(link.point, Point::new(47.37, 8.54), "{url}");
+            assert!(!link.point_is_view, "{url}");
+            assert_eq!(link.name.as_deref(), Some("Kunsthaus"), "{url}");
+        }
     }
 }

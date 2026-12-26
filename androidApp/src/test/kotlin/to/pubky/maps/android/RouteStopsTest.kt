@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -25,6 +27,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,15 +39,25 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.OpenInApp
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkProvider
+import to.pubky.maps.links.LinkStop
+import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.links.LinkedRoute
 import to.pubky.maps.links.OpenInAction
+import to.pubky.maps.map.IncomingLinkedRouteEffect
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.MAX_ROUTE_STOPS
 import to.pubky.maps.routing.Route
+import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteLeg
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.STOP_DRAG_HANDLE
 import to.pubky.maps.routing.Turn
 import to.pubky.maps.search.SearchActions
@@ -463,5 +476,67 @@ class RouteStopsTest {
         compose.waitForIdle()
         compose.onNodeWithText("Best order").assertIsDisplayed().performClick()
         assertTrue(tapped.isEmpty())
+    }
+
+    @Test
+    fun incomingRouteLinkClosesOpenSearchAndSurvivesRecreationDuringLookup() {
+        val restoration = StateRestorationTester(compose)
+        var linkedPlace by mutableStateOf(
+            LinkedPlaceState(
+                place = PlaceRef("geo:47.3702,8.5486", "Kunsthaus", null, null, PlaceSource.LinkText),
+                provider = LinkProvider.Google,
+                placedAt = 100L,
+                route =
+                    LinkedRoute(
+                        origin = null,
+                        waypoints = listOf(LinkStop(GeoPoint(47.3748, 8.5435), "Central", null)),
+                        destination = LinkStop(null, null, "Kunsthaus"),
+                        mode = null,
+                    ),
+            ),
+        )
+        var searchOpen by mutableStateOf(true)
+        var closedCount = 0
+        var gate = CompletableDeferred<Unit>()
+        val opened = mutableListOf<String>()
+        var dir: DirectionsController? = null
+
+        restoration.setContent {
+            val scope = rememberCoroutineScope()
+            val controller =
+                dir ?: DirectionsController(
+                    Routing { _, _ -> RouteAnswer.Found(Route(emptyList(), 60.0, 200.0), "s") },
+                    scope,
+                ).also { dir = it }
+            IncomingLinkedRouteEffect(
+                linkedPlace = linkedPlace,
+                searchOpen = searchOpen,
+                closeSearch = { searchOpen = false },
+                directions = controller,
+                ready = true,
+                geocode = { q ->
+                    gate.await()
+                    PlaceRef("geo:47.3702,8.5486", q, GeoPoint(47.3702, 8.5486), null, PlaceSource.Photon)
+                },
+                closeLinkedPlace = {
+                    closedCount++
+                    linkedPlace = LinkedPlaceState(placedAt = linkedPlace.placedAt)
+                },
+                onResolved = { dest, pt, stops, _ -> opened += "${dest.uri}:${stops.size}:$pt" },
+                showMessage = {},
+            )
+        }
+        compose.waitForIdle()
+        // Search was closed immediately rather than dropping the link, and lookup is waiting on gate.
+        assertFalse(searchOpen)
+        assertTrue(opened.isEmpty())
+
+        // Recreate while lookup is still suspended; replace gate so the resumed lookup finishes.
+        gate = CompletableDeferred<Unit>().apply { complete(Unit) }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        assertEquals(listOf("geo:47.3702,8.5486:1:GeoPoint(lat=47.3702, lon=8.5486)"), opened)
+        assertEquals(1, closedCount)
     }
 }

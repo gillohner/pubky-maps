@@ -10,7 +10,7 @@ use url::Url;
 use crate::coord::{lat_lon, number};
 use crate::geo::labelled_point;
 use crate::text::decode_segment;
-use crate::{MapLink, Point, Provider, TravelMode, parse_stop_text};
+use crate::{MapLink, Point, Provider, RouteStop, TravelMode, parse_stop_text};
 
 /// `google.<tld>`, `www.google.<tld>` or `maps.google.<tld>`, for country domains such as
 /// `google.de`, `google.co.uk` and `google.com.tr`.
@@ -108,17 +108,59 @@ pub(crate) fn parse_web(url: &Url, host: &str, original: &str) -> Option<MapLink
                 .copied()
                 .filter(|s| !is_view_or_data(s))
                 .collect();
+            let dir_data = parse_dir_data(&raw);
+            if let Some(ref data) = dir_data
+                && data.travel_mode.is_some()
+            {
+                link.travel_mode = data.travel_mode;
+            }
             if let Some(dest_idx) = dir_segments.iter().rposition(|s| !s.is_empty()) {
+                let path_stops = &dir_segments[..=dest_idx];
+                let non_empty_indices: Vec<usize> = path_stops
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| (!s.is_empty()).then_some(i))
+                    .collect();
+                let aligned_stops: Option<Vec<Option<&DirStopData>>> = dir_data
+                    .as_ref()
+                    .filter(|d| !d.stops.is_empty())
+                    .and_then(|d| {
+                        if d.stops.len() == path_stops.len() {
+                            Some(d.stops.iter().map(Some).collect())
+                        } else if d.stops.len() == non_empty_indices.len() {
+                            let mut mapped = vec![None; path_stops.len()];
+                            for (stop, &idx) in d.stops.iter().zip(&non_empty_indices) {
+                                mapped[idx] = Some(stop);
+                            }
+                            Some(mapped)
+                        } else {
+                            None
+                        }
+                    });
                 let text = decode_segment(dir_segments[dest_idx]);
                 match lat_lon(&text) {
                     Some(point) => path_point = Some(point),
                     None => link.set_query(&text),
                 }
+                if let Some(dest_data) = aligned_stops.as_ref().and_then(|s| s[dest_idx]) {
+                    if path_point.is_none() {
+                        path_point = dest_data.point;
+                    }
+                    if link.provider_id.is_none() {
+                        link.provider_id = dest_data.cid.clone();
+                    }
+                }
                 if dest_idx > 0 {
-                    link.origin = parse_stop_text(&decode_segment(dir_segments[0]));
-                    for seg in &dir_segments[1..dest_idx] {
+                    link.origin = parse_stop_with_data(
+                        &decode_segment(dir_segments[0]),
+                        aligned_stops.as_ref().and_then(|s| s[0]),
+                    );
+                    for (i, seg) in dir_segments[1..dest_idx].iter().enumerate() {
                         if !seg.is_empty()
-                            && let Some(stop) = parse_stop_text(&decode_segment(seg))
+                            && let Some(stop) = parse_stop_with_data(
+                                &decode_segment(seg),
+                                aligned_stops.as_ref().and_then(|s| s[i + 1]),
+                            )
                         {
                             link.waypoints.push(stop);
                         }
@@ -202,7 +244,7 @@ pub(crate) fn parse_web(url: &Url, host: &str, original: &str) -> Option<MapLink
             _ => {}
         }
     }
-    if link.provider_id.is_none() {
+    if link.provider_id.is_none() && !matches!(rest.first().copied(), Some("dir")) {
         link.provider_id = data_feature_cid(&raw);
     }
     place = place.or(query_point).or(path_point);
@@ -277,6 +319,146 @@ fn data_feature_cid(s: &str) -> Option<String> {
         }
     }
     found
+}
+
+struct DirStopData {
+    point: Option<Point>,
+    cid: Option<String>,
+}
+
+struct DirData {
+    stops: Vec<DirStopData>,
+    travel_mode: Option<TravelMode>,
+}
+
+struct DataField<'a> {
+    num: u32,
+    kind: char,
+    val: &'a str,
+    children: Vec<DataField<'a>>,
+}
+
+fn split_data_token(tok: &str) -> Option<(u32, char, &str)> {
+    let kind_pos = tok.find(|c: char| !c.is_ascii_digit())?;
+    if kind_pos == 0 {
+        return None;
+    }
+    let num = tok[..kind_pos].parse::<u32>().ok()?;
+    let kind = tok[kind_pos..].chars().next()?;
+    let val = &tok[kind_pos + kind.len_utf8()..];
+    Some((num, kind, val))
+}
+
+fn parse_data_fields<'a>(tokens: &[&'a str], depth: u8) -> Vec<DataField<'a>> {
+    if depth > 16 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = tokens[i];
+        i += 1;
+        let Some((num, kind, val)) = split_data_token(tok) else {
+            continue;
+        };
+        let children = if kind == 'm' {
+            let len = val.parse::<usize>().unwrap_or(0).min(tokens.len() - i);
+            let sub = parse_data_fields(&tokens[i..i + len], depth + 1);
+            i += len;
+            sub
+        } else {
+            Vec::new()
+        };
+        out.push(DataField {
+            num,
+            kind,
+            val,
+            children,
+        });
+    }
+    out
+}
+
+fn data_slice(s: &str) -> Option<&str> {
+    let start = s.find("data=")? + "data=".len();
+    let rest = &s[start..];
+    let end = rest.find(['?', '&', '#', '/']).unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+fn parse_dir_stop(stop: &DataField<'_>) -> DirStopData {
+    let coord_children = stop
+        .children
+        .iter()
+        .find(|c| c.num == 2 && c.kind == 'm')
+        .map_or(stop.children.as_slice(), |c| c.children.as_slice());
+    let lon = coord_children
+        .iter()
+        .find(|c| c.num == 1 && c.kind == 'd')
+        .and_then(|c| number(c.val));
+    let lat = coord_children
+        .iter()
+        .find(|c| c.num == 2 && c.kind == 'd')
+        .and_then(|c| number(c.val));
+    let point = lat.zip(lon).and_then(|(lat, lon)| Point::new(lat, lon));
+
+    let cid_children = stop
+        .children
+        .iter()
+        .find(|c| c.num == 1 && c.kind == 'm')
+        .map_or(stop.children.as_slice(), |c| c.children.as_slice());
+    let cid = cid_children
+        .iter()
+        .find(|c| c.num == 1 && c.kind == 's' && c.val.starts_with("0x"))
+        .and_then(|c| feature_cid(c.val));
+
+    DirStopData { point, cid }
+}
+
+fn parse_dir_data(s: &str) -> Option<DirData> {
+    let payload = data_slice(s)?;
+    let tokens: Vec<&str> = payload.split('!').filter(|t| !t.is_empty()).collect();
+    let fields = parse_data_fields(&tokens, 0);
+    let outer4 = fields.iter().rfind(|f| f.num == 4 && f.kind == 'm')?;
+    let dir_block = outer4
+        .children
+        .iter()
+        .rfind(|f| f.num == 4 && f.kind == 'm')
+        .unwrap_or(outer4);
+    let stops: Vec<DirStopData> = dir_block
+        .children
+        .iter()
+        .filter(|f| f.num == 1 && f.kind == 'm')
+        .map(parse_dir_stop)
+        .collect();
+    let travel_mode = dir_block
+        .children
+        .iter()
+        .find(|f| f.num == 3 && f.kind == 'e')
+        .and_then(|f| match f.val {
+            "0" => Some(TravelMode::Driving),
+            "1" => Some(TravelMode::Cycling),
+            "2" => Some(TravelMode::Walking),
+            "3" => Some(TravelMode::Transit),
+            _ => None,
+        });
+    if stops.is_empty() && travel_mode.is_none() {
+        return None;
+    }
+    Some(DirData { stops, travel_mode })
+}
+
+fn parse_stop_with_data(text: &str, data: Option<&DirStopData>) -> Option<RouteStop> {
+    let mut stop = parse_stop_text(text)?;
+    if stop.point.is_none()
+        && let Some(point) = data.and_then(|d| d.point)
+    {
+        stop.point = Some(point);
+        if stop.name.is_none() {
+            stop.name = stop.query.take();
+        }
+    }
+    Some(stop)
 }
 
 #[cfg(test)]
@@ -404,5 +586,91 @@ mod tests {
             vec![Point::new(47.3748, 8.5435).unwrap()]
         );
         assert_eq!(legacy.point, Point::new(47.3702, 8.5486));
+
+        // /maps/dir/A/B/C/@... without data=: viewport stays point_is_view, stops stay queries.
+        let path_no_data = parse(
+            "https://www.google.com/maps/dir/Z%C3%BCrich+HB/Kunsthaus/Bellevue/@47.373,8.545,14z",
+        )
+        .unwrap();
+        assert_eq!(
+            path_no_data
+                .origin
+                .as_ref()
+                .and_then(|s| s.query.as_deref()),
+            Some("Zürich HB")
+        );
+        assert_eq!(
+            path_no_data
+                .waypoints
+                .first()
+                .and_then(|s| s.query.as_deref()),
+            Some("Kunsthaus")
+        );
+        assert_eq!(path_no_data.query.as_deref(), Some("Bellevue"));
+        assert!(path_no_data.point_is_view);
+        assert_eq!(path_no_data.point, Point::new(47.373, 8.545));
+
+        // /maps/dir/A/B/C/@.../data= with per-stop coordinates, CIDs, and !3e travel mode.
+        let path_with_data = parse(
+            "https://www.google.com/maps/dir/Z%C3%BCrich+HB/Kunsthaus/Bellevue/@47.373,8.545,14z/data=!4m20!4m19!1m5!1m1!1s0x47900a00aa:0x111!2m2!1d8.540192!2d47.377847!1m5!1m1!1s0x47900a00bb:0x222!2m2!1d8.548155!2d47.370216!1m5!1m1!1s0x47900a00cc:0x333!2m2!1d8.545096!2d47.367093!3e2",
+        )
+        .unwrap();
+        assert_eq!(
+            path_with_data.origin.as_ref().and_then(|s| s.point),
+            Point::new(47.377847, 8.540192)
+        );
+        assert_eq!(
+            path_with_data
+                .origin
+                .as_ref()
+                .and_then(|s| s.name.as_deref()),
+            Some("Zürich HB")
+        );
+        assert_eq!(
+            path_with_data.waypoints.first().and_then(|s| s.point),
+            Point::new(47.370216, 8.548155)
+        );
+        assert_eq!(
+            path_with_data
+                .waypoints
+                .first()
+                .and_then(|s| s.name.as_deref()),
+            Some("Kunsthaus")
+        );
+        assert!(!path_with_data.point_is_view);
+        assert_eq!(path_with_data.point, Point::new(47.367093, 8.545096));
+        assert_eq!(path_with_data.name.as_deref(), Some("Bellevue"));
+        assert_eq!(path_with_data.query, None);
+        assert_eq!(path_with_data.provider_id.as_deref(), Some("819"));
+        assert_eq!(path_with_data.travel_mode, Some(TravelMode::Walking));
+
+        // /maps/dir/A/B/C/@.../data= with CIDs only (no !2m2 coords) keeps viewport as view.
+        let path_cid_no_coords = parse(
+            "https://www.google.com/maps/dir/A/B/C/@47.373,8.545,14z/data=!4m11!4m10!1m2!1m1!1s0x1:0x2!1m2!1m1!1s0x1:0x3!1m2!1m1!1s0x1:0x4!3e1",
+        )
+        .unwrap();
+        assert!(path_cid_no_coords.point_is_view);
+        assert_eq!(path_cid_no_coords.name.as_deref(), Some("C"));
+        assert_eq!(path_cid_no_coords.query, None);
+        assert_eq!(path_cid_no_coords.provider_id.as_deref(), Some("4"));
+        assert_eq!(path_cid_no_coords.travel_mode, Some(TravelMode::Cycling));
+
+        // Destination without CID does not steal an earlier stop's CID.
+        let dest_no_cid = parse(
+            "https://www.google.com/maps/dir/A/B/C/@47.373,8.545,14z/data=!4m18!4m17!1m5!1m1!1s0x1:0x2!2m2!1d8.54!2d47.37!1m5!1m1!1s0x1:0x3!2m2!1d8.55!2d47.38!1m3!2m2!1d8.56!2d47.39!3e0",
+        )
+        .unwrap();
+        assert_eq!(dest_no_cid.provider_id, None);
+        assert_eq!(dest_no_cid.query.as_deref(), Some("C"));
+        assert_eq!(dest_no_cid.point, Point::new(47.39, 8.56));
+        assert_eq!(dest_no_cid.travel_mode, Some(TravelMode::Driving));
+
+        // Trailing slash after data= still parses the final stop and !3e travel mode.
+        let trailing_slash = parse(
+            "https://www.google.com/maps/dir/A/B/C/@47.373,8.545,14z/data=!4m14!4m13!1m3!2m2!1d8.54!2d47.37!1m3!2m2!1d8.55!2d47.38!1m3!2m2!1d8.56!2d47.39!3e2/",
+        )
+        .unwrap();
+        assert_eq!(trailing_slash.point, Point::new(47.39, 8.56));
+        assert_eq!(trailing_slash.travel_mode, Some(TravelMode::Walking));
     }
 }

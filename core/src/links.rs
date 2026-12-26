@@ -432,10 +432,27 @@ pub struct LinkedPlace {
     pub travel_mode: Option<TravelMode>,
 }
 
+fn has_route_stops(link: &map_links::MapLink) -> bool {
+    link.origin.is_some() || !link.waypoints.is_empty()
+}
+
 impl LinkedPlace {
     fn from_link(link: &map_links::MapLink) -> Self {
+        let source_uri = if has_route_stops(link) {
+            link.osm
+                .map(|osm| osm.url())
+                .or_else(|| {
+                    (!link.point_is_view)
+                        .then_some(link.point)
+                        .flatten()
+                        .map(|p| map_links::geo_uri(p, 5))
+                })
+                .unwrap_or_default()
+        } else {
+            link.original.clone()
+        };
         Self {
-            source_uri: link.original.clone(),
+            source_uri,
             provider: link.provider.into(),
             name: link.name.clone(),
             point: link.point.map(Into::into),
@@ -611,11 +628,15 @@ async fn open(
     if pinakes.is_empty() {
         return Ok(place);
     }
-    // The link as pasted first (Pinakes keeps the links people referenced), then the OSM
-    // element it names.
-    let mut uris = vec![link.original.clone()];
+    // For a link with an origin or waypoints, never send the raw route URL (which may carry
+    // private addresses) to Pinakes; only look up its OSM element if the link names one.
+    let is_route = has_route_stops(&link);
+    let mut uris = Vec::new();
+    if !is_route {
+        uris.push(link.original.clone());
+    }
     if let Some(osm) = link.osm.map(|osm| osm.url())
-        && osm != link.original
+        && !uris.contains(&osm)
     {
         uris.push(osm);
     }
@@ -1151,6 +1172,26 @@ mod tests {
         assert_eq!(
             build_route_link(MapApp::Waze, None, vec![stop], dest, TravelMode::Driving).unwrap(),
             None
+        );
+    }
+
+    #[tokio::test]
+    async fn route_links_never_send_origin_or_raw_url_to_pinakes() {
+        let (base, asked) = server(&[]).await;
+        let servers = server_urls(&[base]).unwrap();
+        for link in [
+            "https://www.google.com/maps/dir/?api=1&origin=42+Private+Lane&waypoints=47.3748,8.5435&destination=47.3702,8.5486",
+            "https://www.google.com/maps/dir/?api=1&origin=42+Private+Lane&destination=47.3702,8.5486",
+        ] {
+            let place = open(client(), link.into(), servers.clone()).await.unwrap();
+            assert!(!place.from_pinakes);
+            assert_eq!(place.source_uri, "geo:47.3702,8.5486");
+            assert!(!place.source_uri.contains("Private"));
+        }
+        assert!(
+            asked.lock().unwrap().is_empty(),
+            "route links must not ask Pinakes for the raw link: {:?}",
+            asked.lock().unwrap()
         );
     }
 }

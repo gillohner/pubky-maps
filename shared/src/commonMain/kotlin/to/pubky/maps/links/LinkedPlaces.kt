@@ -90,9 +90,13 @@ class LinkedPlaces(
                     if (current.generation == generation) _messages.trySend(NOT_A_MAP_LINK)
                     return@launch
                 }
-                // Shown at once when the text names a point or a search; a short link waits for its
-                // redirect (its text holds no place).
-                val shownNow = fromText.point != null || fromText.query != null || fromText.waypoints.isNotEmpty()
+                // Shown at once when the text names a point, a search, or route stops; a short link
+                // waits for its redirect (its text holds no place).
+                val shownNow =
+                    fromText.point != null ||
+                        fromText.query != null ||
+                        fromText.origin != null ||
+                        fromText.waypoints.isNotEmpty()
                 if (shownNow) write(generation) { placed(fromText, generation, placedAt = nextPlacedAt(it)) }
                 val refined =
                     try {
@@ -152,11 +156,11 @@ class LinkedPlaces(
         placedAt: Long,
     ): LinkedPlaceState {
         val route =
-            if (link.waypoints.isNotEmpty()) {
+            if (link.origin != null || link.waypoints.isNotEmpty()) {
                 LinkedRoute(
                     origin = link.origin,
                     waypoints = link.waypoints,
-                    destination = LinkStop(link.point, link.name, link.query),
+                    destination = LinkStop(link.point.takeUnless { link.pointIsView }, link.name, link.query),
                     mode = link.travelMode,
                 )
             } else {

@@ -1583,4 +1583,13 @@ class DirectionsControllerTest {
             assertEquals(RouteStatus.Unreachable, c.directions.value?.status)
             assertEquals(setOf(ServicePart.Routing), health.missing.value)
         }
+
+    @Test
+    fun startingInTransitClearsInitialStops() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val c = controller(FakeRouting { RouteAnswer.Found(route, "s") })
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1), mode = TravelMode.Transit)
+            assertEquals(emptyList(), c.directions.value?.stops)
+        }
 }

@@ -2,8 +2,12 @@ package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
@@ -25,13 +29,18 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkStop
+import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.RouteStartChoice
+import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.title
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.MAX_ROUTE_STOPS
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
@@ -424,3 +433,133 @@ internal fun directionsForPickedPlace(
     picked: PlaceRef,
     open: Directions?,
 ): DirectionsToOpen? = picked.point?.let { DirectionsToOpen(picked.uri, it, picked.osm, reversed = open?.reversed == true) }
+
+/**
+ * The [PlaceRef] to show as a place page for [linkedPlace]: null while opening, for view-only
+ * links, or while the link carries route stops being resolved for route planning (so the raw route
+ * URL never opens a place page or queries Pinakes/Nexus).
+ */
+internal fun shownLinkedPlace(linkedPlace: LinkedPlaceState): PlaceRef? =
+    linkedPlace.place?.takeIf { !linkedPlace.opening && !it.viewOnly && linkedPlace.route == null }
+
+/** Resolved destination, start, and stops ready to open in route planning from an incoming link. */
+internal data class ResolvedLinkedRoute(
+    val destination: PlaceRef,
+    val destinationPoint: GeoPoint,
+    val origin: RouteStart?,
+    val stops: List<RouteStop>,
+    val mode: TravelMode?,
+    val unresolvedCount: Int,
+)
+
+/**
+ * Resolves [linkedPlace]'s incoming route stops via [geocode] when a stop carries only text
+ * (`query` or `name`), keeping the destination's own `osm` or `geo:` URI rather than any raw
+ * route link. Returns `null` when the destination cannot be resolved.
+ */
+internal suspend fun resolveLinkedRoute(
+    linkedPlace: LinkedPlaceState,
+    geocode: (suspend (String) -> PlaceRef?)?,
+): ResolvedLinkedRoute? {
+    val route = linkedPlace.route ?: return null
+    val place = linkedPlace.place
+
+    suspend fun resolveStop(stop: LinkStop): Pair<GeoPoint, PlaceRef?>? {
+        stop.point?.let { return it to null }
+        val q = (stop.query ?: stop.name)?.takeIf { it.isNotBlank() } ?: return null
+        val found = geocode?.invoke(q) ?: return null
+        val pt = found.point ?: return null
+        return pt to found
+    }
+
+    val resolvedDest = resolveStop(route.destination) ?: return null
+    val destPoint = resolvedDest.first
+    val destRef =
+        resolvedDest.second ?: PlaceRef(
+            uri = place?.osm?.url ?: geoUri(destPoint),
+            name = place?.name ?: route.destination.name ?: route.destination.query,
+            point = destPoint,
+            osm = place?.osm,
+            source = place?.source ?: PlaceSource.LinkText,
+        )
+    var unresolved = 0
+    val originStart =
+        route.origin?.let { orig ->
+            val resolved = resolveStop(orig)
+            if (resolved == null) {
+                unresolved++
+                null
+            } else {
+                val (pt, ref) = resolved
+                RouteStart(
+                    placeUri = ref?.uri ?: geoUri(pt),
+                    point = pt,
+                    name = ref?.title ?: orig.name ?: orig.query ?: formatCoordLabel(pt),
+                    osm = ref?.osm,
+                )
+            }
+        }
+    val stops =
+        route.waypoints.take(MAX_ROUTE_STOPS).mapNotNull { wp ->
+            val resolved = resolveStop(wp)
+            if (resolved == null) {
+                unresolved++
+                null
+            } else {
+                val (pt, ref) = resolved
+                RouteStop(
+                    placeUri = ref?.uri ?: geoUri(pt),
+                    point = pt,
+                    name = ref?.title ?: wp.name ?: wp.query ?: formatCoordLabel(pt),
+                    osm = ref?.osm,
+                )
+            }
+        }
+    return ResolvedLinkedRoute(
+        destination = destRef,
+        destinationPoint = destPoint,
+        origin = originStart,
+        stops = stops,
+        mode = route.mode?.toRoutingMode(),
+        unresolvedCount = unresolved,
+    )
+}
+
+/**
+ * Opens an incoming multi-stop/origin route link in route planning once per [LinkedPlaceState.placedAt].
+ * Closes active search instead of dropping the link, and records [openedRouteAt] only after stop
+ * lookup completes so activity recreation mid-lookup resumes and opens the route.
+ */
+@Composable
+fun IncomingLinkedRouteEffect(
+    linkedPlace: LinkedPlaceState,
+    searchOpen: Boolean,
+    closeSearch: () -> Unit,
+    directions: DirectionsController?,
+    ready: Boolean,
+    geocode: (suspend (String) -> PlaceRef?)?,
+    closeLinkedPlace: () -> Unit,
+    onResolved: (PlaceRef, GeoPoint, List<RouteStop>, TravelMode?) -> Unit,
+    showMessage: suspend (String) -> Unit,
+) {
+    var openedRouteAt by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(linkedPlace.placedAt, linkedPlace.route, directions, ready) {
+        if (linkedPlace.route == null) return@LaunchedEffect
+        if (linkedPlace.placedAt == openedRouteAt) return@LaunchedEffect
+        val dir = directions ?: return@LaunchedEffect
+        if (!ready) return@LaunchedEffect
+        if (searchOpen) closeSearch()
+        val resolved = resolveLinkedRoute(linkedPlace, geocode)
+        openedRouteAt = linkedPlace.placedAt
+        closeLinkedPlace()
+        if (resolved == null) {
+            showMessage("Could not find the destination")
+            return@LaunchedEffect
+        }
+        if (resolved.origin != null) dir.chooseStart(resolved.origin) else dir.clearStart()
+        onResolved(resolved.destination, resolved.destinationPoint, resolved.stops, resolved.mode)
+        if (resolved.unresolvedCount > 0) {
+            showMessage("Could not find one or more stops")
+        }
+    }
+}

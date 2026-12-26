@@ -554,7 +554,7 @@ class DirectionsController(
                 RouteStatus.Locating,
                 reversed = reversed,
                 from = startFor(placeUri, place, placeOsm),
-                stops = stops.take(MAX_ROUTE_STOPS),
+                stops = if (mode == TravelMode.Transit) emptyList() else stops.take(MAX_ROUTE_STOPS),
                 opening = openings,
                 placeOsm = placeOsm,
             )
