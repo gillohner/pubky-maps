@@ -152,6 +152,39 @@ proptest! {
     }
 
     #[test]
+    fn routes_with_waypoints_read_back(
+        origin in proptest::option::of(place()),
+        waypoints in proptest::collection::vec(place(), 1..=4),
+        destination in place(),
+        app in proptest::sample::select(vec![App::GoogleMaps, App::AppleMaps]),
+        mode in proptest::sample::select(MODES.to_vec()),
+    ) {
+        let target = Target::Route {
+            origin: origin.clone(),
+            waypoints: waypoints.clone(),
+            destination: destination.clone(),
+            mode,
+        };
+        let url = build(app, &target).unwrap();
+        let link = parse(&url).unwrap_or_else(|| panic!("not read back: {url}"));
+        let got_dest = link.point.unwrap_or_else(|| panic!("no dest: {url}"));
+        prop_assert!(close(got_dest, destination.point, tolerance(app)), "{url}");
+        prop_assert_eq!(link.travel_mode, Some(mode), "{}", url);
+        prop_assert_eq!(link.waypoints.len(), waypoints.len(), "{}", url);
+        for (got_wp, want_wp) in link.waypoints.iter().zip(waypoints.iter()) {
+            let p = got_wp.point.unwrap();
+            prop_assert!(close(p, want_wp.point, tolerance(app)), "{url}");
+        }
+        match (origin, link.origin) {
+            (Some(want), Some(got)) => {
+                prop_assert!(close(got.point.unwrap(), want.point, tolerance(app)), "{url}");
+            }
+            (None, None) => {}
+            (w, g) => prop_assert!(false, "origin mismatch {w:?} vs {g:?} in {url}"),
+        }
+    }
+
+    #[test]
     fn osm_elements_read_back(
         kind in proptest::sample::select(vec![OsmKind::Node, OsmKind::Way, OsmKind::Relation]),
         id in 1u64..=u64::MAX,

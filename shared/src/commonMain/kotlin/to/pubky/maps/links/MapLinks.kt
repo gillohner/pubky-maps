@@ -27,6 +27,13 @@ data class OsmId(
 /** The app or format a link came from. */
 enum class LinkProvider { Geo, Google, Apple, Waze, OpenStreetMap, OsmAnd, OrganicMaps, CoMaps, Here }
 
+/** One stop of a directions link (`origin`, `source`, `saddr`, or an intermediate `waypoint`). */
+data class LinkStop(
+    val point: GeoPoint?,
+    val name: String?,
+    val query: String?,
+)
+
 /** A place opened from a link: what the core read from the link, and from Pinakes when it knows the place. */
 data class OpenedLink(
     /** The link as the user had it; tags and posts go on it, so it is never rewritten. */
@@ -47,6 +54,12 @@ data class OpenedLink(
     val pinakesUnreachable: Boolean = false,
     /** The core could not be built, so neither the short link nor Pinakes was tried. */
     val coreUnavailable: Boolean = false,
+    /** An explicit starting stop in a directions link. */
+    val origin: LinkStop? = null,
+    /** Intermediate stops in a directions link, in order. */
+    val waypoints: List<LinkStop> = emptyList(),
+    /** Travel mode carried by a directions link. */
+    val travelMode: TravelMode? = null,
 ) {
     /** Shown from the link text alone because a network step failed. */
     val offline: Boolean get() = !fromPinakes && (shortLinkUnfollowed || pinakesUnreachable || coreUnavailable)
@@ -111,4 +124,16 @@ interface MapLinks {
         place: LinkTarget,
         mode: TravelMode,
     ): String?
+
+    /**
+     * The link that starts directions from [origin] (or the user's position when null) through
+     * [waypoints] to [destination] in [format], or null when that app has no such link.
+     */
+    fun routeLink(
+        format: LinkFormat,
+        origin: LinkTarget?,
+        waypoints: List<LinkTarget>,
+        destination: LinkTarget,
+        mode: TravelMode,
+    ): String? = if (origin == null && waypoints.isEmpty()) directionsLink(format, destination, mode) else null
 }

@@ -72,6 +72,8 @@ import to.pubky.maps.place.TypedPostsInputs
 import to.pubky.maps.place.androidPlaceServices
 import to.pubky.maps.routes.SavedRoutesController
 import to.pubky.maps.routes.androidSavedRoutesStore
+import to.pubky.maps.routing.LastRouteStore
+import to.pubky.maps.routing.androidLastRouteStore
 import to.pubky.maps.search.PinakesCardShapes
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.ServerFallback
@@ -95,6 +97,9 @@ class PubkyMapsApplication : Application() {
 
     /** Where the user left the map; read with the settings when the first screen asks for them. */
     val lastMapView: LastMapViewStore by lazy { androidLastMapViewStore(this, scope) }
+
+    /** The last planned route with its stops, kept across restarts. */
+    val lastRoute: LastRouteStore by lazy { androidLastRouteStore(this, scope) }
 
     /** The update feeds of this build; not user settings. */
     private val serverConfigRepository: ServerConfigRepository = InMemoryServerConfigRepository()

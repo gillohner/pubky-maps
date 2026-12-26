@@ -37,6 +37,7 @@ import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitRunState
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.Space
 
 /**
@@ -80,7 +81,8 @@ internal fun rememberStartDirections(
         missingPositionReason(locationState.permission, locationState.status is LocationTrackingStatus.Unavailable)
     }
     return remember(directions, locationState) {
-        start@{ uri, to, osm, reversed, stops ->
+        StartDirections { uri, to, osm, reversed, stops, mode ->
+            val chosenMode = mode ?: directions.directions.value?.mode
             val fix = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
             val step =
                 directionsLocationStep(
@@ -89,21 +91,28 @@ internal fun rememberStartDirections(
                     trackingUnavailable = locationState.status is LocationTrackingStatus.Unavailable,
                     hasFix = fix != null,
                 )
+            val startAt = { pos: GeoPoint? ->
+                if (chosenMode != null) {
+                    directions.start(uri, to, pos, reversed, whyMissing, osm, stops, mode = chosenMode)
+                } else {
+                    directions.start(uri, to, pos, reversed, whyMissing, osm, stops)
+                }
+            }
             if (step == null) {
-                directions.start(uri, to, fix, reversed, whyMissing, osm, stops)
-                return@start
+                startAt(fix)
+                return@StartDirections
             }
             when (step) {
                 MyLocationStep.MoveToLastFix -> {
-                    directions.start(uri, to, fix, reversed, whyMissing, osm, stops)
+                    startAt(fix)
                 }
 
                 MyLocationStep.CenterOnNextFix -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
+                    startAt(null)
                 }
 
                 MyLocationStep.RetryThenCenter -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
+                    startAt(null)
                     scope.retryLocationFor(
                         directions = directions,
                         retry = locationState::retry,
@@ -112,12 +121,12 @@ internal fun rememberStartDirections(
                 }
 
                 MyLocationStep.ExplainPermissionOff -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
+                    startAt(null)
                     directions.locationMissing(NoLocationReason.AccessOff)
                 }
 
                 MyLocationStep.RequestPermission -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
+                    startAt(null)
                     locationState.requestPermission()
                 }
             }
@@ -169,7 +178,24 @@ internal fun directionsLocationStep(
  * How a place page opens directions ([rememberStartDirections]): to the place's link at a point, with
  * its OpenStreetMap element, which tells it from a chosen start beside it ([RouteStart.isPlace]).
  */
-internal typealias StartDirections = (uri: String, to: GeoPoint, osm: OsmId?, reversed: Boolean, stops: List<RouteStop>) -> Unit
+internal fun interface StartDirections {
+    operator fun invoke(
+        uri: String,
+        to: GeoPoint,
+        osm: OsmId?,
+        reversed: Boolean,
+        stops: List<RouteStop>,
+        mode: TravelMode?,
+    )
+}
+
+internal operator fun StartDirections.invoke(
+    uri: String,
+    to: GeoPoint,
+    osm: OsmId?,
+    reversed: Boolean,
+    stops: List<RouteStop>,
+) = invoke(uri, to, osm, reversed, stops, null)
 
 /** Directions on the page of [place] at [to], from [start]: to the place, none without a point. */
 internal fun directionsAction(

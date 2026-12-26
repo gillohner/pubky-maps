@@ -14,8 +14,8 @@ name when the link has none.
 | Provider | Links read |
 | --- | --- |
 | `geo:` | `geo:lat,lon[,alt][;crs=wgs84][;u=…]`, Android `?z=` and `?q=lat,lon(Label)`; `geo:0,0?q=<text>` is a search with no point |
-| Google Maps | `/maps/place/<name>/@lat,lon,zoom/data=…!3d<lat>!4d<lon>` (the `!3d/!4d` place point wins over the `@` view), `/maps/search/`, `/maps/dir/`, `/maps/@…`, `?q=`, `?query=` (`api=1`), `?daddr=`, `?destination=`, `?ll=`, `?cid=`, `ftid=`, `google.<tld>` and `maps.google.<tld>`, `google.navigation:q=`; `maps.app.goo.gl/<id>` and `goo.gl/maps/<id>` need a redirect |
-| Apple Maps | `/place?coordinate=&name=&address=&place-id=`, `/directions?destination=`, `/search?query=&center=`, `/frame`, `/look-around`, legacy `?ll=&q=&sll=&daddr=&address=&auid=`; `maps.apple/p/<id>` needs a redirect |
+| Google Maps | `/maps/place/<name>/@lat,lon,zoom/data=…!3d<lat>!4d<lon>` (the `!3d/!4d` place point wins over the `@` view), `/maps/search/`, `/maps/dir/` (including intermediate stops), `/maps/@…`, `?q=`, `?query=` (`api=1`), `?origin=`, `?waypoints=`, `?daddr=` (`+to:`), `?destination=`, `?ll=`, `?cid=`, `ftid=`, `google.<tld>` and `maps.google.<tld>`, `google.navigation:q=`; `maps.app.goo.gl/<id>` and `goo.gl/maps/<id>` need a redirect |
+| Apple Maps | `/place?coordinate=&name=&address=&place-id=`, `/directions?source=&waypoint=&destination=`, `/search?query=&center=`, `/frame`, `/look-around`, legacy `?ll=&q=&sll=&saddr=&daddr=&address=&auid=`; `maps.apple/p/<id>` needs a redirect |
 | Waze | `waze.com/ul?ll=&q=&z=`, `ul/h<geohash>`, `live-map?h=`, `live-map/directions?to=ll.<lat>,<lon>`, `waze://?ll=` |
 | OpenStreetMap | `/{node,way,relation}/<id>`, `/?mlat=&mlon=`, `#map=z/lat/lon`, `/go/<shortlink>` (with `?node=` etc.), `/search?query=`, `/directions?route=` |
 | OsmAnd | `osmand.net/map?pin=lat,lon#z/lat/lon`, `/map?finish=`, `/go?lat=&lon=&z=&name=` |

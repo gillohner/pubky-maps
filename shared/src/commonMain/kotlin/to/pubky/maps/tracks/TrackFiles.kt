@@ -84,6 +84,11 @@ class TrackFiles(
     /** The track shown, or null. */
     val state: StateFlow<OpenTrack?> = _state.asStateFlow()
 
+    private val _opening = MutableStateFlow(false)
+
+    /** Whether a GPX file (incoming or kept from a previous run) is currently being read. */
+    val opening: StateFlow<Boolean> = _opening.asStateFlow()
+
     // Buffered, so a note sent before the map screen collects (it was behind Settings) still shows.
     private val _messages = Channel<String>(capacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -91,6 +96,13 @@ class TrackFiles(
     val messages: Flow<String> = _messages.receiveAsFlow()
 
     private var job: Job? = null
+    private var openToken = 0L
+    private var activeOpenToken = 0L
+    private var activeKeptToken = 0L
+
+    private fun updateOpening() {
+        _opening.value = activeOpenToken != 0L || activeKeptToken != 0L
+    }
 
     /** The last opening's [OpenTrack.openedAt]: the clock's milliseconds then, or one more than the one before. */
     private var opened = OpenTrack.KEPT
@@ -126,9 +138,17 @@ class TrackFiles(
         val askedBefore = asked
         val reading = scope.async { readKept(store) }
         keptTrack = reading
+        val token = ++openToken
+        activeKeptToken = token
+        updateOpening()
         scope.launch {
-            val track = reading.await() ?: return@launch
-            if (asked == askedBefore && _state.value == null) _state.value = track
+            try {
+                val track = reading.await() ?: return@launch
+                if (asked == askedBefore && _state.value == null) _state.value = track
+            } finally {
+                if (activeKeptToken == token) activeKeptToken = 0L
+                updateOpening()
+            }
         }
     }
 
@@ -139,45 +159,53 @@ class TrackFiles(
     fun open(uri: String) {
         job?.cancel()
         asked++
+        val token = ++openToken
+        activeOpenToken = token
+        updateOpening()
         job =
             scope.launch {
-                val message =
-                    when (val file = read(uri)) {
-                        is TrackFile.Read -> {
-                            val parsed =
-                                withContext(parsing) {
-                                    Gpx.read(file.text)?.let {
-                                        it to
-                                            file.text
-                                                .encodeUtf8()
-                                                .sha256()
-                                                .hex()
+                try {
+                    val message =
+                        when (val file = read(uri)) {
+                            is TrackFile.Read -> {
+                                val parsed =
+                                    withContext(parsing) {
+                                        Gpx.read(file.text)?.let {
+                                            it to
+                                                file.text
+                                                    .encodeUtf8()
+                                                    .sha256()
+                                                    .hex()
+                                        }
                                     }
+                                if (parsed == null) {
+                                    NO_TRACK
+                                } else {
+                                    val (track, hash) = parsed
+                                    opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
+                                    keptTrack = null
+                                    _state.value = OpenTrack(track, titleOf(track, file.name), opened, gpxHash = hash)
+                                    keep(file, opened)
+                                    null
                                 }
-                            if (parsed == null) {
-                                NO_TRACK
-                            } else {
-                                val (track, hash) = parsed
-                                opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
-                                keptTrack = null
-                                _state.value = OpenTrack(track, titleOf(track, file.name), opened, gpxHash = hash)
-                                keep(file, opened)
-                                null
+                            }
+
+                            TrackFile.TooLarge -> {
+                                TOO_LARGE
+                            }
+
+                            TrackFile.Unreadable -> {
+                                UNREADABLE
                             }
                         }
-
-                        TrackFile.TooLarge -> {
-                            TOO_LARGE
-                        }
-
-                        TrackFile.Unreadable -> {
-                            UNREADABLE
-                        }
-                    }
-                // The track shown before stays: the file the user picked shows nothing new. At the
-                // start of a run, that is the kept one.
-                message?.let(_messages::trySend)
-                if (message != null && _state.value == null) keptTrack?.await()?.let { _state.value = it }
+                    // The track shown before stays: the file the user picked shows nothing new. At the
+                    // start of a run, that is the kept one.
+                    message?.let(_messages::trySend)
+                    if (message != null && _state.value == null) keptTrack?.await()?.let { _state.value = it }
+                } finally {
+                    if (activeOpenToken == token) activeOpenToken = 0L
+                    updateOpening()
+                }
             }
     }
 
@@ -192,27 +220,35 @@ class TrackFiles(
     ) {
         job?.cancel()
         asked++
+        val token = ++openToken
+        activeOpenToken = token
+        updateOpening()
         job =
             scope.launch {
-                val parsed =
-                    withContext(parsing) {
-                        Gpx.read(text)?.let { it to text.encodeUtf8().sha256().hex() }
+                try {
+                    val parsed =
+                        withContext(parsing) {
+                            Gpx.read(text)?.let { it to text.encodeUtf8().sha256().hex() }
+                        }
+                    if (parsed == null) {
+                        _messages.trySend(NO_TRACK)
+                        return@launch
                     }
-                if (parsed == null) {
-                    _messages.trySend(NO_TRACK)
-                    return@launch
+                    val (track, hash) = parsed
+                    val title =
+                        if (preferName) {
+                            name?.trim()?.takeIf { it.isNotEmpty() } ?: titleOf(track, name)
+                        } else {
+                            titleOf(track, name)
+                        }
+                    opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
+                    keptTrack = null
+                    _state.value = OpenTrack(track, title, opened, gpxHash = hash)
+                    keep(TrackFile.Read(name = title, text = text), opened)
+                } finally {
+                    if (activeOpenToken == token) activeOpenToken = 0L
+                    updateOpening()
                 }
-                val (track, hash) = parsed
-                val title =
-                    if (preferName) {
-                        name?.trim()?.takeIf { it.isNotEmpty() } ?: titleOf(track, name)
-                    } else {
-                        titleOf(track, name)
-                    }
-                opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
-                keptTrack = null
-                _state.value = OpenTrack(track, title, opened, gpxHash = hash)
-                keep(TrackFile.Read(name = title, text = text), opened)
             }
     }
 
@@ -229,7 +265,10 @@ class TrackFiles(
         job?.cancel()
         asked++
         keptTrack = null
+        activeOpenToken = 0L
+        activeKeptToken = 0L
         _state.update { null }
+        updateOpening()
         val store = kept ?: return
         scope.launch {
             keeping.withLock {

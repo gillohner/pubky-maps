@@ -33,7 +33,7 @@ object GpxWriter {
     ): String =
         buildString {
             head(name, copyright)
-            for (waypoint in waypoints) appendWaypoint(waypoint)
+            appendWaypoints(waypoints)
             append("  <trk>\n")
             append("    <name>").append(escaped(name)).append("</name>\n")
             append("    <trkseg>\n")
@@ -62,21 +62,23 @@ object GpxWriter {
     ): String =
         buildString {
             head(name, copyright, description)
-            for (waypoint in waypoints) appendWaypoint(waypoint)
+            appendWaypoints(waypoints)
             append("</gpx>\n")
         }
 
-    private fun StringBuilder.appendWaypoint(waypoint: GpxWaypoint) {
-        append("  <wpt lat=\"")
-            .append(degrees(waypoint.point.lat))
-            .append("\" lon=\"")
-            .append(degrees(waypoint.point.lon))
-            .append("\">\n")
-        // In the order GPX 1.1 sets: name, desc, link.
-        append("    <name>").append(escaped(waypoint.name)).append("</name>\n")
-        waypoint.description?.let { append("    <desc>").append(escaped(it)).append("</desc>\n") }
-        waypoint.link?.let { append("    <link href=\"").append(escaped(it)).append("\"/>\n") }
-        append("  </wpt>\n")
+    private fun StringBuilder.appendWaypoints(waypoints: List<GpxWaypoint>) {
+        for (waypoint in waypoints) {
+            append("  <wpt lat=\"")
+                .append(degrees(waypoint.point.lat))
+                .append("\" lon=\"")
+                .append(degrees(waypoint.point.lon))
+                .append("\">\n")
+            // In the order GPX 1.1 sets: name, desc, link.
+            append("    <name>").append(escaped(waypoint.name)).append("</name>\n")
+            waypoint.description?.let { append("    <desc>").append(escaped(it)).append("</desc>\n") }
+            waypoint.link?.let { append("    <link href=\"").append(escaped(it)).append("\"/>\n") }
+            append("  </wpt>\n")
+        }
     }
 
     /** The XML declaration, the opening `gpx` and the file's `metadata`: its [name], [description] and [copyright]. */

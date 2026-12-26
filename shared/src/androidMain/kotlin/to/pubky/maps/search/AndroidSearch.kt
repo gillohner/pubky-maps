@@ -12,6 +12,9 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.ServerChecker
 import to.pubky.maps.config.Service
 import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.geoUri
 import to.pubky.maps.status.ServiceHealth
 import java.util.Locale
 
@@ -95,5 +98,18 @@ fun androidSearchServices(
         checkPinakes = ServerChecker("Pinakes") { url -> checkPinakesServer(client, url) },
         pinakesShapes = pinakesShapes,
         alongRoute = AlongRouteSearch(search, offline, hours, viewer, phoneLanguages),
+        geocodeStop = { query, area ->
+            val top = (search.photon(query, area) as? SourceAnswer.Answered)?.value?.firstOrNull()
+            top?.let {
+                PlaceRef(
+                    uri = it.osm?.url ?: geoUri(it.point),
+                    name = it.title,
+                    point = it.point,
+                    osm = it.osm,
+                    source = PlaceSource.Photon,
+                    address = it.address,
+                )
+            }
+        },
     )
 }

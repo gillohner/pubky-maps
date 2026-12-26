@@ -257,6 +257,27 @@ class ValhallaTest {
     }
 
     @Test
+    fun optimizedRouteReadsOriginalIndexAndRoute() {
+        val shape = encode(GeoPoint(1.0, 2.0), GeoPoint(1.5, 2.5), GeoPoint(2.0, 3.0))
+        val json =
+            """{"trip":{"locations":[{"original_index":0},{"original_index":2},{"original_index":1},{"original_index":3}],""" +
+                """"legs":[{"shape":"$shape","summary":{"time":120.0,"length":2.0}}],""" +
+                """"summary":{"time":120.0,"length":2.0}}}"""
+        val optimized = parseValhallaOptimizedRoute(json)
+        assertEquals(listOf(0, 2, 1, 3), optimized.originalIndices)
+        assertEquals(120.0, optimized.route.seconds, 0.001)
+        assertEquals(2_000.0, optimized.route.meters, 0.001)
+    }
+
+    @Test
+    fun extractIntermediateOrderFallsBackToIdentityOnInvalidIndices() {
+        assertEquals(listOf(0, 1), extractIntermediateOrder(listOf(0, 1, 2), totalPoints = 4, stopCount = 2))
+        assertEquals(listOf(0, 1), extractIntermediateOrder(listOf(1, 0, 2, 3), totalPoints = 4, stopCount = 2))
+        assertEquals(listOf(0, 1), extractIntermediateOrder(listOf(0, 1, 1, 3), totalPoints = 4, stopCount = 2))
+        assertEquals(listOf(1, 0), extractIntermediateOrder(listOf(0, 2, 1, 3), totalPoints = 4, stopCount = 2))
+    }
+
+    @Test
     fun errorCodesSayWhyThereIsNoRoute() {
         // FOSSGIS' answer to a 4,000 km walk.
         val tooFar = """{"error_code":154,"error":"Path distance exceeds the max distance limit: 100000 meters","status_code":400}"""

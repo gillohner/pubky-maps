@@ -103,6 +103,38 @@ impl From<OsmElementRef> for map_links::OsmRef {
     }
 }
 
+/// One stop of a directions link (`origin`, `source`, `saddr`, or an intermediate `waypoint`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LinkRouteStop {
+    pub point: Option<MapPoint>,
+    pub name: Option<String>,
+    pub query: Option<String>,
+}
+
+impl From<map_links::RouteStop> for LinkRouteStop {
+    fn from(s: map_links::RouteStop) -> Self {
+        Self {
+            point: s.point.map(Into::into),
+            name: s.name,
+            query: s.query,
+        }
+    }
+}
+
+impl LinkRouteStop {
+    fn into_crate(self) -> Option<map_links::RouteStop> {
+        let point = match self.point {
+            Some(p) => Some(map_links::Point::new(p.lat, p.lon)?),
+            None => None,
+        };
+        Some(map_links::RouteStop {
+            point,
+            name: self.name,
+            query: self.query,
+        })
+    }
+}
+
 /// What a map link says about a place, read from its text alone.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct MapLink {
@@ -120,6 +152,12 @@ pub struct MapLink {
     pub provider_id: Option<String>,
     /// A short link: the place is behind its redirect (`resolveMapLink`).
     pub needs_redirect: bool,
+    /// An explicit starting stop in a directions link.
+    pub origin: Option<LinkRouteStop>,
+    /// Intermediate stops in a directions link, in order.
+    pub waypoints: Vec<LinkRouteStop>,
+    /// Travel mode carried by a directions link.
+    pub travel_mode: Option<TravelMode>,
     /// The link as given (trimmed).
     pub original: String,
 }
@@ -136,6 +174,9 @@ impl From<map_links::MapLink> for MapLink {
             query: l.query,
             provider_id: l.provider_id,
             needs_redirect: l.needs_redirect,
+            origin: l.origin.map(Into::into),
+            waypoints: l.waypoints.into_iter().map(Into::into).collect(),
+            travel_mode: l.travel_mode.map(Into::into),
             original: l.original,
         }
     }
@@ -210,6 +251,17 @@ impl From<TravelMode> for map_links::TravelMode {
     }
 }
 
+impl From<map_links::TravelMode> for TravelMode {
+    fn from(m: map_links::TravelMode) -> Self {
+        match m {
+            map_links::TravelMode::Driving => Self::Driving,
+            map_links::TravelMode::Walking => Self::Walking,
+            map_links::TravelMode::Cycling => Self::Cycling,
+            map_links::TravelMode::Transit => Self::Transit,
+        }
+    }
+}
+
 /// A place to build a link for.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LinkPlace {
@@ -275,6 +327,32 @@ pub fn build_directions_link(
     ))
 }
 
+/// The link that starts directions with an optional `origin` and ordered `waypoints` to
+/// `destination` in `app`; `None` when the app has no multi-stop or directions link.
+#[uniffi::export]
+pub fn build_route_link(
+    app: MapApp,
+    origin: Option<LinkPlace>,
+    waypoints: Vec<LinkPlace>,
+    destination: LinkPlace,
+    mode: TravelMode,
+) -> Result<Option<String>, CoreError> {
+    let origin = origin.map(LinkPlace::checked).transpose()?;
+    let waypoints = waypoints
+        .into_iter()
+        .map(LinkPlace::checked)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(map_links::build(
+        app.into(),
+        &map_links::Target::Route {
+            origin,
+            waypoints,
+            destination: destination.checked()?,
+            mode: mode.into(),
+        },
+    ))
+}
+
 /// The canonical place URI of a link (`map_links::canonical_place_uri`): its OpenStreetMap
 /// element URL, else `geo:lat,lon` with at most 5 fraction digits; `None` for a search, a map
 /// view or an unfollowed short link.
@@ -310,6 +388,13 @@ impl MapLink {
             query: self.query,
             provider_id: self.provider_id,
             needs_redirect: self.needs_redirect,
+            origin: self.origin.and_then(LinkRouteStop::into_crate),
+            waypoints: self
+                .waypoints
+                .into_iter()
+                .filter_map(LinkRouteStop::into_crate)
+                .collect(),
+            travel_mode: self.travel_mode.map(Into::into),
             original: self.original,
         })
     }
@@ -339,6 +424,12 @@ pub struct LinkedPlace {
     pub short_link_unfollowed: bool,
     /// Pinakes servers were asked and none answered (every one failed or timed out).
     pub pinakes_unreachable: bool,
+    /// An explicit starting stop in a directions link.
+    pub origin: Option<LinkRouteStop>,
+    /// Intermediate stops in a directions link, in order.
+    pub waypoints: Vec<LinkRouteStop>,
+    /// Travel mode carried by a directions link.
+    pub travel_mode: Option<TravelMode>,
 }
 
 impl LinkedPlace {
@@ -356,6 +447,9 @@ impl LinkedPlace {
             from_pinakes: false,
             short_link_unfollowed: false,
             pinakes_unreachable: false,
+            origin: link.origin.clone().map(Into::into),
+            waypoints: link.waypoints.iter().cloned().map(Into::into).collect(),
+            travel_mode: link.travel_mode.map(Into::into),
         }
     }
 }
@@ -991,6 +1085,72 @@ mod tests {
             started.elapsed() < Duration::from_millis(400),
             "should reject Content-Length before waiting for body: {:?}",
             started.elapsed()
+        );
+    }
+
+    #[test]
+    fn route_links_round_trip_through_uniffi_records() {
+        let origin = LinkPlace {
+            point: MapPoint {
+                lat: 47.3779,
+                lon: 8.5403,
+            },
+            name: Some("HB".into()),
+            osm: None,
+            zoom: None,
+        };
+        let stop = LinkPlace {
+            point: MapPoint {
+                lat: 47.3748,
+                lon: 8.5435,
+            },
+            name: Some("Central".into()),
+            osm: None,
+            zoom: None,
+        };
+        let dest = LinkPlace {
+            point: MapPoint {
+                lat: 47.3702,
+                lon: 8.5486,
+            },
+            name: Some("Kunsthaus".into()),
+            osm: None,
+            zoom: None,
+        };
+        let google = build_route_link(
+            MapApp::GoogleMaps,
+            Some(origin.clone()),
+            vec![stop.clone()],
+            dest.clone(),
+            TravelMode::Walking,
+        )
+        .unwrap()
+        .unwrap();
+        let parsed = place_from_text(google).unwrap();
+        assert_eq!(parsed.travel_mode, Some(TravelMode::Walking));
+        assert_eq!(parsed.waypoints.len(), 1);
+        assert_eq!(
+            parsed.origin.and_then(|s| s.point),
+            Some(MapPoint {
+                lat: 47.3779,
+                lon: 8.5403
+            })
+        );
+        let apple = build_route_link(
+            MapApp::AppleMaps,
+            None,
+            vec![stop.clone()],
+            dest.clone(),
+            TravelMode::Driving,
+        )
+        .unwrap()
+        .unwrap();
+        let parsed_apple = place_from_text(apple).unwrap();
+        assert_eq!(parsed_apple.travel_mode, Some(TravelMode::Driving));
+        assert_eq!(parsed_apple.waypoints.len(), 1);
+        assert_eq!(
+            build_route_link(MapApp::Waze, None, vec![stop], dest, TravelMode::Driving).unwrap(),
+            None
         );
     }
 }

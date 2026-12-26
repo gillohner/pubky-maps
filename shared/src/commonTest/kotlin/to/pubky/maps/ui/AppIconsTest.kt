@@ -33,6 +33,7 @@ class AppIconsTest {
             AppIcons.ForkRight,
             AppIcons.Roundabout,
             AppIcons.Navigation,
+            AppIcons.Route,
             AppIcons.SwapHoriz,
             AppIcons.Schedule,
             AppIcons.Event,

@@ -5,7 +5,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.geoUri
 import kotlin.math.min
 
 /**
@@ -700,8 +700,6 @@ internal fun zoomFor(photonType: String?): Double =
     }
 
 internal const val PLACE_ZOOM = 17.0
-
-private fun geoUri(point: GeoPoint): String = "geo:${formatCoordinate(point.lat)},${formatCoordinate(point.lon)}"
 
 /** OSM tags of things named after the place they serve: a "Zoo" bus stop is not the zoo. */
 private val MINOR_TAGS: Map<String, Set<String>?> =

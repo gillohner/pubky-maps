@@ -1,6 +1,7 @@
 package to.pubky.maps.routing
 
 import to.pubky.maps.tracks.GPX_MIME_TYPE
+import to.pubky.maps.tracks.GpxWaypoint
 import to.pubky.maps.tracks.GpxWriter
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.gpxFileName
@@ -30,7 +31,8 @@ val Directions.hasGpxLine: Boolean get() = ((status as? RouteStatus.Found)?.rout
 
 /**
  * The found route of [directions] to the place [placeName] as a GPX file ([GpxWriter.track]) for
- * another app: a watch's or a bike computer's, another map app, a message. Null while no route is found.
+ * another app: a watch's or a bike computer's, another map app, a message. Intermediate stops
+ * ([Directions.stops]) are included as GPX waypoints (`<wpt>`). Null while no route is found.
  */
 fun routeGpxFile(
     placeName: String,
@@ -39,9 +41,17 @@ fun routeGpxFile(
     if (!directions.hasGpxLine) return null
     val route = (directions.status as RouteStatus.Found).route
     val name = routeGpxName(placeName, directions)
+    val waypoints =
+        directions.stops.map { stop ->
+            GpxWaypoint(
+                name = stop.name,
+                point = stop.point,
+                link = stop.osm?.url ?: stop.placeUri.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+            )
+        }
     return SharedFile(
         name = gpxFileName(name),
         mimeType = GPX_MIME_TYPE,
-        text = GpxWriter.track(name, route.points, GpxWriter.OpenStreetMap),
+        text = GpxWriter.track(name, route.points, GpxWriter.OpenStreetMap, waypoints),
     )
 }

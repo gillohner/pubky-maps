@@ -10,7 +10,7 @@ use url::Url;
 use crate::coord::{lat_lon, number};
 use crate::geo::labelled_point;
 use crate::text::decode_segment;
-use crate::{MapLink, Point, Provider};
+use crate::{MapLink, Point, Provider, TravelMode, parse_stop_text};
 
 /// `google.<tld>`, `www.google.<tld>` or `maps.google.<tld>`, for country domains such as
 /// `google.de`, `google.co.uk` and `google.com.tr`.
@@ -103,16 +103,26 @@ pub(crate) fn parse_web(url: &Url, host: &str, original: &str) -> Option<MapLink
             }
         }
         Some("dir") => {
-            // The last stop is the destination.
-            if let Some(segment) = rest[1..]
+            let dir_segments: Vec<&str> = rest[1..]
                 .iter()
-                .rev()
-                .find(|s| !s.is_empty() && !is_view_or_data(s))
-            {
-                let text = decode_segment(segment);
+                .copied()
+                .filter(|s| !is_view_or_data(s))
+                .collect();
+            if let Some(dest_idx) = dir_segments.iter().rposition(|s| !s.is_empty()) {
+                let text = decode_segment(dir_segments[dest_idx]);
                 match lat_lon(&text) {
                     Some(point) => path_point = Some(point),
                     None => link.set_query(&text),
+                }
+                if dest_idx > 0 {
+                    link.origin = parse_stop_text(&decode_segment(dir_segments[0]));
+                    for seg in &dir_segments[1..dest_idx] {
+                        if !seg.is_empty()
+                            && let Some(stop) = parse_stop_text(&decode_segment(seg))
+                        {
+                            link.waypoints.push(stop);
+                        }
+                    }
                 }
             }
         }
@@ -129,9 +139,32 @@ pub(crate) fn parse_web(url: &Url, host: &str, original: &str) -> Option<MapLink
     let mut query_point = None;
     for (key, value) in url.query_pairs() {
         match key.as_ref() {
+            "origin" | "saddr" => {
+                if link.origin.is_none() {
+                    link.origin = parse_stop_text(&value);
+                }
+            }
+            "waypoints" => {
+                for raw_stop in value.split('|') {
+                    if let Some(stop) = parse_stop_text(raw_stop) {
+                        link.waypoints.push(stop);
+                    }
+                }
+            }
             "q" | "query" | "daddr" | "destination" => {
-                let value = value.trim();
-                let value = value.strip_prefix("loc:").unwrap_or(value);
+                let trimmed = value.trim();
+                let target = if key.as_ref() == "daddr" && trimmed.contains(" to:") {
+                    let parts: Vec<&str> = trimmed.split(" to:").collect();
+                    for stop in &parts[..parts.len().saturating_sub(1)] {
+                        if let Some(parsed) = parse_stop_text(stop) {
+                            link.waypoints.push(parsed);
+                        }
+                    }
+                    parts.last().copied().unwrap_or(trimmed).trim()
+                } else {
+                    trimmed
+                };
+                let value = target.strip_prefix("loc:").unwrap_or(target);
                 // "Bahnhofplatz 3, 7000 Chur@46.853582,9.529903": a label and its point.
                 let (label, at) = match value.rsplit_once('@') {
                     Some((label, at)) if lat_lon(at).is_some() => (label, Some(at)),
@@ -148,6 +181,15 @@ pub(crate) fn parse_web(url: &Url, host: &str, original: &str) -> Option<MapLink
                 } else {
                     link.set_query(label);
                 }
+            }
+            "travelmode" => {
+                link.travel_mode = match value.trim().to_ascii_lowercase().as_str() {
+                    "driving" => Some(TravelMode::Driving),
+                    "walking" => Some(TravelMode::Walking),
+                    "bicycling" => Some(TravelMode::Cycling),
+                    "transit" => Some(TravelMode::Transit),
+                    _ => link.travel_mode,
+                };
             }
             "ll" | "center" => view = view.or_else(|| lat_lon(&value)),
             "z" | "zoom" => link.set_zoom(number(&value)),
@@ -284,5 +326,83 @@ mod tests {
         assert!(parse("https://goo.gl/maps/Cji0V").unwrap().needs_redirect);
         assert_eq!(parse("https://goo.gl/abc"), None);
         assert_eq!(parse("https://maps.app.goo.gl/"), None);
+    }
+
+    #[test]
+    fn multi_stop_directions() {
+        let link = parse(
+            "https://www.google.com/maps/dir/?api=1&origin=47.3769,8.5417&waypoints=47.3748,8.5435%7C47.3722,8.5446&destination=47.3702,8.5486&travelmode=bicycling",
+        )
+        .unwrap();
+        assert_eq!(
+            link.origin.as_ref().and_then(|s| s.point),
+            Point::new(47.3769, 8.5417)
+        );
+        assert_eq!(
+            link.waypoints
+                .iter()
+                .filter_map(|s| s.point)
+                .collect::<Vec<_>>(),
+            vec![
+                Point::new(47.3748, 8.5435).unwrap(),
+                Point::new(47.3722, 8.5446).unwrap(),
+            ]
+        );
+        assert_eq!(link.point, Point::new(47.3702, 8.5486));
+        assert_eq!(link.travel_mode, Some(TravelMode::Cycling));
+
+        // No origin: Current Location omitted.
+        let from_here = parse(
+            "https://www.google.com/maps/dir/?api=1&origin=Current+Location&waypoints=Bellevue|Central&destination=47.37,8.54&travelmode=walking",
+        )
+        .unwrap();
+        assert_eq!(from_here.origin, None);
+        assert_eq!(
+            from_here
+                .waypoints
+                .iter()
+                .filter_map(|s| s.query.as_deref())
+                .collect::<Vec<_>>(),
+            vec!["Bellevue", "Central"]
+        );
+        assert_eq!(from_here.travel_mode, Some(TravelMode::Walking));
+
+        // /maps/dir/<start>/<stop1>/<stop2>/<dest>
+        let path_dir = parse(
+            "https://www.google.com/maps/dir/47.3769,8.5417/47.3748,8.5435/47.3702,8.5486/@47.373,8.545,14z",
+        )
+        .unwrap();
+        assert_eq!(
+            path_dir.origin.as_ref().and_then(|s| s.point),
+            Point::new(47.3769, 8.5417)
+        );
+        assert_eq!(
+            path_dir
+                .waypoints
+                .iter()
+                .filter_map(|s| s.point)
+                .collect::<Vec<_>>(),
+            vec![Point::new(47.3748, 8.5435).unwrap()]
+        );
+        assert_eq!(path_dir.point, Point::new(47.3702, 8.5486));
+
+        // Legacy daddr with +to:
+        let legacy = parse(
+            "https://maps.google.com/?saddr=47.3769,8.5417&daddr=47.3748,8.5435+to:47.3702,8.5486",
+        )
+        .unwrap();
+        assert_eq!(
+            legacy.origin.as_ref().and_then(|s| s.point),
+            Point::new(47.3769, 8.5417)
+        );
+        assert_eq!(
+            legacy
+                .waypoints
+                .iter()
+                .filter_map(|s| s.point)
+                .collect::<Vec<_>>(),
+            vec![Point::new(47.3748, 8.5435).unwrap()]
+        );
+        assert_eq!(legacy.point, Point::new(47.3702, 8.5486));
     }
 }

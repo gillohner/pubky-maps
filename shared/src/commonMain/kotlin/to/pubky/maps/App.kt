@@ -100,6 +100,7 @@ import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.start
 import to.pubky.maps.routes.SavedRoutesScreen
 import to.pubky.maps.routes.SavedRoutesState
+import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SourceAnswer
@@ -305,6 +306,7 @@ fun App(
     /** Called once the map has drawn its first whole view; Android reports it as the start's fully drawn time. */
     onMapDrawn: () -> Unit = {},
     lastMapView: LastMapViewStore? = null,
+    lastRoute: LastRouteStore? = null,
     /** Tracks of GPX files other apps sent, shown on the map; null where there are none. */
     tracks: AppTracks? = null,
     /**
@@ -347,6 +349,7 @@ fun App(
                 regions,
                 onMapDrawn,
                 lastMapView,
+                lastRoute,
                 tracks,
                 onMapRenderStats,
                 voiceQueryInput,
@@ -428,6 +431,7 @@ private fun AppNavigation(
     regions: Regions?,
     onMapDrawn: () -> Unit,
     lastMapView: LastMapViewStore?,
+    lastRoute: LastRouteStore?,
     tracks: AppTracks?,
     onMapRenderStats: ((MapRenderStats) -> Unit)?,
     voiceQueryInput: VoiceQueryInput? = null,
@@ -631,6 +635,12 @@ private fun AppNavigation(
                     ?.state
                     ?.collectAsStateWithLifecycle()
                     ?.value
+            val trackOpening =
+                tracks
+                    ?.files
+                    ?.opening
+                    ?.collectAsStateWithLifecycle()
+                    ?.value ?: false
             val linkedPlace =
                 links
                     ?.linkedPlaces
@@ -721,10 +731,11 @@ private fun AppNavigation(
                     ?.collectAsStateWithLifecycle()
                     ?.value
             val mapTracks =
-                remember(openTrack, tracks, links, savedRoutesState) {
+                remember(openTrack, trackOpening, tracks, links, savedRoutesState) {
                     val savedController = tracks?.saved
                     MapTrackConfig(
                         track = openTrack,
+                        opening = trackOpening,
                         onClose = { tracks?.files?.close() },
                         onShare =
                             tracks?.files?.takeIf { it.canShare }?.let { files ->
@@ -778,6 +789,9 @@ private fun AppNavigation(
                             },
                             open = l.openApp,
                             lookUpSites = LookUpSite.entries.filterTo(mutableSetOf()) { settings.isLookUpEnabled(it) },
+                            routeActions = { origin, waypoints, destination, mode ->
+                                OpenIn.routeActions(origin, waypoints, destination, mode, settings, l.installedApps, l.mapLinks)
+                            },
                         )
                     },
                 writes = mapWrites,
@@ -814,6 +828,7 @@ private fun AppNavigation(
                 pickedRouteBookmark = pickedRouteBookmark,
                 onConsumeRouteBookmark = { pickedRouteBookmark = null },
                 voiceQueryInput = voiceQueryInput,
+                lastRoute = lastRoute,
             )
         }
         composable<YouDestination> {

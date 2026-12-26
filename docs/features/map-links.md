@@ -10,8 +10,11 @@ place page.
   once you let the app open them.
 - Share a link as text from another app's Share menu to Pubky Maps.
 - Open or share a GPX file: its track and waypoints show on the map (see [Tracks](tracks.md)).
-- Open a place in another map app from the place page's **Open in** menu (see
-  [Settings](settings-and-servers.md#open-in-other-apps)).
+- Open a Google Maps (`waypoints=` / `/dir/`) or Apple Maps (`waypoint=` / multiple `daddr=`)
+  directions link with intermediate stops: Pubky Maps opens the destination and starts route
+  planning with the start (when given), stops in order, and travel mode.
+- Open a place or a multi-stop route in another map app from the place page's **Open in** menu or
+  the route sheet's **More** menu (see [Settings](settings-and-servers.md#open-in-other-apps)).
 
 ## How a link opens
 

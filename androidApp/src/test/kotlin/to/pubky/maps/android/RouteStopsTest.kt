@@ -34,7 +34,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.OpenInApp
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.routing.MAX_ROUTE_STOPS
@@ -420,5 +422,46 @@ class RouteStopsTest {
                 .fetchSemanticsNode()
         assertEquals(null, stopRow.config.getOrNull(SemanticsProperties.Selected))
         assertEquals(null, stopRow.config.getOrNull(SemanticsActions.OnClick))
+    }
+
+    @Test
+    fun threeStopsShowBestOrderAndMoreListsOpenInApps() {
+        val dir = RouteFixtures.directions(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2, RouteFixtures.stop3))
+        val openIn =
+            listOf(
+                OpenInAction(
+                    app = OpenInApp.GoogleMaps,
+                    title = "Google Maps",
+                    uri = "https://www.google.com/maps/dir/?api=1&waypoints=47.3748,8.5435&destination=47.3702,8.5486",
+                    packageName = null,
+                    inBrowser = true,
+                ),
+            )
+        compose.setContent { PubkyMapsTheme { RouteScreen(RouteFixtures.ui(dir, tapped = tapped, openIn = openIn)) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Best order").assertIsDisplayed().performClick()
+        assertEquals(listOf("optimize stops"), tapped)
+
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Open in Google Maps").assertIsDisplayed().performClick()
+        assertEquals(listOf("optimize stops", "open in Google Maps"), tapped)
+    }
+
+    @Test
+    fun twoStopsHideBestOrderAndFindingDisablesBestOrder() {
+        var dir by mutableStateOf(RouteFixtures.directions(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)))
+        compose.setContent { PubkyMapsTheme { RouteScreen(RouteFixtures.ui(dir, tapped = tapped)) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Best order").assertDoesNotExist()
+
+        dir =
+            RouteFixtures.directions(
+                status = RouteStatus.Finding,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2, RouteFixtures.stop3),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Best order").assertIsDisplayed().performClick()
+        assertTrue(tapped.isEmpty())
     }
 }

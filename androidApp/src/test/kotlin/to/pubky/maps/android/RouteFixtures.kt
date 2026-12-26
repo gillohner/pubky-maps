@@ -18,6 +18,7 @@ import kotlinx.datetime.TimeZone
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
@@ -99,6 +100,7 @@ internal object RouteFixtures {
     /** Two intermediate stops and a two-leg route for multi-stop UI and screenshot tests. */
     val stop1 = RouteStop("osm:node/21", GeoPoint(47.3748, 8.5435), "Central")
     val stop2 = RouteStop("osm:node/22", GeoPoint(47.3722, 8.5446), "Conditorei Schober")
+    val stop3 = RouteStop("osm:node/23", GeoPoint(47.3712, 8.5465), "Bellevue")
 
     val multiStopSteps =
         listOf(
@@ -150,6 +152,8 @@ internal object RouteFixtures {
         canTurnOnLocation: Boolean = true,
         canSearch: Boolean = true,
         onAddStop: (() -> Unit)? = if (canSearch && directions.canAddStop) ({ tapped += "add stop" }) else null,
+        onOptimizeStops: (() -> Unit)? = if (directions.canOptimizeStops) ({ tapped += "optimize stops" }) else null,
+        openIn: List<OpenInAction> = emptyList(),
         isRouteSaved: (String) -> Boolean = { false },
         onSaveRoute: ((String) -> Unit)? = { tapped += "save $it" },
     ) = DirectionsUi(
@@ -174,6 +178,9 @@ internal object RouteFixtures {
         onReplaceStop = if (canSearch) ({ index -> tapped += "replace stop $index" }) else null,
         onRemoveStop = { index -> tapped += "remove stop $index" },
         onMoveStop = { from, to -> tapped += "move stop $from->$to" },
+        onOptimizeStops = onOptimizeStops,
+        openIn = openIn,
+        onOpenIn = { action -> tapped += "open in ${action.title}" },
         legArrivals = legArrivals,
         isRouteSaved = isRouteSaved,
         onSaveRoute = onSaveRoute,

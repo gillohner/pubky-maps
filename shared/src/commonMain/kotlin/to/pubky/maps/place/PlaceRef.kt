@@ -101,6 +101,9 @@ fun OpenedLink.toPlaceRef(): PlaceRef =
         pointIsView = pointIsView,
     )
 
+/** Canonical `geo:<lat>,<lon>` URI with at most 5 fraction digits. */
+internal fun geoUri(point: GeoPoint): String = "geo:${formatCoordinate(point.lat)},${formatCoordinate(point.lon)}"
+
 /** At most 5 fraction digits (about 1 m), trailing zeros dropped. */
 internal fun formatCoordinate(value: Double): String {
     val scaled = kotlin.math.round(value * 100_000).toLong()

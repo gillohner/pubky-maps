@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -87,6 +89,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
@@ -155,6 +158,12 @@ data class DirectionsUi(
     val onRemoveStop: ((Int) -> Unit)? = null,
     /** Moves an intermediate stop from one index to another. */
     val onMoveStop: ((from: Int, to: Int) -> Unit)? = null,
+    /** Reorders 3+ intermediate stops using `/optimized_route`; null when not offered. */
+    val onOptimizeStops: (() -> Unit)? = null,
+    /** External map apps to open this route in (with stops when supported). */
+    val openIn: List<OpenInAction> = emptyList(),
+    /** Opens one [OpenInAction] from More. */
+    val onOpenIn: (OpenInAction) -> Unit = {},
     /** Clock arrival time for each leg in order (intermediate stops then final destination). */
     val legArrivals: List<String> = emptyList(),
     /** Selects a public transport trip from the list or preview pager. */
@@ -190,7 +199,7 @@ data class DirectionsUi(
 /** Test tag of a stop row's drag handle in the multi-stop route panel. */
 const val STOP_DRAG_HANDLE = "stop-drag-handle"
 
-private val WAYPOINTS_LIST_MAX_HEIGHT = 200.dp
+private val WAYPOINTS_LIST_MAX_HEIGHT = 256.dp
 private val WAYPOINTS_LIST_MIN_HEIGHT = 88.dp
 private val WAYPOINTS_CHROME_RESERVE = 264.dp
 private val STOP_BADGE_SIZE = 24.dp
@@ -259,6 +268,7 @@ private data class DragStopOrder(
     val order: List<IndexedStop>,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StopsRoutePanelContent(
     directions: Directions,
@@ -370,22 +380,51 @@ private fun StopsRoutePanelContent(
                     )
                 }
             }
-            val addStop = ui.onAddStop
-            if (directions.canAddStop && addStop != null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = TouchTarget)
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable(role = Role.Button, onClick = addStop)
-                        .padding(horizontal = Space.xs),
-                    verticalAlignment = Alignment.CenterVertically,
+            val addStop = ui.onAddStop?.takeIf { directions.canAddStop }
+            val optimizeStops = ui.onOptimizeStops?.takeIf { directions.canOptimizeStops }
+            if (addStop != null || optimizeStops != null) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                    verticalArrangement = Arrangement.spacedBy(Space.xs),
                 ) {
-                    Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) {
-                        Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    if (addStop != null) {
+                        Row(
+                            Modifier
+                                .heightIn(min = TouchTarget)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(role = Role.Button, onClick = addStop)
+                                .padding(horizontal = Space.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) {
+                                Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                            Spacer(Modifier.width(Space.sm))
+                            Text("Add stop", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
-                    Spacer(Modifier.width(Space.sm))
-                    Text("Add stop", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                    if (optimizeStops != null) {
+                        val enabled = directions.status != RouteStatus.Finding
+                        Row(
+                            Modifier
+                                .heightIn(min = TouchTarget)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(enabled = enabled, role = Role.Button, onClick = optimizeStops)
+                                .alpha(if (enabled) 1f else 0.5f)
+                                .padding(horizontal = Space.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                AppIcons.Route,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(Space.xs))
+                            Text("Best order", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 }
             }
         }
@@ -866,7 +905,7 @@ private fun RouteSummary(
     val start = ui.onStart?.takeIf { directions.canGuide }
     val save = ui.onSaveRoute?.takeIf { directions.hasGpxLine }
     val gpx = ui.onShareGpx?.takeIf { directions.hasGpxLine }
-    val more = gpx != null || ui.onOpenMapData != null || ui.onReportMapError != null
+    val more = gpx != null || ui.openIn.isNotEmpty() || ui.onOpenMapData != null || ui.onReportMapError != null
     NoteWithAction(
         note = {
             Column(Modifier.heightIn(min = TouchTarget).padding(end = Space.sm), verticalArrangement = Arrangement.Center) {
@@ -948,6 +987,15 @@ private fun RouteMore(
                             shareGpx(file)
                             true
                         }
+                    },
+                )
+            }
+            for (action in ui.openIn) {
+                DropdownMenuItem(
+                    text = { Text("Open in ${action.title}") },
+                    onClick = {
+                        open = false
+                        ui.onOpenIn(action)
                     },
                 )
             }

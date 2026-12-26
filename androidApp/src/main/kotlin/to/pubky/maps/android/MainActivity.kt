@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
                 regions = app.regions,
                 onMapDrawn = ::reportMapDrawn,
                 lastMapView = app.lastMapView,
+                lastRoute = app.lastRoute,
                 onDarkChange = ::setSystemBars,
                 tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow(), app.savedRoutes),
                 onMapRenderStats = benchmarkMapRenderStats(this),

@@ -101,4 +101,31 @@ class RealCoreMapLinksTest {
             assertTrue(links.placeLink(format, place) != null, "$format")
         }
     }
+
+    @Test
+    fun multiStopRouteLinksRoundTripThroughTheRealCore() {
+        val origin = LinkTarget(GeoPoint(47.3779, 8.5403), "Zürich HB")
+        val stop1 = LinkTarget(GeoPoint(47.3748, 8.5435), "Central")
+        val stop2 = LinkTarget(GeoPoint(47.3722, 8.5446), "Schober")
+        val dest = LinkTarget(GeoPoint(47.3702, 8.5486), "Kunsthaus")
+        val google =
+            links.routeLink(LinkFormat.GoogleMaps, origin, listOf(stop1, stop2), dest, TravelMode.Cycling)!!
+        val readGoogle = links.read(google)!!
+        assertEquals(LinkProvider.Google, readGoogle.provider)
+        assertEquals(TravelMode.Cycling, readGoogle.travelMode)
+        assertEquals(GeoPoint(47.3779, 8.5403), readGoogle.origin?.point)
+        assertEquals(listOf(GeoPoint(47.3748, 8.5435), GeoPoint(47.3722, 8.5446)), readGoogle.waypoints.map { it.point })
+        assertEquals(GeoPoint(47.3702, 8.5486), readGoogle.point)
+
+        val apple = links.routeLink(LinkFormat.AppleMaps, null, listOf(stop1), dest, TravelMode.Walking)!!
+        val readApple = links.read(apple)!!
+        assertEquals(LinkProvider.Apple, readApple.provider)
+        assertEquals(TravelMode.Walking, readApple.travelMode)
+        assertNull(readApple.origin)
+        assertEquals(listOf(GeoPoint(47.3748, 8.5435)), readApple.waypoints.map { it.point })
+        assertEquals(GeoPoint(47.3702, 8.5486), readApple.point)
+
+        assertNull(links.routeLink(LinkFormat.Waze, origin, listOf(stop1), dest, TravelMode.Driving))
+        assertNull(links.routeLink(LinkFormat.OrganicMaps, origin, listOf(stop1), dest, TravelMode.Driving))
+    }
 }
