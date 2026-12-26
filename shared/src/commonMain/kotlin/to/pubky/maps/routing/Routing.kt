@@ -225,7 +225,8 @@ class HttpRouting(
                         response.status == HttpStatusCode.BadRequest -> {
                             val text = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
                             val code = valhallaErrorCode(text) ?: throw SearchHttpException(response.status.value, null)
-                            if (refusal == null) refusal = noRouteReason(code)
+                            val reason = noRouteReason(code) ?: throw SearchHttpException(response.status.value, null)
+                            if (refusal == null) refusal = reason
                             throw SearchHttpException(response.status.value, null)
                         }
 

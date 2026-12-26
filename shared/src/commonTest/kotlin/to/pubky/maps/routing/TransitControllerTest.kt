@@ -23,6 +23,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -347,6 +348,40 @@ class TransitControllerTest {
             found = assertIs<RouteStatus.TransitFound>(controller.directions.value?.status)
             assertNull(found.tripRun)
             assertEquals(1, found.selectedIndex)
+
+            // Closing a failed run, switching trips, or closing the trip page clears the Routing outage
+            gate = null
+            nextAnswer = TransitTripRunAnswer.Unreachable
+            controller.openTransitLegRun(legWithId)
+            runCurrent()
+            assertTrue(ServicePart.Routing in health.missing.value)
+            controller.closeTransitRun()
+            assertFalse(ServicePart.Routing in health.missing.value)
+
+            controller.openTransitLegRun(legWithId)
+            runCurrent()
+            assertTrue(ServicePart.Routing in health.missing.value)
+            controller.selectTransitTrip(0)
+            assertFalse(ServicePart.Routing in health.missing.value)
+
+            controller.openTransitLegRun(legWithId)
+            runCurrent()
+            assertTrue(ServicePart.Routing in health.missing.value)
+            controller.closeTransitTrip()
+            assertFalse(ServicePart.Routing in health.missing.value)
+
+            // ServiceHealth.tryAgain() retries a failed leg run and clears Routing once answered
+            controller.openTransitLegRun(legWithId)
+            runCurrent()
+            assertTrue(ServicePart.Routing in health.missing.value)
+            nextAnswer =
+                TransitTripRunAnswer.Found(
+                    TransitTripRun("trip-ir70-full", trip("run", 1798228000, 1798232400, "IR70"), "https://api.transitous.org"),
+                )
+            health.tryAgain()
+            runCurrent()
+            assertFalse(ServicePart.Routing in health.missing.value)
+            assertIs<TransitRunState.Found>(assertIs<RouteStatus.TransitFound>(controller.directions.value?.status).tripRun)
         }
 
     @Test
@@ -815,6 +850,57 @@ class TransitControllerTest {
             controller.replanTransit()
             runCurrent()
             assertEquals(kunsthaus to luzern, askedPlanEnds.last())
+        }
+
+    @Test
+    fun failedTransitReplanRecoversOnTryAgainAndEndGuidance() =
+        runTest {
+            val health = ServiceHealth()
+            val t0 = trip("t0", 1798229000, 1798231400, "S2")
+            var failPlan = false
+            val transit =
+                TransitRouting { _, _, _, _ ->
+                    if (failPlan) {
+                        TransitPlanAnswer.Unreachable
+                    } else {
+                        TransitPlanAnswer.Found(TransitPlan(listOf(t0), server = "https://api.transitous.org"))
+                    }
+                }
+            val controller =
+                DirectionsController(
+                    Routing { _, _ -> RouteAnswer.Unreachable },
+                    backgroundScope,
+                    health = health,
+                    clock =
+                        object : Clock {
+                            override fun now(): Instant = Instant.fromEpochSeconds(1798228000)
+                        },
+                    transit = transit,
+                )
+            controller.start("osm:node/1", zurich, luzern)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+            controller.openTransitTrip(0)
+            controller.startGuidance(luzern)
+
+            failPlan = true
+            controller.replanTransit()
+            runCurrent()
+            assertEquals(RouteStatus.Unreachable, controller.directions.value?.noNewRoute)
+            assertTrue(ServicePart.Routing in health.missing.value)
+
+            failPlan = false
+            health.tryAgain()
+            runCurrent()
+            assertNull(controller.directions.value?.noNewRoute)
+            assertFalse(ServicePart.Routing in health.missing.value)
+
+            failPlan = true
+            controller.replanTransit()
+            runCurrent()
+            assertTrue(ServicePart.Routing in health.missing.value)
+            controller.endGuidance()
+            assertFalse(ServicePart.Routing in health.missing.value)
         }
 
     @Test

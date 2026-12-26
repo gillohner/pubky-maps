@@ -260,11 +260,15 @@ fun parseValhallaOptimizedRoute(
 fun valhallaErrorCode(json: String): Int? =
     runCatching { ValhallaJson.decodeFromString(ValhallaError.serializer(), json).errorCode }.getOrNull()
 
-/** What Valhalla's error [code] means for the user. */
-fun noRouteReason(code: Int): NoRouteReason =
-    when (code) {
-        in 150..158 -> NoRouteReason.TooFar
-        in 171..172 -> NoRouteReason.NoRoadNear
+/**
+ * What Valhalla's error [code] means for the user, or null when [code] is a request or server
+ * error rather than a refusal between these places (so the client hands over to the next server).
+ */
+fun noRouteReason(code: Int): NoRouteReason? =
+    when {
+        code < 150 || code in 160..164 || code in 200..299 || code in 400..424 || code >= 500 -> null
+        code in 150..158 -> NoRouteReason.TooFar
+        code in 171..172 -> NoRouteReason.NoRoadNear
         else -> NoRouteReason.NotConnected
     }
 

@@ -283,11 +283,23 @@ class ValhallaTest {
         val tooFar = """{"error_code":154,"error":"Path distance exceeds the max distance limit: 100000 meters","status_code":400}"""
         assertEquals(154, valhallaErrorCode(tooFar))
         assertNull(valhallaErrorCode("<html>Bad Request</html>"))
+        assertEquals(NoRouteReason.TooFar, noRouteReason(150))
         assertEquals(NoRouteReason.TooFar, noRouteReason(154))
+        assertEquals(NoRouteReason.TooFar, noRouteReason(158))
         assertEquals(NoRouteReason.NoRoadNear, noRouteReason(171))
+        assertEquals(NoRouteReason.NoRoadNear, noRouteReason(172))
         assertEquals(NoRouteReason.NotConnected, noRouteReason(170))
         assertEquals(NoRouteReason.NotConnected, noRouteReason(442))
         assertEquals(NoRouteReason.NotConnected, noRouteReason(199))
+        assertNull(noRouteReason(100))
+        assertNull(noRouteReason(110))
+        assertNull(noRouteReason(149))
+        assertNull(noRouteReason(160))
+        assertNull(noRouteReason(200))
+        assertNull(noRouteReason(400))
+        assertNull(noRouteReason(420))
+        assertNull(noRouteReason(424))
+        assertNull(noRouteReason(500))
     }
 
     private fun encode(vararg points: GeoPoint): String {

@@ -14,6 +14,7 @@ import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -261,6 +262,136 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             assertEquals(RouteStatus.NoRoute(NoRouteReason.NotConnected), c.directions.value?.status)
             assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
+    fun closingDirectionsAndResettingOrEndingGuidanceClearRoutingOutage() =
+        runTest {
+            val health = ServiceHealth()
+            val routing = FakeRouting { RouteAnswer.Unreachable }
+            val c = controller(routing, health)
+
+            // Closing directions clears Routing outage.
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            assertEquals(setOf(ServicePart.Routing), health.missing.value)
+            c.close()
+            assertNull(c.directions.value)
+            assertEquals(emptySet(), health.missing.value)
+
+            // Opening directions without a position clears any prior Routing outage.
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            assertEquals(setOf(ServicePart.Routing), health.missing.value)
+            c.start("osm:node/2", kunsthaus, position = null)
+            assertEquals(emptySet(), health.missing.value)
+            c.close()
+
+            // ServiceHealth.tryAgain() retries an unreachable route and clears Routing once answered.
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            assertEquals(setOf(ServicePart.Routing), health.missing.value)
+            routing.answer = { RouteAnswer.Found(route, "https://v.test") }
+            health.tryAgain()
+            advanceUntilIdle()
+            assertIs<RouteStatus.Found>(c.directions.value?.status)
+            assertEquals(emptySet(), health.missing.value)
+
+            // Ending guidance after a failed reroute clears Routing outage.
+            c.startGuidance(here)
+            routing.answer = { RouteAnswer.Unreachable }
+            c.routeAgainFrom(off)
+            advanceUntilIdle()
+            assertEquals(RouteStatus.Unreachable, c.directions.value?.noNewRoute)
+            assertTrue(ServicePart.Routing in health.missing.value)
+            c.endGuidance()
+            assertEquals(emptySet(), health.missing.value)
+
+            // Returning back onto the route clears a failed reroute's Routing outage.
+            c.startGuidance(here)
+            c.routeAgainFrom(off)
+            advanceUntilIdle()
+            assertTrue(ServicePart.Routing in health.missing.value)
+            c.guide(here)
+            assertEquals(emptySet(), health.missing.value)
+
+            // And when a second reroute is suspended mid-flight on the same controller, returning on-route cancels it and clears Routing.
+            val health2 = ServiceHealth()
+            var blockSecond = false
+            val gate2 = CompletableDeferred<Unit>()
+            var nextAnswer2: RouteAnswer = RouteAnswer.Found(route, "s")
+            val gatedRouting =
+                object : Routing {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer {
+                        if (blockSecond) gate2.await()
+                        return nextAnswer2
+                    }
+                }
+            val c2 = controller(gatedRouting, health2)
+            c2.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            c2.startGuidance(here)
+            nextAnswer2 = RouteAnswer.Unreachable
+            c2.routeAgainFrom(off)
+            advanceUntilIdle()
+            assertTrue(ServicePart.Routing in health2.missing.value)
+            blockSecond = true
+            c2.routeAgainFrom(off)
+            runCurrent()
+            c2.guide(here)
+            assertEquals(emptySet(), health2.missing.value)
+            gate2.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(emptySet(), health2.missing.value)
+
+            // A stale Unreachable response arriving after close() does not re-mark Routing unhealthy.
+            blockSecond = true
+            val gate3 = CompletableDeferred<Unit>()
+            val c3 =
+                controller(
+                    object : Routing {
+                        override suspend fun route(
+                            points: List<GeoPoint>,
+                            mode: TravelMode,
+                        ): RouteAnswer {
+                            gate3.await()
+                            return RouteAnswer.Unreachable
+                        }
+                    },
+                    health2,
+                )
+            c3.start("osm:node/1", kunsthaus, here)
+            runCurrent()
+            c3.close()
+            gate3.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(emptySet(), health2.missing.value)
+
+            // ServiceHealth.tryAgain() retries a failed reroute and clears Routing once answered.
+            nextAnswer2 = RouteAnswer.Found(route, "s")
+            blockSecond = false
+            c2.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            c2.startGuidance(here)
+            nextAnswer2 = RouteAnswer.Unreachable
+            c2.routeAgainFrom(off)
+            advanceUntilIdle()
+            assertEquals(setOf(ServicePart.Routing), health2.missing.value)
+            nextAnswer2 = RouteAnswer.Found(route, "s")
+            health2.tryAgain()
+            advanceUntilIdle()
+            assertNull(c2.directions.value?.noNewRoute)
+            assertEquals(emptySet(), health2.missing.value)
+
+            // A guided stop-edit Unreachable failure shows stopNotice without stranding ServicePart.Routing.
+            nextAnswer2 = RouteAnswer.Unreachable
+            c2.addNextStop(RouteStop("osm:node/99", GeoPoint(47.373, 8.544), "Cafe"))
+            advanceUntilIdle()
+            assertNotNull(c2.directions.value?.stopNotice)
+            assertEquals(emptySet(), health2.missing.value)
         }
 
     @Test

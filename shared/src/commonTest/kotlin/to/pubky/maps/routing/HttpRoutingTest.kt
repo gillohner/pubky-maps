@@ -23,6 +23,7 @@ import to.pubky.maps.search.searchUserAgent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class HttpRoutingTest {
@@ -42,11 +43,41 @@ class HttpRoutingTest {
                 requests += "${request.method.value} ${request.url} ${request.headers[HttpHeaders.UserAgent]}"
                 times += currentTime
                 when (behaviour(request.url.host)) {
-                    "ok" -> respond(Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json"), HttpStatusCode.OK, json)
-                    "far" -> respond("""{"error_code":154,"error":"too far","status_code":400}""", HttpStatusCode.BadRequest, json)
-                    "400html" -> respond("<html>bad</html>", HttpStatusCode.BadRequest)
-                    "500" -> respondError(HttpStatusCode.InternalServerError)
-                    else -> throw okio.IOException("connection refused")
+                    "ok" -> {
+                        respond(Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json"), HttpStatusCode.OK, json)
+                    }
+
+                    "far" -> {
+                        respond("""{"error_code":154,"error":"too far","status_code":400}""", HttpStatusCode.BadRequest, json)
+                    }
+
+                    "bad100" -> {
+                        respond(
+                            """{"error_code":100,"error":"Failed to parse json request","status_code":400}""",
+                            HttpStatusCode.BadRequest,
+                            json,
+                        )
+                    }
+
+                    "bad422" -> {
+                        respond(
+                            """{"error_code":422,"error":"Failed to parse intermediate request","status_code":400}""",
+                            HttpStatusCode.BadRequest,
+                            json,
+                        )
+                    }
+
+                    "400html" -> {
+                        respond("<html>bad</html>", HttpStatusCode.BadRequest)
+                    }
+
+                    "500" -> {
+                        respondError(HttpStatusCode.InternalServerError)
+                    }
+
+                    else -> {
+                        throw okio.IOException("connection refused")
+                    }
                 }
             }
         val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }
@@ -100,6 +131,34 @@ class HttpRoutingTest {
             val r = routing(listOf("https://proxy.test", "https://b.test")) { if (it == "proxy.test") "400html" else "ok" }
             assertIs<RouteAnswer.Found>(r.route(from, to, TravelMode.Car))
             assertEquals(2, requests.size)
+        }
+
+    @Test
+    fun aValhallaRequestErrorCodeIsAFailingServerNotNotConnected() =
+        runTest {
+            val handedOver =
+                routing(listOf("https://bad100.test", "https://b.test")) {
+                    if (it == "bad100.test") "bad100" else "ok"
+                }
+            val found = assertIs<RouteAnswer.Found>(handedOver.route(from, to, TravelMode.Car))
+            assertEquals("https://b.test", found.server)
+            assertEquals(2, requests.size)
+
+            val allFailed =
+                routing(listOf("https://bad100.test", "https://bad422.test")) {
+                    if (it == "bad100.test") "bad100" else "bad422"
+                }
+            assertEquals(RouteAnswer.Unreachable, allFailed.route(from, to, TravelMode.Car))
+            assertEquals(
+                OptimizedRouteAnswer.Unreachable,
+                allFailed.optimizeRoute(listOf(from, GeoPoint(47.374, 8.544), to), TravelMode.Car),
+            )
+
+            val thenRefused =
+                routing(listOf("https://bad422.test", "https://far.test")) {
+                    if (it == "bad422.test") "bad422" else "far"
+                }
+            assertEquals(RouteAnswer.NoRoute(NoRouteReason.TooFar), thenRefused.route(from, to, TravelMode.Walk))
         }
 
     @Test
