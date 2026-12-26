@@ -119,7 +119,7 @@ internal fun placeActions(actions: PlacePageActions): List<PlaceAction> =
             }
         }
         if (writes != null) {
-            add(PlaceAction(AppIcons.Tag, "Tag", ActionLook.Outlined, writes.onTag))
+            // Tagging lives inline via the `+ Tag` chip directly below the action bar, so More skips it.
             add(PlaceAction(AppIcons.Post, "Post", ActionLook.Outlined, writes.onPost))
             add(PlaceAction(AppIcons.AddToList, "Add to collection", ActionLook.Outlined, writes.onAddToList))
         }

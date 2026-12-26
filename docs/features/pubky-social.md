@@ -100,7 +100,7 @@ time.
 You must be signed in. A write that needs the homeserver opens the sign-in first and continues
 after it.
 
-- The page's action row has **Bookmark**, **Tag**, **Post** and **Add to collection**.
+- The page's action row has **Directions**, **Bookmark**, **Share** and **More** (**Start here**, **Post**, **Add to collection**, **Open in**).
 - Tags sit inline right under the action row (`+ Tag` to type one); **Share your experience** at the top of **Posts** (or **Post** under **More**) opens one composer bottom sheet over the place page, and **Add to collection** under **More** (alongside **Bookmark**) opens the collection page.
 - Every object is built by the core's spec builders.
 - The Collection and typed-post pages show how many characters their fields hold ("16 / 2000"). Past the limit the field turns red and the page's button (**Post**, **Create collection with this place**) turns off. The limits: a Post and a photo's caption 2000 characters, a photo's description 1000, a Collection's title 100 and its description 500. The New collection form shows a Public note, and adding a place to an existing public collection explains once on the phone's first public write that it is public in its Undo snackbar; the composer sheet and typed-post page explain once before the phone's first public write that posts and photos are public, and after that show only the small globe icon beside **Post**.
@@ -120,7 +120,7 @@ Tags go directly on the place page in a row right under the action buttons, on t
   public write that tags and posts are public, and after that saying `Tagged “cafe”.`). A long
   press on a Tag chip (or its TalkBack action) shows who used that tag. Waiting tags show a small
   clock on the chip.
-- Tapping **+ Tag** (or **Tag** under More) turns the last chip into an inline text field in place,
+- Tapping **+ Tag** turns the last chip into an inline text field in place,
   expanding the phone sheet to full height above the keyboard, with up to 6 suggestion chips under
   it while focused. Suggestions are the place's top Tags, its OpenStreetMap category and cuisine,
   folded to ASCII by the spec's label rules.

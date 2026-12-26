@@ -137,7 +137,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
      its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details),
      **About** fetches the full introduction from Wikipedia's `w/api.php` extracts API in
      the phone's language (else English), collapsed to four lines with **More** to expand in place,
-     **Read on Wikipedia**, and the credit **Wikipedia, CC BY-SA 4.0**. Disambiguation pages and
+     **Read on Wikipedia** as a text button, and the credit **Wikipedia, CC BY-SA 4.0**. Disambiguation pages and
      missing articles leave no section, and the app never guesses an article from the place's name.
      (Custom offline areas store OpenStreetMap `wikipedia`, `wikidata` and `wikivoyage` tags with
      their kept place details; downloaded regions do not store them yet.)
@@ -147,7 +147,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
      Wikivoyage link or `wikivoyage` tag), **Travel guide** fetches the Wikivoyage introduction
      through the Wikivoyage server list (from an explicit Wikivoyage link or tag, else via its
      Wikidata item or Wikipedia's `wikibase_item`) in the phone's language (else English),
-     collapsed to four lines with **More**, **Read on Wikivoyage**, and the credit
+     collapsed to four lines with **More**, **Read on Wikivoyage** as a text button, and the credit
      **Wikivoyage, CC BY-SA 4.0**. Disambiguation pages and missing articles leave no section, and
      a cached same-language summary stays if the phone's language fails and only English answers.
    - An OpenStreetMap place nobody on Pubky has referenced yet has no card in Pinakes: the page
@@ -187,16 +187,16 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    timezone boundaries (`place/timezones.tsv.gz`), falling back to the phone's zone over open
    ocean or when no point is known (and to Central European boxes while the file finishes loading at
    start).
-9. **Posts**: a single section holding a **Share your experience** prompt row at the top (opening
+9. **Posts**: a single section holding a borderless **Share your experience** prompt row at the top (opening
    the composer bottom sheet when signed in, or sign-in when signed out) followed by the posts
    about the place from Nexus and your own posts written here, newest first. Each post card shows its author's picture and name,
    date (or a small clock when waiting to be sent), text, and attached photos in one card.
    Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
-10. The same place on other services ("Also on").
+10. The same place on other services ("Also on"), as full-width rows.
 11. **Look it up on**: for hotels (Booking.com, Tripadvisor, Google Maps) and for food places and
-    sights (Tripadvisor, Google Maps), once the place card has settled. When an exact link is known
+    sights (Tripadvisor, Google Maps), once the place card has settled, as full-width rows. When an exact link is known
     from Pinakes "Also on" or OpenStreetMap tags (`contact:tripadvisor`, `tripadvisor`, or a
-    `booking.com` link in `website:booking` or `reservation:website`), the button names the site
+    `booking.com` link in `website:booking` or `reservation:website`), the row names the site
     (**Booking.com**, **Tripadvisor**, **Google Maps**) and opens that page. Otherwise it opens the
     site's search for the place's name and town and reads **Search on Booking.com**, **Search on
     Tripadvisor**, or **Search on Google Maps** (never shown as an exact match, and omitted when the
@@ -206,7 +206,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 12. **Reviews from Mangrove**, read-only when open reviews exist for the place on
     [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards
     at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or
-    "Anonymous"), date, 5-star rating, review text and attached photos, **Read on Mangrove** and
+    "Anonymous"), date, 5-star rating, review text and attached photos, **Read on Mangrove** as a text button and
     clickable licence credits (such as CC BY 4.0 or CC BY-SA 4.0). Only publicly known places
     (OpenStreetMap places, Photon results, Pinakes places, Overture places with a stored
     `place.uri`, and web links with a Pinakes card) ask Mangrove; dropped pins, typed coordinates,
@@ -214,7 +214,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     stored `place.uri` never ask. Reviews are cached in `place-cache.db` for offline reopening
     and off in Offline mode.
 13. [Street-level photos](street-level-photos.md), after "Also on", "Look it up on" and any Mangrove reviews.
-14. **Correct this place** (for OpenStreetMap places) and **Report a map problem**, at the end.
+14. **Correct this place** (for OpenStreetMap places) and **Report a map problem**, as full-width rows at the end.
     After sending or queuing a correction, the page shows the updated values immediately with
     **"The map updates later."**
 
@@ -238,14 +238,14 @@ licence", or "Open the source" when it has no licence page.
 ### Actions
 
 The page has Directions, Start here, Share and Open in. Open in lists the apps switched on in
-Settings, installed ones first. For writes, Bookmark comes after Directions, and Tag, Post and Add
-to collection after Start here.
+Settings, installed ones first. For writes, Bookmark comes after Directions, and Post and Add
+to collection after Start here; tagging is inline below the action row (`+ Tag`).
 
 One line of actions, on a phone and beside the map alike: **Directions** as a filled button with
 its word, tonal **Add stop** beside it while another route is open with room for more stops
 (dropping to a compact icon, or into **More** on a narrow screen at a large font), Bookmark as an icon
 (filled while the place is bookmarked; the change cross-fades), then Share and More. More holds
-every other action by its words: Start here, Tag, Post, Add to collection, and "Open in" each app.
+every other action by its words: Start here, Post, Add to collection, and "Open in" each app.
 On a phone Share and More fade in once the sheet is over its lowest stop, so the lowest stop has
 three tap targets: the handle, Directions and Bookmark (plus **Add stop** when a route is open).
 Each icon says its words on a long press and to TalkBack.
@@ -340,7 +340,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.
 - `place/PlaceQuickLinks.kt`: the Book/Reserve, Menu, Call, Website, Instagram and Facebook quick-action buttons.
-- `place/PlaceLookUp.kt`: **Look it up on** buttons (exact links or **Search on …** links for Booking.com, Tripadvisor and Google Maps).
+- `place/PlaceLookUp.kt`: **Look it up on** rows (exact links or **Search on …** links for Booking.com, Tripadvisor and Google Maps).
 - `place/PlaceCache.kt`: the kept copy.
 - `place/OpeningHours.kt`, `place/OsmDetails.kt`: details and opening hours.
 - `place/PlaceClock.kt`, `place/PlaceTimeZones.kt`, `place/PolygonBoundary.kt`: worldwide offline

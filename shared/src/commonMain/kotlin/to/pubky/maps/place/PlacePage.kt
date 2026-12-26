@@ -44,7 +44,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -286,14 +285,7 @@ fun PlaceHeader(
     onClose: (() -> Unit)? = null,
     /** The page under the header is out of TalkBack's reach though the sheet is above its lowest stop (a header that scrolls with it). */
     pageHidden: Boolean = false,
-    onOpenTag: (() -> Unit)? = null,
 ) {
-    val headerActions =
-        if (onOpenTag != null && actions.writes != null) {
-            actions.copy(writes = actions.writes.copy(onTag = onOpenTag))
-        } else {
-            actions
-        }
     Column(modifier.padding(start = Space.lg, end = if (onClose != null) Space.xs else Space.lg, bottom = Space.md)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
@@ -318,7 +310,7 @@ fun PlaceHeader(
             actions.departures,
             Modifier.padding(top = Space.xs, end = if (onClose != null) Space.md else 0.dp),
         )
-        PlaceActionBar(placeActionBar(headerActions), expanded = expanded, modifier = Modifier.padding(top = Space.md))
+        PlaceActionBar(placeActionBar(actions), expanded = expanded, modifier = Modifier.padding(top = Space.md))
     }
 }
 
@@ -809,23 +801,21 @@ fun PlaceSections(
         if (page.mangroveReviews.isNotEmpty()) {
             MangroveReviewsSection(page, context, actions)
         }
-        // From outside Pubky, as "Also on": after the Pubky sections, before the map problem button.
+        // From outside Pubky, as "Also on": after the Pubky sections, before the map problem rows.
         if (actions.streetPhotos.isNotEmpty()) StreetPhotosSection(actions.streetPhotos, actions.onOpenStreetPhoto, actions.onOpenLink)
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
         if (!page.cardLoading) {
             if (page.place.source != PlaceSource.Overture) {
                 if (actions.onEditPlace != null || actions.onReportProblem != null) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                        verticalArrangement = Arrangement.spacedBy(Space.sm),
-                        modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl),
-                    ) {
-                        actions.onEditPlace?.let { EditPlaceButton(it) }
-                        actions.onReportProblem?.let { ReportProblemButton(it) }
+                    Column(Modifier.padding(top = Space.lg)) {
+                        actions.onEditPlace?.let { EditPlaceRow(it) }
+                        actions.onReportProblem?.let { ReportProblemRow(it) }
                     }
                 }
             } else {
-                actions.onNotHere?.let { NotHereButton(it) }
+                actions.onNotHere?.let {
+                    Column(Modifier.padding(top = Space.lg)) { NotHereRow(it) }
+                }
             }
         }
         DataCredits(page, activeWebsitePreview != null && (activeWebsitePreview.text != null || activeWebsitePreview.imageUrl != null))
@@ -1262,13 +1252,7 @@ private fun WikiSummarySection(
             }
         }
         if (readUrl != null) {
-            OutlinedButton(
-                onClick = { onOpenLink(readUrl) },
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs).heightIn(min = TouchTarget),
-            ) {
-                Text(readLabel)
-            }
+            ExternalTextButton(readLabel) { onOpenLink(readUrl) }
         }
         if (creditText != null) {
             SmallText(
@@ -1284,6 +1268,21 @@ private fun WikiSummarySection(
                     } ?: Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
             )
         }
+    }
+}
+
+@Composable
+private fun ExternalTextButton(
+    label: String,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.padding(horizontal = Space.lg - SectionActionInset).heightIn(min = TouchTarget),
+    ) {
+        Text(label, modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(Space.sm))
+        LabelIcon(AppIcons.OpenInNew)
     }
 }
 
@@ -1530,6 +1529,7 @@ private fun DetailRow(
     /** What TalkBack says a tap does ("Call"); set with [onClick]. */
     clickLabel: String? = null,
     modifier: Modifier = Modifier,
+    role: Role? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Row(
@@ -1537,7 +1537,7 @@ private fun DetailRow(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = TouchTarget)
-                .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, onClick = onClick) else Modifier)
+                .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, role = role, onClick = onClick) else Modifier)
                 .padding(horizontal = Space.lg, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1547,6 +1547,7 @@ private fun DetailRow(
             text,
             style = MaterialTheme.typography.bodyLarge,
             color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f, fill = false),
         )
     }
 }
@@ -2205,7 +2206,6 @@ private fun ShareYourExperienceRow(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -2390,7 +2390,6 @@ private fun MorePostsRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AlsoOnSection(
     links: List<AlsoOnLink>,
@@ -2398,24 +2397,18 @@ private fun AlsoOnSection(
 ) {
     Column {
         SectionTitle("Also on")
-        FlowRow(
-            modifier = Modifier.padding(horizontal = Space.lg),
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            links.forEach { link ->
-                OutlinedButton(
-                    onClick = { actions.onOpenLink(link.uri) },
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.heightIn(min = TouchTarget),
-                ) {
-                    Text(link.site)
-                }
-            }
+        links.forEach { link ->
+            DetailRow(
+                icon = AppIcons.OpenInNew,
+                text = link.site,
+                clickLabel = "Open ${link.site}",
+                role = Role.Button,
+                onClick = { actions.onOpenLink(link.uri) },
+            )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LookUpSection(
     links: List<LookUpLink>,
@@ -2423,25 +2416,14 @@ private fun LookUpSection(
 ) {
     Column {
         SectionTitle("Look it up on")
-        FlowRow(
-            modifier = Modifier.padding(horizontal = Space.lg),
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-            verticalArrangement = Arrangement.spacedBy(Space.xs),
-        ) {
-            links.forEach { link ->
-                OutlinedButton(
-                    onClick = { onOpenLink(link.url) },
-                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                    modifier =
-                        Modifier
-                            .heightIn(min = TouchTarget)
-                            .semantics { onClick(label = link.clickLabel, action = null) },
-                ) {
-                    LabelIcon(if (link.isExactMatch) AppIcons.OpenInNew else AppIcons.Search)
-                    Spacer(Modifier.width(Space.sm))
-                    Text(link.label)
-                }
-            }
+        links.forEach { link ->
+            DetailRow(
+                icon = if (link.isExactMatch) AppIcons.OpenInNew else AppIcons.Search,
+                text = link.label,
+                clickLabel = link.clickLabel,
+                role = Role.Button,
+                onClick = { onOpenLink(link.url) },
+            )
         }
     }
 }
@@ -2508,13 +2490,7 @@ private fun MangroveReviewsSection(
                 Text("Show all ${reviews.size} reviews")
             }
         }
-        OutlinedButton(
-            onClick = { actions.onOpenLink(mangroveSubjectWebUrl(webSubject)) },
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs).heightIn(min = TouchTarget),
-        ) {
-            Text("Read on Mangrove")
-        }
+        ExternalTextButton("Read on Mangrove") { actions.onOpenLink(mangroveSubjectWebUrl(webSubject)) }
         mangroveCreditEntries(reviews).forEach { (creditLabel, licenceUrl) ->
             SmallText(
                 creditLabel,
@@ -2626,44 +2602,20 @@ private fun MangroveReviewPhotos(
 
 /** Opens the short form to correct an OpenStreetMap place's details. */
 @Composable
-private fun EditPlaceButton(onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
-        modifier = Modifier.heightIn(min = TouchTarget),
-    ) {
-        LabelIcon(AppIcons.Edit)
-        Spacer(Modifier.width(Space.sm))
-        Text("Correct this place")
-    }
+private fun EditPlaceRow(onClick: () -> Unit) {
+    DetailRow(icon = AppIcons.Edit, text = "Correct this place", role = Role.Button, onClick = onClick)
 }
 
 /** Google Maps' "Suggest an edit" at the end of a place: here a note to OpenStreetMap's mappers. */
 @Composable
-private fun ReportProblemButton(onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
-        modifier = Modifier.heightIn(min = TouchTarget),
-    ) {
-        LabelIcon(AppIcons.Flag)
-        Spacer(Modifier.width(Space.sm))
-        Text("Report a map problem")
-    }
+private fun ReportProblemRow(onClick: () -> Unit) {
+    DetailRow(icon = AppIcons.Flag, text = "Report a map problem", role = Role.Button, onClick = onClick)
 }
 
 /** Lets the user hide a stale Overture Maps place on this phone. */
 @Composable
-private fun NotHereButton(onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
-        modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl).heightIn(min = TouchTarget),
-    ) {
-        LabelIcon(AppIcons.Close)
-        Spacer(Modifier.width(Space.sm))
-        Text("Not here?")
-    }
+private fun NotHereRow(onClick: () -> Unit) {
+    DetailRow(icon = AppIcons.Close, text = "Not here?", role = Role.Button, onClick = onClick)
 }
 
 @Composable

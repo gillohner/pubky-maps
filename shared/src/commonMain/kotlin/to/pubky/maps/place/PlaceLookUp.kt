@@ -21,7 +21,7 @@ enum class LookUpCategory {
     Sight,
 }
 
-/** One button in the place page's "Look it up on" section. */
+/** One row in the place page's "Look it up on" section (Book, Tripadvisor, Google Maps). */
 data class LookUpLink(
     val site: LookUpSite,
     val label: String,
@@ -144,7 +144,7 @@ private fun categoryFromTypePath(typePath: List<String>): LookUpCategory? =
         }
     }
 
-/** Builds the "Look it up on" buttons for [page] that are enabled in [enabledSites]. */
+/** Builds the "Look it up on" rows for [page] that are enabled in [enabledSites]. */
 internal fun placeLookUpLinks(
     page: PlacePageState,
     enabledSites: Set<LookUpSite>,
