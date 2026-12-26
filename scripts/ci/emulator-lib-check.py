@@ -56,11 +56,16 @@ def anr(app):
         + node("Wait", "android.widget.Button", "android", "[70,1296][1010,1422]"))))
 
 
-# Settings with "Follow local rules" on: the text sits in the switch row, which is checkable.
+# Simplified Settings dump with "Zoom buttons" on: the text sits in the checkable switch row.
 SETTINGS = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,0][1080,2400]", children=(
     node("Settings", "android.widget.TextView", "to.pubky.maps", "[148,175][356,249]")
     + node("", "android.view.View", "to.pubky.maps", "[0,2338][1080,2400]", "true", "true", children=(
-        node("Follow local rules", "android.widget.TextView", "to.pubky.maps", "[42,2370][388,2400]"))))))
+        node("Zoom buttons", "android.widget.TextView", "to.pubky.maps", "[42,2370][388,2400]"))))))
+# Simplified layers panel dump with "Street view" off: emulator-smoke.sh reads this switch with checked_of.
+LAYERS = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,900][1080,2400]", children=(
+    node("Map details", "android.widget.TextView", "to.pubky.maps", "[42,1300][350,1360]")
+    + node("", "android.view.View", "to.pubky.maps", "[720,1400][1038,1620]", "true", "false", children=(
+        node("Street view", "android.widget.TextView", "to.pubky.maps", "[740,1540][1018,1600]"))))))
 WAIT_CENTRE = "540 1359"
 
 # A fake adb: "shell uiautomator dump" moves to the next screen (screens/1, 2, ...; the last one
@@ -118,7 +123,7 @@ def run(screens, script, logcat=""):
         return done.returncode, done.stdout.strip(), done.stderr, dumps, taps, sleeps
 
 
-READ_SWITCH = 'checked_of "$(dump_ui rules-before)" "Follow local rules"'
+READ_SWITCH = 'checked_of "$(dump_ui zoom-before)" "Zoom buttons"'
 
 # The flake: Pixel Launcher's dialog over Settings, then Settings.
 status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), SETTINGS], READ_SWITCH)
@@ -152,8 +157,14 @@ expect(status != 0 and stdout == "" and taps == [], f"our own ANR: {(status, std
 expect("::error::Pubky Maps is not responding (ANR)" in stderr, f"our own ANR not named: {stderr!r}")
 
 # wait_for reads through another app's dialog too (it no longer dismisses one itself).
-status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), SETTINGS], 'wait_for "Follow local rules" 10')
+status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), SETTINGS], 'wait_for "Zoom buttons" 10')
 expect((status, stdout, taps) == (0, "215 2385", [WAIT_CENTRE]), f"wait_for through a dialog: {(status, stdout, taps)}; {stderr}")
+
+# Layers panel "Street view" switch off, also read through another app's dialog.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [anr("Pixel Launcher"), LAYERS], 'checked_of "$(dump_ui layers-false)" "Street view"')
+expect((status, stdout, dumps, taps) == (0, "false", 2, [WAIT_CENTRE]),
+       f"layers Street view switch through a dialog: {(status, stdout, dumps, taps)}; {stderr}")
 
 # tap_to: Server lists with its Map style, light row, and the list it opens.
 SERVERS = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,0][1080,2400]", children=(
@@ -212,8 +223,8 @@ expect((status, stdout, taps) == (1, "", [ROW]), f"tap_to on our own ANR: {(stat
 
 # This app's own dialog in a wait stops the script there, also where the caller goes on after a
 # failed wait, and also in a check that the node does not show.
-for wait in ('wait_for "Follow local rules" 10 > /dev/null || echo "went on"',
-             'if wait_for "Follow local rules" 10 > /dev/null; then echo found; fi; echo "went on"'):
+for wait in ('wait_for "Zoom buttons" 10 > /dev/null || echo "went on"',
+             'if wait_for "Zoom buttons" 10 > /dev/null; then echo found; fi; echo "went on"'):
     status, stdout, stderr, dumps, taps, sleeps = run([anr("Pubky Maps"), SETTINGS], wait)
     expect((status, stdout, dumps, taps) == (1, "", 1, []), f"our own ANR in `{wait}`: {(status, stdout, dumps, taps)}, not a stop after one read")
     expect("::error::Pubky Maps is not responding (ANR)" in stderr, f"our own ANR in `{wait}` not named: {stderr!r}")
@@ -221,10 +232,10 @@ for wait in ('wait_for "Follow local rules" 10 > /dev/null || echo "went on"',
 # This app's own dialog in a wait read as a value: the fail inside the command substitution and the
 # caller's `|| fail` both name what failed, the app's last log lines come once.
 status, stdout, stderr, dumps, taps, sleeps = run(
-    [anr("Pubky Maps"), SETTINGS], 'xy=$(wait_for "Follow local rules" 10) || fail "no rules row"; echo "went on"')
+    [anr("Pubky Maps"), SETTINGS], 'xy=$(wait_for "Zoom buttons" 10) || fail "no zoom row"; echo "went on"')
 both = stdout + stderr
 expect(status == 1 and "went on" not in both, f"our own ANR in a wait read as a value: exit {status}, {stdout!r}")
-expect("::error::Pubky Maps is not responding (ANR)" in both and "::error::no rules row" in both,
+expect("::error::Pubky Maps is not responding (ANR)" in both and "::error::no zoom row" in both,
        f"our own ANR in a wait read as a value: an error line missing: {both!r}")
 expect(both.count("::group::The app's last log lines") == 1, f"the app's last log lines not printed once: {both!r}")
 # emulator-pubky-pois.sh's again throws away the output of each failed try (a fail in a subshell),
@@ -300,7 +311,7 @@ expect("::error::Pubky Maps is not responding (ANR)" in stderr,
 
 status, stdout, stderr, dumps, taps, sleeps = run(
     [SETTINGS],
-    'if wait_for "Follow local rules" 10 > "$out/xy"; then read -r xy < "$out/xy"; echo "tapped:$xy"; fi; echo "went on"')
+    'if wait_for "Zoom buttons" 10 > "$out/xy"; then read -r xy < "$out/xy"; echo "tapped:$xy"; fi; echo "went on"')
 expect((status, stdout, dumps, taps) == (0, "tapped:215 2385\nwent on", 1, []),
        f"main-shell optional wait_for when found: {(status, stdout, dumps, taps)}; {stderr}")
 
