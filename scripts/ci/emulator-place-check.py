@@ -13,9 +13,9 @@ against a fake adb that serves PNG screenshots in turn:
   drawing", keeping place-half.png and removing place-half-prev.png;
 - wait_route_drawn retries every 2 s up to 8 tries until the route's #0b4fb3 pixels appear, and
   fails when they never do;
-- emulator-place.sh calls wait_place_map_drawn before the drag, keeps its 0.9 limit after it, and
+- emulator-place.sh calls wait_place_map_drawn before the drag, keeps its 0.9 limit after it,
   switches to Walk with the route sheet at the top before tapping a step and checking
-  expect_step_view.
+  expect_step_view, and pins `"distance": "kilometres"` in its fixture settings.json.
 
 CI: android.yml, build job.
 
@@ -232,6 +232,25 @@ def check_walk_at_full_step_order(text):
 if err := check_walk_at_full_step_order(PLACE_TEXT):
     failures.append(err)
 
+
+def check_metric_distance_setting(text):
+    """Checks that emulator-place.sh pins metric units inside its settings.json heredoc."""
+    asks_metric = re.search(r'"[^"]*\b\d+(?:\.\d+)?\s*(?:km|m)"', text)
+    if not asks_metric:
+        return None
+    heredoc = re.search(r'cat\s*>\s*"\$out/settings\.json"\s*<<JSON\n(.*?)\nJSON', text, re.DOTALL)
+    if not heredoc:
+        return 'emulator-place.sh is missing its settings.json heredoc'
+    if not re.search(r'"distance"\s*:\s*"kilometres"', heredoc.group(1)):
+        return (
+            'emulator-place.sh asserts metric route distances without pinning "distance": "kilometres" in settings.json'
+        )
+    return None
+
+
+if err := check_metric_distance_setting(PLACE_TEXT):
+    failures.append(err)
+
 # Self-tests for check_walk_at_full_step_order: moving Walk before Full or dropping wait_routes 2 must fail.
 expect(
     check_walk_at_full_step_order(
@@ -246,6 +265,29 @@ expect(
         'wait_for "Turn left onto Rudolf-Brun-Brücke."\nexpect_step_view rudolf-brun'
     ) is not None,
     "check_walk_at_full_step_order accepted missing wait_routes 2",
+)
+expect(
+    check_metric_distance_setting(
+        'cat > "$out/settings.json" <<JSON\n{"schemaVersion": 1, "servers": {}}\nJSON\nwait_for "5 min · 1.4 km"'
+    )
+    is not None,
+    "check_metric_distance_setting accepted missing distance setting",
+)
+expect(
+    check_metric_distance_setting(
+        '# "distance": "kilometres" only in a comment\n'
+        'cat > "$out/settings.json" <<JSON\n{"schemaVersion": 1, "servers": {}}\nJSON\nwait_for "Step 5 of 9 · 330 m"'
+    )
+    is not None,
+    "check_metric_distance_setting accepted comment outside settings.json",
+)
+expect(
+    check_metric_distance_setting(
+        'cat > "$out/settings.json" <<JSON\n{"schemaVersion": 1, "distance": "kilometres", "servers": {}}\nJSON\n'
+        'wait_for "5 min · 1.4 km"'
+    )
+    is None,
+    "check_metric_distance_setting rejected pinned kilometres setting",
 )
 
 if failures:

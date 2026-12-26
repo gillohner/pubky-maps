@@ -533,8 +533,8 @@ times on the API 35 emulator, with animations on:
 - **The settings.** `run-as` cannot write into a build that is not debuggable. Before each start the
   benchmark sends one broadcast to `BenchmarkSetupReceiver`, which exists only in the
   `benchmarkRelease` source set (`androidApp/src/benchmarkRelease/`). It writes the settings file
-  (the server lists) and the map's last view (Zürich) from the broadcast's extras; the benchmark
-  then stops the process, so the start reads them.
+  (the server lists and metric distance units) and the map's last view (Zürich) from the
+  broadcast's extras; the benchmark then stops the process, so the start reads them.
 
 `scripts/ci/frame-timing.sh` starts the servers and the GPS, runs
 `./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest` for the selected

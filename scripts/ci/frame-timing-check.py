@@ -7,7 +7,8 @@ scaled by the other paths' median P50 against theirs (from 3 such paths, held be
 not for the 32 ms rule), a path without a baseline is only reported, a path of the baseline that did
 not run or has no frames is an error, and --baseline gives the medians and spreads of three or more runs
 (the spreads with each run's runner speed taken out) and their median frame count. Also checks the GPS replay's polyline decoding
-(scripts/ci/frame_timing_gps.py) on the fixture route, and that the committed baseline file reads.
+(scripts/ci/frame_timing_gps.py) on the fixture route, that the committed baseline file reads, and
+that `FrameTimingBenchmark.kt` pins `"distance": "kilometres"` for its metric `ROUTE_SUMMARY`.
 CI: android.yml, build job.
 
 Usage: frame-timing-check.py
@@ -423,6 +424,51 @@ points = gps.decode(route["trip"]["legs"][0]["shape"])
 expect(len(points) > gps.POINTS, f"the route has {len(points)} points, the replay wants {gps.POINTS}")
 expect(abs(points[0][0] - 47.3782) < 0.001 and abs(points[0][1] - 8.5406) < 0.001, f"the route starts at {points[0]}")
 expect(gps.decode("_p~iF~ps|U_ulLnnqC_mqNvxq`@", 1e5) == [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)], "polyline decoding")
+
+
+def benchmark_distance_problem(text):
+    """Returns a problem if FrameTimingBenchmark asserts metric route distances without pinning kilometres."""
+    if not re.search(r'"[^"]*\b\d+(?:\.\d+)?\s*(?:km|m)"', text):
+        return None
+    settings = re.search(r'val\s+settings\s*:\s*String\s*=\s*(.*?)\n\s*\}', text, re.DOTALL)
+    if not settings:
+        return "FrameTimingBenchmark.kt is missing Servers.settings"
+    if not re.search(r'"distance"\s*:\s*"kilometres"', settings.group(1)):
+        return (
+            'FrameTimingBenchmark.kt asserts metric route distances without pinning "distance": "kilometres" '
+            "in Servers.settings"
+        )
+    return None
+
+
+benchmark_file = here / "../../baselineprofile/src/main/kotlin/to/pubky/maps/baselineprofile/FrameTimingBenchmark.kt"
+if err := benchmark_distance_problem(benchmark_file.read_text(encoding="utf-8")):
+    failures.append(err)
+expect(
+    benchmark_distance_problem(
+        'val settings: String =\n    """{"schemaVersion": 1, "servers": {}"""\n}\n'
+        'const val ROUTE_SUMMARY = "5 min · 1.4 km"'
+    )
+    is not None,
+    "benchmark_distance_problem accepted missing distance setting",
+)
+expect(
+    benchmark_distance_problem(
+        '// "distance": "kilometres"\n'
+        'val settings: String =\n    """{"schemaVersion": 1, "servers": {}"""\n}\n'
+        'const val ROUTE_SUMMARY = "5 min · 1.4 km"'
+    )
+    is not None,
+    "benchmark_distance_problem accepted comment outside Servers.settings",
+)
+expect(
+    benchmark_distance_problem(
+        'val settings: String =\n    """{"schemaVersion": 1, "distance": "kilometres", "servers": {}"""\n}\n'
+        'const val ROUTE_SUMMARY = "5 min · 1.4 km"'
+    )
+    is None,
+    "benchmark_distance_problem rejected pinned kilometres setting",
+)
 
 if failures:
     for f in failures:
