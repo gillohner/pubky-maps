@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import to.pubky.maps.BuildConfig
+import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.SharedCore
@@ -57,6 +58,7 @@ import to.pubky.maps.offline.startMapRuntime
 import to.pubky.maps.offline.startOfflinePlaceDetails
 import to.pubky.maps.offline.startOfflinePlaceIndexer
 import to.pubky.maps.offline.startOfflinePubkyPlaces
+import to.pubky.maps.osm.NoteController
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.TypedPostsInputs
@@ -276,11 +278,7 @@ class PubkyMapsApplication : Application() {
     }
 
     /** Asks the account, the outbox and the notes to try now. */
-    fun sendWaitingNow() {
-        account.controller.onNetworkAvailable()
-        writes.flush()
-        places.notes?.flush()
-    }
+    fun sendWaitingNow() = sendWaitingNow(account.controller, writes, places.notes)
 
     override fun onCreate() {
         super.onCreate()
@@ -339,8 +337,17 @@ class PubkyMapsApplication : Application() {
         followRegionDownloads(this, regions.downloads.state, scope)
         // Writes and notes that wait for a connection are sent as soon as the phone has one: the
         // homeserver is tried again first (writes wait for it), then the outbox, and the notes.
-        getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
-            NetworkReturns(::sendWaitingNow),
-        )
+        getSystemService(ConnectivityManager::class.java)?.let { registerNetworkReturns(it, ::sendWaitingNow) }
     }
+}
+
+/** Asks [account], [writes] and [notes] to try again when the phone has a network again. */
+internal fun sendWaitingNow(
+    account: AccountController,
+    writes: WriteController,
+    notes: NoteController?,
+) {
+    account.onNetworkAvailable()
+    writes.flush()
+    notes?.flush()
 }
