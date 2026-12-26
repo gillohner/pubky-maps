@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.StorageChoice
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.savedPointPlace
 import to.pubky.maps.place.PlacePageController
 import to.pubky.maps.place.PlacePageState
@@ -151,6 +152,7 @@ fun SavedRoute(
     settings: AppSettings? = null,
     allowCollectionEdits: Boolean = true,
     onShowCollectionOnMap: ((OwnList) -> Unit)? = null,
+    referencePoint: GeoPoint? = null,
 ) {
     val own by writes.own.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -172,6 +174,8 @@ fun SavedRoute(
                             it.pending,
                             it.point,
                             it.summary ?: own.summaries[it.place],
+                            it.savedAt,
+                            it.pointPage,
                         )
                     },
                 lists = own.lists,
@@ -184,6 +188,7 @@ fun SavedRoute(
                 signedIn = signedIn,
                 keptChoices = keptChoices,
                 defaultKept = defaultKept,
+                referencePoint = referencePoint,
             ),
         onOpen = { place, name -> onOpen(place, savedPagePoint(place, name, own)) },
         onBack = onBack,
@@ -212,6 +217,24 @@ fun SavedRoute(
         onDeleteList = if (allowCollectionEdits) writes::deleteList else null,
         onShowOnMap = if (allowCollectionEdits) onShowCollectionOnMap else null,
         onUpdateList = if (allowCollectionEdits) writes::updateList else null,
+        onRemoveMany =
+            if (allowCollectionEdits) {
+                { items -> writes.unsaveMany(items) }
+            } else {
+                null
+            },
+        onAddManyToList =
+            if (allowCollectionEdits) {
+                { targets, list -> writes.addManyToList(targets, list) }
+            } else {
+                null
+            },
+        onCreateListWithPlaces =
+            if (allowCollectionEdits) {
+                { targets, name, desc, kept -> writes.createListWithPlaces(targets, name, kept, desc) }
+            } else {
+                null
+            },
         initialBookmarks = initialBookmarks,
         initialCollection = initialCollection,
         onMissingCollection = onMissingCollection,

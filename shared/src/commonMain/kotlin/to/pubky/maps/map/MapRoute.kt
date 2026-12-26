@@ -319,6 +319,7 @@ data class MapWriteConfig(
     val typedPosts: Boolean = false,
     val typedPostsGrant: TypedPostsGrant = TypedPostsGrant.Unknown,
     val collectionMap: CollectionMapConfig? = null,
+    val onUserLocation: (GeoPoint?) -> Unit = {},
 )
 
 /** One MapLibre render frame measurement and the number of raster layers in the live style. */
@@ -442,6 +443,7 @@ fun MapRoute(
     val styleRetry = rememberMapStyleRetry(sources, connected)
     val fallback = styleRetry.fallback
     val locationState = rememberLocationState(provider = rememberDefaultLocationProvider())
+    ReportUserLocation(locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }, writes)
     // A point of interest or Pubky place tapped on the map, or a pin dropped by a long-press; kept on rotation.
     var tapped by rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
     // The place whose sheet hosts the open route, so browsing another place can return to it.
@@ -4018,6 +4020,14 @@ internal fun closeOnEmptyMapTap(
     if (!placeOpen || routeOpen) return false
     closePlace()
     return true
+}
+
+@Composable
+private fun ReportUserLocation(
+    location: GeoPoint?,
+    writes: MapWriteConfig?,
+) {
+    LaunchedEffect(location, writes) { writes?.onUserLocation?.invoke(location) }
 }
 
 /**

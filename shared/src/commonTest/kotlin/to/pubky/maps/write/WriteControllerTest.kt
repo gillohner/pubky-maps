@@ -350,7 +350,10 @@ class WriteControllerTest {
             runCurrent()
 
             assertEquals(listOf(PhoneSaved(OSM, "Conditorei Schober", 1_000L, SCHOBER)), phone.data.saved)
-            assertEquals(listOf(SavedEntry(OSM, Kept.Phone, "Conditorei Schober", point = SCHOBER)), writer.own.value.saved)
+            assertEquals(
+                listOf(SavedEntry(OSM, Kept.Phone, "Conditorei Schober", point = SCHOBER, savedAt = 1_000L)),
+                writer.own.value.saved,
+            )
             assertEquals(emptyList(), writes.calls)
 
             writer.unsave(target, setOf(OSM))
@@ -398,7 +401,7 @@ class WriteControllerTest {
             assertEquals(setOf("geo:47.37031,8.55601"), phone.data.pointPlaces)
             assertEquals(setOf("geo:47.37031,8.55601"), writer.own.value.pointPlaces)
             assertEquals(
-                SavedEntry("geo:47.37031,8.55601", Kept.Private, "Home", point = pin, pointPage = true),
+                SavedEntry("geo:47.37031,8.55601", Kept.Private, "Home", point = pin, pointPage = true, savedAt = 1_000L),
                 writer.own.value.saved
                     .single(),
             )
@@ -487,7 +490,7 @@ class WriteControllerTest {
             val next = controller()
             runCurrent()
             assertEquals(
-                SavedEntry(OSM, Kept.Private, "Conditorei Schober", point = SCHOBER),
+                SavedEntry(OSM, Kept.Private, "Conditorei Schober", point = SCHOBER, savedAt = 1_000L),
                 next.own.value.saved
                     .single(),
             )
@@ -513,7 +516,7 @@ class WriteControllerTest {
             val next = controller()
             runCurrent()
             assertEquals(
-                SavedEntry(OSM, Kept.Private, "Conditorei Schober", point = SCHOBER, summary = SCHOBER_SUMMARY),
+                SavedEntry(OSM, Kept.Private, "Conditorei Schober", point = SCHOBER, summary = SCHOBER_SUMMARY, savedAt = 1_000L),
                 next.own.value.saved
                     .single(),
             )
@@ -721,7 +724,7 @@ class WriteControllerTest {
             runCurrent()
 
             assertEquals(listOf(PhoneSaved(OSM, "Schober", 7L, SCHOBER)), phone.data.saved, "its own name and save time stay")
-            assertEquals(listOf(SavedEntry(OSM, Kept.Phone, "Schober", point = SCHOBER)), writer.own.value.saved)
+            assertEquals(listOf(SavedEntry(OSM, Kept.Phone, "Schober", point = SCHOBER, savedAt = 7L)), writer.own.value.saved)
             assertEquals(emptyMap(), store.names, "signed out, the account's store keeps nothing")
         }
 
@@ -2749,5 +2752,237 @@ class WriteControllerTest {
                     .single()
             assertEquals("Revised", kept.name)
             assertEquals(mapOf(second to "Terrace"), kept.notes)
+        }
+
+    @Test
+    fun saveStoresTimestampAndReflectsInSavedEntry() =
+        runTest {
+            signedIn()
+            val writer = controller()
+
+            writer.save(target)
+            runCurrent()
+
+            val cachedSaved = cached.bookmarks.single()
+            assertEquals(1_000L, cachedSaved.savedAt)
+            assertEquals(
+                1_000L,
+                writer.own.value.saved
+                    .single()
+                    .savedAt,
+            )
+        }
+
+    @Test
+    fun unsaveManyRemovesPhoneAndHomeserverBookmarksAndUndoRestoresThem() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            phone.save(PhoneSaved(phonePlace, "Phone spot", savedAt = 400L, point = GeoPoint(47.37, 8.54), summary = "Park"))
+            phone.putPointPlace(phonePlace)
+            signedIn()
+            val writer = controller()
+            writer.save(WriteTarget(OSM, "Conditorei Schober", SCHOBER, summary = SCHOBER_SUMMARY))
+            runCurrent()
+            assertEquals(2, writer.own.value.saved.size)
+
+            messages.clear()
+            actions.clear()
+            val items =
+                writer.own.value.saved.map {
+                    BookmarkActionTarget(
+                        kept = it.kept,
+                        target = WriteTarget(it.place, it.name, it.point, it.pointPage, it.summary),
+                        savedAt = it.savedAt,
+                    )
+                }
+            writer.unsaveMany(items)
+            runCurrent()
+
+            assertTrue(
+                writer.own.value.saved
+                    .isEmpty(),
+            )
+            assertTrue(phone.data.saved.isEmpty())
+            assertTrue(cached.bookmarks.isEmpty())
+            val undo = actions.single { it.text == "Removed 2 bookmarks." }
+            assertEquals("Undo", undo.actionLabel)
+
+            undo.action!!.invoke()
+            runCurrent()
+
+            assertEquals(2, writer.own.value.saved.size)
+            assertEquals(
+                400L,
+                phone.data.saved
+                    .single()
+                    .savedAt,
+            )
+            assertEquals(
+                "Park",
+                phone.data.saved
+                    .single()
+                    .summary,
+            )
+            assertTrue(phonePlace in writer.own.value.pointPlaces)
+            assertEquals(1_000L, cached.bookmarks.single().savedAt)
+        }
+
+    @Test
+    fun unsaveManyUndoPreservesPartialSummaryAndAddManyPreservesPointPage() =
+        runTest {
+            val phonePlace = "geo:47.37,8.54"
+            phone.save(
+                PhoneSaved(
+                    phonePlace,
+                    "Phone spot",
+                    savedAt = 400L,
+                    point = GeoPoint(47.37, 8.54),
+                    summary = "Zürich",
+                    summaryPartial = true,
+                ),
+            )
+            phone.putPointPlace(phonePlace)
+            val phoneList = OwnList("phone:1", Kept.Phone, "Spots", emptyList())
+            phone.putList(phoneList)
+            signedIn()
+            val writer = controller()
+            writer.save(WriteTarget(OSM, "Schober", SCHOBER, summary = "Altstadt, Zürich", summaryPartial = true))
+            runCurrent()
+
+            actions.clear()
+            writer.unsaveMany(
+                writer.own.value.saved.map {
+                    BookmarkActionTarget(it.kept, WriteTarget(it.place, it.name, it.point, it.pointPage), it.savedAt)
+                },
+            )
+            runCurrent()
+            actions.single { it.text == "Removed 2 bookmarks." }.action!!.invoke()
+            runCurrent()
+
+            assertTrue(
+                phone.data.saved
+                    .single()
+                    .summaryPartial,
+            )
+            assertTrue(store.placeSummaries.getValue(OSM).partial)
+            writer.remember(
+                WriteTarget(phonePlace, "Phone spot", GeoPoint(47.37, 8.54), summary = "Park · Altstadt", summaryPartial = false),
+                setOf(phonePlace),
+            )
+            writer.remember(WriteTarget(OSM, "Schober", SCHOBER, summary = SCHOBER_SUMMARY, summaryPartial = false), setOf(OSM))
+            runCurrent()
+            assertEquals(
+                "Park · Altstadt",
+                phone.data.saved
+                    .single()
+                    .summary,
+            )
+            assertFalse(
+                phone.data.saved
+                    .single()
+                    .summaryPartial,
+            )
+            assertEquals(SCHOBER_SUMMARY, store.placeSummaries.getValue(OSM).text)
+            assertFalse(store.placeSummaries.getValue(OSM).partial)
+
+            // Adding a dropped-pin bookmark with pointPage = true keeps it in pointPlaces.
+            writer.addManyToList(
+                listOf(WriteTarget(phonePlace, "Phone spot", GeoPoint(47.37, 8.54), pointPage = true)),
+                phoneList,
+            )
+            runCurrent()
+            assertTrue(phonePlace in writer.own.value.pointPlaces)
+        }
+
+    @Test
+    fun addManyToListSkipsExistingChecksCapacityAndUndoRemovesAdded() =
+        runTest {
+            val second = "https://www.openstreetmap.org/node/2"
+            val third = "https://www.openstreetmap.org/node/3"
+            val phoneList = OwnList("phone:1", Kept.Phone, "Phone spots", listOf(OSM))
+            phone.putList(phoneList)
+            val homeList = OwnList("pubky://$ME/pub/social/v1/posts/0034A", Kept.Public, "Public spots", listOf(OSM))
+            writes.scans = mapOf(false to ListScan(listOf(homeList), emptyList()), true to ListScan(emptyList(), emptyList()))
+            signedIn()
+            val writer = controller()
+            runCurrent()
+            val targets =
+                listOf(
+                    WriteTarget(OSM, "Schober", SCHOBER),
+                    WriteTarget(second, "Second", GeoPoint(47.38, 8.55)),
+                    WriteTarget(third, "Third", GeoPoint(47.39, 8.56)),
+                )
+            actions.clear()
+            writer.addManyToList(targets, phoneList)
+            runCurrent()
+
+            val updatedPhone =
+                writer.own.value.lists
+                    .first { it.uri == phoneList.uri }
+            assertEquals(listOf(OSM, second, third), updatedPhone.items)
+            val phoneUndo = actions.single { it.text == "Added 2 places to “Phone spots”." }
+            phoneUndo.action!!.invoke()
+            runCurrent()
+            assertEquals(
+                listOf(OSM),
+                writer.own.value.lists
+                    .first { it.uri == phoneList.uri }
+                    .items,
+            )
+
+            // Homeserver batch add + Undo
+            actions.clear()
+            writer.addManyToList(targets, homeList)
+            runCurrent()
+            assertEquals(
+                listOf(OSM, second, third),
+                writer.own.value.lists
+                    .first { it.uri == homeList.uri }
+                    .items,
+            )
+            val homeUndo = actions.first { it.text.startsWith("Added 2 places to “Public spots”.") }
+            homeUndo.action!!.invoke()
+            runCurrent()
+            assertEquals(
+                listOf(OSM),
+                writer.own.value.lists
+                    .first { it.uri == homeList.uri }
+                    .items,
+            )
+
+            // Capacity check: 99 items leaves room for 1 only.
+            val nearlyFull = phoneList.copy(uri = "phone:99", items = (1..99).map { "https://www.openstreetmap.org/node/$it" })
+            phone.putList(nearlyFull)
+            messages.clear()
+            writer.addManyToList(
+                listOf(WriteTarget("https://osm.org/node/200", "A"), WriteTarget("https://osm.org/node/201", "B")),
+                nearlyFull,
+            )
+            runCurrent()
+            assertTrue(messages.any { "only fit 1 more place" in it })
+        }
+
+    @Test
+    fun createListWithPlacesCreatesCollectionWithAllSelectedPlaces() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val t1 = WriteTarget(OSM, "Schober", SCHOBER)
+            val t2 = WriteTarget(GOOGLE, "Lindenhof", GeoPoint(47.3729, 8.5408))
+
+            writer.createListWithPlaces(listOf(t1, t2), "Morning walk", Kept.Phone, "Two stops")
+            runCurrent()
+            val createdPhone =
+                writer.own.value.lists
+                    .single { it.kept == Kept.Phone }
+            assertEquals(listOf(OSM, GOOGLE), createdPhone.items)
+            assertEquals("Two stops", createdPhone.description)
+
+            writer.createListWithPlaces(listOf(t1, t2), "Public walk", Kept.Public)
+            runCurrent()
+            val createdHome =
+                writer.own.value.lists
+                    .single { it.kept == Kept.Public }
+            assertEquals(listOf(OSM, GOOGLE), createdHome.items)
         }
 }

@@ -230,6 +230,19 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   sentence).
 - The row opens the Bookmarked places as their own page. It and each collection end in a chevron;
   without Bookmarks the row only says how to make one, without a chevron or a tap.
+- On the **Bookmarked places** page (when there is at least one bookmark):
+  - **Filter bookmarks** narrows the list by name, kind, address or link (accent- and case-folded).
+  - **Sort** orders rows by **Newest** (waiting writes and bookmarks saved or synced on this phone
+    first, preserving order where no save time is known), **Nearest** (from your position or last
+    map centre, showing each row's distance in your chosen unit; disabled while no location is
+    known), or **Name**.
+  - When bookmarks hold two or more kinds (such as **Café** and **Park**), kind chips filter the
+    list by category; **Clear filters** resets both filters when nothing matches.
+  - **Select** in the top bar, a long press on a row, or the TalkBack **Select** action starts
+    multi-select (with **Select all** / **Clear** in the bar and Back leaving selection mode). From
+    the bottom bar, **Add to collection** picks an existing collection (with **Undo**) or creates a
+    new one holding all selected places (up to the 100-item limit), and **Remove** removes the
+    selected bookmarks with **Undo** restoring their names, points, summaries and save times.
 - A page says once where its rows are kept, at its top: a badge and a sentence ("Kept on your
   homeserver, not public."), when more than half of its rows are kept there. Only a row kept
   elsewhere carries its own badge, and only a row not sent yet its clock and "Not sent yet"

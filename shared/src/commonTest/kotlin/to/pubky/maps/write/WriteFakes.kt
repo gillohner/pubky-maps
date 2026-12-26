@@ -159,9 +159,14 @@ class FakePubkyWrites : PubkyWrites {
         call("editList($listUri, $place, remove=$remove)")
         val list = scans.values.flatMap { it.lists }.first { it.uri == listUri }
         val norm = normalize(place)
-        val items = if (remove) list.items - norm else list.items + norm
+        val items = if (remove) list.items.filterNot { normalize(it) == norm } else (list.items + norm).distinct()
         val notes = if (remove) list.notes - norm else list.notes
-        return list.copy(items = items, notes = notes)
+        val updated = list.copy(items = items, notes = notes)
+        scans =
+            scans.mapValues { (_, scan) ->
+                scan.copy(lists = scan.lists.map { if (it.uri == listUri) updated else it })
+            }
+        return updated
     }
 
     override suspend fun reviseList(
@@ -173,7 +178,12 @@ class FakePubkyWrites : PubkyWrites {
                 "order=${revision.order}, notes=${revision.notes})",
         )
         val list = scans.values.flatMap { it.lists }.first { it.uri == listUri }
-        return list.withRevision(revision, ::normalize)
+        val updated = list.withRevision(revision, ::normalize)
+        scans =
+            scans.mapValues { (_, scan) ->
+                scan.copy(lists = scan.lists.map { if (it.uri == listUri) updated else it })
+            }
+        return updated
     }
 
     override suspend fun deleteList(listUri: String) {

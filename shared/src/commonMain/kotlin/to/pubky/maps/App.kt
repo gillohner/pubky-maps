@@ -524,6 +524,8 @@ private fun AppNavigation(
         mutableStateOf<RouteEndChoice?>(null)
     }
     var pickedRouteBookmark by remember { mutableStateOf<Pair<RouteEndChoice, PlaceRef>?>(null) }
+    var lastUserLocation by remember { mutableStateOf<GeoPoint?>(null) }
+    var lastMapCenter by remember { mutableStateOf<GeoPoint?>(null) }
     val ownOpener =
         remember(appScope, links, places) {
             OwnPlaceOpener(appScope, links?.linkedPlaces, links?.mapLinks, places?.findOverturePlace)
@@ -615,6 +617,9 @@ private fun AppNavigation(
                 if (lastMapView != null) value = lastMapView.startView.first { it is StartView.Read }
             }
             val opensAt = startView as? StartView.Read ?: return@composable
+            LaunchedEffect(opensAt.view) {
+                if (lastMapCenter == null) opensAt.view?.let { lastMapCenter = GeoPoint(it.lat, it.lon) }
+            }
             val openTrack =
                 tracks
                     ?.files
@@ -691,6 +696,7 @@ private fun AppNavigation(
                                     onClose = { shownCollectionUri = null },
                                 )
                             },
+                        onUserLocation = { lastUserLocation = it },
                     )
                 }
             val mapLayers =
@@ -764,7 +770,10 @@ private fun AppNavigation(
                 onDownloadStarted = { navController.open(OfflineMapsDestination) },
                 onMapDrawn = onMapDrawn,
                 startView = opensAt.view,
-                onViewRested = { lastMapView?.save(it) },
+                onViewRested = {
+                    lastMapCenter = GeoPoint(it.lat, it.lon)
+                    lastMapView?.save(it)
+                },
                 voiceGuidance = settings.voiceGuidance,
                 onVoiceGuidanceChange = { on -> update { it.copy(voiceGuidance = on) } },
                 layers = mapLayers,
@@ -1139,6 +1148,7 @@ private fun AppNavigation(
                         shownCollectionRequestId += 1L
                         navController.popBackStack(MapDestination, inclusive = false)
                     },
+                    referencePoint = lastUserLocation ?: lastMapCenter,
                 )
             }
         }

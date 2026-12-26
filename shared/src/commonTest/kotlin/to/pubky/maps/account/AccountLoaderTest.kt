@@ -2,6 +2,7 @@ package to.pubky.maps.account
 
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.cache.CachedAccount
+import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -370,6 +371,30 @@ class AccountLoaderTest {
 
             assertEquals("Fallback Ada", loaded.name)
             assertEquals(listOf("coffee"), loaded.tags.map { it.label })
+        }
+
+    @Test
+    fun bookmarksKeepKnownTimestampsAndStampNewlySyncedOnes() =
+        runTest {
+            val firstPath = "/priv/social/v1/bookmarks/first.json"
+            val secondPath = "/priv/social/v1/bookmarks/second.json"
+            core.bookmarks = listOf(SavedPlace("geo:1,2", firstPath))
+
+            // Initial load without prior cache or with null refreshedAt leaves existing bookmarks unstamped (0L).
+            val initial = AccountLoader(core) { 1_000L }.load(USER, known = null)
+            assertEquals(0L, initial.bookmarks.single().savedAt)
+
+            val begunCache = CachedAccount(USER, name = null, refreshedAt = null, tags = emptyList(), bookmarks = emptyList())
+            val firstSignIn = AccountLoader(core) { 1_000L }.load(USER, known = begunCache)
+            assertEquals(0L, firstSignIn.bookmarks.single().savedAt)
+
+            // Preserves locally stamped timestamp and stamps newly discovered bookmark on later refresh.
+            val known = firstSignIn.copy(refreshedAt = 1_000L, bookmarks = listOf(CachedBookmark(firstPath, "geo:1,2", savedAt = 500L)))
+            core.bookmarks = listOf(SavedPlace("geo:1,2", firstPath), SavedPlace("geo:3,4", secondPath))
+            val refreshed = AccountLoader(core) { 2_500L }.load(USER, known = known)
+            val byPath = refreshed.bookmarks.associateBy { it.path }
+            assertEquals(500L, byPath.getValue(firstPath).savedAt)
+            assertEquals(2_500L, byPath.getValue(secondPath).savedAt)
         }
 }
 

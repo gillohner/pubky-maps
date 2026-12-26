@@ -162,6 +162,7 @@ fun youUiState(
     val orderedSaved =
         visibleSaved.sortedWith(
             compareByDescending<to.pubky.maps.write.SavedEntry> { it.pending }
+                .thenByDescending { it.savedAt }
                 .thenBy { it.kept != Kept.Phone },
         )
     val rowTexts =
