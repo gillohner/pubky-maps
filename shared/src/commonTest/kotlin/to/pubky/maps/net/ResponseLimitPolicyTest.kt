@@ -11,6 +11,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.close
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readAvailable
@@ -18,7 +19,6 @@ import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import okio.IOException
 import org.maplibre.compose.resource.MapResourceError
 import org.maplibre.compose.resource.MapResourceLoad
@@ -167,17 +167,35 @@ class ResponseLimitPolicyTest {
     @Test
     fun responseSizeLimitChannelThrowsEvenAfterConsumerPauseAndCopyTo() =
         runTest {
-            // The second chunk waits for the first read, so both never arrive in one read.
-            val firstChunkRead = CompletableDeferred<Unit>()
+            // Each request signals when the consumer is ready and when the second chunk is written.
+            val readFirstChunkConsumed = CompletableDeferred<Unit>()
+            val readSecondChunkWritten = CompletableDeferred<Unit>()
+            val copyConsumerPaused = CompletableDeferred<Unit>()
+            val copySecondChunkWritten = CompletableDeferred<Unit>()
             val incrementalClient =
                 HttpClient(
-                    MockEngine {
+                    MockEngine { request ->
                         val channel = ByteChannel(autoFlush = true)
-                        launch {
-                            channel.writeFully("123456".encodeToByteArray())
-                            firstChunkRead.await()
-                            channel.writeFully("789abc".encodeToByteArray())
-                            channel.close()
+                        when (request.url.encodedPath) {
+                            "/read" -> {
+                                launch {
+                                    channel.writeFully("123456".encodeToByteArray())
+                                    readFirstChunkConsumed.await()
+                                    channel.writeFully("789abc".encodeToByteArray())
+                                    channel.close()
+                                    readSecondChunkWritten.complete(Unit)
+                                }
+                            }
+
+                            else -> {
+                                launch {
+                                    channel.writeFully("123456".encodeToByteArray())
+                                    copyConsumerPaused.await()
+                                    channel.writeFully("789abc".encodeToByteArray())
+                                    channel.close()
+                                    copySecondChunkWritten.complete(Unit)
+                                }
+                            }
                         }
                         respond(channel, HttpStatusCode.OK)
                     },
@@ -188,16 +206,16 @@ class ResponseLimitPolicyTest {
             var readBytes = 0
             val thrownRead =
                 assertFailsWith<Throwable> {
-                    incrementalClient.prepareGet("https://test.example/stream").execute { response ->
+                    incrementalClient.prepareGet("https://test.example/read").execute { response ->
                         val channel = response.bodyAsChannel()
                         val buf = ByteArray(16)
                         while (true) {
                             val n = channel.readAvailable(buf, 0, buf.size)
                             if (n < 0) break
                             readBytes += n
-                            firstChunkRead.complete(Unit)
-                            // Pause after reading the first 6-byte chunk before the second chunk overflows.
-                            repeat(4) { yield() }
+                            readFirstChunkConsumed.complete(Unit)
+                            // Pause after reading the first 6-byte chunk until the second chunk overflows.
+                            readSecondChunkWritten.await()
                         }
                     }
                 }
@@ -206,9 +224,10 @@ class ResponseLimitPolicyTest {
 
             val thrownCopy =
                 assertFailsWith<Throwable> {
-                    incrementalClient.prepareGet("https://test.example/stream").execute { response ->
+                    incrementalClient.prepareGet("https://test.example/copy").execute { response ->
                         val channel = response.bodyAsChannel()
-                        repeat(8) { yield() }
+                        copyConsumerPaused.complete(Unit)
+                        copySecondChunkWritten.await()
                         channel.copyTo(ByteChannel())
                     }
                 }
@@ -223,6 +242,7 @@ class ResponseLimitPolicyTest {
                     close(IOException("connection reset mid-stream"))
                 }
             val partialStream = ByteChannel(autoFlush = true)
+            val partialChunkDrained = CompletableDeferred<Unit>()
             val client =
                 HttpClient(
                     MockEngine { request ->
@@ -234,10 +254,10 @@ class ResponseLimitPolicyTest {
                             else -> {
                                 launch {
                                     partialStream.writeFully("{\"partial\":".encodeToByteArray())
-                                    repeat(2) { yield() }
+                                    partialChunkDrained.await()
                                     partialStream.close(IOException("connection reset mid-stream"))
                                 }
-                                respond(partialStream, HttpStatusCode.OK)
+                                respond(SignallingReadChannel(partialStream, partialChunkDrained), HttpStatusCode.OK)
                             }
                         }
                     },
@@ -252,6 +272,7 @@ class ResponseLimitPolicyTest {
                     "Expected mid-stream IOException on $path rather than truncated body, got $thrown",
                 )
             }
+            assertTrue(partialChunkDrained.isCompleted, "Expected partial chunk to be read before stream reset")
         }
 
     @Test
@@ -543,6 +564,40 @@ class ResponseLimitPolicyTest {
                 HttpOsmAuthClient(osmAuthOverClient).fetchUser("https://osm.example", "tok"),
             )
         }
+}
+
+@OptIn(InternalAPI::class)
+private class SignallingReadChannel(
+    private val delegate: ByteReadChannel,
+    private val onFirstChunkDrained: CompletableDeferred<Unit>,
+) : ByteReadChannel {
+    private var sawBytes = false
+
+    override val closedCause: Throwable?
+        get() = delegate.closedCause
+
+    override val isClosedForRead: Boolean
+        get() = delegate.isClosedForRead
+
+    override val readBuffer: kotlinx.io.Source
+        get() {
+            val buf = delegate.readBuffer
+            if (!buf.exhausted()) sawBytes = true
+            return buf
+        }
+
+    override suspend fun awaitContent(min: Int): Boolean {
+        if (sawBytes && delegate.readBuffer.exhausted()) {
+            onFirstChunkDrained.complete(Unit)
+        }
+        val ready = delegate.awaitContent(min)
+        if (ready && !delegate.readBuffer.exhausted()) {
+            sawBytes = true
+        }
+        return ready
+    }
+
+    override fun cancel(cause: Throwable?) = delegate.cancel(cause)
 }
 
 internal fun seventeenMibOverpassDetailsBody(): String {

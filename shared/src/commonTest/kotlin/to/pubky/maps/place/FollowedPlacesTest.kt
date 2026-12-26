@@ -5,7 +5,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.SourceAnswer
@@ -262,6 +261,7 @@ class FollowedPlacesTest {
     fun callerCancelledMidScanDoesNotCancelSharedScanAndNextCallerReusesIt() =
         runTest {
             val gate = CompletableDeferred<Unit>()
+            val scanStarted = CompletableDeferred<Unit>()
             val scanned = mutableListOf<String>()
             val reader =
                 object : FollowedPlaceReader {
@@ -275,6 +275,7 @@ class FollowedPlacesTest {
                         budgetMs: Int,
                     ): FollowedUserScan {
                         scanned += user
+                        scanStarted.complete(Unit)
                         gate.await()
                         return FollowedUserScan(
                             user = user,
@@ -294,7 +295,7 @@ class FollowedPlacesTest {
                     offlineMode = { false },
                 )
             val caller1 = launch { index.socialOf(listOf("geo:47.375,8.542"), "me") }
-            yield()
+            scanStarted.await()
             caller1.cancel()
             gate.complete(Unit)
             val answer = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))

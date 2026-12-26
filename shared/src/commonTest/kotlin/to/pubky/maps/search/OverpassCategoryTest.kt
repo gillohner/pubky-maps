@@ -7,12 +7,14 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
+import kotlinx.coroutines.withTimeout
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -874,43 +876,48 @@ class OverpassCategoryTest {
 
                     override fun clear() {}
                 }
-            val controller = SearchController(search, recents, this, io = Dispatchers.Unconfined)
-            val area = SearchArea(GeoPoint(52.52, 13.405), zoom = 14.0, halfDiagonalMeters = 1_500.0)
+            val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+            try {
+                val controller = SearchController(search, recents, controllerScope, io = Dispatchers.Unconfined)
+                val area = SearchArea(GeoPoint(52.52, 13.405), zoom = 14.0, halfDiagonalMeters = 1_500.0)
 
-            suspend fun awaitOverpassSettled() {
-                repeat(200) {
-                    runCurrent()
-                    if (controller.state.value.overpass != SourceState.Loading) return
-                    withContext(Dispatchers.Default) { yield() }
+                suspend fun awaitOverpass(expected: SourceState) {
+                    withContext(Dispatchers.Default) {
+                        withTimeout(5.seconds) {
+                            controller.state.first { it.overpass == expected }
+                        }
+                    }
                 }
+
+                // Another caller (layer / offline area) puts primary.example into a 30 s error cooldown.
+                fallback.attempt("https://primary.example/api/interpreter") { throw okio.IOException("timeout") }
+                val directSkipped = fallback.attempt("https://primary.example/api/interpreter") { "ok" }
+                assertEquals(ServerAttempt.Skipped, directSkipped)
+
+                // Primary recovers; tapping a category tile clears error cooldowns and hits primary immediately.
+                failPrimaryWith = HttpStatusCode.OK
+                hits.clear()
+                controller.searchKind(SearchGridKind("Cafés"), area)
+                awaitOverpass(SourceState.Answered)
+                assertEquals(listOf("primary.example"), hits)
+                assertEquals(
+                    listOf("Primary Cafe"),
+                    controller.state.value.results
+                        .map { it.place.title },
+                )
+
+                // An HTTP 429 Retry-After limit is NOT cleared by starting a new search on a fresh area.
+                failPrimaryWith = HttpStatusCode.TooManyRequests
+                fallback.attempt("https://primary.example/api/interpreter") { throw SearchHttpException(429, 60.seconds) }
+                hits.clear()
+                val shiftedArea = SearchArea(GeoPoint(52.56, 13.45), zoom = 14.0, halfDiagonalMeters = 1_500.0)
+                controller.mapMovedByUser()
+                controller.searchThisArea(shiftedArea)
+                awaitOverpass(SourceState.Unreachable)
+                assertEquals(listOf("backup.example"), hits)
+            } finally {
+                controllerScope.cancel()
             }
-
-            // Another caller (layer / offline area) puts primary.example into a 30 s error cooldown.
-            fallback.attempt("https://primary.example/api/interpreter") { throw okio.IOException("timeout") }
-            val directSkipped = fallback.attempt("https://primary.example/api/interpreter") { "ok" }
-            assertEquals(ServerAttempt.Skipped, directSkipped)
-
-            // Primary recovers; tapping a category tile clears error cooldowns and hits primary immediately.
-            failPrimaryWith = HttpStatusCode.OK
-            hits.clear()
-            controller.searchKind(SearchGridKind("Cafés"), area)
-            awaitOverpassSettled()
-            assertEquals(listOf("primary.example"), hits)
-            assertEquals(
-                listOf("Primary Cafe"),
-                controller.state.value.results
-                    .map { it.place.title },
-            )
-
-            // An HTTP 429 Retry-After limit is NOT cleared by starting a new search on a fresh area.
-            failPrimaryWith = HttpStatusCode.TooManyRequests
-            fallback.attempt("https://primary.example/api/interpreter") { throw SearchHttpException(429, 60.seconds) }
-            hits.clear()
-            val shiftedArea = SearchArea(GeoPoint(52.56, 13.45), zoom = 14.0, halfDiagonalMeters = 1_500.0)
-            controller.mapMovedByUser()
-            controller.searchThisArea(shiftedArea)
-            awaitOverpassSettled()
-            assertEquals(listOf("backup.example"), hits)
         }
 
     @Test
