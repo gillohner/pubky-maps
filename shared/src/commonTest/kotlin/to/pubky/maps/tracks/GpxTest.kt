@@ -800,6 +800,88 @@ class GpxTest {
     }
 
     @Test
+    fun aDescriptionCutAtItsReadLimitDropsIncompleteEscapedAndCdataTags() {
+        val pairs = (Gpx.MAX_DESCRIPTION_READ - 30) / 13
+        val escapedMarkup = "&lt;span&gt;&lt;/span&gt;".repeat(pairs)
+        val rawMarkup = "<span></span>".repeat(pairs)
+        val pad = Gpx.MAX_DESCRIPTION_READ - rawMarkup.length - "Start".length
+        val expected = "Start" + "a".repeat(pad - 2)
+
+        // Escaped opening tag cut inside `<span class="x">`.
+        val escapedOpenCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                escapedMarkup + "Start" + "a".repeat(pad - 2) +
+                "&lt;span class=\"x\"&gt;&lt;b&gt;After&lt;/b&gt;&lt;/span&gt;</desc></wpt></gpx>"
+        assertEquals(expected, assertNotNull(Gpx.read(escapedOpenCut)).waypoints.single().description)
+
+        // Escaped closing tag cut inside `</span>`.
+        val escapedCloseCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                escapedMarkup + "Start" + "a".repeat(pad - 2) + "&lt;/span&gt;After</desc></wpt></gpx>"
+        assertEquals(expected, assertNotNull(Gpx.read(escapedCloseCut)).waypoints.single().description)
+
+        // Escaped `<` alone right at the cap.
+        val escapedBareOpenCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                escapedMarkup + "Start" + "a".repeat(pad - 1) + "&lt;span&gt;After&lt;/span&gt;</desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 1), assertNotNull(Gpx.read(escapedBareOpenCut)).waypoints.single().description)
+
+        // CDATA HTML cut inside `<span class="x">`.
+        val cdataOpenCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc><![CDATA[" +
+                rawMarkup + "Start" + "a".repeat(pad - 2) + "<span class=\"x\"><b>After</b></span>]]></desc></wpt></gpx>"
+        assertEquals(expected, assertNotNull(Gpx.read(cdataOpenCut)).waypoints.single().description)
+
+        // Attributes, closing-tag whitespace, and trailing `/` at the cap.
+        val attrCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                escapedMarkup + "Start" + "a".repeat(pad - 10) +
+                "&lt;span class=\"x\"&gt;After&lt;/span&gt;</desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 10), assertNotNull(Gpx.read(attrCut)).waypoints.single().description)
+
+        val closeSpaceCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                escapedMarkup + "Start" + "a".repeat(pad - 7) +
+                "&lt;/span &gt;After</desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 7), assertNotNull(Gpx.read(closeSpaceCut)).waypoints.single().description)
+
+        val selfCloseSlashCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                escapedMarkup + "Start" + "a".repeat(pad - 4) +
+                "&lt;br/&gt;After</desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 4), assertNotNull(Gpx.read(selfCloseSlashCut)).waypoints.single().description)
+
+        // Multi-chunk `<` across XML comment and `room == 0` after raw HTML tags.
+        val multiChunkCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                escapedMarkup + "Start" + "a".repeat(pad - 2) +
+                "&lt;<!-- comment -->span&gt;After</desc></wpt></gpx>"
+        assertEquals(expected, assertNotNull(Gpx.read(multiChunkCut)).waypoints.single().description)
+
+        val exactFull = "<b/>".repeat(Gpx.MAX_DESCRIPTION_READ / 4)
+        val roomZeroCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                exactFull + "&lt;span&gt;After</desc></wpt></gpx>"
+        assertNull(assertNotNull(Gpx.read(roomZeroCut)).waypoints.single().description)
+
+        // A literal `<` comparison, `<s/n`, or non-HTML angle bracket at the cap stays intact.
+        val comparisonAtCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc><![CDATA[" +
+                rawMarkup + "Start" + "a".repeat(pad - 5) + "3 < 500]]></desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 5) + "3 < 5", assertNotNull(Gpx.read(comparisonAtCut)).waypoints.single().description)
+
+        val slashAfterNameAtCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc><![CDATA[" +
+                rawMarkup + "Start" + "a".repeat(pad - 4) + "<s/n>extra]]></desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 4) + "<s/n", assertNotNull(Gpx.read(slashAfterNameAtCut)).waypoints.single().description)
+
+        val nonHtmlAtCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc><![CDATA[" +
+                rawMarkup + "Start" + "a".repeat(pad - 6) + "<since 1875>]]></desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 6) + "<since", assertNotNull(Gpx.read(nonHtmlAtCut)).waypoints.single().description)
+    }
+
+    @Test
     fun anEmptyParagraphWrittenAsMarkupAddsNoBlankLine() {
         val gpx =
             """

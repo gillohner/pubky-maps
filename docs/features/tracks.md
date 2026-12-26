@@ -31,9 +31,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - A file opened during navigation, or while you pick an area for offline maps, waits: navigation
   keeps running and the map keeps following you (or the area you frame). Once you end navigation or
   close the area picker, the place you were going to closes, the track's sheet shows and the map fits
-  the track. A link, a Bookmarks place or an area from Offline maps you open in the meantime ends
-  navigation as usual and stays open; the track's sheet shows once you close it, and the map does not
-  move to the track.
+  the track. A link from another app you open in the meantime ends navigation as usual and stays open;
+  the track's sheet shows once you close it, and the map does not move to the track.
 - The fit leaves out the sheet as tall as it is where it rests (a long name on two lines, a large
   font) with Layers, my location and the credits over it. On a small phone at a large font the track keeps
   at least 240 dp of the map, or half of it on a map lower than 480 dp, and the sheet may cover its

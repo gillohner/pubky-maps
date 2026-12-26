@@ -316,6 +316,14 @@ class TrackLineTest {
     }
 
     @Test
+    fun mapPinTapsAreBlockedWhileGuidingOrPickingAnArea() {
+        assertFalse(mapTapBlocked(guiding = false, pickingArea = false))
+        assertTrue(mapTapBlocked(guiding = true, pickingArea = false))
+        assertTrue(mapTapBlocked(guiding = false, pickingArea = true))
+        assertTrue(mapTapBlocked(guiding = true, pickingArea = true))
+    }
+
+    @Test
     fun eachOpeningIsFittedOnce() {
         assertEquals(TrackFit(now = true, fittedAt = 1), trackFit(openedAt = 1, fittedAt = 0))
         // Back from Settings, or the activity recreated: the same opening.

@@ -508,6 +508,9 @@ fun MapRoute(
     // Panning still works (it stops the map following, Re-centre follows again), as in Google Maps' and
     // CoMaps' navigation. A place a link opens is asked for, and still ends the guidance.
     val guiding by rememberUpdatedState(directionsState?.guiding == true)
+    // While the area picker or foraging square picker is open the map only frames the pick: taps and long-presses open nothing.
+    val pickingAreaState = remember { mutableStateOf(false) }
+    val pickingArea by pickingAreaState
     val shownTrack by rememberUpdatedState(tracks.track?.track)
 
     // The point marked on the track's elevation profile, on the map too; cleared when its card goes.
@@ -519,8 +522,7 @@ fun MapRoute(
     LaunchedEffect(linkedPlace.generation) { savedPinJob?.cancel() }
     var onMapRoutePick by remember { mutableStateOf<((PlaceRef) -> Unit)?>(null) }
 
-    fun openTapped(place: PlaceRef) {
-        if (guiding) return
+    fun openMapPlace(place: PlaceRef) {
         val pickHandler = onMapRoutePick
         if (pickHandler != null && place.point != null) {
             pickHandler(place)
@@ -530,6 +532,11 @@ fun MapRoute(
         search?.controller?.close()
         links.onClosePlace()
         tapped = place
+    }
+
+    fun openTapped(place: PlaceRef) {
+        if (mapTapBlocked(guiding, pickingArea)) return
+        openMapPlace(place)
     }
 
     val openStreetView by rememberUpdatedState(onOpenStreetView)
@@ -710,7 +717,8 @@ fun MapRoute(
             if (savedPins.isNotEmpty()) {
                 SavedPins(
                     savedPins,
-                    onSelect = { entry ->
+                    onSelect = select@{ entry ->
+                        if (mapTapBlocked(guiding, pickingArea)) return@select
                         savedPinJob?.cancel()
                         if (entry.pointPage || osmIdFromUrl(entry.place) != null || places?.findOverturePlace == null) {
                             openTapped(entry.toPlaceRef())
@@ -731,7 +739,7 @@ fun MapRoute(
             markedStep?.let { RouteStepMark(it) }
             searchPins?.let { pins ->
                 if (search != null) {
-                    val pick = { result: SearchResult -> if (!guiding) search.controller.select(result) }
+                    val pick = { result: SearchResult -> if (!mapTapBlocked(guiding, pickingArea)) search.controller.select(result) }
                     // Under the results' pins: every other place of a category search in view.
                     val category = pins.categoryOnMap
                     if (poiBase != null && category != null) {
@@ -1326,8 +1334,7 @@ fun MapRoute(
             )
         }
     }
-    // While the area picker or foraging square picker is open the map only frames the pick: a long-press drops no pin.
-    val pickingArea by rememberUpdatedState(areaPicker != null || foraging.pickingFind)
+    SideEffect { pickingAreaState.value = areaPicker != null || foraging.pickingFind }
     // Updated for the MapInteractions callback, which is remembered across recompositions.
     val currentShown by rememberUpdatedState(shown)
     val currentRouteUri by rememberUpdatedState(directionsState?.placeUri)
@@ -1364,14 +1371,17 @@ fun MapRoute(
         val cover = trackCardCover(opened.openedAt, snapshotFlow { CardLaidOut(trackCardPlacedFor, cardCover) })
         moves.toFit(trackBounds(opened.track), CameraFit(fitPadding = trackFitPadding(mapState.viewport?.size, cover)))
     }
-    // A place or an area the user opens while the fit waits takes the map instead (fittedAtAfterOpening):
-    // it would end guidance, and the waiting fit would then close it again. Each open, show or close of a
-    // link's or Bookmarks place (also an Offline maps area's) grows the generation, each search pick the picks.
-    val openings = linkedPlace.generation to searchState?.picks
+    // A link from another app opened while the fit waits takes the map instead (fittedAtAfterOpening):
+    // it would end guidance, and the waiting fit would then close it again. Each open, show or close of
+    // a link's place grows the generation.
+    val openings = linkedPlace.generation
     var openingsSeen by remember { mutableStateOf(openings) }
     LaunchedEffect(openings) {
         if (openings == openingsSeen) return@LaunchedEffect
         openingsSeen = openings
+        // Runs in the same composition where `shown` changes, while `mapTaken` is still true in this
+        // frame: `directions.close()` (above) updates `directionsState` for the next composition, so
+        // `trackFittedAt` is marked before the fit effect above sees `mapTaken = false`.
         trackFittedAt = fittedAtAfterOpening(tracks.track?.openedAt, trackFittedAt, mapTaken)
     }
     val trackSlot =
@@ -1454,7 +1464,7 @@ fun MapRoute(
                     mushroomPickingBans = mushroomPickingBans,
                     onShareHere = {
                         foraging.finishPicker()
-                        openTapped(cell.toPlaceRef())
+                        openMapPlace(cell.toPlaceRef())
                     },
                     onCancel = foraging.cancelPicker,
                 )
@@ -1515,7 +1525,7 @@ fun MapRoute(
                         callbacks {
                             click {
                                 onUnhandled { event ->
-                                    if (places != null && !guiding && !pickingArea) {
+                                    if (places != null && !mapTapBlocked(guiding, pickingArea)) {
                                         // Only highlights whose base style source is drawn count on a tap.
                                         val highlighted = poiTiles.drawnHighlights(pubkyPlaces)
                                         val coverage = detailLayers.photoTiles.value != null && onMapRoutePick == null
@@ -1565,7 +1575,7 @@ fun MapRoute(
                                 onEvent { event ->
                                     // No position while the map cannot yet convert screen points.
                                     val at = event.position
-                                    if (places == null || pickingArea || guiding || at == null) return@onEvent ClickResult.Pass
+                                    if (places == null || mapTapBlocked(guiding, pickingArea) || at == null) return@onEvent ClickResult.Pass
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     openTapped(droppedPin(at.latitude, at.longitude))
                                     ClickResult.Consume
@@ -3895,3 +3905,12 @@ internal fun closeOnEmptyMapTap(
     closePlace()
     return true
 }
+
+/**
+ * Whether a tap on a map pin or layer opens no place: guidance keeps the map following the user,
+ * and an active area or foraging picker holds the map for its frame.
+ */
+internal fun mapTapBlocked(
+    guiding: Boolean,
+    pickingArea: Boolean,
+): Boolean = guiding || pickingArea

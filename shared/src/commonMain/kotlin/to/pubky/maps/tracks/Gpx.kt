@@ -260,6 +260,23 @@ object Gpx {
     internal fun isHtmlTag(tag: String): Boolean = HTML_TAG.matches(tag)
 
     /**
+     * Whether [fragment] (starting with `<`, with no `>` after it) is the cut prefix of an HTML tag
+     * that [HTML_TAG] drops (`<`, `</`, `<s`, `<span class="x"`, `</sp`, `<br/`): dropped at the
+     * [MAX_DESCRIPTION_READ] cut so escaped or CDATA HTML never leaves a trailing `<s` fragment.
+     */
+    internal fun isIncompleteHtmlTag(fragment: String): Boolean {
+        if (!fragment.startsWith('<')) return false
+        if (fragment == "<" || fragment == "</") return true
+        val start = if (fragment.startsWith("</")) 2 else 1
+        var end = start
+        while (end < fragment.length && fragment[end].isLetterOrDigit()) end++
+        if (end == start) return false
+        val name = fragment.substring(start, end).lowercase()
+        if (end == fragment.length) return HTML_TAG_NAMES.any { it.startsWith(name) }
+        return name in HTML_TAG_NAMES && (fragment[end].isWhitespace() || (fragment[end] == '/' && end + 1 == fragment.length))
+    }
+
+    /**
      * A waypoint's description as its page shows it, from the [text] of its `desc` or `cmt`, or null
      * when it says nothing. Some apps write HTML there: its tags are dropped (a line break, paragraph,
      * list item, quote or table row ends a line; table cells are apart by a space). HTML's common entities
@@ -297,16 +314,74 @@ object Gpx {
         return shown.trimEnd() + "…"
     }
 
+    private val HTML_TAG_NAMES =
+        setOf(
+            "a",
+            "b",
+            "i",
+            "u",
+            "s",
+            "q",
+            "em",
+            "strong",
+            "small",
+            "big",
+            "font",
+            "span",
+            "sup",
+            "sub",
+            "mark",
+            "abbr",
+            "del",
+            "ins",
+            "strike",
+            "tt",
+            "nobr",
+            "wbr",
+            "p",
+            "br",
+            "hr",
+            "div",
+            "center",
+            "blockquote",
+            "pre",
+            "code",
+            "ul",
+            "ol",
+            "li",
+            "dl",
+            "dt",
+            "dd",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "table",
+            "caption",
+            "thead",
+            "tbody",
+            "tfoot",
+            "tr",
+            "td",
+            "th",
+            "col",
+            "colgroup",
+            "section",
+            "article",
+            "figure",
+            "figcaption",
+            "img",
+        )
+
     /**
      * A tag of the HTML that descriptions use (text, links, lists, tables, sections, images), to its
      * `>`; other text in angle brackets ("<since 1875>", "3 < 5") is none.
      */
     private val HTML_TAG =
         Regex(
-            "</?(?:a|b|i|u|s|q|em|strong|small|big|font|span|sup|sub|mark|abbr|del|ins|strike|tt|nobr|wbr|" +
-                "p|br|hr|div|center|blockquote|pre|code|ul|ol|li|dl|dt|dd|h[1-6]|" +
-                "table|caption|thead|tbody|tfoot|tr|td|th|col|colgroup|" +
-                "section|article|figure|figcaption|img)(?:\\s[^<>]*)?/?>",
+            "</?(?:${HTML_TAG_NAMES.joinToString("|")})(?:\\s[^<>]*)?/?>",
             RegexOption.IGNORE_CASE,
         )
 
@@ -709,7 +784,8 @@ private class GpxReader : XmlHandler {
 
     /**
      * Adds [read] to a description being read, up to [Gpx.MAX_DESCRIPTION_READ] characters in all,
-     * backing off a trailing high surrogate at the cut so a surrogate pair is never split.
+     * backing off a trailing high surrogate and dropping any incomplete trailing HTML tag at the cut
+     * so a surrogate pair or escaped/CDATA tag is never split.
      */
     private fun appendRead(
         text: StringBuilder,
@@ -726,6 +802,13 @@ private class GpxReader : XmlHandler {
         var cut = room
         if (cut > 0 && read[cut - 1].isHighSurrogate()) cut--
         if (cut > 0) text.append(read, 0, cut)
+        dropIncompleteTrailingTag(text)
+    }
+
+    private fun dropIncompleteTrailingTag(text: StringBuilder) {
+        val lastOpen = text.lastIndexOf('<')
+        if (lastOpen < 0 || lastOpen <= text.lastIndexOf('>')) return
+        if (Gpx.isIncompleteHtmlTag(text.substring(lastOpen))) text.setLength(lastOpen)
     }
 
     override fun text(text: String) {

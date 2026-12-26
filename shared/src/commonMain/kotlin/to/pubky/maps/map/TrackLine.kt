@@ -226,9 +226,8 @@ internal fun trackFit(
     }
 
 /**
- * The opening [trackFit] counts as fitted once the user opens a place or an area on the map (a link, a
- * Bookmarks place, a search pick, an Offline maps area) while the fit of the track opened as [openedAt]
- * waits for the map ([mapTaken]): that place takes the map, so the fit, and the closing of search and
+ * The opening [trackFit] counts as fitted once a link from another app opens a place while the fit of
+ * the track opened as [openedAt] waits for the map ([mapTaken]): that place takes the map, so the fit, and the closing of search and
  * the open place that comes with it, is dropped; the track's card shows once the map is free. On a free
  * map the fit is not waiting, and [fittedAt] stays.
  */
