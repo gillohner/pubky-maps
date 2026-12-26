@@ -630,14 +630,23 @@ async fn own_lists_public_and_private() {
     assert_eq!(scan.collections[0].id, public.id);
     assert_eq!(scan.collections[0].name, "Coffee");
     assert!(!scan.collections[0].private);
-    assert_eq!(scan.other_post_ids, vec![review.id.clone()]);
+    // The review is a post about a place: it comes back whole, not as a known non-list.
+    assert_eq!(scan.posts.len(), 1);
+    assert_eq!(scan.posts[0].id, review.id);
+    assert_eq!(scan.posts[0].uri, review.uri);
+    assert_eq!(scan.posts[0].place, place);
+    assert_eq!(scan.posts[0].kind, "note");
+    assert_eq!(scan.posts[0].content, "Good coffee.");
+    assert!(scan.other_post_ids.is_empty());
+    assert!(scan.complete);
 
-    // A known non-list is not read again.
+    // A post the caller names is not read again.
     let skipped = core
-        .list_collections(false, scan.other_post_ids.clone())
+        .list_collections(false, vec![review.id.clone()])
         .await
         .unwrap();
     assert_eq!(skipped.collections.len(), 1);
+    assert!(skipped.posts.is_empty());
     assert!(skipped.other_post_ids.is_empty());
 
     let added = core
