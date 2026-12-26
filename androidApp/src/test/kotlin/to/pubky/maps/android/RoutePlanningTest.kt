@@ -1,5 +1,6 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,6 +34,10 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,6 +50,7 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.LocalRouteGpxDispatcher
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.ROUTE_STEPS_LOADING
@@ -58,6 +64,7 @@ import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SHEET_HANDLE
 import to.pubky.maps.ui.SheetStop
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Route planning on a phone (redesign slice 5): **Directions** changes the screen to a route panel
@@ -94,21 +101,25 @@ class RoutePlanningTest {
             },
         )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun show(
         ui: DirectionsUi? = RouteFixtures.ui(tapped = tapped),
         at: SheetStop = SheetStop.Lowest,
+        gpxDispatcher: CoroutineDispatcher = UnconfinedTestDispatcher(),
     ) {
         route = ui
         stop = at
         compose.setContent {
-            PubkyMapsTheme {
-                val planning = route != null
-                RouteScreen(
-                    route?.let(::live),
-                    if (planning) stop else placeStop,
-                    { if (planning) stop = it else placeStop = it },
-                    missing = missing,
-                )
+            CompositionLocalProvider(LocalRouteGpxDispatcher provides gpxDispatcher) {
+                PubkyMapsTheme {
+                    val planning = route != null
+                    RouteScreen(
+                        route?.let(::live),
+                        if (planning) stop else placeStop,
+                        { if (planning) stop = it else placeStop = it },
+                        missing = missing,
+                    )
+                }
             }
         }
         compose.waitForIdle()
@@ -427,20 +438,26 @@ class RoutePlanningTest {
         item("Map data").performClick()
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
-        // The file is written off the main thread.
-        compose.waitUntil(5_000) { tapped.size == 3 }
+        compose.waitForIdle()
         assertEquals(listOf("report", "map data", "gpx To Kunsthaus Zürich by car.gpx"), tapped)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun aQuickSecondGpxShareAfterWritingIsIgnoredUntilTheCooldownEnds() {
         var ui by mutableStateOf(RouteFixtures.ui(tapped = tapped))
-        compose.setContent { PubkyMapsTheme { RouteScreen(ui) } }
+        val gpxDispatcher = UnconfinedTestDispatcher()
+        compose.setContent {
+            CompositionLocalProvider(LocalRouteGpxDispatcher provides gpxDispatcher) {
+                PubkyMapsTheme { RouteScreen(ui) }
+            }
+        }
 
         fun item(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isPopup()))
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
-        compose.waitUntil(5_000) { tapped.size == 1 }
+        compose.waitForIdle()
+        assertEquals(1, tapped.size)
 
         // Updating routeFitted (as the camera fit finishes) must not reset the share cooldown.
         ui = RouteFixtures.ui(ui.directions.copy(routeFitted = true), tapped = tapped)
@@ -448,15 +465,52 @@ class RoutePlanningTest {
 
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
-        // Wait for Dispatchers.Default so an unguarded second tap would have completed before asserting.
-        Thread.sleep(150)
         compose.waitForIdle()
         assertEquals(1, tapped.size)
 
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
-        compose.waitUntil(5_000) { tapped.size == 2 }
+        compose.waitForIdle()
+        assertEquals(2, tapped.size)
+    }
+
+    @Test
+    fun aSecondGpxShareWhileWritingIsStillRunningIsIgnored() {
+        val gpxDispatcher = HeldRouteGpxDispatcher()
+        val ui = RouteFixtures.ui(tapped = tapped)
+        compose.setContent {
+            CompositionLocalProvider(LocalRouteGpxDispatcher provides gpxDispatcher) {
+                PubkyMapsTheme { RouteScreen(ui) }
+            }
+        }
+
+        fun item(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isPopup()))
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Share as GPX file").performClick()
+        compose.waitForIdle()
+        assertEquals(1, gpxDispatcher.dispatches)
+        assertEquals(0, tapped.size)
+
+        // A second tap while the first file is still being built must not even start another write.
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Share as GPX file").performClick()
+        compose.waitForIdle()
+        assertEquals(1, gpxDispatcher.dispatches)
+        assertEquals(0, tapped.size)
+
+        gpxDispatcher.releaseNext()
+        compose.waitForIdle()
+        assertEquals(1, tapped.size)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Share as GPX file").performClick()
+        compose.waitForIdle()
+        assertEquals(2, gpxDispatcher.dispatches)
+        gpxDispatcher.releaseNext()
+        compose.waitForIdle()
+        assertEquals(2, tapped.size)
     }
 
     @Test
@@ -777,5 +831,28 @@ class RoutePlanningWithoutAnimationsTest {
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
         assertEquals(placeHeight.value, sheetHeight().value, 1f)
+    }
+}
+
+/**
+ * [CoroutineDispatcher] that holds each dispatched GPX-writing block until [releaseNext] runs it,
+ * so tests can verify in-flight tap gating without wall-clock sleeps.
+ */
+private class HeldRouteGpxDispatcher : CoroutineDispatcher() {
+    private val pending = ArrayDeque<Runnable>()
+    var dispatches = 0
+        private set
+
+    override fun dispatch(
+        context: CoroutineContext,
+        block: Runnable,
+    ) {
+        dispatches++
+        pending += block
+    }
+
+    fun releaseNext() {
+        check(pending.isNotEmpty()) { "no GPX task waiting" }
+        pending.removeFirst().run()
     }
 }
