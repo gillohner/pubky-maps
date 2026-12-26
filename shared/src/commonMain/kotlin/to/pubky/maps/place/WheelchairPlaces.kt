@@ -206,16 +206,16 @@ typealias WheelchairLayerState = CellLayerState<WheelchairPlace>
 /**
  * Runs the map's wheelchair access layer. When the camera rests at [MIN_ZOOM] or closer with a
  * connection (`online`), the grid cells in view ([cellsOf]) that the phone does not hold are asked
- * of Overpass one at a time, the one nearest the centre first; each answer is drawn as it comes and
- * kept in memory (up to [maxCells] cells, each for [maxAge]) and optional [diskCache], so panning
- * back or restarting asks nothing. Without a connection or in Offline mode, and while Overpass has
- * not answered a cell yet, the layer draws cached cells and the wheelchair places kept on the phone
- * ([offline]: downloaded regions and custom offline areas), asking no server and reporting no outage.
- * A cell no server answered online backs off exponentially starting at [retryAfter] (until Try
- * again), and the layer names the outage in [health] after two failed cells in a row while a cell
- * in view has no answer. The places kept also answer [detailsOf], so the page of a place tapped on
- * the layer says its wheelchair access when its card has no OpenStreetMap details. Call it on the
- * main thread.
+ * of Overpass one at a time, the one nearest the centre first; each answer is drawn as it comes
+ * (small dots from [MIN_ZOOM] and 20 dp badges from [BADGE_MIN_ZOOM]) and kept in memory (up to
+ * [maxCells] cells, each for [maxAge]) and optional [diskCache], so panning back or restarting asks
+ * nothing. Without a connection or in Offline mode, and while Overpass has not answered a cell yet,
+ * the layer draws cached cells and the wheelchair places kept on the phone ([offline]: downloaded
+ * regions and custom offline areas), asking no server and reporting no outage. A cell no server
+ * answered online backs off exponentially starting at [retryAfter] (until Try again), and the layer
+ * names the outage in [health] after two failed cells in a row while a cell in view has no answer.
+ * The places kept also answer [detailsOf], so the page of a place tapped on the layer says its
+ * wheelchair access when its card has no OpenStreetMap details. Call it on the main thread.
  */
 class WheelchairLayer internal constructor(
     private val source: WheelchairSource,
@@ -298,13 +298,16 @@ class WheelchairLayer internal constructor(
     override fun detailsOf(osm: OsmId): KeptDetails? = runner.detailsOf(osm)
 
     companion object {
-        /** From this zoom the layer asks and draws: a phone's view then covers one to four cells. */
-        const val MIN_ZOOM = OverpassCellLayer.DEFAULT_MIN_ZOOM
+        /** From this zoom the layer asks Overpass and draws small coloured dots. */
+        const val MIN_ZOOM = 14.0
+
+        /** From this zoom the small dots switch to full 20 dp wheelchair badges. */
+        const val BADGE_MIN_ZOOM = OverpassCellLayer.DEFAULT_MIN_ZOOM
 
         /** The cells kept while the app runs: some 40 km² of a city, a few MB. */
         const val MAX_CELLS = OverpassCellLayer.DEFAULT_MAX_CELLS
 
-        /** The most cells one view asks for (a tablet at [MIN_ZOOM] covers six). */
+        /** The most cells one view asks for (keeps zoom 14 views bounded to nine centre cells). */
         const val MAX_VIEW_CELLS = OverpassCellLayer.DEFAULT_MAX_VIEW_CELLS
     }
 }

@@ -71,7 +71,7 @@ class MapLayerStatusPresentationTest {
 
     @Test
     fun movingCamera50FramesInsideOneStateDoesNotRecomposeScreenAndCrossingLimitRecomposesOnce() {
-        var zoom by mutableDoubleStateOf(16.2)
+        var zoom by mutableDoubleStateOf(14.2)
         var moving by mutableStateOf(false)
         var liveView by mutableStateOf(lucerneView)
         var restingView by mutableStateOf(lucerneView)
@@ -139,10 +139,10 @@ class MapLayerStatusPresentationTest {
         compose.waitForIdle()
         assertEquals(1, screenRecompositions)
 
-        // Move camera across 50 frames while staying above minZoom (16.0): 0 extra recompositions.
+        // Move camera across 50 frames while staying above minZoom (14.0): 0 extra recompositions.
         moving = true
         for (frame in 1..50) {
-            zoom = 16.2 + frame * 0.015
+            zoom = 14.2 + frame * 0.015
             liveView =
                 GeoBox(
                     west = lucerneView.west + frame * 0.0001,
@@ -162,13 +162,13 @@ class MapLayerStatusPresentationTest {
         assertSame(initialDetailChange, latestLayers?.onDetailChange)
         assertNull(latestNotice)
 
-        // Crossing minZoom (16.0) during a zoom recomposes once; further frames below 16.0 do not recompose.
-        zoom = 15.8
+        // Crossing minZoom (14.0) during a zoom recomposes once; further frames below 14.0 do not recompose.
+        zoom = 13.8
         compose.waitForIdle()
         assertEquals(2, screenRecompositions)
-        assertEquals(MapDetailStatus.TooFarOut(16.0), latestLayers?.statuses?.get(MapDetail.Vegan))
+        assertEquals(MapDetailStatus.TooFarOut(14.0), latestLayers?.statuses?.get(MapDetail.Vegan))
         for (frame in 1..10) {
-            zoom = 15.8 - frame * 0.05
+            zoom = 13.8 - frame * 0.05
             compose.waitForIdle()
         }
         assertEquals(2, screenRecompositions)
@@ -385,7 +385,7 @@ class MapLayerStatusPresentationTest {
 
     @Test
     fun noticeClearsOnceLayerDrawsOrIsDismissedAndLoadingWaitsHalfSecond() {
-        var zoom by mutableDoubleStateOf(15.0)
+        var zoom by mutableDoubleStateOf(13.5)
         var details by mutableStateOf(setOf(MapDetail.Vegan))
         val activeDetail = mutableStateOf<MapDetail?>(null)
         var veganState by mutableStateOf<CellLayerState<VeganPlace>>(CellLayerState(zoomedOut = true))
@@ -430,10 +430,10 @@ class MapLayerStatusPresentationTest {
         assertEquals(MapDetail.Vegan, activeDetail.value)
         details = setOf(MapDetail.Vegan)
         compose.waitForIdle()
-        assertEquals(MapNotice.LayerStatus(MapDetail.Vegan, MapDetailStatus.TooFarOut(16.0)), latestNotice)
+        assertEquals(MapNotice.LayerStatus(MapDetail.Vegan, MapDetailStatus.TooFarOut(14.0)), latestNotice)
 
-        // Zoom past 16.0 while loading: Loading must stay hidden for < 500 ms and appear after 500 ms.
-        zoom = 16.5
+        // Zoom past 14.0 while loading: Loading must stay hidden for < 500 ms and appear after 500 ms.
+        zoom = 14.5
         veganState = CellLayerState(zoomedOut = false, loading = true)
         compose.waitForIdle()
         assertNull(latestLayers!!.statuses[MapDetail.Vegan])
@@ -461,14 +461,14 @@ class MapLayerStatusPresentationTest {
         assertNull(latestNotice)
         assertNull(activeDetail.value)
 
-        zoom = 14.5
+        zoom = 13.5
         compose.waitForIdle()
-        assertEquals(MapDetailStatus.TooFarOut(16.0), latestLayers!!.statuses[MapDetail.Vegan])
+        assertEquals(MapDetailStatus.TooFarOut(14.0), latestLayers!!.statuses[MapDetail.Vegan])
         assertNull(latestNotice)
 
         // Dismissing an Empty notice clears it permanently for that toggle even across pans/zooms.
         details = setOf(MapDetail.Vegan, MapDetail.Wheelchair)
-        zoom = 16.5
+        zoom = 14.5
         latestLayers!!.onDetailChange(MapDetail.Wheelchair, true)
         compose.waitForIdle()
         val emptyNotice = MapNotice.LayerStatus(MapDetail.Wheelchair, MapDetailStatus.Empty())
@@ -476,7 +476,7 @@ class MapLayerStatusPresentationTest {
         dismissNotice!!(emptyNotice)
         compose.waitForIdle()
         assertNull(latestNotice)
-        zoom = 14.5
+        zoom = 13.5
         compose.waitForIdle()
         assertNull(latestNotice)
     }

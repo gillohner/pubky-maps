@@ -161,10 +161,11 @@ class OverpassVegan(
 typealias VeganLayerState = CellLayerState<VeganPlace>
 
 /**
- * Runs the map's vegan layer: asks Overpass per 1/64° cell at [MIN_ZOOM] or closer online, and draws
- * kept regions and custom offline areas offline or while cells load/fail. The places kept also
- * answer [detailsOf], so the page of a place tapped on the layer says its vegan options when its
- * card has no OpenStreetMap details. Call it on the main thread.
+ * Runs the map's vegan layer: asks Overpass per 1/64° cell at [MIN_ZOOM] or closer online (drawing
+ * small dots from [MIN_ZOOM] and 20 dp badges from [BADGE_MIN_ZOOM]), and draws kept regions and
+ * custom offline areas offline or while cells load/fail. The places kept also answer [detailsOf], so
+ * the page of a place tapped on the layer says its vegan options when its card has no OpenStreetMap
+ * details. Call it on the main thread.
  */
 class VeganLayer internal constructor(
     private val source: VeganSource,
@@ -247,7 +248,11 @@ class VeganLayer internal constructor(
     override fun detailsOf(osm: OsmId): KeptDetails? = runner.detailsOf(osm)
 
     companion object {
-        const val MIN_ZOOM = OverpassCellLayer.DEFAULT_MIN_ZOOM
+        /** From this zoom the layer asks Overpass and draws small coloured dots. */
+        const val MIN_ZOOM = 14.0
+
+        /** From this zoom the small dots switch to full 20 dp vegan badges. */
+        const val BADGE_MIN_ZOOM = OverpassCellLayer.DEFAULT_MIN_ZOOM
         const val MAX_CELLS = OverpassCellLayer.DEFAULT_MAX_CELLS
         const val MAX_VIEW_CELLS = OverpassCellLayer.DEFAULT_MAX_VIEW_CELLS
     }

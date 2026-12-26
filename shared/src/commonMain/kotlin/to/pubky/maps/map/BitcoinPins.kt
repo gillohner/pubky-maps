@@ -21,6 +21,7 @@ import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.expressions.dsl.not
 import org.maplibre.compose.expressions.dsl.step
+import org.maplibre.compose.interaction.ClickEvent
 import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.layers.CircleLayer
 import org.maplibre.compose.layers.SymbolLayer
@@ -61,23 +62,25 @@ internal fun bitcoinPlaceOfPin(
 ): BitcoinPlace? = tappedItem(properties, places, ::bitcoinTapKey)
 
 /**
- * The Bitcoin layer: an amber badge with the Bitcoin sign on each place that takes bitcoin, as BTC
- * Map draws them (clustered by MapLibre up to zoom 14 into amber dots where they crowd), together
- * with any OpenStreetMap bitcoin places in kept regions and areas ([osmPlaces]) that BTC Map lacks,
- * drawn from [BitcoinLayer.MIN_OSM_ZOOM]. Like the bookmarks' badges they carry no text and never
- * push the map's labels away. Tapping a badge opens the place; tapping a cluster zooms in on it
- * ([onCluster] gets its position).
+ * The Bitcoin layer: small amber dots for unclustered places below [BitcoinLayer.BADGE_MIN_ZOOM]
+ * (and for OpenStreetMap bitcoin places in kept regions and areas [osmPlaces] from
+ * [BitcoinLayer.MIN_OSM_ZOOM]), amber cluster dots where BTC Map's places crowd up to zoom 14, and
+ * 20 dp amber badges with the Bitcoin sign from [BitcoinLayer.BADGE_MIN_ZOOM]. Like the bookmarks'
+ * badges they carry no text and never push the map's labels away. Tapping a dot or badge opens the
+ * place; tapping a cluster zooms in on it ([onCluster] gets its position).
  */
-internal const val BITCOIN_CLUSTERS_LAYER_ID = "bitcoin-place-clusters"
-internal const val BITCOIN_PLACES_LAYER_ID = "bitcoin-places"
+const val BITCOIN_CLUSTERS_LAYER_ID = "bitcoin-place-clusters"
+const val BITCOIN_DOTS_LAYER_ID = "bitcoin-place-dots"
+const val BITCOIN_PLACES_LAYER_ID = "bitcoin-places"
+const val BITCOIN_OSM_DOTS_LAYER_ID = "bitcoin-osm-place-dots"
 const val BITCOIN_OSM_LAYER_ID = "bitcoin-osm-places"
 
 @Composable
-internal fun BitcoinPins(
+fun BitcoinPins(
     places: List<BitcoinPlace>,
     osmPlaces: List<BitcoinPlace> = emptyList(),
     onSelect: (BitcoinPlace) -> Unit,
-    onCluster: (Position) -> Unit,
+    onCluster: (Position) -> Unit = {},
 ) {
     val painter = rememberBitcoinPinPainter()
     if (places.isNotEmpty()) {
@@ -92,6 +95,15 @@ internal fun BitcoinPins(
                     clusterRadius = 50
                     clusterMaxZoom = 14
                 }
+            val onPlaceClick: ClickEvent.(List<Feature<*, JsonObject?>>) -> ClickResult = { clicked ->
+                val place = bitcoinPlaceOfPin(clicked.map { it.properties }, places)
+                if (place != null) {
+                    onSelect(place)
+                    ClickResult.Consume
+                } else {
+                    ClickResult.Pass
+                }
+            }
             CircleLayer(
                 id = BITCOIN_CLUSTERS_LAYER_ID,
                 source = source,
@@ -111,23 +123,24 @@ internal fun BitcoinPins(
                     }
                 },
             )
+            PlaceDotLayer(
+                id = BITCOIN_DOTS_LAYER_ID,
+                source = source,
+                maxZoom = BitcoinLayer.BADGE_MIN_ZOOM.toFloat(),
+                filter = !feature.has("point_count"),
+                color = MapColors.Bitcoin,
+                onClick = onPlaceClick,
+            )
             SymbolLayer(
                 id = BITCOIN_PLACES_LAYER_ID,
                 source = source,
+                minZoom = BitcoinLayer.BADGE_MIN_ZOOM.toFloat(),
                 filter = !feature.has("point_count"),
                 iconImage = image(painter, BitcoinPinSize),
                 iconAllowOverlap = const(true),
                 // The map's own labels (the place's name among them) are placed as if the badges were not there.
                 iconIgnorePlacement = const(true),
-                onClick = { clicked ->
-                    val place = bitcoinPlaceOfPin(clicked.map { it.properties }, places)
-                    if (place != null) {
-                        onSelect(place)
-                        ClickResult.Consume
-                    } else {
-                        ClickResult.Pass
-                    }
-                },
+                onClick = onPlaceClick,
             )
         }
     }
@@ -137,8 +150,9 @@ internal fun BitcoinPins(
 }
 
 /**
- * The unclustered OpenStreetMap bitcoin badges ([BITCOIN_OSM_LAYER_ID]) for places in kept regions
- * and areas that BTC Map lacks, shown from [BitcoinLayer.MIN_OSM_ZOOM].
+ * The unclustered OpenStreetMap bitcoin dots ([BITCOIN_OSM_DOTS_LAYER_ID], from
+ * [BitcoinLayer.MIN_OSM_ZOOM] below [BitcoinLayer.BADGE_MIN_ZOOM]) and badges ([BITCOIN_OSM_LAYER_ID],
+ * from [BitcoinLayer.BADGE_MIN_ZOOM]) for places in kept regions and areas that BTC Map lacks.
  */
 @Composable
 fun BitcoinOsmPins(
@@ -152,22 +166,31 @@ fun BitcoinOsmPins(
     }
     features?.let { shown ->
         val source = rememberGeoJsonSource(GeoJsonData.Features(shown))
+        val onPlaceClick: ClickEvent.(List<Feature<*, JsonObject?>>) -> ClickResult = { clicked ->
+            val place = bitcoinPlaceOfPin(clicked.map { it.properties }, osmPlaces)
+            if (place != null) {
+                onSelect(place)
+                ClickResult.Consume
+            } else {
+                ClickResult.Pass
+            }
+        }
+        PlaceDotLayer(
+            id = BITCOIN_OSM_DOTS_LAYER_ID,
+            source = source,
+            minZoom = BitcoinLayer.MIN_OSM_ZOOM.toFloat(),
+            maxZoom = BitcoinLayer.BADGE_MIN_ZOOM.toFloat(),
+            color = MapColors.Bitcoin,
+            onClick = onPlaceClick,
+        )
         SymbolLayer(
             id = BITCOIN_OSM_LAYER_ID,
             source = source,
-            minZoom = BitcoinLayer.MIN_OSM_ZOOM.toFloat(),
+            minZoom = BitcoinLayer.BADGE_MIN_ZOOM.toFloat(),
             iconImage = image(painter, BitcoinPinSize),
             iconAllowOverlap = const(true),
             iconIgnorePlacement = const(true),
-            onClick = { clicked ->
-                val place = bitcoinPlaceOfPin(clicked.map { it.properties }, osmPlaces)
-                if (place != null) {
-                    onSelect(place)
-                    ClickResult.Consume
-                } else {
-                    ClickResult.Pass
-                }
-            },
+            onClick = onPlaceClick,
         )
     }
 }

@@ -281,10 +281,10 @@ sheet:
 | Transit | Tiles at 90 % opacity, to zoom 19 | Transit layer: OpenRailwayMap |
 | Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
 | Trail conditions | Yellow (T0–T1), red (T2–T3) and blue (T4–T6) trail lines from zoom 14 ([below](#trail-conditions)) | Place details and map layers: Overpass online |
-| Bitcoin | Amber badges, dots where they crowd ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
+| Bitcoin | Small amber dots below zoom 16 (from zoom 14 for kept regions and areas, plus cluster dots to zoom 14), amber badges from zoom 16 ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
-| Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
-| Vegan | Dark green, green and yellow badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Wheelchair access | Green, yellow and red dots from zoom 14, badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Vegan | Dark green, green and yellow dots from zoom 14, badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Foraging | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
 
 - The choice is kept in the settings, and the map opens with it the next time. Switching on a layer
@@ -348,8 +348,7 @@ Turn on **Bitcoin** to see the places that [BTC Map](https://btcmap.org) lists a
 (the OpenStreetMap places tagged for it, some 30,000 worldwide) together with OpenStreetMap
 places tagged `currency:XBT`, `payment:lightning`, `payment:lightning_contactless` or
 `payment:onchain` in your downloaded [regions](offline.md) and custom offline areas that BTC Map
-lacks: an amber badge with the Bitcoin sign on each place, amber dots where BTC Map's places crowd,
-until zoom 14.
+lacks: small amber dots for unclustered places below zoom 16 (from zoom 14 for places kept only in OpenStreetMap), amber dots where BTC Map's places crowd until zoom 14, and an amber badge with the Bitcoin sign on each place from zoom 16.
 
 - The first time you turn it on, the app fetches the whole list (about 4 MB) and keeps it on the
   phone; after that it asks only for what changed (some 20 kB a day). It checks whether the list is
@@ -365,7 +364,7 @@ until zoom 14.
 - The request names no place or area, so the server never learns where you look.
 - The map draws from the phone, so the layer works in Offline mode and without a connection once
   the list is in (and in downloaded regions and areas even without it).
-- A tap on a badge opens the place's page; a tap on a dot zooms in.
+- A tap on a badge or unclustered dot opens the place's page; a tap on a cluster dot zooms in.
 - The list on the phone is kept when you turn the layer off.
 
 ### Outdoor essentials
@@ -393,14 +392,15 @@ have a picnic. From zoom 15 each place gets a small blue badge with its sign:
 
 ### Wheelchair access
 
-Turn on **Wheelchair access** to see, from zoom 16, how wheelchair users get into the places in
-view, as OpenStreetMap says it (`wheelchair=yes`, `limited` or `no`), in Wheelmap's colours: a badge
-with the wheelchair sign, green for accessible, yellow for partly accessible, red for not.
+Turn on **Wheelchair access** to see, as small coloured dots from zoom 14 and as badges with the
+wheelchair sign from zoom 16, how wheelchair users get into the places in view, as OpenStreetMap says
+it (`wheelchair=yes`, `limited` or `no`), in Wheelmap's colours: green for accessible, yellow for
+partly accessible, red for not.
 
 - Marked: named places (shops, cafés, stations, stops, museums, buildings), and public toilets
   with or without a name (unnamed public toilets come from Overpass online). Streets, paths and platforms mapped as a line or an area (a train's
   platform) are not, nor a stop's position on the road, nor train and bus routes.
-- When the map rests with a connection and Offline mode off, the app asks the Overpass list (using `dresel.systems`'s Geofabrik continent endpoint for the cell's country, deferring it behind global servers over open sea or before country boundaries finish loading) for each 1/64° cell of the grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone), the cell at the centre first, one at a time; each cell's badges show as its answer comes. Zürich's busiest cell has some 1,850 places (about 100 kB, 1 to 7 s). Cells are kept in memory (up to 128) and on the phone (`overpass-cache.db`, up to 256 cells across Overpass layers) for 7 days, so going back or restarting asks nothing. While Overpass has not answered a cell yet, or when no server answers, the layer draws the wheelchair places kept in your downloaded [regions](offline.md) and custom offline areas there, newest fetch winning per element.
+- When the map rests with a connection and Offline mode off, the app asks the Overpass list (using `dresel.systems`'s Geofabrik continent endpoint for the cell's country, deferring it behind global servers over open sea or before country boundaries finish loading) for each 1/64° cell of the grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone at zoom 16, capped at the 9 nearest the centre from zoom 14), the cell at the centre first, one at a time; each cell's dots or badges show as its answer comes. Zürich's busiest cell has some 1,850 places (about 100 kB, 1 to 7 s). Cells are kept in memory (up to 128) and on the phone (`overpass-cache.db`, up to 256 cells across Overpass layers) for 7 days, so going back or restarting asks nothing. While Overpass has not answered a cell yet, or when no server answers, the layer draws the wheelchair places kept in your downloaded [regions](offline.md) and custom offline areas there, newest fetch winning per element.
 - A server that holds no map of the cell (no street in it) hands over to the next without cooling down; servers that fail online or rate-limit back off exponentially (30 s up to 10 min; error cooldowns clear on Try again, when a search starts, and when the phone regains a connection).
 - In Offline mode and without a connection, the layer draws from the downloaded regions' search
   files and custom areas' kept details without asking Overpass or reporting an outage.
@@ -411,7 +411,7 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
   icons (a stop's badge does not show there). Pubky places and Bookmarks are drawn over the badges.
   With Outdoor essentials on too, a toilet whose access is known shows its wheelchair badge.
 - **Map data** credits OpenStreetMap while the badges are drawn.
-- A tap on a badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
+- A tap on a dot or badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
   details, the page still says "Wheelchair accessible", "Partly wheelchair accessible" or "Not
   wheelchair accessible" from your regions and areas or from the layer's answer.
 - After two failed cell fetches in a row while a failed cell remains in view online, the layer reports its outage to `ServiceHealth`; a single isolated cell failure keeps no persistent background notice up when other cells draw places. When nothing of the active layer is drawn in view and a cell in view failed, its panel tile and notice show "Can't reach …" with **Try again**. A failed cell backs off exponentially (1 min up to 16 min) and is asked again when the map rests there after its wait, at Try again, or when you turn the layer off and on.
@@ -420,9 +420,9 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
 
 ### Vegan
 
-Turn on **Vegan** to see, from zoom 16, named places that cater for vegans as OpenStreetMap says
-it (`diet:vegan=only`, `yes` or `limited`): a badge with a leaf sign, dark green for vegan-only,
-green for vegan options, and yellow for limited options.
+Turn on **Vegan** to see, as small coloured dots from zoom 14 and as badges with a leaf sign from
+zoom 16, named places that cater for vegans as OpenStreetMap says it (`diet:vegan=only`, `yes` or
+`limited`): dark green for vegan-only, green for vegan options, and yellow for limited options.
 
 - Online with Offline mode off, the layer asks Overpass per 1/64° grid cell in view the same way
   [Wheelchair access](#wheelchair-access) does, keeping up to 128 cells in memory (and 256 across
@@ -433,7 +433,7 @@ green for vegan options, and yellow for limited options.
 - Where they crowd, vegan-only places win over vegan options, and those over limited options.
   Street and place names and the Pubky places' highlights stay above them.
 - **Map data** credits OpenStreetMap while the badges are drawn.
-- A tap on a badge opens the place's page, which says "Vegan only", "Vegan options" or "Limited
+- A tap on a dot or badge opens the place's page, which says "Vegan only", "Vegan options" or "Limited
   vegan options" under Details from the card, from your regions and areas, or from the layer's
   answer.
 - After two failed cell fetches in a row while a failed cell remains in view online, the map's notice

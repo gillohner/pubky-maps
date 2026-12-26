@@ -530,6 +530,9 @@ class BitcoinLayer(
     companion object {
         /** From this zoom kept regions and areas add OpenStreetMap bitcoin places that BTC Map lacks. */
         const val MIN_OSM_ZOOM = 14.0
+
+        /** From this zoom small amber dots switch to full 20 dp Bitcoin badges. */
+        const val BADGE_MIN_ZOOM = 16.0
     }
 
     /** [onPhone] with [changes]; without a copy (or one never asked from a time), [changes] is the whole set. */

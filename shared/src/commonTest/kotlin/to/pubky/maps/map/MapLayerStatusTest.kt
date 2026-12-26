@@ -151,6 +151,10 @@ class MapLayerStatusTest {
                 assertEquals(minZoom, status.minZoom)
             }
         }
+        assertEquals(14.0, WheelchairLayer.MIN_ZOOM)
+        assertEquals(14.0, VeganLayer.MIN_ZOOM)
+        assertEquals(14.1, MapDetail.Wheelchair.nearestTargetZoom(12.0))
+        assertEquals(14.1, MapDetail.Vegan.nearestTargetZoom(12.0))
     }
 
     @Test
