@@ -28,13 +28,13 @@ import to.pubky.maps.ui.PubkyMapsTheme
 import kotlin.math.abs
 
 /**
- * Verifies that on RTL phones:
- * 1. Number- and symbol-leading English/numeric texts read left-to-right ("5 min · 1.4 km",
- *    "41 min", "1 stop", "1+", "+1", "© OpenMapTiles") rather than flipping the leading token
- *    to the far right ("min 41", "stop 1", "+1" -> "1+").
- * 2. Start-aligned English texts and text fields in RTL containers remain aligned to the layout
- *    start (right edge) instead of jumping to the left edge away from their leading icons.
- * 3. RTL scripts (Arabic) still resolve to RTL paragraph direction and right alignment.
+ * Verifies bidirectional text direction and layout-start alignment:
+ * 1. On RTL phones, number- and symbol-leading English/numeric texts read left-to-right
+ *    ("5 min · 1.4 km", "41 min", "1 stop", "1+", "+1", "© OpenMapTiles") rather than flipping the
+ *    leading token to the far right, while start-aligned texts and text fields stay at the right.
+ * 2. On LTR phones, Arabic and Hebrew strings ("مقهى القمر 5", "קפה נוגה") resolve to RTL
+ *    paragraph direction and stay aligned to the left start edge alongside English lines.
+ * 3. Explicit alignment overrides (such as `TextAlign.Center`) and text fields work in both.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -186,5 +186,115 @@ class RtlTextDirectionTest {
         val fieldLike = requireNotNull(outlinedFieldLayout)
         assertEquals(ResolvedTextDirection.Ltr, fieldLike.getParagraphDirection(0))
         assertTrue("Field typography should stay right-aligned in RTL", fieldLike.size.width - fieldLike.getLineRight(0) < 8f)
+    }
+
+    @Test
+    fun arabicHebrewAndEnglishStringsStayLeftAlignedInLtr() {
+        val layouts = LinkedHashMap<String, TextLayoutResult>()
+        val rtlSamples = listOf("مقهى القمر 5", "קפה נוגה")
+        val ltrSample = "5 min · 1.4 km"
+        var centeredArabic: TextLayoutResult? = null
+        var centeredEnglish: TextLayoutResult? = null
+        var basicArabicField: TextLayoutResult? = null
+        var basicEnglishField: TextLayoutResult? = null
+        var fieldTypographyArabic: TextLayoutResult? = null
+
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                PubkyMapsTheme {
+                    Column(Modifier.width(320.dp)) {
+                        Text(
+                            "مقهى القمر 5",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.fillMaxWidth(),
+                            onTextLayout = { layouts["titleLarge"] = it },
+                        )
+                        for (sample in rtlSamples + ltrSample) {
+                            Text(
+                                text = sample,
+                                modifier = Modifier.fillMaxWidth(),
+                                onTextLayout = { layouts[sample] = it },
+                            )
+                        }
+                        Text(
+                            "مقهى القمر 5",
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            onTextLayout = { centeredArabic = it },
+                        )
+                        Text(
+                            "5 min",
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            onTextLayout = { centeredEnglish = it },
+                        )
+                        BasicTextField(
+                            value = "مقهى القمر 5",
+                            onValueChange = {},
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth(),
+                            onTextLayout = { basicArabicField = it },
+                        )
+                        BasicTextField(
+                            value = "500 m",
+                            onValueChange = {},
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth(),
+                            onTextLayout = { basicEnglishField = it },
+                        )
+                        OutlinedTextField(
+                            value = "مقهى القمر 5",
+                            onValueChange = {},
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "مقهى القمر 5",
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth(),
+                            onTextLayout = { fieldTypographyArabic = it },
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        for (key in rtlSamples + "titleLarge") {
+            val layout = layouts.getValue(key)
+            assertEquals("Expected RTL paragraph direction for '$key'", ResolvedTextDirection.Rtl, layout.getParagraphDirection(0))
+            assertTrue(
+                "Expected left-aligned start in LTR for '$key' (lineLeft=${layout.getLineLeft(0)} " +
+                    "lineRight=${layout.getLineRight(0)} width=${layout.size.width})",
+                layout.getLineLeft(0) < 8f,
+            )
+        }
+        val englishLayout = layouts.getValue(ltrSample)
+        assertEquals(ResolvedTextDirection.Ltr, englishLayout.getParagraphDirection(0))
+        assertTrue(
+            "Expected left-aligned start in LTR for '$ltrSample' (lineLeft=${englishLayout.getLineLeft(0)})",
+            englishLayout.getLineLeft(0) < 8f,
+        )
+
+        for ((label, centered) in listOf("arabic" to centeredArabic, "english" to centeredEnglish)) {
+            val layout = requireNotNull(centered)
+            val mid = (layout.getLineLeft(0) + layout.getLineRight(0)) / 2f
+            val boxMid = layout.size.width / 2f
+            assertTrue("Expected centered $label text in LTR (mid=$mid vs boxMid=$boxMid)", abs(mid - boxMid) < 4f)
+        }
+
+        val arabicField = requireNotNull(basicArabicField)
+        assertEquals(ResolvedTextDirection.Rtl, arabicField.getParagraphDirection(0))
+        assertTrue("BasicTextField with Arabic should stay left-aligned in LTR", arabicField.getLineLeft(0) < 8f)
+
+        val englishField = requireNotNull(basicEnglishField)
+        assertEquals(ResolvedTextDirection.Ltr, englishField.getParagraphDirection(0))
+        assertTrue("BasicTextField with English should stay left-aligned in LTR", englishField.getLineLeft(0) < 8f)
+
+        val outlinedLike = requireNotNull(fieldTypographyArabic)
+        assertEquals(ResolvedTextDirection.Rtl, outlinedLike.getParagraphDirection(0))
+        assertTrue("Field typography with Arabic should stay left-aligned in LTR", outlinedLike.getLineLeft(0) < 8f)
     }
 }

@@ -18,6 +18,8 @@ import to.pubky.maps.AppInfo
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.osm.OsmAccountState
 import to.pubky.maps.place.Departure
 import to.pubky.maps.place.DeparturesState
@@ -36,8 +38,8 @@ import to.pubky.maps.update.UpdateStatus
 import to.pubky.maps.update.UpdatesUiState
 
 /**
- * Right-to-left reference screenshots for screens showing number- and symbol-leading English text:
- * the place page, a stop's departures, and Settings.
+ * Bidirectional reference screenshots: an Arabic place on an English (LTR) phone, and RTL screens
+ * showing number- and symbol-leading English text (place page, departures, Settings).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -85,27 +87,58 @@ class RtlScreenshotTest {
             departures = DeparturesState(TransitStop("Zürich HB", hbPoint), hbBoard, loading = false),
         )
 
-    private fun captureRtl(
-        name: String,
+    private val arabicCairo =
+        PlacePageState(
+            place =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/4",
+                    name = "مقهى القمر 5",
+                    point = GeoPoint(30.0444, 31.2357),
+                    osm = OsmId(OsmType.Node, 4),
+                    source = PlaceSource.Map,
+                    category = "Café",
+                    address = "شارع طلعت حرب 5، وسط البلد، القاهرة",
+                    locality = "Downtown, Cairo",
+                ),
+            loading = emptySet(),
+        )
+
+    private fun captureDirectional(
+        filePath: String,
+        direction: LayoutDirection,
         dark: Boolean = false,
         content: @Composable () -> Unit,
     ) {
-        val theme = if (dark) "dark" else "light"
         captureRoboImage(
-            filePath = "screenshots/$name-rtl-phone-$theme.png",
+            filePath = filePath,
             roborazziComposeOptions =
                 RoborazziComposeOptions {
                     size(widthDp = 412, heightDp = 915)
                     uiMode(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
                 },
         ) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
                 ScreenshotTheme {
                     CompositionLocalProvider(LocalRemoteImage provides StandInImage) { content() }
                 }
             }
         }
     }
+
+    private fun captureRtl(
+        name: String,
+        dark: Boolean = false,
+        content: @Composable () -> Unit,
+    ) {
+        val theme = if (dark) "dark" else "light"
+        captureDirectional("screenshots/$name-rtl-phone-$theme.png", LayoutDirection.Rtl, dark, content)
+    }
+
+    @Test
+    fun arabicPlaceLtrPhoneLight() =
+        captureDirectional("screenshots/place-arabic-ltr-phone-light.png", LayoutDirection.Ltr) {
+            pages.Page(arabicCairo, SheetStop.Half)
+        }
 
     @Test
     fun placePhoneLight() = captureRtl("place-rich") { pages.Page(pages.rich, SheetStop.Half) }

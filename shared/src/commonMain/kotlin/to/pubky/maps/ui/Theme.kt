@@ -226,7 +226,10 @@ val successColor: Color
 private val DefaultTypography = Typography()
 
 private fun Typography.withDirection(rtl: Boolean): Typography {
-    val align = if (rtl) TextAlign.Right else TextAlign.Unspecified
+    // Pair ContentOrLtr with explicit layout-start alignment in both directions so start-aligned
+    // text stays at the layout's start (left in LTR, right in RTL) regardless of script, while
+    // explicit TextAlign overrides (such as TextAlign.Center) still take precedence.
+    val align = if (rtl) TextAlign.Right else TextAlign.Left
 
     fun TextStyle.directed() = copy(textDirection = TextDirection.ContentOrLtr, textAlign = align)
     return Typography(
