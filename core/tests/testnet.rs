@@ -895,6 +895,78 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
         .map(|post| post.uri)
         .collect();
     assert_eq!(after, expected);
+
+    // Own ratings are listed via list_own_ratings and can be deleted (removing every version)
+    // even by a session signed in without /pub/maps/v1/posts/:rw.
+    let rating_v1 = build_typed_post(
+        author.clone(),
+        place.clone(),
+        TypedPostDraft::Rating {
+            rating: 6,
+            text: Some("Good".into()),
+        },
+    )
+    .unwrap();
+    core.put_typed_post(rating_v1.path.clone(), rating_v1.json.clone())
+        .await
+        .unwrap();
+    let owner_id = pubky_social_specs::PubkyId::try_from(author.as_str()).unwrap();
+    let v2_content = serde_json::to_string(&pubky_social_specs::PubkySocialRatingContent {
+        rating: 10,
+        text: Some("Great".into()),
+        extra: Default::default(),
+    })
+    .unwrap();
+    let rating_v2_post = pubky_social_specs::PubkySocialPost::new(
+        v2_content,
+        pubky_social_specs::PubkySocialPostKind::Rating,
+        Some(place.clone()),
+        None,
+        vec![],
+    );
+    let rating_v2 = rating_v2_post
+        .edit_version(
+            &rating_v1.id,
+            rating_v1.edit_id.as_deref().unwrap(),
+            pubky_social_specs::Root::Pub,
+            &owner_id,
+            None,
+        )
+        .unwrap();
+    core.put_typed_post(
+        rating_v2.path.clone(),
+        serde_json::to_string(&rating_v2_post).unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let social_only_core = core_for(&testnet).await;
+    sign_in(&social_only_core, &ring).await;
+    let listed = social_only_core.list_own_ratings(100).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].uri, rating_v1.uri);
+    social_only_core
+        .delete_typed_post(rating_v1.uri.clone())
+        .await
+        .unwrap();
+    assert!(
+        social_only_core
+            .list_own_ratings(100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        core.public_get(format!("pubky://{author}{}", rating_v1.path))
+            .await
+            .is_err()
+    );
+    assert!(
+        core.public_get(format!("pubky://{author}{}", rating_v2.path))
+            .await
+            .is_err()
+    );
+
     // Another user's post is not this user's to delete.
     let other = format!(
         "pubky://{}/pub/maps/v1/posts/{}",

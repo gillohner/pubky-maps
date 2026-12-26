@@ -175,9 +175,10 @@ class SqlAccountCacheTest {
         driver.execute(null, "DROP TABLE not_place_page", 0)
         driver.execute(null, "DROP TABLE nameless_place", 0)
         driver.execute(null, "DROP TABLE own_post", 0)
+        driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO tag VALUES ('/pub/social/v1/tags/a.json', 'geo:47.1,8.5', 'bench', 10)", 0)
-        assertEquals(9L, CacheDatabase.Schema.version)
+        assertEquals(10L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 4, CacheDatabase.Schema.version)
 
@@ -192,13 +193,14 @@ class SqlAccountCacheTest {
     @Test
     fun aVersionFiveCacheKeepsItsDataAndGainsTheWebPagesAnsweredNoPlace() {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v5.db").path}", Properties())
-        // The schema before the not-a-place answers were kept: every table but not_place_page and nameless_place.
+        // The schema before the not-a-place answers were kept: every table but not_place_page, nameless_place and own_rating.
         CacheDatabase.Schema.create(driver)
         driver.execute(null, "DROP TABLE bookmark", 0)
         driver.execute(null, "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)", 0)
         driver.execute(null, "DROP TABLE not_place_page", 0)
         driver.execute(null, "DROP TABLE nameless_place", 0)
         driver.execute(null, "DROP TABLE own_post", 0)
+        driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO bookmark(path, place) VALUES ('/priv/social/v1/bookmarks/x.json', 'geo:1,2')", 0)
 
@@ -214,12 +216,13 @@ class SqlAccountCacheTest {
     @Test
     fun aVersionSixCacheKeepsItsDataAndGainsThePlacesAnsweredWithNoName() {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v6.db").path}", Properties())
-        // The schema before the places answered with no name were kept: every table but nameless_place.
+        // The schema before the places answered with no name were kept: every table but nameless_place and own_rating.
         CacheDatabase.Schema.create(driver)
         driver.execute(null, "DROP TABLE bookmark", 0)
         driver.execute(null, "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)", 0)
         driver.execute(null, "DROP TABLE nameless_place", 0)
         driver.execute(null, "DROP TABLE own_post", 0)
+        driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO not_place_page VALUES ('https://news.example.org/a-story', 5)", 0)
 
@@ -240,6 +243,7 @@ class SqlAccountCacheTest {
         driver.execute(null, "DROP TABLE bookmark", 0)
         driver.execute(null, "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)", 0)
         driver.execute(null, "DROP TABLE own_post", 0)
+        driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO bookmark VALUES ('/priv/social/v1/bookmarks/x.json', 'geo:1,2')", 0)
 

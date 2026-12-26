@@ -225,6 +225,7 @@ internal fun ownData(
     summaries: Map<String, String> = emptyMap(),
     cachedPosts: List<CachedOwnPost> = emptyList(),
     postsScannedAt: Long = 0L,
+    ratings: List<OwnTypedPost> = emptyList(),
     normalize: (String) -> String,
 ): OwnData {
     val signedIn = viewer != null && cached?.publicKey == viewer
@@ -259,6 +260,9 @@ internal fun ownData(
             )
     }
     if (signedIn) {
+        ratings.forEach { rating ->
+            typedPosts += rating.copy(place = normalize(rating.place))
+        }
         cached.tags.forEach { tag ->
             val place = normalize(tag.place)
             tags[place to tag.label] = OwnTag(place, tag.label)
@@ -412,7 +416,13 @@ internal fun ownData(
                 .sortedBy { (it.name ?: it.place).lowercase() },
         lists = ownLists.values.filterNot { it.uri in deletedLists },
         posts = (postsByUri.values + unkeyedPosts).sortedByDescending { it.at },
-        typedPosts = typedPosts.filterNot { it.uri in deletedTypedPosts }.sortedByDescending { it.at },
+        typedPosts =
+            typedPosts
+                .filterNot { it.uri in deletedTypedPosts }
+                .let { entries ->
+                    val seenUris = mutableSetOf<String>()
+                    entries.filter { post -> post.uri == null || seenUris.add(post.uri) }
+                }.sortedByDescending { it.at },
         deletedTypedPosts = deletedTypedPosts,
         sentTypedPostDeletes = sentTypedPostDeletes,
         pending = if (signedIn) queue.size else 0,

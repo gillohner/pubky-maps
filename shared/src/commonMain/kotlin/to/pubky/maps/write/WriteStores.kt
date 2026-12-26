@@ -116,6 +116,18 @@ interface WriteStore {
 
     /** Forgets every no-name answer: they came from a Pinakes server list the user changed since. */
     fun forgetNamelessPlaces()
+
+    /** The signed-in user's own social `rating` posts kept for this account. */
+    fun ratings(): List<OwnTypedPost> = emptyList()
+
+    /** Replaces the kept social `rating` posts for this account with [ratings]. */
+    fun replaceRatings(ratings: List<OwnTypedPost>) {}
+
+    /** Stores or replaces one sent social `rating` post. */
+    fun putRating(rating: OwnTypedPost) {}
+
+    /** Removes a deleted social `rating` post by [uri]. */
+    fun deleteRating(uri: String) {}
 }
 
 /**
@@ -279,6 +291,32 @@ class SqlWriteStore(
 
     override fun forgetNamelessPlaces() {
         queries.deleteNamelessPlaces()
+    }
+
+    override fun ratings(): List<OwnTypedPost> =
+        queries.ownRatings().executeAsList().map { row ->
+            OwnTypedPost(
+                place = row.place,
+                draft = TypedDraft.Rating(row.rating.toInt(), row.text),
+                at = row.created_at,
+                uri = row.uri,
+            )
+        }
+
+    override fun replaceRatings(ratings: List<OwnTypedPost>) =
+        queries.transaction {
+            queries.deleteOwnRatings()
+            ratings.forEach { putRating(it) }
+        }
+
+    override fun putRating(rating: OwnTypedPost) {
+        val uri = rating.uri ?: return
+        val draft = rating.draft as? TypedDraft.Rating ?: return
+        queries.putOwnRating(uri, rating.place, draft.rating.toLong(), draft.text, rating.at)
+    }
+
+    override fun deleteRating(uri: String) {
+        queries.deleteOwnRating(uri)
     }
 }
 

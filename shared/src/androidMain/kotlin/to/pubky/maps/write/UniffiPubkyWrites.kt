@@ -16,6 +16,8 @@ import to.pubky.maps.core.OwnCollection
 import to.pubky.maps.core.PaymentMethod
 import to.pubky.maps.core.PhotoAttachment
 import to.pubky.maps.core.PubkyMapsCore
+import to.pubky.maps.core.TypedPost
+import to.pubky.maps.core.TypedPostContent
 import to.pubky.maps.core.TypedPostDraft
 import to.pubky.maps.core.buildPhotoFile
 import to.pubky.maps.core.buildPhotoPost
@@ -94,6 +96,11 @@ class UniffiPubkyWrites(
     ) = mapped { core().putTypedPost(path, json) }
 
     override suspend fun deleteTypedPost(uri: String) = mapped { core().deleteTypedPost(uri) }
+
+    override suspend fun ownRatings(limit: Int): List<OwnTypedPost> =
+        mapped {
+            core().listOwnRatings(limit.toUInt()).mapNotNull { post -> post.toOwnRating(::normalize) }
+        }
 
     override suspend fun put(
         path: String,
@@ -212,6 +219,9 @@ class UniffiPubkyWrites(
 /**
  * A list as the core read it from the homeserver, its description (written here or on pubky.app) kept.
  * The core gives only a list's places in its items; the other items are counted, never shown or dropped.
+ * An edit that took the last place out of a list that also holds other links leaves it shown with no
+ * places until the next scan leaves it out, so the user can still tick it again in Add to collection; a
+ * list with no items at all stays.
  */
 internal fun OwnCollection.toOwnList() =
     OwnList(
@@ -266,6 +276,16 @@ internal fun TypedDraft.toCore(): TypedPostDraft =
             )
         }
     }
+
+internal fun TypedPost.toOwnRating(normalize: (String) -> String): OwnTypedPost? {
+    val content = content as? TypedPostContent.Rating ?: return null
+    return OwnTypedPost(
+        place = normalize(parent),
+        draft = TypedDraft.Rating(content.rating.toInt(), content.text),
+        at = createdAtMs,
+        uri = uri,
+    )
+}
 
 internal fun PaidHow.toCore(): PaymentMethod =
     when (this) {

@@ -221,7 +221,7 @@ fn a_found_spot_has_no_uncertainty_parameter_and_normalises_wikidata_embed() {
                 lat: 47.376887,
                 lon: 8.541694,
             },
-            Some("http://wikidata.org/wiki/q653362/".into()),
+            Some("http://wikidata.org/wiki/q1129282/".into()),
         ),
     )
     .unwrap();
@@ -236,7 +236,7 @@ fn a_found_spot_has_no_uncertainty_parameter_and_normalises_wikidata_embed() {
     );
     assert_eq!(
         post.embed.as_deref(),
-        Some("https://www.wikidata.org/wiki/Q653362")
+        Some("https://www.wikidata.org/wiki/Q1129282")
     );
     let exact = build_typed_post(
         AUTHOR.into(),
@@ -798,4 +798,54 @@ fn only_exact_typed_post_version_addresses_are_read() {
     ] {
         assert!(!ok(&bad), "{bad}");
     }
+}
+
+#[tokio::test]
+async fn scan_own_ratings_reads_only_social_ratings_and_skips_maps_and_other_social_posts() {
+    let folder = FakeFolder::default();
+    let payment = build_typed_post(
+        AUTHOR.into(),
+        PLACE.into(),
+        TypedPostDraft::Payment {
+            accepted: true,
+            methods: vec![PaymentMethod::Lightning],
+            note: None,
+        },
+    )
+    .unwrap();
+    folder.put(&payment);
+
+    let rating = build_typed_post(
+        AUTHOR.into(),
+        PLACE.into(),
+        TypedPostDraft::Rating {
+            rating: 8,
+            text: Some("Great espresso".into()),
+        },
+    )
+    .unwrap();
+    folder.put(&rating);
+
+    let note = PubkySocialPost::new(
+        "Hello".into(),
+        PubkySocialPostKind::Note,
+        Some(PLACE.into()),
+        None,
+        vec![],
+    );
+    let note_mint = note
+        .create_version(Root::Pub, &PubkyId::try_from(AUTHOR).unwrap(), None)
+        .unwrap();
+    folder.put_raw(note_mint.path, &serde_json::to_string(&note).unwrap());
+
+    let ratings = scan_own_ratings(folder, AUTHOR, 50).await.unwrap();
+    assert_eq!(ratings.len(), 1);
+    assert_eq!(ratings[0].uri, rating.uri);
+    assert!(matches!(
+        ratings[0].content,
+        TypedPostContent::Rating {
+            rating: 8,
+            ref text
+        } if text.as_deref() == Some("Great espresso")
+    ));
 }

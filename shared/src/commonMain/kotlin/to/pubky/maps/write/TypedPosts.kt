@@ -88,12 +88,12 @@ val BuiltInSpecies: List<SpeciesOption> =
     listOf(
         SpeciesOption("Cantharellus cibarius", "Chanterelle", "https://www.wikidata.org/wiki/Q188749"),
         SpeciesOption("Boletus edulis", "Porcini", "https://www.wikidata.org/wiki/Q19740"),
-        SpeciesOption("Morchella esculenta", "Morel", "https://www.wikidata.org/wiki/Q653362"),
-        SpeciesOption("Craterellus cornucopioides", "Black trumpet", "https://www.wikidata.org/wiki/Q1139873"),
-        SpeciesOption("Macrolepiota procera", "Parasol mushroom", "https://www.wikidata.org/wiki/Q243393"),
+        SpeciesOption("Morchella esculenta", "Morel", "https://www.wikidata.org/wiki/Q1129282"),
+        SpeciesOption("Craterellus cornucopioides", "Black trumpet", "https://www.wikidata.org/wiki/Q857903"),
+        SpeciesOption("Macrolepiota procera", "Parasol mushroom", "https://www.wikidata.org/wiki/Q243381"),
         SpeciesOption("Amanita muscaria", "Fly agaric", "https://www.wikidata.org/wiki/Q131227"),
         SpeciesOption("Allium ursinum", "Wild garlic", "https://www.wikidata.org/wiki/Q130882"),
-        SpeciesOption("Sambucus nigra", "Elderflower", "https://www.wikidata.org/wiki/Q131449"),
+        SpeciesOption("Sambucus nigra", "Elder", "https://www.wikidata.org/wiki/Q22701"),
     )
 
 /**
@@ -193,7 +193,12 @@ object TypedLimits {
     const val TAG_KEY_MAX = 255
     const val TAG_VALUE_MAX = 255
     const val COUNT_MAX = 10_000
+    const val URI_MAX = 1024
 }
+
+private fun isDisallowedControl(c: Char): Boolean = (c.code < 0x20 && c != '\t' && c != '\n' && c != '\r') || c.code == 0x7F
+
+internal fun hasNoDisallowedControl(text: String?): Boolean = text == null || text.none(::isDisallowedControl)
 
 /** How many days a condition about [about] (`key=value`) stays current by default: the spec's table. */
 fun conditionLifetimeDays(about: String): Int =
@@ -215,19 +220,25 @@ fun isValidConditionAbout(about: String): Boolean {
     if (eq <= 0 || eq >= trimmed.lastIndex) return false
     val key = trimmed.substring(0, eq)
     val value = trimmed.substring(eq + 1)
-    return isValidOsmTagKey(key) && codePointCount(value) in 1..TypedLimits.TAG_VALUE_MAX && frozenTrim(value).isNotEmpty()
+    return isValidOsmTagKey(key) &&
+        hasNoDisallowedControl(value) &&
+        codePointCount(value) in 1..TypedLimits.TAG_VALUE_MAX &&
+        frozenTrim(value).isNotEmpty()
 }
 
 internal fun isValidOsmTagKey(key: String): Boolean =
     codePointCount(key) in 1..TypedLimits.TAG_KEY_MAX &&
         !key.contains('=') &&
-        key.none { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }
+        key.none { isFrozenWhitespace(it) || it.code < 0x20 || it.code == 0x7F }
 
-/** Prefills `condition.about` from a place's own OSM tags ([category] `key/value` and [facts]). */
+/**
+ * Prefills `condition.about` from a place's own OSM tags ([category] `key/value` and [facts]), or
+ * returns null when the place has no known tag so the form starts with nothing chosen.
+ */
 fun prefillConditionAbout(
     category: String?,
     facts: Map<String, String>,
-): String {
+): String? {
     val normCategory = category?.trim()?.replace('/', '=')?.takeIf(::isValidConditionAbout)
     if (normCategory != null && ConditionPresets.any { it.tag == normCategory }) return normCategory
     if (facts["drinking_water"] == "yes" || facts["amenity"] == "drinking_water") return "amenity=drinking_water"
@@ -241,7 +252,7 @@ fun prefillConditionAbout(
         val candidate = facts[key]?.let { "$key=$it" }?.takeIf(::isValidConditionAbout)
         if (candidate != null) return candidate
     }
-    return ConditionPresets.first().tag
+    return null
 }
 
 /** Human-readable title for a `condition.about` OSM `key=value` tag. */
@@ -313,7 +324,7 @@ private val WifiQuestion =
     FactQuestion(
         key = "internet_access",
         title = "Wi-Fi",
-        options = listOf(FactOption("wlan", "Free Wi-Fi"), FactOption("no", "No Wi-Fi")),
+        options = listOf(FactOption("wlan", "Wi-Fi"), FactOption("no", "No Wi-Fi")),
     )
 
 private val DrinkingWaterQuestion =
@@ -502,18 +513,44 @@ fun normalizeWikidataUrl(input: String): String? {
     return "https://www.wikidata.org/wiki/Q$digits"
 }
 
-/** True when [url] is an `http://` or `https://` URL with a host and no whitespace. */
+private val Ipv6Literal = Regex("^\\[[0-9a-fA-F:.]+]$")
+
+/** True when [url] is a valid `http://` or `https://` URL within [TypedLimits.URI_MAX] code points. */
 internal fun isValidHttpUrl(url: String): Boolean {
     val trimmed = frozenTrim(url)
+    if (codePointCount(trimmed) > TypedLimits.URI_MAX) return false
+    if (trimmed.any { isFrozenWhitespace(it) || it.code < 0x20 || it.code == 0x7F }) return false
     val rest =
         when {
-            trimmed.startsWith("https://", ignoreCase = true) -> trimmed.drop(8)
-            trimmed.startsWith("http://", ignoreCase = true) -> trimmed.drop(7)
+            trimmed.startsWith("https://") -> trimmed.drop(8)
+            trimmed.startsWith("http://") -> trimmed.drop(7)
             else -> return false
         }
-    if (trimmed.any(Char::isWhitespace)) return false
-    val host = rest.substringBefore('/').substringBefore('?').substringBefore('#')
-    return host.isNotEmpty()
+    val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+    if (authority.isEmpty()) return false
+    val hostPort = authority.substringAfter('@')
+    if (hostPort.startsWith('[')) {
+        val end = hostPort.indexOf(']')
+        if (end <= 1) return false
+        val literal = hostPort.substring(0, end + 1)
+        if (!Ipv6Literal.matches(literal)) return false
+        val tail = hostPort.substring(end + 1)
+        if (tail.isNotEmpty()) {
+            val port = tail.takeIf { it.startsWith(':') }?.drop(1)?.toIntOrNull()
+            if (port == null || port !in 1..65535) return false
+        }
+        return true
+    }
+    val colon = hostPort.lastIndexOf(':')
+    val host =
+        if (colon >= 0) {
+            val port = hostPort.substring(colon + 1).toIntOrNull()
+            if (port == null || port !in 1..65535) return false
+            hostPort.substring(0, colon)
+        } else {
+            hostPort
+        }
+    return host.isNotEmpty() && !host.contains('[') && !host.contains(']')
 }
 
 /** True when [date] is a valid Gregorian `YYYY-MM-DD` date, matching `pubky-social-specs`. */
@@ -571,6 +608,7 @@ fun TypedDraft.canPost(): Boolean =
             tags.size in TypedLimits.FACTS_TAGS_MIN..TypedLimits.FACTS_TAGS_MAX &&
                 tags.all { (k, v) ->
                     isValidOsmTagKey(k) &&
+                        hasNoDisallowedControl(v) &&
                         codePointCount(frozenTrim(v)) in 1..TypedLimits.TAG_VALUE_MAX &&
                         frozenTrim(v).isNotEmpty()
                 } &&
@@ -578,7 +616,8 @@ fun TypedDraft.canPost(): Boolean =
         }
 
         is TypedDraft.Found -> {
-            codePointCount(frozenTrim(scientificName)) in 1..TypedLimits.NAME &&
+            hasNoDisallowedControl(scientificName) &&
+                codePointCount(frozenTrim(scientificName)) in 1..TypedLimits.NAME &&
                 fits(vernacularName, TypedLimits.NAME) &&
                 (count == null || count in 1..TypedLimits.COUNT_MAX) &&
                 (eventDate == null || isValidEventDate(frozenTrim(eventDate))) &&
@@ -590,7 +629,7 @@ fun TypedDraft.canPost(): Boolean =
 private fun fits(
     text: String?,
     max: Int,
-): Boolean = text == null || codePointCount(frozenTrim(text)) <= max
+): Boolean = text == null || (hasNoDisallowedControl(text) && codePointCount(frozenTrim(text)) <= max)
 
 /** The draft as sent: its texts trimmed, a blank one as none. */
 fun TypedDraft.trimmed(): TypedDraft =

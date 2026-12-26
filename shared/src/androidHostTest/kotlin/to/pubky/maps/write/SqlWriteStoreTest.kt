@@ -258,7 +258,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
             "INSERT INTO account VALUES ('$USER', 'Ada', 7)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(9L, CacheDatabase.Schema.version)
+        assertEquals(10L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 1, CacheDatabase.Schema.version)
 
@@ -324,6 +324,36 @@ class SqlWriteStoreTest {
         assertEquals(mapOf("geo:1,2" to KeptSummary("Bench · Lindenhof, Zürich")), store.summaries())
         SqlAccountCache(driver).clear()
         assertEquals(emptyMap(), store.summaries(), "sign-out deletes them with the account")
+    }
+
+    @Test
+    fun aVersionEightCacheGainsOwnRatingsAndSignOutClearsThem() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v8.db").path}", Properties())
+        CacheDatabase.Schema.create(driver)
+        driver.execute(null, "DROP TABLE own_rating", 0)
+        driver.execute(null, "INSERT INTO account VALUES ('$USER', 'Ada', 7)", 0)
+
+        CacheDatabase.Schema.migrate(driver, 8, CacheDatabase.Schema.version)
+
+        val store = SqlWriteStore(driver)
+        assertEquals(emptyList(), store.ratings())
+        val rating =
+            OwnTypedPost(
+                place = "https://www.openstreetmap.org/node/1",
+                draft = TypedDraft.Rating(9, "Great"),
+                at = 1234L,
+                uri = "pubky://$USER/pub/social/v1/posts/r1",
+            )
+        store.putRating(rating)
+        assertEquals(listOf(rating), store.ratings())
+        store.deleteRating(rating.uri!!)
+        assertEquals(emptyList(), store.ratings())
+
+        store.replaceRatings(listOf(rating))
+        assertEquals(listOf(rating), store.ratings())
+        SqlAccountCache(driver).clear()
+        assertEquals(emptyList(), store.ratings(), "sign-out clears own ratings")
+        driver.close()
     }
 
     @Test
@@ -585,7 +615,7 @@ class SqlWriteStoreTest {
             "INSERT INTO other_post VALUES (0, 'pub-old-post')",
             "INSERT INTO other_post VALUES (1, 'priv-old-post')",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(9L, CacheDatabase.Schema.version)
+        assertEquals(10L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 8, CacheDatabase.Schema.version)
 

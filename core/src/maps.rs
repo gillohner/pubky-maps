@@ -775,6 +775,23 @@ pub(crate) async fn scan_typed_posts<F: TypedPostFolder>(
     Ok(TypedPostScan { posts, unreadable })
 }
 
+/// The signed-in user's newest `limit` social `rating` posts under `/pub/social/v1/posts/`,
+/// newest first, without reading `/pub/maps/v1/posts/`.
+pub(crate) async fn scan_own_ratings<F: TypedPostFolder>(
+    folder: F,
+    author: &str,
+    limit: u32,
+) -> Result<Vec<TypedPost>, CoreError> {
+    let limit = limit.clamp(1, MAX_TYPED_POSTS) as usize;
+    let social_limit = MAX_SOCIAL_SCAN_FOLDERS.max(limit);
+    let social_ids = list_post_ids(&folder, SOCIAL_POSTS_DIR, social_limit).await?;
+    let (mut ratings, _) =
+        read_folder_posts(&folder, PostFolder::Social, author, &social_ids, limit).await?;
+    ratings.sort_by_key(|post| std::cmp::Reverse(post.created_at_ms));
+    ratings.truncate(limit);
+    Ok(ratings)
+}
+
 async fn list_post_ids<F: TypedPostFolder>(
     folder: &F,
     dir: &str,
@@ -1069,6 +1086,18 @@ impl PubkyMapsCore {
             let session = inner.session()?;
             let author = session.public_key().z32();
             scan_typed_posts(OwnTypedPosts(session.storage()), &author, limit).await
+        })
+        .await
+    }
+
+    /// The signed-in user's newest `limit` social `rating` posts (at most 500), newest first,
+    /// reading only `/pub/social/v1/posts/` so it runs even with typed posts switched off.
+    pub async fn list_own_ratings(&self, limit: u32) -> Result<Vec<TypedPost>, CoreError> {
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let session = inner.session()?;
+            let author = session.public_key().z32();
+            scan_own_ratings(OwnTypedPosts(session.storage()), &author, limit).await
         })
         .await
     }

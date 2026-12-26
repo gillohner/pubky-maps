@@ -191,6 +191,7 @@ class WriteController(
     private var confirmed: List<Confirmed> = emptyList()
     private var lists: List<OwnList> = emptyList()
     private var cachedPosts: List<CachedOwnPost> = emptyList()
+    private var ratings: List<OwnTypedPost> = emptyList()
     private var phoneData = PhoneData()
     private var labels: Map<String, String> = emptyMap()
     private var points: Map<String, GeoPoint> = emptyMap()
@@ -204,11 +205,17 @@ class WriteController(
     /** The lists were read once since the account came online (a failed read is retried only when asked). */
     private var listsTried = false
 
+    /** The user's own social ratings were read once since the account came online. */
+    private var ratingsTried = false
+
     /** Lists written while a scan runs, kept over its result. */
     private var listsSinceScan: Map<String, OwnList> = emptyMap()
 
     /** Place posts written while a scan runs, kept over its result. */
     private var postsSinceScan: Map<String, CachedOwnPost> = emptyMap()
+
+    /** Ratings written while a ratings scan runs, kept over its result. */
+    private var ratingsSinceScan: Map<String, OwnTypedPost> = emptyMap()
 
     /** The outbox entry being sent, until its result is applied. */
     private var inFlight: Long? = null
@@ -231,6 +238,7 @@ class WriteController(
     private var sendJob: Job? = null
     private var retryJob: Job? = null
     private var listsJob: Job? = null
+    private var ratingsJob: Job? = null
 
     /**
      * The web pages in the homeserver lists that Pinakes knows as no place ([checkListPages]); [own]
@@ -492,18 +500,26 @@ class WriteController(
 
     /**
      * Posts a typed post (experimental) about the place: built now by the core, queued and sent like a
-     * post. A `found` post's spot is in [draft] ([FoundWhere]).
+     * post. A `found` post's spot is in [draft] ([FoundWhere]). Calls [onBuilt] on completion with
+     * whether the post was built and queued (`false` when the core refused it or nobody is signed in).
      */
     fun typedPost(
         target: WriteTarget,
         draft: TypedDraft,
+        onBuilt: (Boolean) -> Unit = {},
     ) = enqueue {
-        val trimmed = draft.trimmed()
-        val built = build { core, author -> core.buildTypedPost(author, target.uri, trimmed) } ?: return@enqueue
-        if (add(target, WriteOp.TypedPost(target.uri, trimmed, now(), built.path, built.uri, built.json))) {
-            markPublicWritesExplainedNow()
+        var builtOk = false
+        try {
+            val trimmed = draft.trimmed()
+            val built = build { core, author -> core.buildTypedPost(author, target.uri, trimmed) } ?: return@enqueue
+            if (add(target, WriteOp.TypedPost(target.uri, trimmed, now(), built.path, built.uri, built.json))) {
+                markPublicWritesExplainedNow()
+                builtOk = true
+            }
+            send()
+        } finally {
+            onBuilt(builtOk)
         }
-        send()
     }
 
     /** Deletes the user's typed post [uri] about the place, through the outbox like the other writes. */
@@ -1342,6 +1358,9 @@ class WriteController(
     /** Reads the user's lists from the homeserver again (the "Add to collection" page asks when it opens). */
     fun refreshLists() = enqueue { loadLists() }
 
+    /** Reads the user's own social ratings from the homeserver again (the You page asks when it opens). */
+    fun refreshRatings() = enqueue { loadRatings() }
+
     /** Tries to send what waits now (the phone came online, the app came to the front). */
     fun flush() =
         enqueue {
@@ -1463,6 +1482,8 @@ class WriteController(
             retryJob = null
             listsJob?.cancel()
             listsJob = null
+            ratingsJob?.cancel()
+            ratingsJob = null
             pagesJob?.cancel()
             pagesJob = null
             pagesChecks++
@@ -1479,11 +1500,13 @@ class WriteController(
             unsaveBatches.clear()
             listsLoaded = false
             listsTried = false
+            ratingsTried = false
             listsSinceScan = emptyMap()
             postsLoaded = false
             postsTried = false
             postsScannedAt = 0L
             postsSinceScan = emptyMap()
+            ratingsSinceScan = emptyMap()
             listsLoading = false
             offline = false
             toldOffline = false
@@ -1501,6 +1524,7 @@ class WriteController(
                 queue = loaded.filterNot { it.op is WriteOp.RetiredTypedPost }
                 lists = io { store.lists() }
                 cachedPosts = io { store.posts() }
+                ratings = io { store.ratings() }
                 labels = io { store.labels() }
                 points = io { store.points() }
                 summaries = io { store.summaries() }
@@ -1516,6 +1540,7 @@ class WriteController(
                 queue = emptyList()
                 lists = emptyList()
                 cachedPosts = emptyList()
+                ratings = emptyList()
                 labels = emptyMap()
                 points = emptyMap()
                 summaries = emptyMap()
@@ -1529,6 +1554,7 @@ class WriteController(
         if (canSend()) {
             send()
             if (!listsTried) loadLists()
+            if (!ratingsTried) loadRatings()
             nameMissing()
         }
     }
@@ -1782,7 +1808,23 @@ class WriteController(
                 if (listsLoading) postsSinceScan = postsSinceScan + (uri to saved)
             }
 
-            is WriteOp.TypedPost, is WriteOp.DeleteTypedPost, is WriteOp.RetiredTypedPost -> {}
+            is WriteOp.TypedPost -> {
+                val uri = result as? String
+                if (op.draft is TypedDraft.Rating && uri != null) {
+                    val rating = OwnTypedPost(normalize(op.place), op.draft, op.at, uri)
+                    io { store.putRating(rating) }
+                    ratings = (ratings.filterNot { it.uri == uri } + rating).sortedByDescending { it.at }
+                    if (ratingsJob?.isActive == true) ratingsSinceScan = ratingsSinceScan + (uri to rating)
+                }
+            }
+
+            is WriteOp.DeleteTypedPost -> {
+                io { store.deleteRating(op.uri) }
+                ratings = ratings.filterNot { it.uri == op.uri }
+                if (ratingsJob?.isActive == true) ratingsSinceScan = ratingsSinceScan - op.uri
+            }
+
+            is WriteOp.RetiredTypedPost -> {}
         }
         confirmed = confirmed + Confirmed(op, at, uri = result as? String)
     }
@@ -1895,6 +1937,50 @@ class WriteController(
         if (scan.complete || id == null) return false
         val oldest = scan.oldestScannedId ?: return true
         return id < oldest
+    }
+
+    // --- Own ratings ------------------------------------------------------------------------
+
+    private fun loadRatings() {
+        if (ratingsJob?.isActive == true || !canSend()) return
+        val made = generation
+        ratingsTried = true
+        ratingsSinceScan = emptyMap()
+        ratingsJob =
+            scope.launch {
+                val core = attempt { coreWrites() }.getOrNull()
+                val loaded = core?.let { c -> attempt { c.ownRatings() } }
+                enqueue { ratingsLoaded(loaded, made) }
+            }
+    }
+
+    private suspend fun ratingsLoaded(
+        loaded: Result<List<OwnTypedPost>>?,
+        made: Int,
+    ) {
+        if (made != generation) return
+        ratingsJob = null
+        val scan = loaded?.getOrNull() ?: return
+        val deleted =
+            confirmed
+                .map { it.op }
+                .filterIsInstance<WriteOp.DeleteTypedPost>()
+                .map { it.uri }
+                .toSet()
+        val normalizedScan =
+            scan.mapNotNull { post ->
+                val uri = post.uri ?: return@mapNotNull null
+                if (uri in deleted) return@mapNotNull null
+                post.copy(place = normalize(post.place))
+            }
+        val written = ratingsSinceScan.values.filter { it.uri != null && it.uri !in deleted }
+        val merged =
+            (normalizedScan.filterNot { post -> written.any { it.uri == post.uri } } + written)
+                .sortedByDescending { it.at }
+        io { store.replaceRatings(merged) }
+        ratings = merged
+        publish()
+        nameMissing()
     }
 
     /**
@@ -2070,6 +2156,7 @@ class WriteController(
                 summaries = summaries.mapValues { it.value.text },
                 cachedPosts = cachedPosts.filterNot { it.place in notPlacePages },
                 postsScannedAt = postsScannedAt,
+                ratings = ratings,
                 normalize = ::normalize,
             ).copy(
                 listsLoaded = listsLoaded,

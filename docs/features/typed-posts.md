@@ -28,8 +28,11 @@ format may change.
 | Facts | Plain-language facts checked about the place | Tailored yes/no/choice questions by place type (raw OpenStreetMap tags stay hidden), optional note |
 | Found | A species you found | Built-in species picker (with Wikidata link) or free name offline, optional Wikidata URL, count, date (`YYYY-MM-DD`), note, where |
 
-With the switch off, nothing on this page shows anywhere in the app, nothing about typed posts is
-read, and the sign-in asks for the same permissions as before.
+With the switch off, typed-post creation, other people's typed posts and `maps` typed posts stay
+hidden everywhere, nothing under `/pub/maps/v1/posts/` or from followed users is read, and the
+sign-in asks for the same permissions as before. Your own social **Rating** posts under
+`/pub/social/v1/posts/` stay listed and deletable on **You** across restarts even with the switch
+off.
 
 ## The switch and the sign-in
 
@@ -58,9 +61,11 @@ when you switch kinds.
 - **Paid here**: pick Worked or Refused and 1 to 3 methods; the post's own time counts. Never
   include amounts or invoices.
 - **Condition**: the subject (`about`, an OpenStreetMap `key=value` tag) is prefilled from the
-  place's own OpenStreetMap tags when known. It is shown as current for the spec's default lifetime
-  (`amenity=drinking_water` 7 days, `amenity=toilets` 3, `highway=*` 14, `amenity=bench` 30,
-  `amenity=shelter` 14, anything else 7), then as past. The page says how long.
+  place's own OpenStreetMap tags (the card's or offline area details' tags) when known, and starts
+  with nothing picked when the place has no known tag (**Post** stays off until one is picked). It
+  is shown as current for the spec's default lifetime (`amenity=drinking_water` 7 days,
+  `amenity=toilets` 3, `highway=*` 14, `amenity=bench` 30, `amenity=shelter` 14, anything else 7),
+  then as past. The page says how long.
 - **Rating**: tap a star for full stars, tap the same star again for a half star, tap a third time
   to clear (`1` to `10` half stars). **Post** is on once stars are picked.
 - **Facts**: answer at least one plain-language question (such as Entrance, Accessible toilet,
@@ -96,8 +101,9 @@ does not allow it) is taken back with a message. Any waiting typed post from the
 format (`paid`, `access`, `review`, old `condition` or `found`) is taken back from the outbox with
 a message on load instead of being sent.
 
-Switching typed posts off hides all of this; a current-format typed post already waiting in the
-outbox is still sent.
+Switching typed posts off hides `maps` typed posts and writing new ratings; a current-format typed
+post already waiting in the outbox is still sent, and your own sent **Rating** posts stay listed
+under **You → Posts** with **Delete**.
 
 Your own sent `maps` typed posts have **Delete** (TalkBack: "Delete typed post") while your sign-in
 allows `/pub/maps/v1/posts/`; social **Rating** posts can always be deleted. Without the maps

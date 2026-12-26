@@ -94,6 +94,12 @@ interface PubkyWrites {
     /** Deletes the user's typed post [uri] with every version of it; one that is gone is no error. */
     suspend fun deleteTypedPost(uri: String)
 
+    /**
+     * The signed-in user's own social `rating` posts under `/pub/social/v1/posts/`, newest first
+     * (at most [limit]). Reads nothing under `/pub/maps/v1/posts/`.
+     */
+    suspend fun ownRatings(limit: Int = 200): List<OwnTypedPost> = emptyList()
+
     /** Writes a built object to the user's homeserver. */
     suspend fun put(
         path: String,

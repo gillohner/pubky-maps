@@ -32,6 +32,7 @@ class FakePubkyWrites : PubkyWrites {
 
     /** Thrown when the private lists are read (a homeserver refusing /priv). */
     var privateListsFailure: Throwable? = null
+    var ownRatings: List<OwnTypedPost> = emptyList()
     var scans: Map<Boolean, ListScan> =
         mapOf(
             true to ListScan(emptyList(), emptyList()),
@@ -139,6 +140,11 @@ class FakePubkyWrites : PubkyWrites {
     ) = call("putTyped($path)")
 
     override suspend fun deleteTypedPost(uri: String) = call("deleteTyped($uri)")
+
+    override suspend fun ownRatings(limit: Int): List<OwnTypedPost> {
+        call("ownRatings($limit)")
+        return ownRatings.take(limit)
+    }
 
     override suspend fun put(
         path: String,
@@ -249,6 +255,7 @@ open class MemoryWriteStore : WriteStore {
     private var seq = 0L
     var stored = listOf<OwnList>()
     var storedPosts = listOf<CachedOwnPost>()
+    val storedRatings = mutableListOf<OwnTypedPost>()
     val others = mutableMapOf<Boolean, MutableSet<String>>()
     val names = mutableMapOf<String, String>()
     val placePoints = mutableMapOf<String, GeoPoint>()
@@ -351,6 +358,23 @@ open class MemoryWriteStore : WriteStore {
     override fun forgetNamelessPlaces() {
         check(!namelessFails) { "disk I/O error" }
         nameless.clear()
+    }
+
+    override fun ratings(): List<OwnTypedPost> = storedRatings.toList()
+
+    override fun replaceRatings(ratings: List<OwnTypedPost>) {
+        storedRatings.clear()
+        storedRatings += ratings
+    }
+
+    override fun putRating(rating: OwnTypedPost) {
+        val uri = rating.uri ?: return
+        storedRatings.removeAll { it.uri == uri }
+        storedRatings += rating
+    }
+
+    override fun deleteRating(uri: String) {
+        storedRatings.removeAll { it.uri == uri }
     }
 }
 

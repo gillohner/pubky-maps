@@ -89,7 +89,7 @@ class WriteControllerTest {
     private val cached: CachedAccount get() = (account.value as AccountState.SignedIn).cached
 
     /** Calls to the homeserver other than reading the lists. */
-    private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") }
+    private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") || it.startsWith("ownRatings(") }
 
     private fun TestScope.controller(writeStore: WriteStore = store): WriteController {
         val controller =

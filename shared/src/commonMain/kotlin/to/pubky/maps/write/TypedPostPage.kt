@@ -16,11 +16,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -63,7 +66,7 @@ data class TypedForm(
     val paidAccepted: Boolean = true,
     val paidMethods: List<PaidHow> = listOf(PaidHow.Lightning),
     val paidNote: String = "",
-    val about: String = ConditionPresets.first().tag,
+    val about: String = "",
     val state: ConditionIs = ConditionIs.Ok,
     val conditionNote: String = "",
     /** 0 = none, 1..10 = half stars (`0.5`..`5.0` stars). */
@@ -221,10 +224,12 @@ fun TypedPostPage(
     onClose: () -> Unit,
     publicExplained: Boolean = false,
     factQuestions: List<FactQuestion> = factQuestionsFor(category = null),
+    snackbarHostState: SnackbarHostState? = null,
+    posting: Boolean = false,
 ) {
     val draft = form.draft(choices)
     val needsMapsGrant = form.kind != TypedKind.Rating && grant == TypedPostsGrant.NotAllowed
-    WritePage(title = "Add a typed post", place = placeName, onClose = onClose, action = {
+    WritePage(title = "Add a typed post", place = placeName, onClose = onClose, snackbarHostState = snackbarHostState, action = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 AppIcons.Public,
@@ -233,7 +238,7 @@ fun TypedPostPage(
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(Space.sm))
-            Button(onClick = onPost, enabled = draft?.canPost() == true && !needsMapsGrant) { Text("Post") }
+            Button(onClick = onPost, enabled = !posting && draft?.canPost() == true && !needsMapsGrant) { Text("Post") }
         }
     }) {
         if (needsMapsGrant) {
@@ -306,13 +311,17 @@ private fun ConditionFields(
 ) {
     val presetTags = ConditionPresets.map { it.tag }
     val options =
-        if (form.about in presetTags) {
+        if (form.about.isBlank() || form.about in presetTags) {
             ConditionPresets
         } else {
             listOf(ConditionPreset(form.about, conditionAboutTitle(form.about))) + ConditionPresets
         }
     WriteSection("About") {
-        ChipRow(options.map { it.tag }, form.about, { tag -> options.firstOrNull { it.tag == tag }?.title ?: conditionAboutTitle(tag) }) {
+        ChipRow(
+            options.map { it.tag },
+            form.about.takeIf { it.isNotBlank() },
+            { tag -> options.firstOrNull { it.tag == tag }?.title ?: conditionAboutTitle(tag) },
+        ) {
             onFormChange(form.copy(about = it))
         }
     }
@@ -320,8 +329,14 @@ private fun ConditionFields(
         ChipRow(ConditionIs.entries, form.state, { it.title }) { onFormChange(form.copy(state = it)) }
     }
     LimitedField(form.conditionNote, { onFormChange(form.copy(conditionNote = it)) }, "Note (optional)", TypedLimits.NOTE)
-    val days = conditionLifetimeDays(form.about)
-    NoteText("Shown as current for $days days, then as past.")
+    NoteText(
+        if (form.about.isNotBlank()) {
+            val days = conditionLifetimeDays(form.about)
+            "Shown as current for $days days, then as past."
+        } else {
+            "Pick what to report; shown as current for 3 to 30 days, then as past."
+        },
+    )
 }
 
 @Composable
@@ -426,7 +441,7 @@ private fun FoundFields(
         capitalization = KeyboardCapitalization.Sentences,
     )
     LimitedField(form.vernacularName, { onFormChange(form.copy(vernacularName = it)) }, "Common name (optional)", TypedLimits.NAME)
-    val cleanEmbed = form.speciesEmbed.trim()
+    val cleanEmbed = frozenTrim(form.speciesEmbed)
     val validEmbed = cleanEmbed.isEmpty() || normalizeWikidataUrl(cleanEmbed) != null || isValidHttpUrl(cleanEmbed)
     OutlinedTextField(
         value = form.speciesEmbed,
@@ -612,11 +627,15 @@ fun TypedPostRoute(
     var form by rememberSaveable(target.uri, stateSaver = TypedForm.saver) {
         mutableStateOf(
             TypedForm(
-                about = prefillConditionAbout(placeCategory, placeFacts),
+                about = prefillConditionAbout(placeCategory, placeFacts).orEmpty(),
                 eventDate = today,
             ),
         )
     }
+    var posting by remember { mutableStateOf(false) }
+    val currentOnClose by rememberUpdatedState(onClose)
+    val snackbars = remember { SnackbarHostState() }
+    WriteMessages(writes, snackbars)
     val publicExplained by writes.publicWritesExplained.collectAsStateWithLifecycle()
     val choices = FoundChoices.of(target.uri, target.point)
     val questions = factQuestionsFor(placeCategory, placeFacts)
@@ -627,16 +646,22 @@ fun TypedPostRoute(
         choices = choices,
         grant = grant,
         onPost = {
+            if (posting) return@TypedPostPage
             val draft = form.draft(choices)
             val needsMapsGrant = form.kind != TypedKind.Rating && grant == TypedPostsGrant.NotAllowed
             if (draft != null && draft.canPost() && !needsMapsGrant) {
-                writes.typedPost(target, draft)
-                onClose()
+                posting = true
+                writes.typedPost(target, draft) { built ->
+                    posting = false
+                    if (built) currentOnClose()
+                }
             }
         },
         onSignInAgain = onSignInAgain,
         onClose = onClose,
         publicExplained = publicExplained,
         factQuestions = questions,
+        snackbarHostState = snackbars,
+        posting = posting,
     )
 }

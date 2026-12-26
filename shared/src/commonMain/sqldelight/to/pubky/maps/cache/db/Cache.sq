@@ -235,3 +235,25 @@ DELETE FROM nameless_place WHERE answered_at < :since OR answered_at > :until;
 
 deleteNamelessPlaces:
 DELETE FROM nameless_place;
+
+-- The signed-in user's own social rating posts under /pub/social/v1/posts/, so You lists and
+-- deletes them across restarts and with experimental typed posts switched off.
+CREATE TABLE own_rating (
+    uri TEXT NOT NULL PRIMARY KEY,
+    place TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    text TEXT,
+    created_at INTEGER NOT NULL
+);
+
+ownRatings:
+SELECT * FROM own_rating ORDER BY created_at DESC, uri;
+
+putOwnRating:
+INSERT OR REPLACE INTO own_rating(uri, place, rating, text, created_at) VALUES (?, ?, ?, ?, ?);
+
+deleteOwnRating:
+DELETE FROM own_rating WHERE uri = ?;
+
+deleteOwnRatings:
+DELETE FROM own_rating;

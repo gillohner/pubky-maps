@@ -16,6 +16,7 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.links.GeoPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -35,9 +36,9 @@ class TypedPostWritesTest {
         account.value = AccountState.SignedIn(AccountUser(ME, "Ada"), CachedAccount(ME, "Ada", 500, emptyList(), emptyList()), connection)
     }
 
-    private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") }
+    private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") || it.startsWith("ownRatings(") }
 
-    private fun TestScope.controller(): WriteController {
+    private fun TestScope.controller(typedPosts: Boolean = true): WriteController {
         val controller =
             WriteController(
                 writes = { writes },
@@ -47,7 +48,7 @@ class TypedPostWritesTest {
                 account = account,
                 updateAccount = {},
                 refreshAccount = {},
-                settings = { AppSettings(typedPosts = true) },
+                settings = { AppSettings(typedPosts = typedPosts) },
                 scope = backgroundScope,
                 io = StandardTestDispatcher(testScheduler),
                 now = { 1_000L },
@@ -219,5 +220,96 @@ class TypedPostWritesTest {
             val writer = controller()
 
             assertTrue(writer.needsSignIn(WriteIntent.TypedPost))
+        }
+
+    @Test
+    fun aWrittenRatingPersistsAcrossSwitchOffAndRestartAndDeletesFromStore() =
+        runTest {
+            signedIn()
+            val firstRun = controller(typedPosts = true)
+            firstRun.typedPost(target, TypedDraft.Rating(8, "Great coffee"))
+            runCurrent()
+            val rating =
+                firstRun.own.value.typedPosts
+                    .single()
+            val uri = rating.uri!!
+            assertEquals(listOf(rating), store.ratings())
+
+            // App restarts with the switch off and homeserver unreachable: cached rating stays listed.
+            val restartedOffline =
+                WriteController(
+                    writes = { writes },
+                    store = store,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account =
+                        MutableStateFlow(
+                            AccountState.SignedIn(
+                                AccountUser(ME, "Ada"),
+                                CachedAccount(ME, "Ada", 500, emptyList(), emptyList()),
+                                Connection.Offline,
+                            ),
+                        ),
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = false) },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { 2_000L },
+                    webPages = NoWebPages,
+                    pinakesServers = MutableStateFlow(emptyList()),
+                )
+            runCurrent()
+            assertEquals(listOf(rating), restartedOffline.own.value.typedPosts)
+
+            // Online restart with empty local store still lists it from /pub/social/v1/posts/ via ownRatings.
+            store.replaceRatings(emptyList())
+            writes.ownRatings = listOf(rating)
+            writes.calls.clear()
+            val restartedOnline = controller(typedPosts = false)
+            assertEquals(listOf(rating), restartedOnline.own.value.typedPosts)
+            assertTrue(writes.calls.any { it.startsWith("ownRatings(") })
+
+            restartedOnline.deleteTypedPost(target, uri)
+            runCurrent()
+            assertTrue(
+                restartedOnline.own.value.typedPosts
+                    .isEmpty(),
+            )
+            assertTrue(store.ratings().isEmpty())
+            assertTrue("deleteTyped($uri)" in writes.calls)
+        }
+
+    @Test
+    fun typedPostNotifiesOnBuiltTrueWhenBuiltAndFalseWhenRefused() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            var builtResult: Boolean? = null
+            writer.typedPost(target, TypedDraft.Paid(true, listOf(PaidHow.Lightning))) { builtResult = it }
+            runCurrent()
+            assertEquals(true, builtResult)
+
+            val signedOutWriter =
+                WriteController(
+                    writes = { writes },
+                    store = store,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = MutableStateFlow(AccountState.SignedOut()),
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { 1_000L },
+                    webPages = NoWebPages,
+                    pinakesServers = MutableStateFlow(emptyList()),
+                )
+            runCurrent()
+            var refusedResult: Boolean? = null
+            signedOutWriter.typedPost(target, TypedDraft.Paid(true, listOf(PaidHow.Lightning))) { refusedResult = it }
+            runCurrent()
+            assertFalse(refusedResult!!)
         }
 }

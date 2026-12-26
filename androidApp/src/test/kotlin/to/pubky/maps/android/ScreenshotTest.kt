@@ -308,6 +308,7 @@ class ScreenshotTest {
             onOpenAllCollections = {},
             onCreateCollection = { _, _, _ -> },
             onOpenAllPosts = if (isSignedIn) ({}) else null,
+            onDeletePost = {},
             updateReady = updateReady,
             nowMillis = now,
             timeZone = TimeZone.UTC,

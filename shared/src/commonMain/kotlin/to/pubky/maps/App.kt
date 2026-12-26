@@ -1168,7 +1168,7 @@ fun AppNavigation(
                                 },
                                 onClose = back,
                                 placeCategory = shown?.card?.category,
-                                placeFacts = shown?.card?.facts.orEmpty(),
+                                placeFacts = shown?.card?.facts?.takeIf { it.isNotEmpty() } ?: shown?.keptDetails?.facts.orEmpty(),
                             )
                         }
                     }

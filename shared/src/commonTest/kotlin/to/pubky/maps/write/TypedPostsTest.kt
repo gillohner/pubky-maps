@@ -38,6 +38,16 @@ class TypedPostsTest {
         assertTrue(TypedDraft.Found("Bufo bufo", eventDate = "2024-02-29", where = FoundWhere.Place).canPost())
         assertFalse(TypedDraft.Found("Bufo bufo", embed = "https://", where = FoundWhere.Place).canPost())
         assertFalse(TypedDraft.Found("Bufo bufo", embed = "https://example.org/with space", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", embed = "https://[::1", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", embed = "HTTPS://example.org/", where = FoundWhere.Place).canPost())
+        assertFalse(
+            TypedDraft.Found("Bufo bufo", embed = "https://example.org/" + "a".repeat(1005), where = FoundWhere.Place).canPost(),
+        )
+        assertFalse(TypedDraft.Paid(true, listOf(PaidHow.Lightning), note = "bad\u0000note").canPost())
+        assertFalse(TypedDraft.Rating(6, "bad\u0007text").canPost())
+        assertFalse(TypedDraft.Facts(mapOf("wheelchair" to "yes\u0000")).canPost())
+        assertFalse(TypedDraft.Found("Bufo\u0000bufo", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Condition("amenity=bench\u0000", ConditionIs.Broken, null).canPost())
         assertTrue(
             TypedDraft
                 .Found(
@@ -89,6 +99,25 @@ class TypedPostsTest {
         assertEquals("amenity=shelter", prefillConditionAbout(null, mapOf("amenity" to "shelter")))
         assertEquals("highway=footway", prefillConditionAbout("highway/footway", emptyMap()))
         assertEquals("tourism=museum", prefillConditionAbout("tourism/museum", emptyMap()))
+        assertNull(prefillConditionAbout(null, emptyMap()), "unknown place must not prefill Drinking water")
+        assertNull(prefillConditionAbout(null, mapOf("outdoor_seating" to "yes")))
+    }
+
+    @Test
+    fun builtInSpeciesKeepTheEightVerifiedWikidataPairs() {
+        assertEquals(
+            listOf(
+                Triple("Cantharellus cibarius", "Chanterelle", "https://www.wikidata.org/wiki/Q188749"),
+                Triple("Boletus edulis", "Porcini", "https://www.wikidata.org/wiki/Q19740"),
+                Triple("Morchella esculenta", "Morel", "https://www.wikidata.org/wiki/Q1129282"),
+                Triple("Craterellus cornucopioides", "Black trumpet", "https://www.wikidata.org/wiki/Q857903"),
+                Triple("Macrolepiota procera", "Parasol mushroom", "https://www.wikidata.org/wiki/Q243381"),
+                Triple("Amanita muscaria", "Fly agaric", "https://www.wikidata.org/wiki/Q131227"),
+                Triple("Allium ursinum", "Wild garlic", "https://www.wikidata.org/wiki/Q130882"),
+                Triple("Sambucus nigra", "Elder", "https://www.wikidata.org/wiki/Q22701"),
+            ),
+            BuiltInSpecies.map { Triple(it.scientificName, it.commonName, it.wikidataUrl) },
+        )
     }
 
     @Test
@@ -96,6 +125,8 @@ class TypedPostsTest {
         val cafe = factQuestionsFor("amenity/cafe")
         assertTrue(cafe.any { it.key == "outdoor_seating" })
         assertTrue(cafe.none { it.key == "shelter" })
+        val wifi = cafe.first { it.key == "internet_access" }
+        assertEquals("Wi-Fi", wifi.options.first { it.value == "wlan" }.label)
 
         val trail = factQuestionsFor("highway/path")
         assertTrue(trail.any { it.key == "drinking_water" })
