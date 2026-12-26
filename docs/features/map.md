@@ -238,9 +238,11 @@ sheet:
    sits above Queensland so border towns keep NSW imagery) over Sentinel-2 cloudless imagery of
    2016 (zooms 0–15 globally, falling through on failed or blank/partly-blank border tiles whose
    solid opaque edge-connected border colour—plus a 2 px fringe around that cleared border to strip
-   JPEG ringing dots, including USGS zoom-12, Finland MML and Melbourne white borders, and Poland
-   ORTO and ACT Canberra black borders, while leaving transparent PNGs untouched—is made
-   transparent while interior whites and shadows stay opaque; credits and the quiet "No sharper
+   JPEG ringing dots, including USGS zoom-12, Finland MML, Stockholm, Melbourne, São Paulo and
+   Rio de Janeiro white borders, and Poland ORTO, Veneto and ACT Canberra black borders, traversing
+   already-transparent edges onto adjacent opaque wedges while leaving transparent PNGs untouched—is
+   made transparent while interior whites and shadows stay opaque, and WMS HTTP 200 non-image
+   responses fail as server errors rather than being cached; credits and the quiet "No sharper
    imagery here" note follow the actual drawn tile zoom, which is one zoom deeper than map zoom
    at 256 dp tiles and two zooms deeper at 128 dp tiles on 2x+ phones from map zoom 10.5, so the
    note shows past zoom 14 only where only Sentinel-2 is drawn, such as in London and the UK,

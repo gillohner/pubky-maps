@@ -92,6 +92,12 @@ fun interface TileProbe {
     suspend fun probe(template: String)
 }
 
+/** Whether [contentType] identifies a raster image tile (any `image/` media type or `application/octet-stream`). */
+internal fun isRasterTileContentType(contentType: String): Boolean {
+    val mediaType = contentType.substringBefore(';').trim().lowercase()
+    return mediaType.startsWith("image/") || mediaType == "application/octet-stream"
+}
+
 /**
  * Asks a server of a layer's list for one tile ([PROBE_Z]/[PROBE_X]/[PROBE_Y]) and takes any image
  * as an answer: a tile in view may still be empty, but a server that serves this one is up.
@@ -105,7 +111,7 @@ class HttpTileProbe(
         client.getLimited(rewriteUrl?.invoke(url) ?: url, ResponseLimits.MAP_RESOURCE_BYTES) { response ->
             response.throwIfNotSuccess()
             val type = response.headers[HttpHeaders.ContentType].orEmpty()
-            require(type.startsWith("image/") || type.startsWith("application/octet-stream")) { "Not a tile: $type" }
+            require(isRasterTileContentType(type)) { "Not a tile: $type" }
         }
     }
 }

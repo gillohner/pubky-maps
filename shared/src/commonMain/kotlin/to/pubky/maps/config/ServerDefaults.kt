@@ -715,12 +715,15 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
-                                    // Baden-Wuerttemberg stepped along the High Rhine to keep Basel outside
-                                    // while covering Freiburg, Loerrach, Konstanz, Stuttgart, Karlsruhe and Mannheim.
+                                    // Baden-Wuerttemberg stepped along the High Rhine and Lake Constance to keep
+                                    // Basel, Romanshorn and Bregenz outside while covering Weil am Rhein, Freiburg,
+                                    // Loerrach, Konstanz, Langenargen, Kressbronn, Stuttgart, Karlsruhe and Mannheim.
                                     boxes =
                                         listOf(
                                             GeoBox(west = 7.51, south = 47.60, east = 9.85, north = 49.79),
+                                            GeoBox(west = 7.60, south = 47.58, east = 7.66, north = 47.60),
                                             GeoBox(west = 7.66, south = 47.53, east = 8.55, north = 47.60),
+                                            GeoBox(west = 9.50, south = 47.58, east = 9.65, north = 47.60),
                                             GeoBox(west = 9.85, south = 47.62, east = 10.50, north = 49.79),
                                         ),
                                 ),
@@ -750,9 +753,18 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
+                                    // Lower Saxony stepped along the state borders (keeps Goettingen, Hannover,
+                                    // Osnabrueck, Oldenburg, Emden and Lueneburg inside while excluding Essen,
+                                    // Dortmund, Bielefeld, Muenster, Kassel and Luebeck).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 6.65, south = 51.29, east = 11.61, north = 53.90),
+                                            GeoBox(west = 9.50, south = 51.29, east = 10.70, north = 51.75),
+                                            GeoBox(west = 9.15, south = 51.75, east = 10.70, north = 52.00),
+                                            GeoBox(west = 7.85, south = 52.00, east = 11.10, north = 52.25),
+                                            GeoBox(west = 6.70, south = 52.25, east = 11.10, north = 52.75),
+                                            GeoBox(west = 7.15, south = 52.75, east = 11.61, north = 53.30),
+                                            GeoBox(west = 7.00, south = 53.30, east = 10.85, north = 53.52),
+                                            GeoBox(west = 6.65, south = 53.52, east = 9.80, north = 53.90),
                                         ),
                                 ),
                         ),
@@ -765,12 +777,16 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
-                                    // Schleswig-Holstein stepped along the Danish border (keeps Flensburg and Sylt
-                                    // inside while keeping Soenderborg and Aabenraa outside).
+                                    // Schleswig-Holstein stepped along the Danish border and Fehmarn Belt (keeps
+                                    // Flensburg, Suederluegum, Neukirchen, Sylt, Fehmarn and Helgoland inside
+                                    // while keeping Toender, Soenderborg, Aabenraa and Lolland outside).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 8.28, south = 53.36, east = 11.32, north = 54.85),
-                                            GeoBox(west = 8.28, south = 54.85, east = 8.70, north = 55.06),
+                                            GeoBox(west = 8.28, south = 53.36, east = 10.05, north = 54.85),
+                                            GeoBox(west = 10.05, south = 53.36, east = 11.32, north = 54.55),
+                                            GeoBox(west = 8.28, south = 54.85, east = 9.48, north = 54.89),
+                                            GeoBox(west = 8.28, south = 54.89, east = 8.70, north = 55.06),
+                                            GeoBox(west = 7.85, south = 54.16, east = 7.93, north = 54.21),
                                         ),
                                 ),
                         ),
@@ -783,9 +799,15 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
+                                    // Brandenburg stepped along the state borders (excludes Magdeburg and Halle).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 11.26, south = 51.35, east = 14.77, north = 53.57),
+                                            GeoBox(west = 13.15, south = 51.35, east = 14.77, north = 51.75),
+                                            GeoBox(west = 12.90, south = 51.75, east = 14.77, north = 52.00),
+                                            GeoBox(west = 12.22, south = 52.00, east = 14.77, north = 52.75),
+                                            GeoBox(west = 11.88, south = 52.75, east = 14.77, north = 53.00),
+                                            GeoBox(west = 11.26, south = 53.00, east = 14.50, north = 53.30),
+                                            GeoBox(west = 13.75, south = 53.30, east = 14.30, north = 53.57),
                                         ),
                                 ),
                         ),
@@ -817,9 +839,15 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
+                                    // Saxony-Anhalt stepped along the state borders (excludes Berlin, Potsdam,
+                                    // Leipzig, Erfurt, Weimar and Wolfsburg).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 10.56, south = 50.93, east = 13.15, north = 53.04),
+                                            GeoBox(west = 11.50, south = 50.93, east = 12.35, north = 51.25),
+                                            GeoBox(west = 10.90, south = 51.25, east = 12.25, north = 51.50),
+                                            GeoBox(west = 10.56, south = 51.50, east = 13.15, north = 52.00),
+                                            GeoBox(west = 10.90, south = 52.00, east = 12.25, north = 52.50),
+                                            GeoBox(west = 11.00, south = 52.50, east = 12.18, north = 53.04),
                                         ),
                                 ),
                         ),
@@ -847,9 +875,17 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
+                                    // Rhineland-Palatinate stepped along the state borders (excludes Cologne,
+                                    // Bonn, Siegen, Karlsruhe and Wiesbaden).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 6.11, south = 48.96, east = 8.51, north = 50.94),
+                                            GeoBox(west = 8.10, south = 48.96, east = 8.40, north = 49.02),
+                                            GeoBox(west = 7.25, south = 49.02, east = 8.51, north = 49.50),
+                                            GeoBox(west = 6.11, south = 49.50, east = 8.45, north = 50.25),
+                                            GeoBox(west = 6.45, south = 50.25, east = 8.20, north = 50.52),
+                                            GeoBox(west = 6.88, south = 50.52, east = 8.15, north = 50.61),
+                                            GeoBox(west = 7.20, south = 50.61, east = 8.20, north = 50.75),
+                                            GeoBox(west = 7.58, south = 50.75, east = 8.00, north = 50.94),
                                         ),
                                 ),
                         ),
@@ -877,9 +913,16 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
+                                    // Thuringia stepped along the state borders (excludes Leipzig, Halle,
+                                    // Zwickau, Plauen, Hof, Coburg and Goettingen).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 9.88, south = 50.20, east = 12.65, north = 51.65),
+                                            GeoBox(west = 10.42, south = 50.20, east = 11.92, north = 50.50),
+                                            GeoBox(west = 9.88, south = 50.50, east = 12.32, north = 50.75),
+                                            GeoBox(west = 9.88, south = 50.75, east = 12.65, north = 51.05),
+                                            GeoBox(west = 10.10, south = 51.05, east = 12.55, north = 51.25),
+                                            GeoBox(west = 9.90, south = 51.25, east = 11.50, north = 51.50),
+                                            GeoBox(west = 10.35, south = 51.50, east = 10.90, north = 51.65),
                                         ),
                                 ),
                         ),
@@ -1006,8 +1049,9 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = 14,
                                     maxZoom = 20,
-                                    // Veneto (Venice, Verona, Padua, Belluno; transparent outside Veneto;
-                                    // sits above Italy PCN so Veneto gets 2024 imagery from zoom 14).
+                                    // Veneto (Venice, Verona, Padua, Belluno; solid black outside Veneto
+                                    // stripped to transparent; sits above Italy PCN so Veneto gets 2024
+                                    // imagery from zoom 14).
                                     boxes =
                                         listOf(
                                             GeoBox(west = 10.62, south = 44.78, east = 13.10, north = 46.68),
@@ -1057,17 +1101,27 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
-                                    // Mainland Italy, Sicily and Sardinia stepped along the Alps, France,
-                                    // Switzerland, Austria, Slovenia and Tunisia (includes Ventimiglia, Turin,
-                                    // Aosta, Milan, Venice, Trieste, Rome, Naples, Bari, Palermo and Cagliari;
-                                    // excludes Nice, Lugano, Innsbruck, Ljubljana, Ajaccio and Tunis).
+                                    // Mainland Italy, Sicily, Sardinia and minor islands stepped along the Alps,
+                                    // Adriatic coast, France, Switzerland, Austria, Slovenia and Tunisia (includes
+                                    // Ventimiglia, Turin, Domodossola, Luino, Aosta, Milan, Venice, Gorizia,
+                                    // Monfalcone, Trieste, Rome, Naples, Barletta, Bari, Palermo, Cagliari,
+                                    // Pantelleria and Lampedusa; excludes Nice, Chur, Lugano, Innsbruck,
+                                    // Ljubljana, Split, Mostar, Dubrovnik, Ajaccio and Tunis).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 6.62, south = 43.77, east = 9.20, north = 45.95),
-                                            GeoBox(west = 9.20, south = 43.77, east = 13.50, north = 46.85),
-                                            GeoBox(west = 13.50, south = 45.40, east = 13.90, north = 45.80),
-                                            GeoBox(west = 9.70, south = 40.50, east = 18.60, north = 43.77),
+                                            GeoBox(west = 9.20, south = 43.77, east = 10.40, north = 46.60),
+                                            GeoBox(west = 10.40, south = 43.77, east = 13.50, north = 46.85),
+                                            GeoBox(west = 6.62, south = 43.77, east = 7.95, north = 45.95),
+                                            GeoBox(west = 7.95, south = 43.77, east = 8.82, north = 46.46),
+                                            GeoBox(west = 8.82, south = 43.77, east = 9.20, north = 45.99),
+                                            GeoBox(west = 9.04, south = 45.99, east = 9.22, north = 46.10),
+                                            GeoBox(west = 11.10, south = 46.85, east = 12.40, north = 47.09),
+                                            GeoBox(west = 13.50, south = 45.40, east = 13.90, north = 46.60),
+                                            GeoBox(west = 9.70, south = 42.30, east = 14.80, north = 43.77),
+                                            GeoBox(west = 9.70, south = 41.30, east = 16.35, north = 42.30),
+                                            GeoBox(west = 9.70, south = 40.50, east = 18.10, north = 41.30),
                                             GeoBox(west = 12.30, south = 36.60, east = 18.60, north = 40.50),
+                                            GeoBox(west = 11.80, south = 35.45, east = 13.00, north = 36.90),
                                             GeoBox(west = 8.10, south = 38.85, east = 9.85, north = 41.35),
                                         ),
                                 ),
@@ -1099,6 +1153,7 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
+                                    // Stockholm municipality (solid white border wedges stripped to transparent).
                                     boxes =
                                         listOf(
                                             GeoBox(west = 17.76, south = 59.23, east = 18.20, north = 59.44),
@@ -1197,12 +1252,13 @@ object ServerDefaults {
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 20,
                                     // Queensland stepped along the NSW border (includes Brisbane, Gold Coast,
-                                    // Coolangatta, Cairns, Townsville and Goondiwindi; excludes Byron Bay and
-                                    // Lismore, where NSW sits above Queensland anyway).
+                                    // Coolangatta, Currumbin Valley, Warwick, Cairns, Townsville and Goondiwindi;
+                                    // excludes Byron Bay and Lismore, where NSW sits above Queensland anyway).
                                     boxes =
                                         listOf(
                                             GeoBox(west = 137.99, south = -28.18, east = 153.65, north = -9.50),
-                                            GeoBox(west = 140.99, south = -29.05, east = 151.95, north = -28.18),
+                                            GeoBox(west = 140.99, south = -29.05, east = 152.35, north = -28.18),
+                                            GeoBox(west = 153.20, south = -28.24, east = 153.65, north = -28.18),
                                         ),
                                 ),
                         ),
@@ -1261,7 +1317,7 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 20,
-                                    // Sao Paulo municipality (transparent outside city boundaries).
+                                    // Sao Paulo municipality (solid white outside city stripped to transparent).
                                     boxes =
                                         listOf(
                                             GeoBox(west = -46.83, south = -24.01, east = -46.36, north = -23.35),
@@ -1277,6 +1333,7 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 20,
+                                    // Rio de Janeiro municipality (solid white outside city stripped to transparent).
                                     boxes =
                                         listOf(
                                             GeoBox(west = -43.80, south = -23.09, east = -43.09, north = -22.74),

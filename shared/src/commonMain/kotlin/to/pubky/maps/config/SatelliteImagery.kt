@@ -68,7 +68,10 @@ private val WhiteBlankAerialUrlPrefixes: List<String> =
         "https://service.pdok.nl/hwh/luchtfotorgb/",
         "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/",
         "https://jounin-kartat.kapsi.fi/wmts/ortokuva/",
+        "https://openmap.stockholm.se/bios/wms/app/baggis/web/WMS_STHLM_ORTOFOTO_2018",
         "https://au-vic-melbourne-imagery.openstreetmap.org/layer/melbourne-2020/",
+        "https://raster.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/wms",
+        "https://pgeo3.rio.rj.gov.br/arcgis/services/Imagens/Mosaico_2024/ImageServer/WMSServer",
     )
 
 /** The coverage and zoom range for [url]; custom global entries default to world-wide up to zoom [CUSTOM_SATELLITE_MAX_ZOOM]. */
@@ -90,7 +93,12 @@ fun aerialBorderColorOf(url: String): AerialBorderColor? =
         url.startsWith("https://www.ign.es/wmts/pnoa-ma?") -> AerialBorderColor.PnoaVoid
 
         url.startsWith("https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/") ||
-            url.startsWith("https://act-imagery.openstreetmap.org/layer/act_aerial_imagery_") -> AerialBorderColor.Black
+            url.startsWith("https://act-imagery.openstreetmap.org/layer/act_aerial_imagery_") ||
+            (
+                url.startsWith(
+                    "https://idt2-geoserver.regione.veneto.it/geoserver/",
+                ) && "ortofoto_agea_2024" in url
+            ) -> AerialBorderColor.Black
 
         WhiteBlankAerialUrlPrefixes.any { url.startsWith(it) } ||
             (url.startsWith("https://data.geopf.fr/wmts?") && "ORTHOIMAGERY.ORTHOPHOTOS" in url) -> AerialBorderColor.White
@@ -100,6 +108,30 @@ fun aerialBorderColorOf(url: String): AerialBorderColor? =
 
 /** Whether [url] belongs to a regional aerial WMTS whose border tiles may need blank-border filtering. */
 fun isBlankAerialTileCandidate(url: String): Boolean = aerialBorderColorOf(url) != null
+
+/** Whether [url] is a WMS `GetMap` tile request. */
+internal fun isWmsTileUrl(url: String): Boolean {
+    val lower = url.lowercase()
+    return "service=wms" in lower && "request=getmap" in lower
+}
+
+private val RasterServicePrefixes: List<String> by lazy {
+    listOf(Service.Satellite, Service.Terrain, Service.Transit, Service.Cycling, Service.Hiking)
+        .flatMap { service -> ServerDefaults.lists[service] }
+        .map { it.url.substringBefore('{') }
+        .distinct()
+}
+
+/** Whether [url] requests a raster tile whose HTTP 200 payload must be an image rather than an XML/HTML error. */
+internal fun isRasterTileUrl(url: String): Boolean {
+    if (isBlankAerialTileCandidate(url) || isWmsTileUrl(url)) return true
+    val lower = url.lowercase()
+    if ("f=image" in lower && "format=png" in lower) return true
+    val path = lower.substringBefore('?').substringBefore('#')
+    if (path.endsWith(".pbf") || path.endsWith(".mvt")) return false
+    if (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".webp")) return true
+    return RasterServicePrefixes.any { url.startsWith(it) }
+}
 
 /**
  * Rewrites a built-in Satellite tile [url] onto [fixtureOrigin] (for benchmark runs without

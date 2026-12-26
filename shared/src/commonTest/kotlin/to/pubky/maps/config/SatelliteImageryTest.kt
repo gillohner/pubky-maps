@@ -723,7 +723,6 @@ class SatelliteImageryTest {
         assertEquals(
             listOf(
                 ServerDefaults.SENTINEL2_URL,
-                ServerDefaults.SAXONY_ANHALT_URL,
                 ServerDefaults.BRANDENBURG_URL,
                 ServerDefaults.BERLIN_URL,
             ),
@@ -969,7 +968,6 @@ class SatelliteImageryTest {
             3..8,
             listOf(
                 ServerDefaults.SENTINEL2_URL,
-                ServerDefaults.SAXONY_ANHALT_URL,
                 ServerDefaults.BRANDENBURG_URL,
                 ServerDefaults.BERLIN_URL,
             ),
@@ -1292,23 +1290,24 @@ class SatelliteImageryTest {
         assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.PDOK_NL_URL))
         assertEquals(AerialBorderColor.PnoaVoid, aerialBorderColorOf(ServerDefaults.PNOA_SPAIN_URL))
         assertEquals(AerialBorderColor.Black, aerialBorderColorOf(ServerDefaults.POLAND_URL))
+        assertEquals(AerialBorderColor.Black, aerialBorderColorOf(ServerDefaults.VENETO_URL))
         assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.USGS_URL))
         assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.FINLAND_MML_URL))
+        assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.STOCKHOLM_URL))
         assertEquals(AerialBorderColor.Black, aerialBorderColorOf(ServerDefaults.ACT_URL))
         assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.MELBOURNE_URL))
+        assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.SAO_PAULO_URL))
+        assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.RIO_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.BERLIN_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.NRW_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.BAVARIA_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.HAMBURG_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.LOMBARDY_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.ITALY_PCN_URL))
-        assertNull(aerialBorderColorOf(ServerDefaults.STOCKHOLM_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.GOTHENBURG_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.QUEENSLAND_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.TASMANIA_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.TORONTO_URL))
-        assertNull(aerialBorderColorOf(ServerDefaults.SAO_PAULO_URL))
-        assertNull(aerialBorderColorOf(ServerDefaults.RIO_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.CURITIBA_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.FLANDERS_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.JAPAN_GSI_URL))
@@ -1542,6 +1541,39 @@ class SatelliteImageryTest {
                         "East Albury" to GeoPoint(-36.08, 146.93),
                         "Corowa" to GeoPoint(-36.00, 146.39),
                     ),
+                ServerDefaults.ITALY_PCN_URL to
+                    listOf(
+                        "Gorizia" to GeoPoint(45.94088, 13.62167),
+                        "Monfalcone" to GeoPoint(45.80463, 13.53292),
+                        "Domodossola" to GeoPoint(46.11650, 8.29313),
+                        "Luino" to GeoPoint(46.00185, 8.74512),
+                        "Pantelleria" to GeoPoint(36.82836, 11.94611),
+                        "Lampedusa" to GeoPoint(35.50142, 12.60964),
+                        "Barletta" to GeoPoint(41.31429, 16.28165),
+                        "Livigno" to GeoPoint(46.53630, 10.13350),
+                        "Curon Venosta" to GeoPoint(46.80830, 10.54270),
+                        "Vipiteno" to GeoPoint(46.89313, 11.42961),
+                        "Dumenza" to GeoPoint(46.02088, 8.78674),
+                    ),
+                ServerDefaults.QUEENSLAND_URL to
+                    listOf(
+                        "Warwick" to GeoPoint(-28.21901, 152.03438),
+                        "Rosenthal Heights" to GeoPoint(-28.24013, 152.01327),
+                        "Currumbin Valley" to GeoPoint(-28.20805, 153.39424),
+                        "Tallebudgera Valley" to GeoPoint(-28.19270, 153.35489),
+                    ),
+                ServerDefaults.BADEN_WUERTTEMBERG_URL to
+                    listOf(
+                        "Weil am Rhein" to GeoPoint(47.59331, 7.62082),
+                        "Langenargen" to GeoPoint(47.59858, 9.54163),
+                        "Kressbronn am Bodensee" to GeoPoint(47.59760, 9.59707),
+                    ),
+                ServerDefaults.SCHLESWIG_HOLSTEIN_URL to
+                    listOf(
+                        "Süderlügum" to GeoPoint(54.87391, 8.91111),
+                        "Neukirchen" to GeoPoint(54.86667, 8.73333),
+                        "Helgoland" to GeoPoint(54.18143, 7.88630),
+                    ),
             )
         for ((url, towns) in tables) {
             val spec = satelliteSpecOf(url)
@@ -1553,6 +1585,48 @@ class SatelliteImageryTest {
                 )
             }
         }
+        // Neighbouring border cities stay outside the widened boxes, and swisstopo/basemap.at stay on top.
+        val bwSpec = satelliteSpecOf(ServerDefaults.BADEN_WUERTTEMBERG_URL)
+        assertFalse(bwSpec.covers(basel))
+        assertFalse(bwSpec.covers(bregenz))
+        assertFalse(bwSpec.covers(GeoPoint(47.5656, 9.3787))) // Romanshorn
+        val shSpec = satelliteSpecOf(ServerDefaults.SCHLESWIG_HOLSTEIN_URL)
+        assertFalse(shSpec.covers(GeoPoint(54.9333, 8.8667))) // Toender
+        assertFalse(shSpec.covers(GeoPoint(55.044, 9.417))) // Aabenraa
+        assertFalse(shSpec.covers(GeoPoint(54.830, 11.136))) // Nakskov (Lolland, DK)
+        val italySpec = satelliteSpecOf(ServerDefaults.ITALY_PCN_URL)
+        assertFalse(italySpec.covers(GeoPoint(46.0037, 8.9511))) // Lugano
+        assertFalse(italySpec.covers(GeoPoint(46.8499, 9.5329))) // Chur
+        assertFalse(italySpec.covers(GeoPoint(43.5081, 16.4402))) // Split
+        assertFalse(italySpec.covers(GeoPoint(43.3438, 17.8078))) // Mostar
+        assertFalse(italySpec.covers(GeoPoint(42.6507, 18.0944))) // Dubrovnik
+        assertFalse(italySpec.covers(GeoPoint(36.8065, 10.1815))) // Tunis
+
+        // Stepped German state boxes exclude neighbouring state metropolises while covering own border towns.
+        val lowerSaxony = satelliteSpecOf(ServerDefaults.LOWER_SAXONY_URL)
+        assertTrue(lowerSaxony.covers(GeoPoint(51.534, 9.932))) // Goettingen
+        assertFalse(lowerSaxony.covers(GeoPoint(51.457, 7.012))) // Essen
+        assertFalse(lowerSaxony.covers(dortmund))
+        assertFalse(lowerSaxony.covers(muenster))
+        assertFalse(lowerSaxony.covers(luebeck))
+        val brandenburg = satelliteSpecOf(ServerDefaults.BRANDENBURG_URL)
+        assertFalse(brandenburg.covers(magdeburg))
+        assertFalse(brandenburg.covers(GeoPoint(51.482, 11.979))) // Halle (Saale)
+        val saxonyAnhalt = satelliteSpecOf(ServerDefaults.SAXONY_ANHALT_URL)
+        assertTrue(saxonyAnhalt.covers(GeoPoint(51.0, 12.01667))) // Wetterzeube
+        assertFalse(saxonyAnhalt.covers(berlin))
+        assertFalse(saxonyAnhalt.covers(potsdam))
+        assertFalse(saxonyAnhalt.covers(leipzig))
+        assertFalse(saxonyAnhalt.covers(erfurt))
+        val rlp = satelliteSpecOf(ServerDefaults.RLP_URL)
+        assertFalse(rlp.covers(cologne))
+        assertFalse(rlp.covers(GeoPoint(50.734, 7.095))) // Bonn
+        assertFalse(rlp.covers(GeoPoint(50.875, 8.024))) // Siegen
+        assertFalse(rlp.covers(karlsruhe))
+        val thuringia = satelliteSpecOf(ServerDefaults.THURINGIA_URL)
+        assertFalse(thuringia.covers(leipzig))
+        assertFalse(thuringia.covers(GeoPoint(51.482, 11.979))) // Halle (Saale)
+        assertFalse(thuringia.covers(GeoPoint(51.534, 9.932))) // Goettingen
     }
 
     @Test

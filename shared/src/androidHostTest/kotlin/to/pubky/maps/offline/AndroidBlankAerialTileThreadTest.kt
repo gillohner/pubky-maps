@@ -3,7 +3,9 @@ package to.pubky.maps.offline
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.maplibre.compose.resource.MapResourceLoad
@@ -19,7 +21,7 @@ class AndroidBlankAerialTileThreadTest {
             "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS" +
                 "&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX=13&TILEROW=2862&TILECOL=4268"
         var filterThreadName = ""
-        val engine = MockEngine { respond(byteArrayOf(1, 2, 3), HttpStatusCode.OK) }
+        val engine = MockEngine { respond(byteArrayOf(1, 2, 3), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) }
         val resources =
             OfflineMapResources(
                 { HttpClient(engine) { expectSuccess = false } },

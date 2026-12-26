@@ -487,4 +487,52 @@ class BlankAerialTileTest {
             partialBlack.recycle()
         }
     }
+
+    @Test
+    fun partTransparentTilesWithOpaqueWhiteBorderAreStrippedOrEmpty() {
+        // Stockholm/Sao Paulo style: transparent alpha=0 on top half, solid white on bottom half -> Empty.
+        val halfTranspHalfWhite =
+            Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply {
+                for (y in 0 until 128) {
+                    for (x in 0 until 256) setPixel(x, y, Color.TRANSPARENT)
+                }
+                for (y in 128 until 256) {
+                    for (x in 0 until 256) setPixel(x, y, Color.WHITE)
+                }
+            }
+        // Alpha=0 outer border surrounding an opaque white wedge + green forest -> only white + 2 px fringe stripped.
+        val transpEdgeThenWhiteThenPhoto =
+            Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.rgb(50, 90, 45))
+                for (y in 0 until 256) {
+                    for (x in 0 until 16) setPixel(x, y, Color.TRANSPARENT)
+                    for (x in 16 until 96) setPixel(x, y, Color.WHITE)
+                }
+                // Anti-aliased grey transition pixel next to the white border (should clear in 2 px dilation).
+                for (y in 0 until 256) setPixel(96, y, Color.rgb(200, 200, 200))
+            }
+        try {
+            assertEquals(
+                AerialTileFilter.Empty,
+                filterAerialTileBorder(encode(halfTranspHalfWhite, Bitmap.CompressFormat.PNG), AerialBorderColor.White),
+            )
+            val filtered =
+                filterAerialTileBorder(
+                    encode(transpEdgeThenWhiteThenPhoto, Bitmap.CompressFormat.PNG),
+                    AerialBorderColor.White,
+                ) as AerialTileFilter.TransparentPng
+            val decoded = BitmapFactory.decodeByteArray(filtered.bytes, 0, filtered.bytes.size)
+            try {
+                assertEquals(0, Color.alpha(decoded.getPixel(8, 128)))
+                assertEquals(0, Color.alpha(decoded.getPixel(50, 128)))
+                assertEquals(0, Color.alpha(decoded.getPixel(96, 128)))
+                assertEquals(255, Color.alpha(decoded.getPixel(120, 128)))
+            } finally {
+                decoded.recycle()
+            }
+        } finally {
+            halfTranspHalfWhite.recycle()
+            transpEdgeThenWhiteThenPhoto.recycle()
+        }
+    }
 }

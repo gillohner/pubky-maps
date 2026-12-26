@@ -678,9 +678,31 @@ class OfflineMapResourcesTest {
             val engine =
                 MockEngine { request ->
                     when (request.url.toString()) {
-                        ignBlank -> respond(blankBytes, HttpStatusCode.OK, headersOf(HttpHeaders.CacheControl, "max-age=60"))
-                        ignPartlyBlank -> respond(partialBytes, HttpStatusCode.OK, headersOf(HttpHeaders.CacheControl, "max-age=60"))
-                        else -> respond(realBytes, HttpStatusCode.OK)
+                        ignBlank -> {
+                            respond(
+                                blankBytes,
+                                HttpStatusCode.OK,
+                                headersOf(
+                                    HttpHeaders.ContentType to listOf("image/jpeg"),
+                                    HttpHeaders.CacheControl to listOf("max-age=60"),
+                                ),
+                            )
+                        }
+
+                        ignPartlyBlank -> {
+                            respond(
+                                partialBytes,
+                                HttpStatusCode.OK,
+                                headersOf(
+                                    HttpHeaders.ContentType to listOf("image/jpeg"),
+                                    HttpHeaders.CacheControl to listOf("max-age=60"),
+                                ),
+                            )
+                        }
+
+                        else -> {
+                            respond(realBytes, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("image/jpeg")))
+                        }
                     }
                 }
             val provider =
@@ -704,23 +726,121 @@ class OfflineMapResourcesTest {
             assertTrue(provider.accepts(ServerDefaults.PNOA_SPAIN_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.USGS_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.POLAND_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.VENETO_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.FINLAND_MML_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.STOCKHOLM_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.ACT_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.MELBOURNE_URL, MapResourceKind.Tile))
-            assertFalse(provider.accepts(ServerDefaults.BERLIN_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.SAO_PAULO_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.RIO_URL, MapResourceKind.Tile))
+            // WMS endpoints without blank-border filtering are still accepted so HTTP 200 XML errors fail cleanly.
+            assertTrue(provider.accepts(ServerDefaults.BERLIN_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.ITALY_PCN_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.SAXONY_ANHALT_URL, MapResourceKind.Tile))
+            assertFalse(provider.accepts(ServerDefaults.LOMBARDY_URL, MapResourceKind.Tile))
+            assertFalse(provider.accepts(ServerDefaults.TORONTO_URL, MapResourceKind.Tile))
             assertFalse(provider.accepts(ServerDefaults.JAPAN_GSI_URL, MapResourceKind.Tile))
             assertFalse(provider.accepts(ServerDefaults.NSW_URL, MapResourceKind.Tile))
-            assertFalse(provider.accepts(ServerDefaults.HAMBURG_URL, MapResourceKind.Tile))
-            assertFalse(provider.accepts(ServerDefaults.LOMBARDY_URL, MapResourceKind.Tile))
-            assertFalse(provider.accepts(ServerDefaults.ITALY_PCN_URL, MapResourceKind.Tile))
-            assertFalse(provider.accepts(ServerDefaults.TORONTO_URL, MapResourceKind.Tile))
-            assertFalse(provider.accepts(ServerDefaults.SAO_PAULO_URL, MapResourceKind.Tile))
             assertFalse(provider.accepts("https://data.geopf.fr/wmts?LAYER=GEOGRAPHICALGRIDSYSTEMS", MapResourceKind.Tile))
             assertFalse(provider.accepts(sentinelTile, MapResourceKind.Tile))
 
             assertIs<MapResourceLoad.NoContent>(provider.load(offline = false, url = ignBlank, style = false))
             val partialLoad = assertIs<MapResourceLoad.Bytes>(provider.load(offline = false, url = ignPartlyBlank, style = false))
             assertContentEquals(pngBytes, partialLoad.bytes)
+        }
+
+    @Test
+    fun wmsRasterTileReturningHttp200XmlErrorFailsAsServerInsteadOfCaching() =
+        runTest {
+            val italyTile =
+                "https://wms.pcn.minambiente.it/ogc?MAP=/ms_ogc/WMS_v1.3/raster/ortofoto_colore_12.map&" +
+                    "LAYERS=OI.ORTOIMMAGINI.2012.32&SERVICE=WMS&REQUEST=GetMap&FORMAT=image/png&BBOX=0,0,1,1"
+            val customWms = "https://wms.example.org/ows?SERVICE=WMS&REQUEST=GetMap&LAYERS=ortho&BBOX=0,0,1,1"
+            val xmlError =
+                """
+                <?xml version='1.0' encoding="ISO-8859-1" standalone="no" ?>
+                <ServiceExceptionReport version="1.3.0">
+                <ServiceException>msShapefileOpen(): Unable to access file.</ServiceException>
+                </ServiceExceptionReport>
+                """.trimIndent()
+            val engine =
+                MockEngine { request ->
+                    when (request.url.toString()) {
+                        italyTile -> {
+                            respond(
+                                xmlError,
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType to listOf("text/xml; charset=ISO-8859-1")),
+                            )
+                        }
+
+                        customWms -> {
+                            respond(
+                                xmlError,
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType to listOf("application/vnd.ogc.se_xml")),
+                            )
+                        }
+
+                        else -> {
+                            respond(
+                                byteArrayOf(1, 2, 3),
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType to listOf("application/octet-stream")),
+                            )
+                        }
+                    }
+                }
+            val provider =
+                OfflineMapResources(
+                    { HttpClient(engine) { expectSuccess = false } },
+                    downloading = { false },
+                    clock = clock,
+                    offlineMode = { false },
+                )
+            assertTrue(provider.accepts(italyTile, MapResourceKind.Tile))
+            assertTrue(provider.accepts(customWms, MapResourceKind.Tile))
+
+            val italyFailed = assertIs<MapResourceLoad.Failed>(provider.load(offline = false, url = italyTile, style = false))
+            assertEquals(MapResourceError.Server, italyFailed.reason)
+            val customFailed = assertIs<MapResourceLoad.Failed>(provider.load(offline = false, url = customWms, style = false))
+            assertEquals(MapResourceError.Server, customFailed.reason)
+            val octetStreamOk =
+                assertIs<MapResourceLoad.Bytes>(
+                    provider.load(
+                        offline = false,
+                        url = "https://wms.example.org/ows?SERVICE=WMS&REQUEST=GetMap&LAYERS=ok&BBOX=0,0,1,1",
+                        style = false,
+                    ),
+                )
+            assertContentEquals(byteArrayOf(1, 2, 3), octetStreamOk.bytes)
+
+            // Vector tiles during a download (.mvt or extensionless VersaTiles) are never rejected as non-image.
+            val vectorEngine =
+                MockEngine {
+                    respond(
+                        byteArrayOf(9, 8, 7),
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentType to listOf("application/vnd.mapbox-vector-tile")),
+                    )
+                }
+            val downloadingProvider =
+                OfflineMapResources(
+                    { HttpClient(vectorEngine) { expectSuccess = false } },
+                    downloading = { true },
+                    clock = clock,
+                    offlineMode = { false },
+                )
+            for (vectorUrl in listOf(
+                "https://tiles.example.org/14/8620/5738.mvt",
+                "https://tiles.versatiles.org/tiles/osm/14/8620/5738",
+            )) {
+                val vectorLoad =
+                    assertIs<MapResourceLoad.Bytes>(
+                        downloadingProvider.load(offline = true, url = vectorUrl, style = false, tile = true),
+                    )
+                assertContentEquals(byteArrayOf(9, 8, 7), vectorLoad.bytes)
+            }
         }
 
     @Test
@@ -732,7 +852,7 @@ class OfflineMapResourcesTest {
             val engine =
                 MockEngine { request ->
                     if (request.url.toString() == pdokReal) {
-                        respond(realBytes, HttpStatusCode.OK)
+                        respond(realBytes, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("image/jpeg")))
                     } else {
                         respond("Not found", HttpStatusCode.NotFound)
                     }
@@ -760,7 +880,7 @@ class OfflineMapResourcesTest {
             val engine =
                 MockEngine { request ->
                     requested += request.url.toString()
-                    respond(byteArrayOf(7, 8, 9), HttpStatusCode.OK)
+                    respond(byteArrayOf(7, 8, 9), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("image/jpeg")))
                 }
             val withoutRewrite =
                 OfflineMapResources(
