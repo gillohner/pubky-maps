@@ -57,6 +57,9 @@ SELECT list FROM phone_list;
 putList:
 INSERT OR REPLACE INTO phone_list(uri, list) VALUES (?, ?);
 
+deleteList:
+DELETE FROM phone_list WHERE uri = ?;
+
 flag:
 SELECT name FROM flag WHERE name = ?;
 

@@ -2342,4 +2342,184 @@ class WriteControllerTest {
             assertEquals(emptySet(), restarted.hiddenOverture.value)
             assertEquals(emptySet(), phone.read().hiddenOverture)
         }
+
+    @Test
+    fun createEmptyCollectionWorksOnPhoneAndHomeserver() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            writer.createList(target = null, name = "Weekend", kept = Kept.Phone, description = "Places to visit")
+            runCurrent()
+            val phoneMade =
+                writer.own.value.lists
+                    .single { it.kept == Kept.Phone }
+            assertEquals("Weekend", phoneMade.name)
+            assertEquals("Places to visit", phoneMade.description)
+            assertEquals(emptyList(), phoneMade.items)
+            assertEquals(listOf(phoneMade), phone.read().lists)
+
+            writer.createList(target = null, name = "Public spots", kept = Kept.Public, description = "")
+            runCurrent()
+            val publicMade =
+                writer.own.value.lists
+                    .single { it.kept == Kept.Public }
+            assertEquals(emptyList(), publicMade.items)
+            assertTrue(writer.publicWritesExplained.value)
+            assertTrue(store.names.isEmpty(), "empty collection creation keeps no blank place label")
+            assertTrue(writes.builds.any { it == "list(Public spots, [], private=false)" })
+        }
+
+    @Test
+    fun aCollectionMadeAfterADeletionInTheSameMomentReplacesNoOther() =
+        runTest {
+            account.value = AccountState.SignedOut()
+            val writer = controller()
+            for (name in listOf("First", "Second")) writer.createList(target = null, name = name, kept = Kept.Phone)
+            runCurrent()
+            writer.deleteList(phone.data.lists.single { it.name == "First" })
+            writer.createList(target = null, name = "Third", kept = Kept.Phone)
+            runCurrent()
+
+            assertEquals(listOf("Second", "Third"), phone.read().lists.map { it.name })
+            assertEquals(
+                2,
+                writer.own.value.lists
+                    .distinctBy { it.uri }
+                    .size,
+            )
+        }
+
+    @Test
+    fun deleteCollectionRemovesFromPhoneOrHomeserverAndSurvivesInFlightScan() =
+        runTest {
+            val phoneList = OwnList("phone:1", Kept.Phone, "Phone walk", emptyList())
+            phone.putList(phoneList)
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(coffeeList), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+            assertEquals(
+                setOf(phoneList.uri, coffeeList.uri),
+                writer.own.value.lists
+                    .map { it.uri }
+                    .toSet(),
+            )
+
+            writer.deleteList(phoneList)
+            runCurrent()
+            assertTrue(phone.read().lists.isEmpty())
+            assertEquals(
+                listOf(coffeeList.uri),
+                writer.own.value.lists
+                    .map { it.uri },
+            )
+            assertEquals("Deleted “Phone walk”.", messages.last())
+
+            // Hold a homeserver scan while deleting the public collection so the stale scan cannot resurrect it.
+            val scanGate = CompletableDeferred<Unit>()
+            writes.listGate = scanGate
+            writer.refreshLists()
+            runCurrent()
+            writer.deleteList(coffeeList)
+            runCurrent()
+            assertTrue(
+                writer.own.value.lists
+                    .isEmpty(),
+            )
+            assertTrue(writes.calls.any { it == "deleteList(${coffeeList.uri})" })
+            assertTrue(store.lists().isEmpty())
+            assertEquals("Deleted “Coffee”.", messages.last())
+
+            scanGate.complete(Unit)
+            runCurrent()
+            assertTrue(
+                writer.own.value.lists
+                    .isEmpty(),
+            )
+            assertTrue(store.lists().isEmpty())
+        }
+
+    @Test
+    fun failedDeleteCollectionReportsPlainErrorAndKeepsCollectionAcrossConcurrentScan() =
+        runTest {
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(coffeeList), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            // Hold both the scan and the delete call so the scan completes while DeleteList is still queued.
+            val scanGate = CompletableDeferred<Unit>()
+            val deleteGate = CompletableDeferred<Unit>()
+            writes.listGate = scanGate
+            writer.refreshLists()
+            runCurrent()
+            writes.listGate = null
+            writes.gate = deleteGate
+            writes.failures.addLast(CoreFailure.Other("not allowed"))
+            writer.deleteList(coffeeList)
+            runCurrent()
+            assertTrue(
+                writer.own.value.lists
+                    .isEmpty(),
+            )
+
+            scanGate.complete(Unit)
+            runCurrent()
+            // Still hidden while DeleteList is in flight, but kept in store until confirmed.
+            assertTrue(
+                writer.own.value.lists
+                    .isEmpty(),
+            )
+            assertEquals(listOf(coffeeList.uri), store.lists().map { it.uri })
+
+            deleteGate.complete(Unit)
+            runCurrent()
+            assertTrue("Couldn't delete the collection “Coffee”: not allowed" in messages)
+            assertEquals(
+                listOf(coffeeList.uri),
+                writer.own.value.lists
+                    .map { it.uri },
+            )
+        }
+
+    @Test
+    fun removeFromCollectionWithNullSummaryPreservesPartialFlagForUndo() =
+        runTest {
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(coffeeList), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            writer.addToList(
+                WriteTarget(target.uri, target.name, summary = "Zürich", summaryPartial = true),
+                coffeeList,
+            )
+            runCurrent()
+            assertTrue(store.placeSummaries.getValue(target.uri).partial)
+
+            // Matches SavedRoute's onRemoveFromList target (summary = null so partial is preserved).
+            val removeTarget = WriteTarget(target.uri, target.name, summary = null)
+            writer.removeFromList(removeTarget, setOf(target.uri), coffeeList)
+            runCurrent()
+            assertTrue(store.placeSummaries.getValue(target.uri).partial)
+
+            writer.addToList(removeTarget, coffeeList)
+            runCurrent()
+            assertTrue(store.placeSummaries.getValue(target.uri).partial)
+            assertEquals("Zürich", writer.own.value.summaries[target.uri])
+        }
 }

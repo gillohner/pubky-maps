@@ -52,6 +52,8 @@ interface WriteStore {
 
     fun putList(list: OwnList)
 
+    fun deleteList(uri: String)
+
     fun otherPosts(private: Boolean): List<String>
 
     fun addOtherPosts(
@@ -162,6 +164,10 @@ class SqlWriteStore(
         queries.putOwnList(list.uri, if (list.kept == Kept.Private) 1L else 0L, storeJson.encodeToString(OwnList.serializer(), list))
     }
 
+    override fun deleteList(uri: String) {
+        queries.deleteOwnList(uri)
+    }
+
     override fun otherPosts(private: Boolean): List<String> = queries.otherPosts(if (private) 1L else 0L).executeAsList()
 
     override fun addOtherPosts(
@@ -234,6 +240,8 @@ interface PhoneStore {
 
     fun putList(list: OwnList)
 
+    fun deleteList(uri: String)
+
     /** Marks [place] (a `geo:` link) as saved from the page of a point of its own ([PhoneData.pointPlaces]). */
     fun putPointPlace(place: String)
 
@@ -292,6 +300,10 @@ class SqlPhoneStore(
 
     override fun putList(list: OwnList) {
         queries.putList(list.uri, storeJson.encodeToString(OwnList.serializer(), list))
+    }
+
+    override fun deleteList(uri: String) {
+        queries.deleteList(uri)
     }
 
     override fun putPointPlace(place: String) {

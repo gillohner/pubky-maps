@@ -116,6 +116,9 @@ interface PubkyWrites {
         remove: Boolean,
     ): OwnList
 
+    /** Deletes the collection post at [listUri] with every version of it; one that is gone is no error. */
+    suspend fun deleteList(listUri: String)
+
     /** The user's lists in `/pub` (or [private]: `/priv`), reading no post in [skip]. */
     suspend fun lists(
         private: Boolean,

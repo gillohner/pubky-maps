@@ -838,30 +838,36 @@ class WriteController(
     }
 
     /**
-     * Creates a list named [name] holding the place, kept where [kept] says (the user's Lists choice
-     * unless they picked another for this list), with [description] unless it is blank. Both are trimmed
-     * with the spec's whitespace; a blank name, which the form does not let through, creates nothing.
+     * Creates a list named [name] holding [target] when given (or empty when [target] is null), kept
+     * where [kept] says (the user's Lists choice unless they picked another for this list), with
+     * [description] unless it is blank. Both are trimmed with the spec's whitespace; a blank name,
+     * which the form does not let through, creates nothing.
      */
     fun createList(
-        target: WriteTarget,
+        target: WriteTarget?,
         name: String,
         kept: Kept,
         description: String = "",
     ) = enqueue {
         val title = listName(name) ?: return@enqueue
-        keepPointPage(target)
+        if (target != null) keepPointPage(target)
         val about = listDescription(description)
         if (kept == Kept.Phone) {
-            val id = "${now()}-${phoneData.lists.size}"
-            val place = normalize(target.uri)
+            val at = now()
+            // A deleted collection frees its number, so the count alone could name one that is still there.
+            val id =
+                generateSequence(phoneData.lists.size) { it + 1 }
+                    .map { "$at-$it" }
+                    .first { candidate -> phoneData.lists.none { it.uri == OwnList.PHONE_PREFIX + candidate } }
+            val place = target?.let { normalize(it.uri) }
             val list =
                 OwnList(
                     uri = OwnList.PHONE_PREFIX + id,
                     kept = Kept.Phone,
                     name = title,
-                    items = listOf(place),
-                    names = listOfNotNull(target.name?.let { place to it }).toMap(),
-                    points = listOfNotNull(target.point?.let { place to it }).toMap(),
+                    items = listOfNotNull(place),
+                    names = if (place != null && target.name != null) mapOf(place to target.name) else emptyMap(),
+                    points = if (place != null && target.point != null) mapOf(place to target.point) else emptyMap(),
                     description = about,
                 )
             io { phone.putList(list) }
@@ -869,12 +875,30 @@ class WriteController(
             publish()
         } else {
             val private = kept == Kept.Private
-            val built = build { core, author -> core.buildList(author, title, about, listOf(target.uri), private) } ?: return@enqueue
-            val added = add(target, WriteOp.CreateList(target.uri, title, private, built.path, built.uri, built.json, about))
+            val places = if (target != null) listOf(target.uri) else emptyList()
+            val built = build { core, author -> core.buildList(author, title, about, places, private) } ?: return@enqueue
+            val writeTarget = target ?: WriteTarget("", null)
+            val added =
+                add(writeTarget, WriteOp.CreateList(target?.uri.orEmpty(), title, private, built.path, built.uri, built.json, about))
             if (added && kept == Kept.Public) markPublicWritesExplainedNow()
             send()
         }
     }
+
+    /** Deletes [list] from this phone or queues deleting it from the user's homeserver. */
+    fun deleteList(list: OwnList) =
+        enqueue {
+            if (list.kept == Kept.Phone) {
+                io { phone.deleteList(list.uri) }
+                phoneData = phoneData.copy(lists = phoneData.lists.filterNot { it.uri == list.uri })
+                publish()
+                tell("Deleted “${list.name}”.")
+            } else {
+                if (!add(WriteTarget("", null), WriteOp.DeleteList(list = list.uri, name = list.name))) return@enqueue
+                tell("Deleted “${list.name}”.")
+                send()
+            }
+        }
 
     /**
      * Keeps on the phone whether the place [target] is saved or listed from is a point of its own
@@ -979,25 +1003,27 @@ class WriteController(
                 if (ops.size == 1) listOf(store.enqueue(ops.single())) else store.enqueueAll(ops)
             }
         queue = queue + queuedOps
-        // By the core's spelling: the homeserver's copy comes back spelled so, not as the link was opened.
-        val place = normalize(target.uri)
-        val name = target.name
-        if (name != null && labels[place] != name) {
-            io { store.putLabel(place, name) }
-            labels = labels + (place to name)
-        }
-        val point = target.point
-        if (point != null && points[place] != point) {
-            io { store.putPoint(place, point) }
-            points = points + (place to point)
-        }
-        // As in [remember]: a full summary kept stays, so a page with less to say (offline, no card) does not
-        // replace it; a partial one is replaced by a full one.
-        val summary = target.summary
-        if (summary != null && summaries[place].replacedBy(summary, target.summaryPartial)) {
-            val kept = KeptSummary(summary, target.summaryPartial)
-            io { store.putSummary(place, kept) }
-            summaries = summaries + (place to kept)
+        if (target.uri.isNotEmpty()) {
+            // By the core's spelling: the homeserver's copy comes back spelled so, not as the link was opened.
+            val place = normalize(target.uri)
+            val name = target.name
+            if (name != null && labels[place] != name) {
+                io { store.putLabel(place, name) }
+                labels = labels + (place to name)
+            }
+            val point = target.point
+            if (point != null && points[place] != point) {
+                io { store.putPoint(place, point) }
+                points = points + (place to point)
+            }
+            // As in [remember]: a full summary kept stays, so a page with less to say (offline, no card) does not
+            // replace it; a partial one is replaced by a full one.
+            val summary = target.summary
+            if (summary != null && summaries[place].replacedBy(summary, target.summaryPartial)) {
+                val kept = KeptSummary(summary, target.summaryPartial)
+                io { store.putSummary(place, kept) }
+                summaries = summaries + (place to kept)
+            }
         }
         publish()
         return true
@@ -1141,13 +1167,17 @@ class WriteController(
                     op.uri,
                     if (op.private) Kept.Private else Kept.Public,
                     op.name,
-                    listOf(normalize(op.place)),
+                    if (op.place.isEmpty()) emptyList() else listOf(normalize(op.place)),
                     description = op.description,
                 )
             }
 
             is WriteOp.EditList -> {
                 core.editList(op.list, op.place, op.remove)
+            }
+
+            is WriteOp.DeleteList -> {
+                core.deleteList(op.list)
             }
         }
     }
@@ -1253,6 +1283,13 @@ class WriteController(
                 }
             }
 
+            is WriteOp.DeleteList -> {
+                io { store.deleteList(op.list) }
+                lists = lists.filterNot { it.uri == op.list }
+                editedLists = editedLists - op.list
+                if (listsJob?.isActive == true) listsSinceScan = listsSinceScan - op.list
+            }
+
             is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
         }
         confirmed = confirmed + Confirmed(op, at, uri = result as? String)
@@ -1299,17 +1336,27 @@ class WriteController(
         if (made != generation) return
         listsJob = null
         listsLoading = false
+        // Only confirmed deletes stay out of a concurrent scan: a queued DeleteList already hides the
+        // collection via ownData(), and keeping it in store/lists lets a refused delete reappear.
+        val deleted =
+            confirmed
+                .map { it.op }
+                .filterIsInstance<WriteOp.DeleteList>()
+                .map { it.list }
+                .toSet()
         val scans = listOf(false to public?.getOrNull(), true to private?.getOrNull())
         scans.forEach { (isPrivate, scan) ->
             if (scan == null) return@forEach
             // A list written while the scan ran is newer than what the scan read.
-            val written = listsSinceScan.values.filter { (it.kept == Kept.Private) == isPrivate }
+            val written = listsSinceScan.values.filter { (it.kept == Kept.Private) == isPrivate && it.uri !in deleted }
             // A list whose folder could not be read now stays as last known.
             val unread =
                 lists.filter { known ->
-                    (known.kept == Kept.Private) == isPrivate && listAddress(known.uri)?.second in scan.unreadPostIds
+                    (known.kept == Kept.Private) == isPrivate &&
+                        known.uri !in deleted &&
+                        listAddress(known.uri)?.second in scan.unreadPostIds
                 }
-            val found = scan.lists + unread.filterNot { kept -> scan.lists.any { it.uri == kept.uri } }
+            val found = scan.lists.filterNot { it.uri in deleted } + unread.filterNot { kept -> scan.lists.any { it.uri == kept.uri } }
             val merged = found.filterNot { list -> written.any { it.uri == list.uri } } + written
             io {
                 store.replaceLists(isPrivate, merged)
@@ -1536,6 +1583,7 @@ internal fun failedText(
             is WriteOp.Unsave -> "remove the bookmark"
             is WriteOp.CreateList -> "create the collection “${op.name}”"
             is WriteOp.EditList -> if (op.remove) "remove the place from the collection" else "add the place to the collection"
+            is WriteOp.DeleteList -> "delete the collection “${op.name}”"
         }
     return "Couldn't $what" + (reason?.let { ": $it" } ?: ".")
 }

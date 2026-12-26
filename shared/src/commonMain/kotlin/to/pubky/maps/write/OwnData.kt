@@ -220,6 +220,7 @@ internal fun ownData(
     val typedPosts = mutableListOf<OwnTypedPost>()
     val deletedTypedPosts = mutableSetOf<String>()
     val sentTypedPostDeletes = mutableSetOf<String>()
+    val deletedLists = mutableSetOf<String>()
     val named = labels.mapKeys { normalize(it.key) }
     phone.saved.forEach {
         val place = normalize(it.place)
@@ -271,6 +272,10 @@ internal fun ownData(
                     sentTypedPostDeletes += op.uri
                 }
 
+                op is WriteOp.DeleteList -> {
+                    deletedLists += op.list
+                }
+
                 // Lists sent are stored as the homeserver returned them (in [lists]).
                 op is WriteOp.CreateList || op is WriteOp.EditList -> {}
 
@@ -305,6 +310,10 @@ internal fun ownData(
                     deletedTypedPosts += op.uri
                 }
 
+                is WriteOp.DeleteList -> {
+                    deletedLists += op.list
+                }
+
                 else -> {
                     apply(op, pending = true, tags, saved, ownLists, named, points, summaries, normalize)
                 }
@@ -320,7 +329,7 @@ internal fun ownData(
             saved.values
                 .map { if (it.place in pointPlaces) it.copy(pointPage = true) else it }
                 .sortedBy { (it.name ?: it.place).lowercase() },
-        lists = ownLists.values.toList(),
+        lists = ownLists.values.filterNot { it.uri in deletedLists },
         posts = posts.sortedByDescending { it.at },
         typedPosts = typedPosts.filterNot { it.uri in deletedTypedPosts }.sortedByDescending { it.at },
         deletedTypedPosts = deletedTypedPosts,
@@ -376,7 +385,7 @@ private fun apply(
                     op.uri,
                     if (op.private) Kept.Private else Kept.Public,
                     op.name,
-                    listOf(place),
+                    if (op.place.isEmpty()) emptyList() else listOf(place),
                     pending = pending,
                     description = op.description,
                 )
@@ -388,7 +397,7 @@ private fun apply(
             lists[op.list] = list.copy(items = items, pending = list.pending || pending)
         }
 
-        is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
+        is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost, is WriteOp.DeleteList -> {}
     }
 }
 

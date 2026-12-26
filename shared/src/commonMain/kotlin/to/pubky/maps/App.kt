@@ -743,6 +743,7 @@ private fun AppNavigation(
                 onOpenAllBookmarks = writes?.let { { navController.open(SavedDestination(bookmarks = true)) } },
                 onOpenCollection = writes?.let { { uri -> navController.open(SavedDestination(collection = uri)) } },
                 onOpenAllCollections = writes?.let { { navController.open(SavedDestination()) } },
+                settings = settings,
                 updateReady = updatesState?.readyToInstall != null,
             )
         }
@@ -1049,6 +1050,8 @@ private fun AppNavigation(
                     onMissingCollection = {
                         if (navController.currentBackStackEntry == entry) navController.popBackStack()
                     },
+                    settings = settings,
+                    allowCollectionEdits = !pickForRoute,
                 )
             }
         }

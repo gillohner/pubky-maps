@@ -70,6 +70,9 @@ class CollectionOtherLinksTest {
                     onBack = {},
                     // The page's GPX icon in the shots, as on the phone.
                     onShareFile = {},
+                    onCreateList = { _, _, _ -> },
+                    onRemoveFromList = { _, _, _ -> },
+                    onDeleteList = {},
                 )
             }
         }

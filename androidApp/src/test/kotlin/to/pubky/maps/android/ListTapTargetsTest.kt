@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
@@ -145,19 +146,32 @@ class ListTapTargetsTest {
     fun bookmarks() {
         val overview =
             count {
-                SavedScreen(SavedScreenState(places = places, lists = lists, signedIn = true), onOpen = { _, _ -> }, onBack = {})
+                SavedScreen(
+                    SavedScreenState(places = places, lists = lists, signedIn = true),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onCreateList = { _, _, _ -> },
+                    onRemoveFromList = { _, _, _ -> },
+                    onDeleteList = {},
+                )
             }
         val overviewBadges = badges()
         compose.onNodeWithText("Bookmarked places").performClick()
         compose.waitForIdle()
         val bookmarked = tapTargets()
         val bookmarkedBadges = badges()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Coffee in Zürich").performClick()
+        compose.waitForIdle()
+        val collection = tapTargets()
         // The page's line says once where its rows are kept; a row is marked only where it differs.
         assertEquals(2, overviewBadges)
         assertEquals(3, bookmarkedBadges)
-        // Back, Bookmarked places, two collections; Back and the five places.
-        assertEquals(4, overview)
+        // Back, Bookmarked places, New collection, two collections; Back and the five places;
+        // Back, Delete collection, the place row and its Remove icon.
+        assertEquals(5, overview)
         assertEquals(6, bookmarked)
+        assertEquals(4, collection)
     }
 
     private companion object {

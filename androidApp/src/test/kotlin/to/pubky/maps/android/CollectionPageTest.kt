@@ -7,8 +7,13 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -18,6 +23,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,6 +35,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.AccountTake
 import to.pubky.maps.write.Kept
@@ -33,6 +44,8 @@ import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.SavedRow
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
+import to.pubky.maps.write.WriteMessage
+import to.pubky.maps.write.explanation
 
 /**
  * A collection on the Bookmarks page opens as its own page, as Google Maps, CoMaps and OsmAnd open a
@@ -40,6 +53,7 @@ import to.pubky.maps.write.SavedScreenState
  * system back return to the Bookmarks page, and the next system back leaves it.
  */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w412dp-h915dp")
 class CollectionPageTest {
     @get:Rule
@@ -353,4 +367,235 @@ class CollectionPageTest {
         compose.onNode(hasText("Coffee in Zürich") and hasClickAction()).assertIsDisplayed()
         compose.onAllNodesWithText("Collection 1").assertCountEquals(0)
     }
+
+    @Test
+    fun collectionPageExplainsStorageRemoveShowsUndoAndDeleteAsksFirst() {
+        var lists by mutableStateOf(listOf(coffee, museums.copy(otherItems = 2)))
+        val messages = MutableSharedFlow<WriteMessage>(extraBufferCapacity = 4)
+        var deleted: OwnList? = null
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SavedScreen(
+                    state = state(lists),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    writeMessages = messages,
+                    onRemoveFromList = { place, _, list ->
+                        lists = lists.map { if (it.uri == list.uri) it.copy(items = it.items - place) else it }
+                        messages.tryEmit(
+                            WriteMessage("Removed from “${list.name}”.", "Undo") {
+                                lists = lists.map { if (it.uri == list.uri) it.copy(items = it.items + place) else it }
+                            },
+                        )
+                    },
+                    onDeleteList = { list ->
+                        deleted = list
+                        lists = lists.filterNot { it.uri == list.uri }
+                    },
+                )
+            }
+        }
+        compose.onNode(hasText("Coffee in Zürich") and hasClickAction()).performClick()
+        compose.onNodeWithText(Kept.Phone.explanation).assertExists()
+
+        // Remove place and Undo restores it.
+        compose.onNodeWithContentDescription("Remove Conditorei Schober from Coffee in Zürich").performClick()
+        compose.onAllNodesWithText("Conditorei Schober").assertCountEquals(0)
+        compose.onNodeWithText("Removed from “Coffee in Zürich”.").assertExists()
+        compose.onNodeWithText("Undo").performClick()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+
+        // Cancel delete keeps collection; confirm deletes it and returns to overview.
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNode(hasText("Museums") and hasClickAction()).performClick()
+        compose.onNodeWithText(Kept.Public.explanation).assertExists()
+        compose.onNodeWithContentDescription("Delete collection").performClick()
+        compose.onNodeWithText("Delete “Museums”?").assertExists()
+        compose.onNodeWithText("2 other links from other Pubky apps", substring = true).assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Delete “Museums”?").assertDoesNotExist()
+        assertEquals(null, deleted)
+
+        compose.onNodeWithContentDescription("Delete collection").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(museums.uri, deleted?.uri)
+        compose.onNodeWithText("Bookmarked places").assertExists()
+        compose.onAllNodesWithText("Museums").assertCountEquals(0)
+    }
+
+    @Test
+    fun newCollectionRowOpensNewCollectionPageAndCreatesCollection() {
+        var created: Triple<String, String, Kept>? = null
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SavedScreen(
+                    state = state().copy(keptChoices = listOf(Kept.Phone, Kept.Private, Kept.Public), defaultKept = Kept.Private),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onCreateList = { name, desc, kept -> created = Triple(name, desc, kept) },
+                )
+            }
+        }
+        compose.onNodeWithText("New collection").performClick()
+        compose.onNodeWithText("Create collection").assertIsNotEnabled()
+        compose.onNodeWithText(Kept.Public.explanation).assertExists()
+        compose.onNodeWithText(Kept.Private.explanation).assertExists()
+
+        compose.onNodeWithText("Title").performTextInput("Bakeries")
+        compose.onNodeWithText("Description (optional)").performTextInput("Croissants")
+        compose.onNodeWithText("Public").performClick()
+        compose.onNodeWithText("Create collection").assertIsEnabled().performClick()
+
+        assertEquals(Triple("Bakeries", "Croissants", Kept.Public), created)
+        compose.onNodeWithText("Create collection").assertDoesNotExist()
+    }
+
+    @Test
+    fun deleteConfirmationClearsWhenCollectionDisappearsSoItNeverReopensUnprompted() {
+        var lists by mutableStateOf(listOf(museums))
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SavedScreen(
+                    state = state(lists),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onDeleteList = {},
+                )
+            }
+        }
+        compose.onNode(hasText("Museums") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("Delete collection").performClick()
+        compose.onNodeWithText("Delete “Museums”?").assertExists()
+
+        lists = emptyList()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete “Museums”?").assertDoesNotExist()
+
+        lists = listOf(museums)
+        compose.waitForIdle()
+        compose.onNode(hasText("Museums") and hasClickAction()).performClick()
+        compose.onNodeWithText("Delete “Museums”?").assertDoesNotExist()
+    }
+
+    @Test
+    fun newCollectionPageKeepsDescriptionFocusAcrossRestoreAndCloseReturnsFocusToRow() {
+        val restore = StateRestorationTester(compose)
+        restore.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SavedScreen(
+                    state = state(),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onCreateList = { _, _, _ -> },
+                )
+            }
+        }
+        compose.onNodeWithText("New collection").performClick()
+        val title = hasText("Title") and hasSetTextAction()
+        val description = hasText("Description (optional)") and hasSetTextAction()
+        compose.onNode(description).performClick()
+        compose.onNode(description).performTextInput("Cafés")
+        compose.onNode(description).assertIsFocused()
+
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNode(title).assertIsNotFocused()
+        compose.onNode(hasText("Cafés") and hasSetTextAction()).assertExists()
+
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.onNode(hasText("New collection") and hasClickAction()).assertIsFocused()
+    }
+
+    @Test
+    fun routePickerModeHidesCollectionEditsAndBookmarksOverviewKeepsPoint() {
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SavedScreen(
+                    state = state().copy(points = mapOf(schober to GeoPoint(47.37, 8.54))),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                )
+            }
+        }
+        compose.onNodeWithText("New collection").assertDoesNotExist()
+        compose.onNode(hasText("Coffee in Zürich") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("Delete collection").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Remove Conditorei Schober from Coffee in Zürich").assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun newPageShot(
+        file: String,
+        dark: Boolean,
+    ) {
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = dark) {
+                SavedScreen(
+                    state = state().copy(keptChoices = listOf(Kept.Phone, Kept.Private, Kept.Public), defaultKept = Kept.Private),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onCreateList = { _, _, _ -> },
+                )
+            }
+        }
+        compose.onNodeWithText("New collection").performClick()
+        compose.waitForIdle()
+        captureScreenRoboImage("screenshots/$file.png")
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun deleteDialogShot(
+        file: String,
+        dark: Boolean,
+    ) {
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = dark) {
+                SavedScreen(
+                    state = state(listOf(museums.copy(otherItems = 2))),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onDeleteList = {},
+                    initialCollection = museums.uri,
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Delete collection").performClick()
+        compose.waitForIdle()
+        captureScreenRoboImage("screenshots/$file.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun newPagePhoneLight() = newPageShot("write-saved-new-collection-phone-light", dark = false)
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-night-mdpi")
+    fun newPagePhoneDark() = newPageShot("write-saved-new-collection-phone-dark", dark = true)
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun newPageTabletLight() = newPageShot("write-saved-new-collection-tablet-light", dark = false)
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
+    fun newPageTabletDark() = newPageShot("write-saved-new-collection-tablet-dark", dark = true)
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi", fontScale = 2f)
+    fun newPageLargeFontPhoneLight() = newPageShot("write-saved-new-collection-large-font-phone-light", dark = false)
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun deleteDialogPhoneLight() = deleteDialogShot("write-saved-delete-collection-phone-light", dark = false)
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-night-mdpi")
+    fun deleteDialogPhoneDark() = deleteDialogShot("write-saved-delete-collection-phone-dark", dark = true)
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun deleteDialogTabletLight() = deleteDialogShot("write-saved-delete-collection-tablet-light", dark = false)
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
+    fun deleteDialogTabletDark() = deleteDialogShot("write-saved-delete-collection-tablet-dark", dark = true)
 }

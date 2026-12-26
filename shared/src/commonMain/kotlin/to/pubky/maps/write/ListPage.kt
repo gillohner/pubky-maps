@@ -1,11 +1,5 @@
 package to.pubky.maps.write
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.FocusInteraction
-import androidx.compose.foundation.interaction.Interaction
-import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,20 +7,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,26 +25,14 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.input.InputModeManager
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.launch
-import to.pubky.maps.ui.AppIcons
-import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.SystemBack
 
 /** The spec's limit for a list's name. */
@@ -243,82 +220,6 @@ private fun NoCollectionsLine(loading: Boolean) {
     }
 }
 
-/**
- * The row that opens the New collection form, first among the collections. With [takeFocus] (the form
- * was just closed) it takes the focus as it comes back; [onFocusTaken] then clears that.
- */
-@Composable
-private fun NewCollectionRow(
-    takeFocus: Boolean,
-    onFocusTaken: () -> Unit,
-    onOpen: () -> Unit,
-) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        if (takeFocus) {
-            focus.requestFocus()
-            onFocusTaken()
-        }
-    }
-    val interactions = remember { MutableInteractionSource() }
-    val inputModes = LocalInputModeManager.current
-    val shown = remember(inputModes) { NoFocusInTouchMode(interactions, inputModes) }
-    ListItem(
-        headlineContent = { Text("New collection") },
-        leadingContent = {
-            // In the checkboxes' column, so the names line up under it.
-            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            }
-        },
-        // A clickable takes no focus in touch mode (where Cancel was tapped), so the row says it can:
-        // still one focus target, so a keyboard stops on it once. Its ripple draws the focus only for a
-        // keyboard: after a tap a grey row would look like a press that stuck.
-        modifier =
-            Modifier
-                .focusRequester(focus)
-                .focusProperties { canFocus = true }
-                .indication(shown, ripple())
-                .clickable(interactions, indication = null, role = Role.Button, onClick = onOpen),
-    )
-}
-
-/**
- * [source]'s interactions without focus while the phone is in touch mode, for an indication: the
- * focus is still there for TalkBack, it is only not drawn. Like Android's own focus highlight, it shows
- * when a key turns the phone to keyboard mode and goes when a touch turns it back.
- */
-private class NoFocusInTouchMode(
-    private val source: InteractionSource,
-    private val inputModes: InputModeManager,
-) : InteractionSource {
-    override val interactions: Flow<Interaction> =
-        channelFlow {
-            // Both coroutines run in the collector's (the ripple's, main-thread) scope, one at a time.
-            var focused: FocusInteraction.Focus? = null
-            var drawn: FocusInteraction.Focus? = null
-
-            suspend fun draw() {
-                val wanted = focused.takeIf { inputModes.inputMode != InputMode.Touch }
-                if (wanted == drawn) return
-                val before = drawn
-                // Set before the sends, which may suspend: the other coroutine then sees what is drawn.
-                drawn = wanted
-                before?.let { send(FocusInteraction.Unfocus(it)) }
-                wanted?.let { send(it) }
-            }
-            launch { snapshotFlow { inputModes.inputMode }.collect { draw() } }
-            source.interactions.collect { interaction ->
-                when (interaction) {
-                    is FocusInteraction.Focus -> focused = interaction
-                    is FocusInteraction.Unfocus -> if (interaction.focus == focused) focused = null
-                    else -> send(interaction)
-                }
-                draw()
-            }
-        }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NewCollectionForm(
@@ -363,41 +264,17 @@ private fun NewCollectionForm(
             WriteSectionTitle("New collection", Modifier.weight(1f))
             if (state.newFormClosable) TextButton(onClick = onCancel) { Text("Cancel") }
         }
-        // Counted and checked as the spec reads the name that is sent: a blank one (also one of only the
-        // spec's whitespace, such as U+0085) cannot be created, and an emoji counts once.
-        val nameChars = nameLength(state.newName)
-        OutlinedTextField(
-            value = state.newName,
-            onValueChange = onNewNameChange,
-            label = { Text("Title") },
-            singleLine = true,
-            isError = nameChars > LIST_NAME_MAX,
-            supportingText = { Text(countText(nameChars, LIST_NAME_MAX)) },
-            modifier = Modifier.fillMaxWidth().focusRequester(title).onFocusChanged(fieldFocused),
+        CollectionFormFields(
+            name = state.newName,
+            description = state.newDescription,
+            kept = state.newKept,
+            keptChoices = state.keptChoices,
+            onNameChange = onNewNameChange,
+            onDescriptionChange = onNewDescriptionChange,
+            onKeptChange = keptPicked,
+            titleFocusRequester = title,
+            onFieldFocusChanged = fieldFocused,
         )
-        // Title and Description, as pubky.app's New Collection asks; the description shows under the
-        // collection's name on the Bookmarks page and on pubky.app's collection cards.
-        val descriptionChars = descriptionLength(state.newDescription)
-        OutlinedTextField(
-            value = state.newDescription,
-            onValueChange = onNewDescriptionChange,
-            label = { Text("Description (optional)") },
-            minLines = 2,
-            maxLines = 4,
-            isError = descriptionChars > LIST_DESCRIPTION_MAX,
-            supportingText = { Text(countText(descriptionChars, LIST_DESCRIPTION_MAX)) },
-            modifier = Modifier.fillMaxWidth().onFocusChanged(fieldFocused),
-        )
-        Column(Modifier.selectableGroup()) {
-            state.keptChoices.forEach { kept ->
-                RadioRow(
-                    selected = kept == state.newKept,
-                    title = kept.badgeText,
-                    summary = kept.explanation,
-                    onSelect = { keptPicked(kept) },
-                )
-            }
-        }
         // Where the list goes, once more beside the button that sends it (under it when large text
         // leaves no room beside it).
         FlowRow(
@@ -407,10 +284,7 @@ private fun NewCollectionForm(
         ) {
             Button(
                 onClick = onCreate,
-                enabled =
-                    listName(state.newName) != null &&
-                        nameChars <= LIST_NAME_MAX &&
-                        descriptionChars <= LIST_DESCRIPTION_MAX,
+                enabled = canCreateCollection(state.newName, state.newDescription),
             ) { Text("Create collection with this place") }
             KeptBadge(state.newKept)
         }

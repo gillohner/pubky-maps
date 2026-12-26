@@ -159,6 +159,30 @@ class OwnDataTest {
     }
 
     @Test
+    fun emptyCreateListAndDeleteListUpdateOwnLists() {
+        val kept = OwnList("pubky://me/pub/social/v1/posts/L1", Kept.Public, "Coffee", listOf(OSM))
+        val queuedDeleted = OwnList("pubky://me/pub/social/v1/posts/L2", Kept.Public, "Old", listOf(OSM))
+        val confirmedDeleted = OwnList("pubky://me/priv/social/v1/posts/L3", Kept.Private, "Gone", emptyList())
+        val deleteConfirmed = WriteOp.DeleteList(list = confirmedDeleted.uri, name = confirmedDeleted.name)
+
+        val own =
+            data(
+                lists = listOf(kept, queuedDeleted, confirmedDeleted),
+                confirmed = listOf(Confirmed(deleteConfirmed, at = 10L)),
+                queue =
+                    listOf(
+                        WriteOp.CreateList("", "Empty", true, "/priv/x", NEW_LIST, "{}"),
+                        WriteOp.DeleteList(list = queuedDeleted.uri, name = queuedDeleted.name),
+                    ),
+            )
+
+        val created = own.lists.first { it.uri == NEW_LIST }
+        assertEquals(emptyList(), created.items)
+        assertTrue(created.pending)
+        assertEquals(setOf(kept.uri, NEW_LIST), own.lists.map { it.uri }.toSet())
+    }
+
+    @Test
     fun postsWrittenHereShowNewestFirstUntilNexusHasThem() {
         val post = WriteOp.Post(OSM, "Good", at = 10, path = "/p/P1", uri = "pubky://me/pub/social/v1/posts/P1", json = "{}")
         val sent = Confirmed(post, at = 11, uri = post.uri)

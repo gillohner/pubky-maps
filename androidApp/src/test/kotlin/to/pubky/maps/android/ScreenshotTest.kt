@@ -294,6 +294,7 @@ class ScreenshotTest {
             onOpenAllBookmarks = {},
             onOpenCollection = {},
             onOpenAllCollections = {},
+            onCreateCollection = { _, _, _ -> },
             updateReady = updateReady,
         )
     }

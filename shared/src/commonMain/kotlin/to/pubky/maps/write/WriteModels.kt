@@ -198,7 +198,7 @@ sealed interface WriteOp {
         override val place: String,
     ) : WriteOp
 
-    /** A new list holding [place], built when the user made it. */
+    /** A new list holding [place] (empty string when created without a place), built when the user made it. */
     @Serializable
     @SerialName("list_create")
     data class CreateList(
@@ -218,6 +218,15 @@ sealed interface WriteOp {
         override val place: String,
         val list: String,
         val remove: Boolean,
+    ) : WriteOp
+
+    /** Deletes the collection [list] (every version of it on the homeserver). */
+    @Serializable
+    @SerialName("list_delete")
+    data class DeleteList(
+        override val place: String = "",
+        val list: String,
+        val name: String,
     ) : WriteOp
 }
 

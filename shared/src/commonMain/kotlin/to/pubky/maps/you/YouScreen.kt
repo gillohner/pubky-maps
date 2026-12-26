@@ -14,18 +14,23 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,11 +42,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.Connection
 import to.pubky.maps.account.ProfileAvatar
 import to.pubky.maps.account.Signer
 import to.pubky.maps.account.shortPubkyId
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DataKind
 import to.pubky.maps.map.UpdateDot
 import to.pubky.maps.map.settingsLabel
 import to.pubky.maps.ui.AppIcons
@@ -58,14 +68,19 @@ import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
 import to.pubky.maps.write.KeptLine
+import to.pubky.maps.write.NewCollectionPage
+import to.pubky.maps.write.NewCollectionRow
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.ROW_LINES
 import to.pubky.maps.write.RowText
+import to.pubky.maps.write.WriteMessage
+import to.pubky.maps.write.listStorageChoices
 import to.pubky.maps.write.placeText
 import to.pubky.maps.write.rowFactsText
 import to.pubky.maps.write.rowsToTellApart
 import to.pubky.maps.write.savedLine
+import to.pubky.maps.write.showWriteMessage
 import to.pubky.maps.write.title
 import to.pubky.maps.write.whereText
 
@@ -125,6 +140,8 @@ data class YouUiState(
     val tags: List<YouTagItem> = emptyList(),
     val pendingWrites: Int = 0,
     val refreshing: Boolean = false,
+    val keptChoices: List<Kept> = Kept.entries.toList(),
+    val defaultKept: Kept = Kept.Private,
 )
 
 /** Builds [YouUiState] from [account] and phone/cached [own] data, without network waits. */
@@ -133,6 +150,7 @@ fun youUiState(
     own: OwnData,
     placeLabel: (String) -> String,
     refreshing: Boolean = false,
+    settings: AppSettings? = null,
 ): YouUiState {
     val signedOutOrEnding = account !is AccountState.SignedIn || account.signingOut
     val visibleSaved =
@@ -227,6 +245,9 @@ fun youUiState(
                 )
             }
         }
+    val keptChoices = listStorageChoices(settings, signedIn = !signedOutOrEnding)
+    val preferred = settings?.let { Kept.of(it.storage(DataKind.Lists)) } ?: Kept.Private
+    val defaultKept = if (preferred in keptChoices) preferred else Kept.Phone
     return YouUiState(
         account = account,
         bookmarks = bookmarks,
@@ -235,6 +256,8 @@ fun youUiState(
         tags = tags,
         pendingWrites = if (signedOutOrEnding) 0 else own.pending,
         refreshing = refreshing,
+        keptChoices = keptChoices,
+        defaultKept = defaultKept,
     )
 }
 
@@ -255,6 +278,8 @@ fun YouScreen(
     onOpenAllBookmarks: (() -> Unit)? = null,
     onOpenCollection: ((uri: String) -> Unit)? = null,
     onOpenAllCollections: (() -> Unit)? = null,
+    onCreateCollection: ((name: String, description: String, kept: Kept) -> Unit)? = null,
+    writeMessages: Flow<WriteMessage> = emptyFlow(),
     updateReady: Boolean = false,
 ) {
     val account = state.account
@@ -263,9 +288,33 @@ fun YouScreen(
     val openPlace = onOpenPlace.takeUnless { signedIn?.signingOut == true }
     var showAllPosts by rememberSaveable { mutableStateOf(false) }
     var showAllTags by rememberSaveable { mutableStateOf(false) }
+    var newCollectionOpen by rememberSaveable { mutableStateOf(false) }
+    var focusNewRow by remember { mutableStateOf(false) }
+    val scroll = rememberLazyListState()
     val showSpinner = state.refreshing || signedIn?.refreshing == true || signedIn?.signingOut == true
+    val snackbars = remember { SnackbarHostState() }
+    LaunchedEffect(writeMessages) {
+        writeMessages.collect { message -> launch { snackbars.showWriteMessage(message) } }
+    }
+    if (newCollectionOpen && onCreateCollection != null) {
+        NewCollectionPage(
+            keptChoices = state.keptChoices,
+            defaultKept = state.defaultKept,
+            onCreate = { name, description, kept ->
+                onCreateCollection(name, description, kept)
+                focusNewRow = true
+                newCollectionOpen = false
+            },
+            onClose = {
+                focusNewRow = true
+                newCollectionOpen = false
+            },
+        )
+        return
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
             PageBar(
                 maxWidth = PageWidth,
@@ -293,6 +342,7 @@ fun YouScreen(
     ) { barsPadding ->
         PageColumnBox(barsPadding) { columnPadding ->
             LazyColumn(
+                state = scroll,
                 contentPadding = columnPadding,
                 modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth(),
             ) {
@@ -347,9 +397,24 @@ fun YouScreen(
                 }
 
                 item(key = "collections-header") { SectionHeader("Collections (${state.collections.size})") }
+                if (onCreateCollection != null) {
+                    item(key = "collections-new") {
+                        NewCollectionRow(
+                            takeFocus = focusNewRow,
+                            onFocusTaken = { focusNewRow = false },
+                            onOpen = { newCollectionOpen = true },
+                        )
+                    }
+                }
                 if (state.collections.isEmpty()) {
                     item(key = "collections-empty") {
-                        PageIntro("Collections you make show here. Tap Add to collection on a place's page.")
+                        val hint =
+                            if (onCreateCollection != null) {
+                                "Collections you make show here."
+                            } else {
+                                "Collections you make show here. Tap Add to collection on a place's page."
+                            }
+                        PageIntro(hint)
                     }
                 } else {
                     items(state.collections.take(YOU_PREVIEW_ITEMS), key = { "col:${it.uri}" }) { collection ->
