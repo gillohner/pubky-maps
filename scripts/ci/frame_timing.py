@@ -33,9 +33,10 @@ runner's speed, so a faster or slower runner among the runs is not the path's ow
 whose P99 is at most 32 ms keeps its plain spread: the 32 ms rule is not scaled.
 
 Exit 0: every gated path is within its gate. 1: a path is over its gate. 2: the result file lacks a
-path of the baseline, or a path has no frames. Checked by scripts/ci/frame-timing-check.py.
+path of the baseline (or of --expect when given), or a path has no frames. Checked by
+scripts/ci/frame-timing-check.py.
 
-Usage: frame_timing.py <benchmarkData.json> [<baseline.json>] [--map-stats <logcat.txt>]
+Usage: frame_timing.py <benchmarkData.json> [<baseline.json>] [--expect <p1,p2,...>] [--map-stats <logcat.txt>]
        frame_timing.py --baseline <benchmarkData.json> <benchmarkData.json> <benchmarkData.json>...
 """
 import json
@@ -233,7 +234,7 @@ def map_stats_lines(map_stats):
     return lines
 
 
-def report(result, baseline, map_stats=None):
+def report(result, baseline, map_stats=None, expected=None):
     """(Markdown lines, failures, missing paths)."""
     measured = {name: numbers(frames) for name, frames in paths(result).items()}
     lines = [
@@ -267,7 +268,8 @@ def report(result, baseline, map_stats=None):
             f" {now['frames']} | {was} | {speed} | {verdict} |"
         )
     lines.extend(map_stats_lines(map_stats or {}))
-    missing = sorted(set(baseline) - set(measured))
+    required = set(baseline) if expected is None else set(expected)
+    missing = sorted(required - set(measured))
     return lines, failures, missing
 
 
@@ -289,9 +291,21 @@ def main(argv):
             return 2
         map_stats_path = args[idx + 1]
         del args[idx : idx + 2]
+    expected = None
+    while "--expect" in args:
+        idx = args.index("--expect")
+        if idx + 1 >= len(args):
+            print(__doc__, file=sys.stderr)
+            return 2
+        items = [item.strip() for item in args[idx + 1].split(",") if item.strip()]
+        if not items:
+            print(__doc__, file=sys.stderr)
+            return 2
+        expected = (expected or []) + items
+        del args[idx : idx + 2]
     try:
         if len(args) >= 1 and args[0] == "--baseline":
-            if len(args) < 4:
+            if len(args) < 4 or expected is not None:
                 print(__doc__, file=sys.stderr)
                 return 2
             print(json.dumps({"paths": baseline_of([load(path) for path in args[1:]])}, indent=2))
@@ -301,7 +315,7 @@ def main(argv):
             return 2
         baseline = load(args[1]).get("paths", {}) if len(args) == 2 else {}
         map_stats = parse_map_stats(map_stats_path) if map_stats_path else {}
-        lines, failures, missing = report(load(args[0]), baseline, map_stats=map_stats)
+        lines, failures, missing = report(load(args[0]), baseline, map_stats=map_stats, expected=expected)
     except BadResult as e:
         print(f"::error::frame timing: {e}")
         return 2

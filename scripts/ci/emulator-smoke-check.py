@@ -253,6 +253,11 @@ suite_bad_flag = subprocess.run(
     capture_output=True, text=True, timeout=10,
 )
 expect(suite_bad_flag.returncode == 2, f"suite unknown arg exited {suite_bad_flag.returncode}, expected 2")
+suite_bad_part = subprocess.run(
+    ["bash", str(SUITE), "app.apk", "out/smoke", "--part", "unknown"],
+    capture_output=True, text=True, timeout=10,
+)
+expect(suite_bad_part.returncode == 2, f"suite unknown part exited {suite_bad_part.returncode}, expected 2")
 
 
 def extract_script_lines(step):
@@ -305,6 +310,14 @@ exit 0
         stub_py = r"""#!/usr/bin/env python3
 import os, sys
 name = os.path.basename(sys.argv[0])
+if name == "tile_hosts_wait.py":
+    if os.environ.get("STUB_NETWORK_MISSING") == "1" and "--boot-again-without-network" in sys.argv[1:]:
+        out = os.environ.get("GITHUB_OUTPUT")
+        if out:
+            with open(out, "a", encoding="utf-8") as f:
+                f.write("network=missing\n")
+            sys.exit(3)
+    sys.exit(0)
 with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
     log.write(f"{name} {' '.join(sys.argv[1:])}\n")
 if os.environ.get("STUB_FAIL_SCRIPT") == name:
@@ -315,9 +328,10 @@ if os.environ.get("STUB_FAIL_SCRIPT") == name:
             p = ci / name
             p.write_text(stub_sh)
             p.chmod(0o755)
-        py = ci / "sign-in-probe.py"
-        py.write_text(stub_py)
-        py.chmod(0o755)
+        for name in ("sign-in-probe.py", "tile_hosts_wait.py"):
+            py = ci / name
+            py.write_text(stub_py)
+            py.chmod(0o755)
 
         log = tmp / "stub.log"
         log.write_text("")
@@ -346,11 +360,116 @@ if os.environ.get("STUB_FAIL_SCRIPT") == name:
         return 0, line_codes, log.read_text().splitlines(), out_file.read_text()
 
 
+def parse_suite_parts(suite_text):
+    """Extracts {part: [script_name, ...]} from emulator-suite.sh's dispatch `case "$part" in` block."""
+    blocks = re.findall(r'(?ms)^case "\$part" in\n(.*?)^esac', suite_text)
+    body = next((b for b in blocks if re.search(r"(?m)^\s*all\)\s*$", b)), "")
+    if not body:
+        return {}
+    parts = {}
+    current = None
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        pm = re.match(r"^([A-Za-z0-9_-]+)\)\s*$", stripped)
+        if pm:
+            current = pm.group(1)
+            parts[current] = []
+            continue
+        if stripped == ";;":
+            current = None
+            continue
+        if current is None:
+            continue
+        if "run_smoke_script" in stripped:
+            parts[current].append("emulator-smoke.sh")
+        for sm in re.finditer(r'"\$here/([A-Za-z0-9_.-]+\.(?:sh|py))"', stripped):
+            parts[current].append(sm.group(1))
+    return parts
+
+
+def parse_smoke_matrix(yml_text):
+    """Returns (smoke_job_text, matrix_parts, has_fail_fast_false)."""
+    smoke_job = re.split(r"\n  [a-z-]+:\n", yml_text.split("\n  emulator-smoke:\n", 1)[1], maxsplit=1)[0]
+    m = re.search(r"(?m)^\s*part:\s*\[([^\]]+)\]", smoke_job)
+    matrix_parts = [p.strip().strip("'\"") for p in m.group(1).split(",") if p.strip()] if m else []
+    fail_fast_false = bool(re.search(r"(?m)^\s*fail-fast:\s*false\b", smoke_job))
+    return smoke_job, matrix_parts, fail_fast_false
+
+
+def check_suite_parts(suite_text, yml_text, ci_scripts):
+    """Guards against a suite script landing in 0 parts or 2+ parts, or missing fail-fast/artifact wiring."""
+    problems = []
+    suite_parts = parse_suite_parts(suite_text)
+    smoke_job, matrix_parts, fail_fast_false = parse_smoke_matrix(yml_text)
+    if not matrix_parts:
+        problems.append("android.yml emulator-smoke job has no matrix.part list")
+    if not fail_fast_false:
+        problems.append("android.yml emulator-smoke strategy missing fail-fast: false")
+    if "name: emulator-smoke-${{ matrix.part }}-api${{ env.API_LEVEL }}" not in smoke_job:
+        problems.append("android.yml emulator-smoke artifact name must be unique per part (emulator-smoke-${{ matrix.part }}-api${{ env.API_LEVEL }})")
+
+    # Any emulator-*.sh or sign-in-probe.py in scripts/ci/ not wired into another android.yml job
+    # (like region-pack's emulator-region-pack.sh and emulator-regions.sh) belongs to the smoke suite.
+    other_jobs_text = yml_text.replace(smoke_job, "")
+    all_scripts = suite_parts.get("all", [])
+    discovered = sorted(
+        name for name in ci_scripts
+        if (name == "sign-in-probe.py" or (name.startswith("emulator-") and name.endswith(".sh")))
+        and name not in ("emulator-lib.sh", "emulator-suite.sh")
+        and name not in other_jobs_text
+    )
+    expected_suite = sorted(set(all_scripts) | set(discovered))
+    if len(all_scripts) != len(set(all_scripts)):
+        problems.append(f"emulator-suite.sh `all` repeats a script: {all_scripts}")
+    for name in discovered:
+        if name not in all_scripts:
+            problems.append(f"{name} is not run by emulator-suite.sh `all`")
+
+    counts = {name: [] for name in expected_suite}
+    for part in matrix_parts:
+        if part not in suite_parts or not suite_parts[part]:
+            problems.append(f"android.yml emulator-smoke matrix part {part!r} has no scripts in emulator-suite.sh")
+            continue
+        for name in suite_parts[part]:
+            counts.setdefault(name, []).append(part)
+    for name, owners in sorted(counts.items()):
+        if len(owners) == 0:
+            problems.append(f"suite script {name} is in no emulator-smoke matrix part")
+        elif len(owners) > 1:
+            problems.append(f"suite script {name} is in multiple emulator-smoke matrix parts: {owners}")
+    return problems
+
+
 # Workflow wiring in android.yml: smoke step calls emulator-suite.sh in one line with
-# --boot-again-without-network; the new-boot step calls it in one line without the flag into its
-# own smoke out dir.
+# --part ${{ matrix.part }} and --boot-again-without-network; the new-boot step calls it in one
+# line without the flag into its own smoke out dir.
 yml = ANDROID_YML.read_text()
-smoke_job = re.split(r"\n  [a-z-]+:\n", yml.split("\n  emulator-smoke:\n", 1)[1], maxsplit=1)[0]
+suite_text = SUITE.read_text()
+ci_script_names = [p.name for p in HERE.iterdir() if p.is_file()]
+for problem in check_suite_parts(suite_text, yml, ci_script_names):
+    failures.append(problem)
+
+# Guard self-tests on broken copies: script in 0 parts, script in 2 parts, new emulator-*.sh in 0 parts, missing fail-fast.
+broken_zero = suite_text.replace('        bash "$here/emulator-offline.sh" "$apk" "$suite_out/offline"\n        ;;\n    search-place)', "        ;;\n    search-place)")
+expect(any("emulator-offline.sh is in no emulator-smoke matrix part" in p for p in check_suite_parts(broken_zero, yml, ci_script_names)),
+       "suite part guard passed a copy with emulator-offline.sh in 0 parts")
+broken_dup = suite_text.replace('    search-place)\n', '    search-place)\n        bash "$here/emulator-offline.sh" "$apk" "$suite_out/offline"\n')
+expect(any("emulator-offline.sh is in multiple emulator-smoke matrix parts" in p for p in check_suite_parts(broken_dup, yml, ci_script_names)),
+       "suite part guard passed a copy with emulator-offline.sh in 2 parts")
+expect(any("emulator-extra.sh is not run by emulator-suite.sh" in p and "emulator-extra.sh is in no emulator-smoke matrix part" in p
+           for p in ["; ".join(check_suite_parts(suite_text, yml, [*ci_script_names, "emulator-extra.sh"]))]),
+       "suite part guard passed an untracked emulator-extra.sh script")
+broken_ff = yml.replace("      fail-fast: false\n", "", 1)
+expect(any("fail-fast: false" in p for p in check_suite_parts(suite_text, broken_ff, ci_script_names)),
+       "suite part guard passed missing fail-fast: false")
+
+smoke_job, matrix_parts, _ = parse_smoke_matrix(yml)
+expect(matrix_parts == ["smoke-offline", "search-place", "sign-in-pois"],
+       f"emulator-smoke matrix parts unexpected: {matrix_parts}")
+expect(any("matrix.part == 'sign-in-pois'" in step and "zbar-tools" in step for step in smoke_job.split("\n      - ")),
+       "android.yml emulator-smoke zbar-tools step must match sign-in-pois part")
 smoke_steps = [step for step in smoke_job.split("\n      - ") if "emulator-suite.sh" in step]
 expect(len(smoke_steps) == 2, f"expected 2 emulator-suite.sh steps in android.yml, found {len(smoke_steps)}")
 expect(not any("emulator-smoke.sh" in line for line in smoke_job.splitlines() if not line.lstrip().startswith("#")),
@@ -365,63 +484,81 @@ if len(smoke_steps) == 2:
     again_lines = extract_script_lines(again)
     expect(len(first_lines) == 1, f"first smoke step must have a single-line script, got {first_lines!r}")
     expect(len(again_lines) == 1, f"new-boot smoke step must have a single-line script, got {again_lines!r}")
-    expect(first_lines == ["bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --boot-again-without-network"],
+    expect(first_lines == ["bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --part ${{ matrix.part }} --boot-again-without-network"],
            f"first smoke step script wrong: {first_lines!r}")
-    expect(again_lines == ["bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke-new-boot"],
+    expect(again_lines == ["bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke-new-boot --part ${{ matrix.part }}"],
            f"new-boot smoke step script wrong: {again_lines!r}")
 
-    # Run the extracted YAML script lines in per-line `sh -c` shells against stub suite scripts:
-    # 1) With network=missing, all lines end 0 and no later suite script runs (even if they would fail).
-    rc, codes, ran, output_text = run_step_script_lines(
-        first_lines, network_missing=True, fail_script="sign-in-probe.py",
-    )
-    expect(rc == 0 and all(c == 0 for c in codes),
-           f"network=missing YAML run failed: rc={rc} codes={codes} ran={ran}")
-    expect(ran == ["emulator-smoke.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --boot-again-without-network"],
-           f"network=missing ran later suite scripts: {ran}")
-    expect(output_text == "network=missing\n", f"network=missing GITHUB_OUTPUT wrong: {output_text!r}")
+    expected_by_part = {
+        "smoke-offline": lambda smoke_dir: [
+            f"emulator-smoke.sh apk/androidApp-direct-debug.apk {smoke_dir} --boot-again-without-network"
+            if smoke_dir.endswith("/smoke")
+            else f"emulator-smoke.sh apk/androidApp-direct-debug.apk {smoke_dir}",
+            "emulator-offline.sh apk/androidApp-direct-debug.apk /tmp/smoke/offline",
+        ],
+        "search-place": lambda _smoke_dir: [
+            "emulator-search.sh apk/androidApp-direct-debug.apk /tmp/smoke/search",
+            "emulator-place.sh apk/androidApp-direct-debug.apk /tmp/smoke/place",
+        ],
+        "sign-in-pois": lambda _smoke_dir: [
+            "sign-in-probe.py apk/androidApp-direct-debug.apk /tmp/smoke/sign-in",
+            "emulator-links.sh /tmp/smoke/links",
+            "emulator-pubky-pois.sh apk/androidApp-direct-debug.apk /tmp/smoke/pubky-pois",
+        ],
+    }
 
-    # 2) When DNS resolves on the first boot, all 7 suite scripts run in order and end 0.
-    expected_rest = [
+    for part in matrix_parts:
+        part_first = [line.replace("${{ matrix.part }}", part) for line in first_lines]
+        part_again = [line.replace("${{ matrix.part }}", part) for line in again_lines]
+
+        # 1) With network=missing, all lines end 0, network=missing is written, and no later script runs.
+        rc, codes, ran, output_text = run_step_script_lines(
+            part_first, network_missing=True, fail_script="emulator-offline.sh",
+        )
+        expect(rc == 0 and all(c == 0 for c in codes),
+               f"{part} network=missing YAML run failed: rc={rc} codes={codes} ran={ran}")
+        want_missing = ["emulator-smoke.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --boot-again-without-network"] if part == "smoke-offline" else []
+        expect(ran == want_missing, f"{part} network=missing ran later suite scripts: {ran}")
+        expect(output_text == "network=missing\n", f"{part} network=missing GITHUB_OUTPUT wrong: {output_text!r}")
+
+        # 2) Passing first boot runs this part's scripts in order.
+        rc, codes, ran, output_text = run_step_script_lines(part_first, network_missing=False)
+        expect(rc == 0 and all(c == 0 for c in codes), f"{part} first boot passing YAML run failed: {rc} {codes}")
+        expect(ran == expected_by_part[part]("/tmp/smoke/smoke"),
+               f"{part} first boot suite order/paths wrong: {ran}")
+        expect(output_text == "", f"{part} passing first boot wrote GITHUB_OUTPUT: {output_text!r}")
+
+        # 3) On the new boot, this part's scripts run in order (even if GITHUB_OUTPUT held network=missing).
+        rc, codes, ran, _ = run_step_script_lines(
+            part_again, network_missing=True, initial_output="network=missing\n",
+        )
+        expect(rc == 0 and all(c == 0 for c in codes), f"{part} new-boot YAML run failed: {rc} {codes}")
+        expect(ran == expected_by_part[part]("/tmp/smoke/smoke-new-boot"),
+               f"{part} new-boot suite order/paths wrong: {ran}")
+
+        # 4) Failing the first script in each part stops immediately before the next script.
+        first_script = expected_by_part[part]("/tmp/smoke/smoke")[0].split()[0]
+        rc, _, ran, _ = run_step_script_lines(part_first, fail_script=first_script)
+        expect(rc != 0 and ran == expected_by_part[part]("/tmp/smoke/smoke")[:1],
+               f"{part} failing {first_script} wrong: rc={rc} ran={ran}")
+
+    # 5) Local one-command invocation (no --part) runs all 7 scripts in order.
+    rc, codes, ran, _ = run_step_script_lines(
+        ["bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke"],
+        network_missing=False,
+    )
+    expect(rc == 0 and ran == [
+        "emulator-smoke.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke",
         "sign-in-probe.py apk/androidApp-direct-debug.apk /tmp/smoke/sign-in",
         "emulator-links.sh /tmp/smoke/links",
         "emulator-search.sh apk/androidApp-direct-debug.apk /tmp/smoke/search",
         "emulator-place.sh apk/androidApp-direct-debug.apk /tmp/smoke/place",
         "emulator-pubky-pois.sh apk/androidApp-direct-debug.apk /tmp/smoke/pubky-pois",
         "emulator-offline.sh apk/androidApp-direct-debug.apk /tmp/smoke/offline",
-    ]
-    rc, codes, ran, output_text = run_step_script_lines(first_lines, network_missing=False)
-    expect(rc == 0 and all(c == 0 for c in codes), f"first boot passing YAML run failed: {rc} {codes}")
-    expect(ran == [
-        "emulator-smoke.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --boot-again-without-network",
-        *expected_rest,
-    ], f"first boot passing suite order/paths wrong: {ran}")
-    expect(output_text == "", f"passing first boot wrote GITHUB_OUTPUT: {output_text!r}")
+    ], f"local emulator-suite.sh (no --part) wrong: rc={rc} ran={ran}")
 
-    # 3) On the new boot, all 7 suite scripts run in order (even if GITHUB_OUTPUT held network=missing).
-    rc, codes, ran, _ = run_step_script_lines(
-        again_lines, network_missing=True, initial_output="network=missing\n",
-    )
-    expect(rc == 0 and all(c == 0 for c in codes), f"new-boot YAML run failed: {rc} {codes}")
-    expect(ran == [
-        "emulator-smoke.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke-new-boot",
-        *expected_rest,
-    ], f"new-boot suite order/paths wrong: {ran}")
-
-    # 4) A failing suite script stops the suite immediately and fails the step.
-    rc, _, ran, _ = run_step_script_lines(first_lines, fail_script="emulator-place.sh")
-    expect(rc != 0, "failing emulator-place.sh did not fail the step")
-    expect(ran == [
-        "emulator-smoke.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --boot-again-without-network",
-        *expected_rest[:4],
-    ], f"failing emulator-place.sh ran later scripts or wrong scripts: {ran}")
-
-    rc, _, ran, _ = run_step_script_lines(first_lines, fail_script="emulator-smoke.sh")
-    expect(rc != 0 and ran == [
-        "emulator-smoke.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --boot-again-without-network",
-    ], f"failing emulator-smoke.sh wrong: rc={rc} ran={ran}")
-
-expect("python3 -I scripts/ci/emulator-smoke-check.py" in yml,
+build_job = re.split(r"\n  [a-z-]+:\n", yml.split("\n  build:\n", 1)[1], maxsplit=1)[0]
+expect(any(line.strip() == "python3 -I scripts/ci/emulator-smoke-check.py" for line in build_job.splitlines()),
        "android.yml build job does not run scripts/ci/emulator-smoke-check.py")
 
 

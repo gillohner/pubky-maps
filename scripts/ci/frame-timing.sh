@@ -2,7 +2,10 @@
 # Frame timing on a running emulator: runs FrameTimingBenchmark (:baselineprofile) on the shrunk
 # benchmarkRelease build and prints each path's P50, P90, P99 and longest frame into the job summary
 # (scripts/ci/frame_timing.py), failing when a path is over its gate
-# (scripts/ci/frame-timing-baseline.json).
+# (scripts/ci/frame-timing-baseline.json) or when an expected path gave no result.
+# With --part baselined or --part reported, runs only that part of FrameTimingBenchmark (the six
+# baselined paths must stay together on one runner so runner_factor reads the other baselined paths'
+# median P50). Without --part (or with --part all), runs every path locally.
 # The app's servers are the emulator tests' fixture servers on the runner, reached through adb
 # reverse, so the benchmark asks no public server: the offline test's tiny map styles, the search
 # test's Photon and Pinakes and the place test's Pinakes, Nexus and Valhalla; the region list, and the
@@ -11,10 +14,70 @@
 # (the settings, the map view, location access).
 # Build both APKs and download the libraries before the emulator starts; the test run is offline:
 #   ./gradlew downloadDependencies :androidApp:assembleDirectBenchmarkRelease :baselineprofile:assembleDirectBenchmarkRelease
-# Usage: frame-timing.sh <out dir>
+# Usage: frame-timing.sh <out dir> [--part <all|baselined|reported>]
 set -euo pipefail
 
+usage() {
+    echo "Usage: $0 <out dir> [--part <all|baselined|reported>]" >&2
+    exit 2
+}
+
+if [ "$#" -lt 1 ]; then
+    usage
+fi
+
 out=$1
+shift
+
+part=all
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --part)
+            [ "$#" -ge 2 ] || usage
+            part=$2
+            shift 2
+            ;;
+        --part=*)
+            part=${1#--part=}
+            shift
+            ;;
+        *)
+            usage
+            ;;
+    esac
+done
+
+baselined_paths=(mapPan notices placeSheet routePlan searchOpen settingsLists)
+reported_paths=(layersPanel satellitePanLucerne streetView streetViewDrag)
+
+case "$part" in
+    all)
+        selected_paths=("${baselined_paths[@]}" "${reported_paths[@]}")
+        test_class=to.pubky.maps.baselineprofile.FrameTimingBenchmark
+        ;;
+    baselined)
+        selected_paths=("${baselined_paths[@]}")
+        ;;
+    reported)
+        selected_paths=("${reported_paths[@]}")
+        ;;
+    *)
+        usage
+        ;;
+esac
+
+if [ "$part" != all ]; then
+    test_class=
+    for path in "${selected_paths[@]}"; do
+        test_class="${test_class:+$test_class,}to.pubky.maps.baselineprofile.FrameTimingBenchmark#$path"
+    done
+fi
+
+expect_csv=
+for path in "${selected_paths[@]}"; do
+    expect_csv="${expect_csv:+$expect_csv,}$path"
+done
+
 pkg=to.pubky.maps
 map_port=18493
 search_port=18490
@@ -56,7 +119,7 @@ status=0
 # Offline: the job's build step downloaded every library the run resolves (downloadDependencies;
 # of the tested app only its graph, as the run takes only the APK from it).
 (cd "$root" && ./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest \
-    -Pandroid.testInstrumentationRunnerArguments.class=to.pubky.maps.baselineprofile.FrameTimingBenchmark) || status=$?
+    "-Pandroid.testInstrumentationRunnerArguments.class=$test_class") || status=$?
 # The result file of the run, and on a failure or ANR the app's last log lines in the job log.
 result=$(find "$root/baselineprofile/build/outputs" -name '*benchmarkData.json' 2> /dev/null | head -n 1 || true)
 if [ -n "$result" ]; then cp "$result" "$out/benchmarkData.json"; fi
@@ -67,7 +130,7 @@ if [ -z "$result" ]; then
     exit 1
 fi
 status=0
-python3 -I "$here/frame_timing.py" "$out/benchmarkData.json" "$here/frame-timing-baseline.json" --map-stats "$out/logcat.txt" > "$out/frame-timing.md" || status=$?
+python3 -I "$here/frame_timing.py" "$out/benchmarkData.json" "$here/frame-timing-baseline.json" --expect "$expect_csv" --map-stats "$out/logcat.txt" > "$out/frame-timing.md" || status=$?
 cat "$out/frame-timing.md"
 grep -v '^::' "$out/frame-timing.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || true
 exit "$status"

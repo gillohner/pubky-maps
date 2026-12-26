@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Map links on a running emulator, after emulator-smoke.sh installed the app: a geo: link, a Google
+# Map links on a running emulator, after an earlier step installed the app: a geo: link, a Google
 # Maps link and a link shared as text each open Pubky Maps with the place's card (name and point).
 # Screenshots of each go to <out dir>. Pinakes may be unreachable from the emulator: the card then
 # comes from the link text, which is what is checked.
