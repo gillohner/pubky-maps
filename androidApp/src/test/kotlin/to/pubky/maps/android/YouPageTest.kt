@@ -179,7 +179,7 @@ class YouPageTest {
         scrollTo("Tags (0)")
         compose.onNodeWithText("Posts").assertExists()
         compose.onAllNodesWithText("Posts (", substring = true).assertCountEquals(0)
-        compose.onAllNodesWithText("Routes", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Routes (0)").assertExists()
         compose.onNodeWithText("Tags (0)").assertExists()
         compose.onNodeWithText("Sign in to tag places on Pubky.").assertExists()
     }
@@ -222,8 +222,7 @@ class YouPageTest {
         scrollTo("Tags (0)")
         compose.onNodeWithText("Posts").assertExists()
         compose.onAllNodesWithText("Posts (", substring = true).assertCountEquals(0)
-        compose.onAllNodesWithText("Routes", substring = true).assertCountEquals(0)
-        compose.onNodeWithText("No routes kept yet.").assertDoesNotExist()
+        compose.onNodeWithText("Routes (0)").assertExists()
         compose.onNodeWithText("Tags (0)").assertExists()
         compose.onNodeWithText("See all", substring = true).assertDoesNotExist()
         compose.onNodeWithText(EARLIER_POSTS_ON_PLACES_LINE, substring = true).assertExists()

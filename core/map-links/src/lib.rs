@@ -26,6 +26,7 @@ mod text;
 
 pub use build::{App, Place, Target, TravelMode, build};
 pub use coord::{format_coordinate, geo_uri};
+use geo::labelled_point;
 pub use redirect::{
     HeaderFetcher, Hop, MAX_REDIRECTS, Method, ResolveError, is_short_link, resolve_redirect,
 };
@@ -118,7 +119,57 @@ pub enum Provider {
     Here,
 }
 
-/// What a map link says about a place.
+/// One stop of a directions link (`origin`, `source`, `saddr`, or an intermediate `waypoint`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteStop {
+    pub point: Option<Point>,
+    pub name: Option<String>,
+    pub query: Option<String>,
+}
+
+fn is_numeric_pair(s: &str) -> bool {
+    s.split_once(',')
+        .is_some_and(|(lat, lon)| coord::number(lat).is_some() && coord::number(lon).is_some())
+}
+
+/// Parses one waypoint/origin text (`lat,lon`, `label@lat,lon`, `loc:lat,lon`, `lat,lon(Name)`, or a query).
+/// Returns `None` for empty strings, out-of-range numeric coordinates, or placeholders meaning the user's current position.
+pub(crate) fn parse_stop_text(raw: &str) -> Option<RouteStop> {
+    let trimmed = raw.trim();
+    let trimmed = trimmed.strip_prefix("loc:").unwrap_or(trimmed).trim();
+    if trimmed.is_empty()
+        || matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "current location" | "my location" | "your location" | "mylocation"
+        )
+    {
+        return None;
+    }
+    if let Some((label, at)) = trimmed.rsplit_once('@')
+        && is_numeric_pair(at)
+    {
+        return coord::lat_lon(at).map(|point| RouteStop {
+            point: Some(point),
+            name: text::clean(label),
+            query: None,
+        });
+    }
+    let coords = trimmed.split_once('(').map_or(trimmed, |(c, _)| c);
+    if is_numeric_pair(coords) {
+        return labelled_point(trimmed).map(|(point, name)| RouteStop {
+            point: Some(point),
+            name: name.and_then(text::clean),
+            query: None,
+        });
+    }
+    text::clean(trimmed).map(|query| RouteStop {
+        point: None,
+        name: None,
+        query: Some(query),
+    })
+}
+
+/// What a map link says about a place (and any multi-stop route it carries).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapLink {
     pub provider: Provider,
@@ -142,6 +193,12 @@ pub struct MapLink {
     /// A short link whose text holds no place: follow it with [`resolve_redirect`] and parse
     /// the result.
     pub needs_redirect: bool,
+    /// An explicit starting stop in a directions link (`origin=`, `source=`, `saddr=`, `/dir/<start>/...`).
+    pub origin: Option<RouteStop>,
+    /// Intermediate stops in a directions link (`waypoints=`, `waypoint=`, `/dir/.../<stop>/...`), in order.
+    pub waypoints: Vec<RouteStop>,
+    /// Travel mode carried by a directions link (`travelmode=`, `mode=`, `dirflg=`).
+    pub travel_mode: Option<TravelMode>,
     /// The link as given (trimmed).
     pub original: String,
 }
@@ -158,11 +215,14 @@ impl MapLink {
             query: None,
             provider_id: None,
             needs_redirect: false,
+            origin: None,
+            waypoints: Vec::new(),
+            travel_mode: None,
             original: original.to_string(),
         }
     }
 
-    /// True when the link tells anything about a place.
+    /// True when the link tells anything about a place or route destination.
     fn says_something(&self) -> bool {
         self.point.is_some()
             || self.osm.is_some()
@@ -308,5 +368,17 @@ mod tests {
         );
         let search = parse("geo:0,0?q=Bahnhofstrasse+1").unwrap();
         assert_eq!(canonical_place_uri(&search), None);
+    }
+
+    #[test]
+    fn out_of_range_stop_coords_and_origin_only_links_are_rejected() {
+        assert_eq!(parse_stop_text("91.0,8.0"), None);
+        assert_eq!(parse_stop_text("47.37,181.0"), None);
+        assert_eq!(parse_stop_text("91.0,8.0(Bad)"), None);
+        assert_eq!(parse_stop_text("Place@91.0,8.0"), None);
+        assert_eq!(
+            parse("https://www.google.com/maps/dir/?api=1&origin=47.37,8.54"),
+            None
+        );
     }
 }

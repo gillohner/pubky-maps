@@ -472,6 +472,17 @@ class PlaceTextsTest {
             line("2026-12-14T08:00:00Z", "2026-12-14T11:30:00Z", EventStatus.Cancelled),
             "under way, its time would say it is on",
         )
+        assertEquals(EventLine("Now", EventTone.Now), line("2026-12-14T08:00:00Z"), "started without an end stays Now")
+        assertEquals(
+            EventLine("Online · Now", EventTone.Now),
+            line("2026-12-14T08:00:00Z", status = EventStatus.MovedOnline),
+        )
+        assertEquals(
+            EventLine("Cancelled", EventTone.Off),
+            line("2026-12-14T08:00:00Z", status = EventStatus.Cancelled),
+            "started without an end, cancelled",
+        )
+        assertEquals(EventLine("Ended", EventTone.Off), line("2026-12-14T06:00:00Z"), "three hours past start without an end")
         val allDay = { start: String, end: String? ->
             eventLine(
                 CardEvent(Instant.parse(start).toEpochMilliseconds(), end?.let { Instant.parse(it).toEpochMilliseconds() }, allDay = true),
@@ -499,6 +510,59 @@ class PlaceTextsTest {
             assertEquals(TimeZone.UTC, CardEvent(0).zoneOf(ocean, TimeZone.UTC), "else the phone's over open ocean")
             assertEquals(TimeZone.UTC, CardEvent(0).zoneOf(null, TimeZone.UTC), "with no point, the phone's")
         }
+
+    @Test
+    fun anEventPageUsesItsSearchTimingUntilACardArrives() {
+        val searchEvent = CardEvent(startMillis = 1_795_629_600_000L, endMillis = 1_795_640_400_000L)
+        val ref =
+            PlaceRef(
+                uri = "https://www.meetup.com/e",
+                name = "Bitcoin Meetup Zürich",
+                point = GeoPoint(47.3769, 8.5384),
+                osm =
+                    to.pubky.maps.links
+                        .OsmId(to.pubky.maps.links.OsmType.Node, 1),
+                source = PlaceSource.Pinakes,
+                category = "Event",
+                event = searchEvent,
+            )
+        val loading = PlacePageState(ref, loading = setOf(PlacePart.Card))
+        assertEquals(searchEvent, loading.event)
+        assertFalse(loading.holdsHoursLine)
+
+        val failed = PlacePageState(ref, loading = emptySet(), failed = setOf(PlacePart.Card))
+        assertEquals(searchEvent, failed.event)
+
+        val cancelledCard =
+            PlaceCardInfo(
+                id = "e",
+                uri = ref.uri,
+                name = ref.name,
+                type = "Event",
+                category = null,
+                address = null,
+                lat = 47.3769,
+                lon = 8.5384,
+                description = null,
+                image = null,
+                credits = emptyList(),
+                attribution = null,
+                alsoOn = emptyList(),
+                refs = listOf(ref.uri),
+                collections = 0,
+                facts = emptyMap(),
+                typePath = listOf("Thing", "Event"),
+                event = searchEvent.copy(status = EventStatus.Cancelled),
+            )
+        assertEquals(cancelledCard.event, loading.copy(card = cancelledCard, loading = emptySet()).event)
+        assertNull(
+            loading
+                .copy(
+                    card = cancelledCard.copy(type = "Place", typePath = listOf("Thing", "Place"), event = null),
+                    loading = emptySet(),
+                ).event,
+        )
+    }
 
     @Test
     fun anEventsVenueStandsWhereAnAddressGoes() {

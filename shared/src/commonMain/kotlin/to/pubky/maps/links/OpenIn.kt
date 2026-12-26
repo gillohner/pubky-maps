@@ -52,10 +52,33 @@ object OpenIn {
         installed: InstalledApps,
         links: MapLinks,
         directions: TravelMode? = null,
-    ): List<OpenInAction> {
-        fun link(format: LinkFormat): String? =
+    ): List<OpenInAction> =
+        buildActions(settings, installed) { format ->
             if (directions == null) links.placeLink(format, place) else links.directionsLink(format, place, directions)
+        }
 
+    /**
+     * The actions for a multi-stop route (or chosen-start directions) from [origin] through
+     * [waypoints] to [destination] in [mode]. Apps without multi-stop links return none.
+     */
+    fun routeActions(
+        origin: LinkTarget?,
+        waypoints: List<LinkTarget>,
+        destination: LinkTarget,
+        mode: TravelMode,
+        settings: AppSettings,
+        installed: InstalledApps,
+        links: MapLinks,
+    ): List<OpenInAction> =
+        buildActions(settings, installed) { format ->
+            links.routeLink(format, origin, waypoints, destination, mode)
+        }
+
+    private inline fun buildActions(
+        settings: AppSettings,
+        installed: InstalledApps,
+        link: (LinkFormat) -> String?,
+    ): List<OpenInAction> {
         val actions =
             OpenInApp.entries.filter(settings::isOpenInEnabled).mapNotNull { app ->
                 val pkg = packages(app).firstOrNull(installed::isInstalled)
@@ -78,7 +101,7 @@ object OpenIn {
 
                         OpenInApp.AnyGeoApp -> (if (installed.canOpenGeo()) LinkFormat.Geo else null) to false
                     }
-                val uri = format?.let(::link) ?: return@mapNotNull null
+                val uri = format?.let(link) ?: return@mapNotNull null
                 OpenInAction(app = app, title = app.title, uri = uri, packageName = pkg, inBrowser = inBrowser)
             }
         return actions.sortedBy {

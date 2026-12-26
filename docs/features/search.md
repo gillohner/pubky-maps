@@ -232,19 +232,19 @@ and a start time.
 
 - Only Pinakes is asked, for the events (`type=Event`, with its kinds such as concerts) around the
   map's centre and in view, from a day back (`from=now-1d&sort=start`), up to 30 each. Events that
-  are over are left out: those that ended, and those that began with no end given. An event that
-  began more than a day before is not listed, even while it runs. Photon and the offline maps are
-  not asked, as they would list places named "Event". Pinakes not answering is not search missing
-  on the map's notice; the list says it.
+  are over are left out: those past their end time, or three hours past their start when no end is
+  given. An event that began more than a day before is not listed, even while it runs. Photon and
+  the offline maps are not asked, as they would list places named "Event". Pinakes not answering is
+  not search missing on the map's notice; the list says it.
 - The places in view come first, then "Elsewhere", as for any search; within each, the soonest
   first. **This area** and **Everywhere** work as for places.
-- A row has the calendar icon, the event's name, when it is in the place's own time ("Now, until
-  22:00", "Tomorrow, 19:00–22:00", "Wed 16 Dec, 20:00–00:00", an evening ending before 06:00 as
+- A row has the calendar icon, the event's name, when it is in the zone its card names (else the
+  place's own clock, else the phone's: "Now", "Now, until 22:00", "Tomorrow, 19:00–22:00", "Wed 16 Dec, 20:00–00:00", an evening ending before 06:00 as
   "Today, 22:00–02:00", "Sat 19 Dec, 10:00 – Sun 20 Dec", the year added from 300 days ahead,
   "Ended" once it is over while the list is open), how far it is, and the service it is listed on
   ("Meetup", "Songkick"). The line turns each minute. The map pins it with the same icon.
 - Tapping a row opens the event's page from its Pinakes card, never its venue's page, also when
-  the card links the venue. The page says when the event is, whether it was cancelled or postponed,
+  the card links the venue, keeping the row's timing while the card loads or if it cannot be read. The page says when the event is, whether it was cancelled or postponed,
   and its venue ([the place page](places.md#what-the-page-shows)). Search leaves a lone event in
   the list, and closing its page goes back to its row.
 - Only the word as the whole text asks for events: "events zürich" searches for places. An event

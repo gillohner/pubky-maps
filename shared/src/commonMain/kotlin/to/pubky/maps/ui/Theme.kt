@@ -217,7 +217,11 @@ val successColor: Color
     @ReadOnlyComposable
     get() = if (isAppDark) SuccessDark else SuccessLight
 
-/** The app's Material 3 theme; light or dark as [darkTheme], the phone's own theme unless the user picked one. */
+/**
+ * The app's Material 3 theme; light or dark as [darkTheme]. Production code enters through
+ * `AppTheme` so Settings > Theme applies everywhere (enforced by `ThemeLiteralsTest`); tests may
+ * rely on the system-theme default.
+ */
 @Composable
 fun PubkyMapsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),

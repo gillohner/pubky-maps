@@ -187,8 +187,9 @@ class PlaceRowsLargeFontTest {
             ),
             onOpen = { _, _ -> },
             onBack = {},
-            // The page's GPX icon beside its title at this font, as on the phone.
+            // The page's GPX icon and Show on map button in the shots, as on the phone.
             onShareFile = {},
+            onShowBookmarksOnMap = {},
         )
     }
 

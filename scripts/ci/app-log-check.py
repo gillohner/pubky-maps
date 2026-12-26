@@ -102,10 +102,13 @@ with tempfile.TemporaryDirectory() as tmp:
     expect(out.startswith("::group::") and "could not read" in out and "missing.txt" in out and out.endswith("::endgroup::\n")
            and saved.exists(), f"a log that cannot be read: {out!r}")
 
-# fail() prints it in a group of the job log, after saving the log it reads.
+# fail() prints it in a group of the job log, after saving the log it reads via read_logcat.
 lib = (here / "emulator-lib.sh").read_text()
 body = lib[lib.index("fail() {"):lib.index("\n}\n", lib.index("fail() {"))]
-expect('adb logcat -d > "$out/logcat.txt"' in body, "fail() no longer saves the log")
+read_body = lib[lib.index("read_logcat() {"):lib.index("\n}\n", lib.index("read_logcat() {"))]
+expect('adb get-state' in read_body and 'timeout 30 adb logcat -d' in read_body,
+       "read_logcat() no longer checks adb get-state with a timeout")
+expect('read_logcat > "$out/logcat.txt"' in body, "fail() no longer saves the log via read_logcat")
 expect(body.index("logcat.txt") < body.index("app_log.py") < body.index("exit 1"), "fail() prints the app's lines after saving the log")
 expect("::group::" in body and "::endgroup::" in body, "fail() prints the app's lines outside a group")
 

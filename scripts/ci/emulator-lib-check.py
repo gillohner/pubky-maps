@@ -75,6 +75,13 @@ WAIT_CENTRE = "540 1359"
 FAKE_ADB = r"""#!/usr/bin/env bash
 state="$FAKE_ADB_STATE"
 echo "$*" >> "$state/calls"
+if [ -e "$state/no_device" ]; then
+    case "$*" in
+        "get-state") echo "error: no devices/emulators found" >&2; exit 1 ;;
+        "logcat -d"*) echo "- waiting for device -" >&2; sleep 30; exit 1 ;;
+    esac
+    exit 0
+fi
 case "$*" in
     "logcat -d" | "logcat -d -b system") cat "$state/logcat" ;;
     "shell uiautomator dump"*)
@@ -94,7 +101,7 @@ FAKE_SLEEP = '#!/usr/bin/env bash\necho "$1" >> "$FAKE_ADB_STATE/sleeps"\n'
 calls = []  # the adb calls of the last run
 
 
-def run(screens, script, logcat=""):
+def run(screens, script, logcat="", no_device=False):
     """Runs bash script (with emulator-lib.sh sourced) against adb serving screens in turn and logcat
     as its log; returns (exit status, stdout, stderr, the number of dumps taken, the taps, the sleeps)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -111,11 +118,13 @@ def run(screens, script, logcat=""):
             (state / "screens" / str(i)).write_text(screen)
         (state / "at").write_text("0")
         (state / "logcat").write_text(logcat)
+        if no_device:
+            (state / "no_device").write_text("1")
         (tmp / "out").mkdir()
         env = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "FAKE_ADB_STATE": str(state)}
         done = subprocess.run(
             ["bash", "-c", f'set -euo pipefail; out="$1"; pkg=to.pubky.maps; source "$2"; {script}', "check", str(tmp / "out"), str(LIB)],
-            capture_output=True, text=True, env=env, timeout=60)
+            capture_output=True, text=True, env=env, timeout=10 if no_device else 60)
         dumps = len((state / "dumps").read_text().split()) if (state / "dumps").exists() else 0
         taps = (state / "taps").read_text().splitlines() if (state / "taps").exists() else []
         sleeps = (state / "sleeps").read_text().split() if (state / "sleeps").exists() else []
@@ -608,6 +617,144 @@ for script in sorted(LIB.parent.glob("*.sh")):
     for number, line in enumerate(script.read_text().splitlines(), 1):
         if TAP.search(line) and not line.lstrip().startswith("#") and not REASON.search(line):
             failures.append(f"{script.name}:{number}: tap a page open with tap_to, or say on the line why not (# not tap_to: ...): {line.strip()}")
+
+# When no device is attached (`adb get-state` exits 1 while `adb logcat -d` would block),
+# read_logcat, fail, check_no_crash, and check_strict_mode return fast without calling `adb logcat -d`.
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'read_logcat; echo "went on"', no_device=True)
+expect(status == 1 and "went on" not in stdout and "get-state" in calls and not any(c.startswith("logcat -d") for c in calls),
+       f"read_logcat without device: exit {status}, calls={calls}")
+
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'fail "lost emulator"', logcat=ANR_LINE + "\n", no_device=True)
+expect(status == 1 and "::error::lost emulator" in stdout and "no process of to.pubky.maps in the log" in stdout
+       and "get-state" in calls and not any(c.startswith("logcat -d") for c in calls),
+       f"fail without device: exit {status}, out={stdout!r}, calls={calls}")
+
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'check_no_crash "mid-test"; echo "went on"', no_device=True)
+expect(status == 1 and "::error::could not read crash log (mid-test)" in stdout and "went on" not in stdout
+       and "get-state" in calls and not any(c.startswith("logcat -d") for c in calls),
+       f"check_no_crash without device: exit {status}, out={stdout!r}, calls={calls}")
+
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'check_strict_mode "end"; echo "went on"', no_device=True)
+expect(status == 1 and "::error::could not read logcat (end)" in stdout and "went on" not in stdout
+       and "get-state" in calls and not any(c.startswith("logcat -d") for c in calls),
+       f"check_strict_mode without device: exit {status}, out={stdout!r}, calls={calls}")
+
+
+ADB_LOGCAT_D = re.compile(r"\badb\b(?:\s+-[A-Za-z]\s+\S+|\s+-\S+)*\s+logcat\b[^\n;|&]*\s-d(?:\s|$)")
+GUARDED_LOGCAT_D = re.compile(r"\btimeout\s+\d+\s+adb\b(?:\s+-[A-Za-z]\s+\S+|\s+-\S+)*\s+logcat\b[^\n;|&]*\s-d(?:\s|$)")
+
+
+def join_backslash_continuations(lines):
+    """Yields (start_line_number, logical_code_line) skipping heredocs and stripping comments."""
+    heredoc = None
+    buf = []
+    start_num = None
+    for idx, raw in enumerate(lines, 1):
+        if heredoc is not None:
+            delim, strip_tabs = heredoc
+            if (raw.lstrip("\t") if strip_tabs else raw) == delim:
+                heredoc = None
+            continue
+        code = strip_shell_comment(raw)
+        hd = heredoc_delimiter(code)
+        stripped = code.rstrip()
+        if start_num is None:
+            start_num = idx
+        if stripped.endswith("\\") and not stripped.endswith("\\\\"):
+            buf.append(stripped[:-1].rstrip())
+        else:
+            buf.append(code)
+            yield start_num, " ".join(part.strip() for part in buf if part.strip())
+            buf, start_num = [], None
+        if hd:
+            heredoc = hd
+    if buf:
+        yield start_num, " ".join(part.strip() for part in buf if part.strip())
+
+
+def scan_unguarded_logcat(named_texts):
+    """Fails any unguarded `adb logcat -d` in emulator-lib.sh and post-source per-suite scripts.
+    Inside `read_logcat()` or an `if timeout ... adb get-state` then-branch, `timeout <n> adb logcat -d`
+    is required; bare `adb logcat -d` (including in `else` branches) is rejected."""
+    bad = []
+    for name, text in named_texts:
+        read_logcat_depth = None
+        if_stack = []  # True only when inside the `then` branch of `if timeout ... adb get-state`
+        for number, code in join_backslash_continuations(text.splitlines()):
+            if not code:
+                continue
+            # Handle read_logcat() function boundaries via brace depth.
+            if read_logcat_depth is None and re.match(r"^read_logcat\s*\(\)\s*\{", code):
+                if ADB_LOGCAT_D.search(code) and not GUARDED_LOGCAT_D.search(code):
+                    bad.append(f"{name}:{number}: read_logcat must bound `adb logcat -d` with `timeout`: {code}")
+                read_logcat_depth = count_unquoted_braces(code)
+                if read_logcat_depth <= 0:
+                    read_logcat_depth = None
+                continue
+            if read_logcat_depth is not None:
+                read_logcat_depth += count_unquoted_braces(code)
+                if ADB_LOGCAT_D.search(code) and not GUARDED_LOGCAT_D.search(code):
+                    bad.append(f"{name}:{number}: read_logcat must bound `adb logcat -d` with `timeout`: {code}")
+                if read_logcat_depth <= 0:
+                    read_logcat_depth = None
+                continue
+            # Split compound `;` / `then` / `else` clauses in order on one logical line.
+            clauses = re.split(r"(?:;|\bthen\b)", code)
+            for clause in clauses:
+                part = clause.strip()
+                if not part:
+                    continue
+                if re.match(r"^if\b", part):
+                    guarded = bool(re.search(r"\btimeout\b[^\n;|&]*\badb\s+get-state\b", part))
+                    if_stack.append(guarded)
+                elif re.match(r"^(?:elif|else)\b", part) and if_stack:
+                    if_stack[-1] = False
+                if ADB_LOGCAT_D.search(part):
+                    in_guarded_then = bool(if_stack and if_stack[-1])
+                    if not in_guarded_then or not GUARDED_LOGCAT_D.search(part):
+                        bad.append(f"{name}:{number}: guard `adb logcat -d` via read_logcat (or `if timeout ... adb get-state` + `timeout ...`): {code}")
+                if re.search(r"(?:^|\s)fi(?:\s|$)", part) and if_stack:
+                    if_stack.pop()
+    return bad
+
+
+def post_source_smoke_text(text):
+    """Lines of emulator-smoke.sh from `source "$here/emulator-lib.sh"` onward (preserving line numbers)."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if "emulator-lib.sh" in line and line.lstrip().startswith("source "):
+            return "\n".join([""] * (i + 1) + lines[i + 1:])
+    raise AssertionError("emulator-smoke.sh does not source emulator-lib.sh")
+
+
+# Check emulator-lib.sh and all post-source per-suite scripts sourced from it.
+suite_logcat_texts = [
+    (name, post_source_smoke_text(text) if name == "emulator-smoke.sh" else text)
+    for name, text in script_texts
+    if name in ("emulator-lib.sh", "emulator-smoke.sh", "emulator-search.sh", "emulator-offline.sh",
+                "emulator-pubky-pois.sh", "emulator-regions.sh", "emulator-region-pack.sh",
+                "emulator-place.sh", "emulator-links.sh")
+]
+failures.extend(scan_unguarded_logcat(suite_logcat_texts))
+for bad_snippet in (
+    'adb logcat -d > "$out/logcat.txt"',
+    'adb logcat -b crash -d > "$out/crash.txt"',
+    'adb \\\n    logcat -d > "$out/logcat.txt"',
+    'if timeout 5 adb get-state; then :; else adb logcat -d > "$out/l.txt"; fi',
+    'if timeout 5 adb get-state; then adb logcat -d > "$out/l.txt"; fi',
+    'if timeout 5 adb get-state; then timeout 30 adb logcat -d; fi\nadb logcat -d',
+    'read_logcat() { adb logcat -d "$@"; }',
+):
+    expect(len(scan_unguarded_logcat([("bad.sh", bad_snippet)])) == 1,
+           f"scan_unguarded_logcat missed unsafe snippet: {bad_snippet!r}")
+for good_snippet in (
+    'read_logcat > "$out/logcat.txt"',
+    'if timeout 5 adb get-state > /dev/null; then\n    if true; then :; fi\n    timeout 30 adb logcat -d > "$out/l.txt"\nfi',
+    'cat <<\'EOF\'\nadb logcat -d\nEOF',
+    'read_logcat() {\n    if true; then :; fi\n    timeout 5 adb get-state || return 1\n    timeout 30 adb logcat -d "$@"\n}',
+):
+    expect(scan_unguarded_logcat([("good.sh", good_snippet)]) == [],
+           f"scan_unguarded_logcat rejected valid snippet: {good_snippet!r}")
 
 for failure in failures:
     print(f"FAIL: {failure}")

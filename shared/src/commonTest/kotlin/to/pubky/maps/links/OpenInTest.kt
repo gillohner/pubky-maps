@@ -113,4 +113,14 @@ class OpenInTest {
         val search = ref(null, GeoPoint(47.37, 8.54)).copy(uri = "geo:47.37,8.54?q=restaurants", query = "restaurants")
         assertEquals("geo:47.37,8.54?q=restaurants", OpenIn.shareText(search, links))
     }
+
+    @Test
+    fun routeActionsKeepOnlyAppsSupportingMultiStopLinks() {
+        val origin = LinkTarget(GeoPoint(47.3779, 8.5403), "HB")
+        val stops = listOf(LinkTarget(GeoPoint(47.3748, 8.5435), "Central"))
+        val settings = AppSettings().withOpenIn(OpenInApp.AppleMaps, true)
+        val actions = OpenIn.routeActions(origin, stops, place, TravelMode.Driving, settings, installed("com.waze"), links)
+        assertEquals(listOf(OpenInApp.GoogleMaps, OpenInApp.AppleMaps), actions.map { it.app })
+        assertTrue(actions.first().uri.contains("47.3748,8.5435"))
+    }
 }

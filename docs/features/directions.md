@@ -10,12 +10,21 @@ A place page routes you to the place by car, bike, on foot or by public transpor
 - Raise the route sheet to see each turn; tap a step to see it on the map.
 - Tap an end of the route in the route panel to search for another start or another destination.
 - Add up to 8 intermediate stops with **Add stop** in the route panel (or beside **Directions** on
-  another place's page while a route is open), drag or use TalkBack actions to reorder them, and
-  remove a stop with **Undo**.
+  another place's page while a route is open), drag or use TalkBack actions to reorder them, tap
+  **Best order** (with 3 or more stops) to let the server order them, and remove or reorder stops
+  with **Undo**.
 - Tap **Start here** on a place page to route from this place to other places.
 - Tap **Start** to be guided along the route, with voice prompts.
-- Tap **More** → **Share as GPX file** to send the route to a watch, a bike computer, another map
-  app or a message.
+- Tap the bookmark-add icon beside **Start** (TalkBack: "Keep route", or "Kept in Routes") to keep
+  the found route on this phone under [You](you.md) → **Routes** (with its intermediate stops as
+  GPX waypoints), or tap again to remove it with **Undo**.
+- Tap **More** → **Share as GPX file** to send the route (with intermediate stops as GPX waypoints)
+  to a watch, a bike computer, another map app or a message, or **Open in** to hand the route to
+  another map app.
+- Your open route and its stops are kept in `no_backup/last-route.json` and restored when the app
+  reopens (unless another place link or GPX track opened on start). A restored route from your
+  position never opens Android's location dialog by itself: without access it says so, with
+  **Allow location**.
 
 ## Route planning
 
@@ -50,10 +59,11 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
   large font), the start is on a first line and the arrow and the destination on a second; a name is
   cut with an ellipsis only where it does not fit a line of its own.
-- Once one or more stops are added, the panel expands into a bounded vertical list (up to 200 dp
-  tall at normal font, up to 260 dp at large fonts, shrinking down to 88 dp on short landscape screens) of the start, numbered stops (`1`–`8`)
-  and destination, with a pinned **Add stop** row under it (while under 8 stops) and the swap button
-  beside the list. Stop rows wrap up to two lines so names stay readable at large fonts, and all
+- Once one or more stops are added, the panel expands into a bounded vertical list (up to 256 dp
+  tall at normal font, up to ~333 dp at large fonts, shrinking down to 88 dp on short landscape screens) of the start, numbered stops (`1`–`8`)
+  and destination, with a pinned row under it for **Add stop** (while under 8 stops) and **Best order**
+  (from 3 stops, keeping the start and destination fixed via Valhalla `/optimized_route`, with an
+  **Undo** snackbar when the order changes), and the swap button beside the list. Stop rows wrap up to two lines so names stay readable at large fonts, and all
   leading icons share the scaled badge width. Each stop on the map is marked with its numbered pin (`1`–`8`).
 - Each stop row has a drag handle to reorder (with **Move up** and **Move down** TalkBack actions),
   taps to replace that stop via search, and has a remove button that drops the stop with an **Undo**
@@ -71,15 +81,16 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 
 | Stop | What shows |
 | --- | --- |
-| Lowest | The handle, the route's time and length ("5 min · 1.4 km"), when you get there if you leave now ("Arrive at 14:32"), **Start** and **More**. About 108 dp over the navigation bar |
+| Lowest | The handle, the route's time and length ("5 min · 1.4 km"), when you get there if you leave now ("Arrive at 14:32"), **Start**, **Keep route** and **More**. About 108 dp over the navigation bar |
 | Half | Half the room under the route panel: the steps |
 | Full | Its top 8 dp under the route panel, or the end of a short list |
 
 - The sheet opens at its lowest stop, so the map shows the route.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
-  **Map data** (the map's panel of credits, which names the routing server) and **Report a map
-  error** (OpenStreetMap's page for a wrong road).
+  **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps
+  `waypoint=` when the route has stops), **Map data** (the map's panel of credits, which names the
+  routing server) and **Report a map error** (OpenStreetMap's page for a wrong road).
 - While a route is asked for, grey bars stand for its time and arrival; TalkBack hears "Loading…".
   With the sheet raised to the steps (or in the side panel), grey rows hold the place of the last
   route's steps meanwhile, so the sheet stays at its stop when you pick another mode or swap; a
@@ -160,7 +171,9 @@ missing.
 **More** → **Share as GPX file** hands a found route to another app through the phone's share
 sheet, as OsmAnd shares a route as a track.
 
-- The file is one GPX 1.1 track of the route's line, as the map draws it, from its start to its end.
+- The file is one GPX 1.1 track of the route's line, as the map draws it, from its start to its end,
+  with each intermediate stop written before `<trk>` as a `<wpt>` waypoint (name, coordinates, and
+  OpenStreetMap/web link when known).
 - It is named after the way the route goes: "To Kunsthaus by car", "From Kunsthaus on foot"
   (swapped), "Hotel Adler to Kunsthaus by bike" (from a chosen start). The file's name is the same
   with `.gpx`; characters file systems refuse become "-", and a name longer than 80 characters is
@@ -333,8 +346,10 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`, `map/GuidanceOverlay.kt`:
   guidance.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
-- `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route as a GPX file;
+- `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route (and its stops as `<wpt>`) as a GPX file;
   `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/SharedFiles.kt` writes and shares it.
+- `routing/LastRoute.kt`, `androidMain/.../routing/AndroidLastRoute.kt`: persists the last route and
+  its stops in `no_backup/last-route.json`.
 
 ## Decisions
 

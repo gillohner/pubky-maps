@@ -1,6 +1,7 @@
 package to.pubky.maps.links
 
 import to.pubky.maps.core.LinkPlace
+import to.pubky.maps.core.LinkRouteStop
 import to.pubky.maps.core.LinkedPlace
 import to.pubky.maps.core.MapApp
 import to.pubky.maps.core.MapPoint
@@ -10,6 +11,7 @@ import to.pubky.maps.core.OsmElementRef
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.buildDirectionsLink
 import to.pubky.maps.core.buildPlaceLink
+import to.pubky.maps.core.buildRouteLink
 import to.pubky.maps.core.placeFromText
 import to.pubky.maps.core.TravelMode as CoreTravelMode
 
@@ -40,6 +42,21 @@ class CoreMapLinks(
         place: LinkTarget,
         mode: TravelMode,
     ): String? = buildDirectionsLink(format.toCore(), place.toCore(), mode.toCore())
+
+    override fun routeLink(
+        format: LinkFormat,
+        origin: LinkTarget?,
+        waypoints: List<LinkTarget>,
+        destination: LinkTarget,
+        mode: TravelMode,
+    ): String? =
+        buildRouteLink(
+            format.toCore(),
+            origin?.toCore(),
+            waypoints.map { it.toCore() },
+            destination.toCore(),
+            mode.toCore(),
+        )
 }
 
 internal fun LinkedPlace.toOpenedLink(): OpenedLink =
@@ -55,7 +72,25 @@ internal fun LinkedPlace.toOpenedLink(): OpenedLink =
         fromPinakes = fromPinakes,
         shortLinkUnfollowed = shortLinkUnfollowed,
         pinakesUnreachable = pinakesUnreachable,
+        origin = origin?.toLinkStop(),
+        waypoints = waypoints.map { it.toLinkStop() },
+        travelMode = travelMode?.toTravelMode(),
     )
+
+private fun LinkRouteStop.toLinkStop(): LinkStop =
+    LinkStop(
+        point = point?.let { GeoPoint(it.lat, it.lon) },
+        name = name,
+        query = query,
+    )
+
+private fun CoreTravelMode.toTravelMode(): TravelMode =
+    when (this) {
+        CoreTravelMode.DRIVING -> TravelMode.Driving
+        CoreTravelMode.WALKING -> TravelMode.Walking
+        CoreTravelMode.CYCLING -> TravelMode.Cycling
+        CoreTravelMode.TRANSIT -> TravelMode.Transit
+    }
 
 private fun MapProvider.toLinkProvider(): LinkProvider =
     when (this) {

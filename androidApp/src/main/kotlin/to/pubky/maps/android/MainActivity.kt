@@ -73,8 +73,9 @@ class MainActivity : ComponentActivity() {
                 regions = app.regions,
                 onMapDrawn = ::reportMapDrawn,
                 lastMapView = app.lastMapView,
+                lastRoute = app.lastRoute,
                 onDarkChange = ::setSystemBars,
-                tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow()),
+                tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow(), app.savedRoutes),
                 onMapRenderStats = benchmarkMapRenderStats(this),
                 voiceQueryInput = voiceQueryInput,
                 osmAccount = app.osmAccount,
@@ -87,12 +88,7 @@ class MainActivity : ComponentActivity() {
      * can differ from the phone's (Settings > Theme), which enableEdgeToEdge's default follows. The
      * scrims are enableEdgeToEdge's own, behind the navigation bar of 3-button navigation.
      */
-    private fun setSystemBars(dark: Boolean) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
-            navigationBarStyle = SystemBarStyle.auto(SystemBarScrimLight.toArgb(), SystemBarScrimDark.toArgb()) { dark },
-        )
-    }
+    private fun setSystemBars(dark: Boolean) = applyAppSystemBars(dark)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -138,4 +134,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun readLicences(): String = withContext(Dispatchers.IO) { readLicenceList(resources) }
+}
+
+/**
+ * Sets the system status and navigation bar icon appearance and scrims for the app's active [dark]
+ * theme, independent of the phone's night-mode setting.
+ */
+internal fun ComponentActivity.applyAppSystemBars(dark: Boolean) {
+    enableEdgeToEdge(
+        statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+        navigationBarStyle = SystemBarStyle.auto(SystemBarScrimLight.toArgb(), SystemBarScrimDark.toArgb()) { dark },
+    )
 }

@@ -101,4 +101,55 @@ class RealCoreMapLinksTest {
             assertTrue(links.placeLink(format, place) != null, "$format")
         }
     }
+
+    @Test
+    fun multiStopRouteLinksRoundTripThroughTheRealCore() {
+        val origin = LinkTarget(GeoPoint(47.3779, 8.5403), "Zürich HB")
+        val stop1 = LinkTarget(GeoPoint(47.3748, 8.5435), "Central")
+        val stop2 = LinkTarget(GeoPoint(47.3722, 8.5446), "Schober")
+        val dest = LinkTarget(GeoPoint(47.3702, 8.5486), "Kunsthaus")
+        val google =
+            links.routeLink(LinkFormat.GoogleMaps, origin, listOf(stop1, stop2), dest, TravelMode.Cycling)!!
+        val readGoogle = links.read(google)!!
+        assertEquals(LinkProvider.Google, readGoogle.provider)
+        assertEquals(TravelMode.Cycling, readGoogle.travelMode)
+        assertEquals(GeoPoint(47.3779, 8.5403), readGoogle.origin?.point)
+        assertEquals(listOf(GeoPoint(47.3748, 8.5435), GeoPoint(47.3722, 8.5446)), readGoogle.waypoints.map { it.point })
+        assertEquals(GeoPoint(47.3702, 8.5486), readGoogle.point)
+
+        val apple = links.routeLink(LinkFormat.AppleMaps, null, listOf(stop1), dest, TravelMode.Walking)!!
+        val readApple = links.read(apple)!!
+        assertEquals(LinkProvider.Apple, readApple.provider)
+        assertEquals(TravelMode.Walking, readApple.travelMode)
+        assertNull(readApple.origin)
+        assertEquals(listOf(GeoPoint(47.3748, 8.5435)), readApple.waypoints.map { it.point })
+        assertEquals(GeoPoint(47.3702, 8.5486), readApple.point)
+
+        assertNull(links.routeLink(LinkFormat.Waze, origin, listOf(stop1), dest, TravelMode.Driving))
+        assertNull(links.routeLink(LinkFormat.OrganicMaps, origin, listOf(stop1), dest, TravelMode.Driving))
+    }
+
+    @Test
+    fun googleDirLinksWithAndWithoutDataRoundTripWithoutLeakingOrigin() =
+        runBlocking {
+            val noData =
+                "https://www.google.com/maps/dir/42+Private+Lane/Kunsthaus/Bellevue/@47.373,8.545,14z"
+            val openedNoData = links.open(noData, noPinakes)!!
+            assertTrue(openedNoData.pointIsView)
+            assertFalse(openedNoData.sourceUri.contains("Private"))
+            assertEquals("42 Private Lane", openedNoData.origin?.query)
+            assertEquals(listOf("Kunsthaus"), openedNoData.waypoints.map { it.query })
+            assertEquals("Bellevue", openedNoData.query)
+
+            val withData =
+                "https://www.google.com/maps/dir/42+Private+Lane/Kunsthaus/Bellevue/@47.373,8.545,14z/data=!4m20!4m19!1m5!1m1!1s0x47900a00aa:0x111!2m2!1d8.540192!2d47.377847!1m5!1m1!1s0x47900a00bb:0x222!2m2!1d8.548155!2d47.370216!1m5!1m1!1s0x47900a00cc:0x333!2m2!1d8.545096!2d47.367093!3e2"
+            val openedWithData = links.open(withData, noPinakes)!!
+            assertFalse(openedWithData.pointIsView)
+            assertEquals("geo:47.36709,8.5451", openedWithData.sourceUri)
+            assertEquals(TravelMode.Walking, openedWithData.travelMode)
+            assertEquals(GeoPoint(47.377847, 8.540192), openedWithData.origin?.point)
+            assertEquals(listOf(GeoPoint(47.370216, 8.548155)), openedWithData.waypoints.map { it.point })
+            assertEquals(GeoPoint(47.367093, 8.545096), openedWithData.point)
+            assertEquals("Bellevue", openedWithData.name)
+        }
 }

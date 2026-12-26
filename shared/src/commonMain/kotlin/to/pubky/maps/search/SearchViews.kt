@@ -832,7 +832,7 @@ private fun ResultRow(
         }
     val eventLine =
         remember(result.event, now, place.point) {
-            result.event?.let { event -> now?.let { eventTimeText(event, it.now, it.zoneAt(place.point)) } }
+            result.event?.let { event -> now?.let { eventTimeText(event, it.now, event.zoneOf(place.point, it.phoneZone)) } }
         }
     val facts = resultFacts(result, distanceText(userLocation, place.point, currentDistanceUnit), eventLine)
     ListRow(

@@ -11,6 +11,7 @@ import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.search.EventTime
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.eventTimeText
+import to.pubky.maps.search.isEventType
 import to.pubky.maps.search.schemaTypeLabel
 import kotlin.time.Instant
 
@@ -56,9 +57,10 @@ data class EventLine(
 
 /**
  * When the page's event is and whether it still takes place, in [zone]: its time as its search row
- * says it ([eventTimeText]: "Tomorrow, 19:00–22:00", "Now, until 22:00", "Ended"); "Cancelled · Wed 6
- * Jan, 19:00–22:00" (just "Cancelled" once its time has begun), "Postponed" (its times are the old
- * ones, so none is shown), "Online · Tomorrow, 19:00" for one moved online.
+ * says it ([eventTimeText]: "Tomorrow, 19:00–22:00", "Now, until 22:00", "Now" without an end,
+ * "Ended"); "Cancelled · Wed 6 Jan, 19:00–22:00" (just "Cancelled" once its time has begun),
+ * "Postponed" (its times are the old ones, so none is shown), "Online · Tomorrow, 19:00" for one
+ * moved online.
  */
 fun eventLine(
     event: CardEvent,
@@ -93,13 +95,28 @@ fun eventLine(
 }
 
 /**
+ * The event timing shown in the header: the loaded card's event once the card arrived (null when the
+ * card is a place, not an event), else the search row's event while loading or when the card failed.
+ */
+val PlacePageState.event: CardEvent? get() = if (card != null) card.event else place.event
+
+/**
+ * Whether [place] / [card] represents an event: the loaded [card] is an event, or [card] is still
+ * absent while [place] came from a search event row.
+ */
+internal fun isEventPlace(
+    place: PlaceRef,
+    card: PlaceCardInfo?,
+): Boolean = (card == null && place.event != null) || card?.event != null || isEventType(card?.type, card?.typePath.orEmpty())
+
+/**
  * The zone the page's event tells its times in: its card's, else the place's own clock
  * ([placeTimeZone]), else [phoneZone].
  */
 fun CardEvent.zoneOf(
     point: GeoPoint?,
     phoneZone: TimeZone,
-): TimeZone = zone?.let { runCatching { TimeZone.of(it) }.getOrNull() } ?: point?.let(::placeTimeZone) ?: phoneZone
+): TimeZone = eventTimeZone(zone, point, phoneZone)
 
 /** The postal address alone, which a long press on the line copies: not the district and town. */
 val PlacePageState.streetAddress: String? get() = place.address ?: card?.address
@@ -154,7 +171,7 @@ fun PlacePageState.detailText(provider: LinkProvider?): String? {
  */
 val PlacePageState.holdsHoursLine: Boolean
     get() =
-        cardLoading && place.osm != null && osm?.openingHours == null && !hasNoHours(place) &&
+        cardLoading && place.event == null && place.osm != null && osm?.openingHours == null && !hasNoHours(place) &&
             !isTransitStop(cardCategory = null, cardTypes = emptyList(), category = place.category)
 
 /**

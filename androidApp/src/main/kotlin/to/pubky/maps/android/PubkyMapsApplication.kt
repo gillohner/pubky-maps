@@ -70,6 +70,10 @@ import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.TypedPostsInputs
 import to.pubky.maps.place.androidPlaceServices
+import to.pubky.maps.routes.SavedRoutesController
+import to.pubky.maps.routes.androidSavedRoutesStore
+import to.pubky.maps.routing.LastRouteStore
+import to.pubky.maps.routing.androidLastRouteStore
 import to.pubky.maps.search.PinakesCardShapes
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.ServerFallback
@@ -93,6 +97,9 @@ class PubkyMapsApplication : Application() {
 
     /** Where the user left the map; read with the settings when the first screen asks for them. */
     val lastMapView: LastMapViewStore by lazy { androidLastMapViewStore(this, scope) }
+
+    /** The last planned route with its stops, kept across restarts. */
+    val lastRoute: LastRouteStore by lazy { androidLastRouteStore(this, scope) }
 
     /** The update feeds of this build; not user settings. */
     private val serverConfigRepository: ServerConfigRepository = InMemoryServerConfigRepository()
@@ -241,6 +248,14 @@ class PubkyMapsApplication : Application() {
             CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate),
             kept = androidKeptTrackStore(this),
         ).also { it.showKept() }
+    }
+
+    /** Routes and GPX tracks kept on this phone. */
+    val savedRoutes: SavedRoutesController by lazy {
+        SavedRoutesController(
+            store = androidSavedRoutesStore(this),
+            scope = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate),
+        ).also { it.load() }
     }
 
     lateinit var account: AccountUi

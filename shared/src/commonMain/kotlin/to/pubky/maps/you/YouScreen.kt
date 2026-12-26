@@ -21,8 +21,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import to.pubky.maps.account.AccountState
@@ -54,6 +57,11 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
 import to.pubky.maps.map.UpdateDot
 import to.pubky.maps.map.settingsLabel
+import to.pubky.maps.routes.RouteMiniMap
+import to.pubky.maps.routes.SAVED_ROUTES_EMPTY_HINT
+import to.pubky.maps.routes.SavedRoute
+import to.pubky.maps.routes.SavedRouteMessage
+import to.pubky.maps.routes.savedRouteFactsText
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
@@ -65,6 +73,7 @@ import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
 import to.pubky.maps.write.KeptLine
@@ -100,6 +109,7 @@ const val EARLIER_POSTS_ON_PLACES_LINE =
     "Posts and photos sent earlier are on their places' pages."
 
 private val ACCOUNT_AVATAR_SIZE = 48.dp
+private val ROUTE_PREVIEW_SIZE = 48.dp
 private val PENDING_ICON_SIZE = 16.sp
 private const val SUPPORTING_MAX_LINES = 3
 
@@ -131,12 +141,13 @@ data class YouTagItem(
     val pending: Boolean = false,
 )
 
-/** Everything shown on the You page: Profile, Bookmarks, Collections, Posts and Tags. */
+/** Everything shown on the You page: Profile, Bookmarks, Collections, Posts, Routes and Tags. */
 data class YouUiState(
     val account: AccountState = AccountState.SignedOut(),
     val bookmarks: List<YouBookmarkItem> = emptyList(),
     val collections: List<OwnList> = emptyList(),
     val posts: List<YouPostItem> = emptyList(),
+    val routes: List<SavedRoute> = emptyList(),
     val tags: List<YouTagItem> = emptyList(),
     val pendingWrites: Int = 0,
     val refreshing: Boolean = false,
@@ -144,13 +155,14 @@ data class YouUiState(
     val defaultKept: Kept = Kept.Private,
 )
 
-/** Builds [YouUiState] from [account] and phone/cached [own] data, without network waits. */
+/** Builds [YouUiState] from [account], phone/cached [own] data and [savedRoutes], without network waits. */
 fun youUiState(
     account: AccountState,
     own: OwnData,
     placeLabel: (String) -> String,
     refreshing: Boolean = false,
     settings: AppSettings? = null,
+    savedRoutes: List<SavedRoute> = emptyList(),
 ): YouUiState {
     val signedOutOrEnding = account !is AccountState.SignedIn || account.signingOut
     val visibleSaved =
@@ -254,6 +266,7 @@ fun youUiState(
         bookmarks = bookmarks,
         collections = collections,
         posts = posts,
+        routes = savedRoutes,
         tags = tags,
         pendingWrites = if (signedOutOrEnding) 0 else own.pending,
         refreshing = refreshing,
@@ -280,7 +293,10 @@ fun YouScreen(
     onOpenCollection: ((uri: String) -> Unit)? = null,
     onOpenAllCollections: (() -> Unit)? = null,
     onCreateCollection: ((name: String, description: String, kept: Kept) -> Unit)? = null,
+    onOpenRoute: ((id: String) -> Unit)? = null,
+    onOpenAllRoutes: (() -> Unit)? = null,
     writeMessages: Flow<WriteMessage> = emptyFlow(),
+    routeMessages: Flow<SavedRouteMessage> = emptyFlow(),
     updateReady: Boolean = false,
 ) {
     val account = state.account
@@ -296,6 +312,18 @@ fun YouScreen(
     val snackbars = remember { SnackbarHostState() }
     LaunchedEffect(writeMessages) {
         writeMessages.collect { message -> launch { snackbars.showWriteMessage(message) } }
+    }
+    LaunchedEffect(routeMessages) {
+        routeMessages.collectLatest { message ->
+            snackbars.currentSnackbarData?.dismiss()
+            val result =
+                snackbars.showSnackbar(
+                    message = message.text,
+                    actionLabel = message.undo?.let { "Undo" },
+                    duration = SnackbarDuration.Short,
+                )
+            if (result == SnackbarResult.ActionPerformed) message.undo?.invoke()
+        }
     }
     if (newCollectionOpen && onCreateCollection != null) {
         NewCollectionPage(
@@ -469,6 +497,36 @@ fun YouScreen(
                         }
                     }
                     item(key = "posts-note") { PageIntro("$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE") }
+                }
+
+                item(key = "routes-header") { SectionHeader("Routes (${state.routes.size})") }
+                if (state.routes.isEmpty()) {
+                    item(key = "routes-empty") { PageIntro(SAVED_ROUTES_EMPTY_HINT) }
+                } else {
+                    items(state.routes.take(YOU_PREVIEW_ITEMS), key = { "route:${it.id}" }) { route ->
+                        RoutePreviewRow(
+                            route = route,
+                            onClick = onOpenRoute?.let { open -> { open(route.id) } },
+                        )
+                    }
+                    if (onOpenAllRoutes != null) {
+                        item(key = "routes-all") {
+                            ListRow(
+                                title =
+                                    if (state.routes.size > YOU_PREVIEW_ITEMS) {
+                                        "See all ${state.routes.size} routes"
+                                    } else {
+                                        "All routes"
+                                    },
+                                summary = null,
+                                end = RowEnd.Page,
+                                icon = AppIcons.Route,
+                                onClick = onOpenAllRoutes,
+                                onClickLabel = "Open routes",
+                                titleMaxLines = 1,
+                            )
+                        }
+                    }
                 }
 
                 item(key = "tags-header") { SectionHeader("Tags (${state.tags.size})") }
@@ -685,6 +743,36 @@ private fun PostPreviewRow(
             )
         },
         modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+    )
+}
+
+@Composable
+private fun RoutePreviewRow(
+    route: SavedRoute,
+    onClick: (() -> Unit)?,
+) {
+    val unit = currentDistanceUnit
+    val facts = savedRouteFactsText(route, unit)
+    val spokenFacts = savedRouteFactsText(route, unit, spoken = true)
+    ListItem(
+        headlineContent = { Text(route.name, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Text(
+                facts,
+                maxLines = ROW_LINES,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = spokenFacts },
+            )
+        },
+        leadingContent = {
+            RouteMiniMap(
+                previewLines = route.previewLines,
+                previewWaypoints = route.previewWaypoints,
+                kind = route.kind,
+                modifier = Modifier.size(ROUTE_PREVIEW_SIZE),
+            )
+        },
+        modifier = if (onClick != null) Modifier.clickable(onClickLabel = "Open route", onClick = onClick) else Modifier,
     )
 }
 

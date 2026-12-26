@@ -30,6 +30,7 @@ import okio.IOException
 import okio.Path
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.CardEvent
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 
@@ -199,6 +200,7 @@ private data class StoredPlace(
     val locality: String? = null,
     @SerialName("overture_id") val overtureId: String? = null,
     @SerialName("has_pubky_uri") val hasPubkyUri: Boolean = true,
+    val event: CardEvent? = null,
 )
 
 private fun RecentSearch.toStored() =
@@ -224,6 +226,7 @@ private fun RecentSearch.toStored() =
                     locality = it.locality,
                     overtureId = it.overtureId,
                     hasPubkyUri = it.hasPubkyUri,
+                    event = it.event,
                 )
             },
     )
@@ -249,6 +252,7 @@ private fun StoredRecent.toRecent(): RecentSearch? {
                 locality = stored.locality,
                 overtureId = stored.overtureId,
                 hasPubkyUri = stored.hasPubkyUri,
+                event = stored.event,
             ),
     )
 }

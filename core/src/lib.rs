@@ -32,9 +32,9 @@ pub use crate::follows::{
     MAX_PUBLIC_POSTS, MAX_PUBLIC_TAGS, PublicPlacePost, PublicPlaceScan, PublicPlaceTag,
 };
 pub use crate::links::{
-    LinkPlace, LinkedPlace, MapApp, MapLink, MapPoint, MapProvider, OsmElementRef, TravelMode,
-    build_directions_link, build_place_link, find_map_link, map_link_place_uri, parse_map_link,
-    place_from_text,
+    LinkPlace, LinkRouteStop, LinkedPlace, MapApp, MapLink, MapPoint, MapProvider, OsmElementRef,
+    TravelMode, build_directions_link, build_place_link, build_route_link, find_map_link,
+    map_link_place_uri, parse_map_link, place_from_text,
 };
 pub use crate::maps::{
     AccessEntrance, ConditionState, ConditionSubject, FoundSpot, MAX_FOLLOWS, MAX_TYPED_POSTS,

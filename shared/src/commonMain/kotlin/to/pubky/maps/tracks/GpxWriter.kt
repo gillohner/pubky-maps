@@ -21,16 +21,19 @@ const val GPX_MIME_TYPE = "application/gpx+xml"
  */
 object GpxWriter {
     /**
-     * A GPX file of one track named [name], with the points of [line] in order, and the [copyright]
-     * of the data it was made from (OpenStreetMap's: whoever passes the file on keeps the credit).
+     * A GPX file of one track named [name], with the points of [line] in order, optional [waypoints]
+     * (written before `<trk>` per GPX 1.1 order), and the [copyright] of the data it was made from
+     * (OpenStreetMap's: whoever passes the file on keeps the credit).
      */
     fun track(
         name: String,
         line: List<GeoPoint>,
         copyright: GpxCopyright? = null,
+        waypoints: List<GpxWaypoint> = emptyList(),
     ): String =
         buildString {
             head(name, copyright)
+            appendWaypoints(waypoints)
             append("  <trk>\n")
             append("    <name>").append(escaped(name)).append("</name>\n")
             append("    <trkseg>\n")
@@ -59,20 +62,24 @@ object GpxWriter {
     ): String =
         buildString {
             head(name, copyright, description)
-            for (waypoint in waypoints) {
-                append("  <wpt lat=\"")
-                    .append(degrees(waypoint.point.lat))
-                    .append("\" lon=\"")
-                    .append(degrees(waypoint.point.lon))
-                    .append("\">\n")
-                // In the order GPX 1.1 sets: name, desc, link.
-                append("    <name>").append(escaped(waypoint.name)).append("</name>\n")
-                waypoint.description?.let { append("    <desc>").append(escaped(it)).append("</desc>\n") }
-                waypoint.link?.let { append("    <link href=\"").append(escaped(it)).append("\"/>\n") }
-                append("  </wpt>\n")
-            }
+            appendWaypoints(waypoints)
             append("</gpx>\n")
         }
+
+    private fun StringBuilder.appendWaypoints(waypoints: List<GpxWaypoint>) {
+        for (waypoint in waypoints) {
+            append("  <wpt lat=\"")
+                .append(degrees(waypoint.point.lat))
+                .append("\" lon=\"")
+                .append(degrees(waypoint.point.lon))
+                .append("\">\n")
+            // In the order GPX 1.1 sets: name, desc, link.
+            append("    <name>").append(escaped(waypoint.name)).append("</name>\n")
+            waypoint.description?.let { append("    <desc>").append(escaped(it)).append("</desc>\n") }
+            waypoint.link?.let { append("    <link href=\"").append(escaped(it)).append("\"/>\n") }
+            append("  </wpt>\n")
+        }
+    }
 
     /** The XML declaration, the opening `gpx` and the file's `metadata`: its [name], [description] and [copyright]. */
     private fun StringBuilder.head(

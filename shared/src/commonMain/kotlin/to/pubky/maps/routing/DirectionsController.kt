@@ -99,6 +99,9 @@ sealed interface RouteStatus {
 /** How many intermediate stops a route may hold between its start and its destination. */
 const val MAX_ROUTE_STOPS = 8
 
+/** Minimum intermediate stops before **Best order** optimization is offered. */
+const val MIN_STOPS_TO_OPTIMIZE = 3
+
 /** Whether two route waypoints refer to the same place. */
 internal fun sameRoutePlace(
     uriA: String,
@@ -291,6 +294,10 @@ data class Directions(
 
     /** Whether another intermediate stop can still be added (up to [MAX_ROUTE_STOPS], not in [TravelMode.Transit]). */
     val canAddStop: Boolean get() = mode != TravelMode.Transit && stops.size < MAX_ROUTE_STOPS
+
+    /** Whether **Best order** optimization can run ([MIN_STOPS_TO_OPTIMIZE]+ stops, known origin, not Transit or guiding). */
+    val canOptimizeStops: Boolean
+        get() = mode != TravelMode.Transit && stops.size >= MIN_STOPS_TO_OPTIMIZE && origin != null && !guiding
 
     /** Whether another stop can be inserted while guiding ([stopsAhead] under [MAX_ROUTE_STOPS]). */
     val canAddGuidedStop: Boolean get() = guiding && stopsAhead.size < MAX_ROUTE_STOPS && position != null && status is RouteStatus.Found
@@ -534,18 +541,20 @@ class DirectionsController(
         whyMissing: () -> NoLocationReason = { NoLocationReason.NoFix },
         placeOsm: OsmId? = null,
         stops: List<RouteStop> = emptyList(),
+        mode: TravelMode = lastMode,
     ) {
         openings += 1
+        lastMode = mode
         val directions =
             Directions(
                 placeUri,
                 place,
-                lastMode,
+                mode,
                 position,
                 RouteStatus.Locating,
                 reversed = reversed,
                 from = startFor(placeUri, place, placeOsm),
-                stops = stops.take(MAX_ROUTE_STOPS),
+                stops = if (mode == TravelMode.Transit) emptyList() else stops.take(MAX_ROUTE_STOPS),
                 opening = openings,
                 placeOsm = placeOsm,
             )
@@ -652,6 +661,75 @@ class DirectionsController(
         val reordered = current.stops.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
         val nextReached = minOf(current.reachedStops, fromIndex, toIndex)
         updateStops(current, reordered, nextReached)
+    }
+
+    /** Replaces all intermediate stops with [stops] (capped to [MAX_ROUTE_STOPS]) and asks again if an origin is known. */
+    fun setStops(stops: List<RouteStop>) {
+        val current = state.value ?: return
+        if (current.guiding || current.mode == TravelMode.Transit) return
+        updateStops(current, stops.take(MAX_ROUTE_STOPS), 0)
+    }
+
+    /**
+     * Asks Valhalla `/optimized_route` to reorder 3+ intermediate stops between the fixed start and
+     * destination. Invokes [onOptimized] with the previous stops and whether the order changed if
+     * the request completes while this route is still open.
+     */
+    fun optimizeStops(onOptimized: (previousStops: List<RouteStop>, changed: Boolean) -> Unit = { _, _ -> }) {
+        val current = state.value ?: return
+        if (!current.canOptimizeStops) return
+        val optimizer = routing as? OptimizedRouting ?: return
+        val points = current.routePoints() ?: return
+        cancelJobs()
+        val asked =
+            current.copy(
+                status = RouteStatus.Finding,
+                routeFitted = false,
+                fittedTransitId = null,
+                shownStep = null,
+                transitFocus = null,
+                request = ++requests,
+            )
+        state.value = asked
+        asking = asked
+        request =
+            scope.launch {
+                val answer = optimizer.optimizeRoute(points, asked.mode)
+                val now = state.value
+                if (asking !== asked || now == null) return@launch
+                when (answer) {
+                    is OptimizedRouteAnswer.Found -> {
+                        health?.recovered(ServicePart.Routing)
+                        val validOrder =
+                            answer.orderedStopIndices.size == asked.stops.size &&
+                                answer.orderedStopIndices.toSet() == asked.stops.indices.toSet()
+                        val reordered =
+                            if (validOrder) {
+                                answer.orderedStopIndices.map { asked.stops[it] }
+                            } else {
+                                asked.stops
+                            }
+                        val changed = reordered != asked.stops
+                        state.value =
+                            now.copy(
+                                status = RouteStatus.Found(answer.route, answer.server),
+                                stops = reordered,
+                                reachedStops = 0,
+                            )
+                        onOptimized(asked.stops, changed)
+                    }
+
+                    is OptimizedRouteAnswer.NoRoute -> {
+                        health?.recovered(ServicePart.Routing)
+                        state.value = now.copy(status = RouteStatus.NoRoute(answer.reason))
+                    }
+
+                    OptimizedRouteAnswer.Unreachable -> {
+                        health?.failed(ServicePart.Routing)
+                        state.value = now.copy(status = RouteStatus.Unreachable)
+                    }
+                }
+            }
     }
 
     private fun updateStops(
@@ -1524,8 +1602,7 @@ class DirectionsController(
             }
     }
 
-    /** Closes the directions (the place closed, or the user closed them). */
-    fun close() {
+    private fun cancelJobs() {
         request?.cancel()
         request = null
         pagingRequest?.cancel()
@@ -1538,51 +1615,29 @@ class DirectionsController(
         lastTransitFixAt = null
         transitPlanStart = null
         lastTransitAnswerMark = null
-        asking = null
-        rebuildingForStopChange = false
-        pendingStops = null
         locating?.cancel()
         locating = null
+        rebuildingForStopChange = false
+        pendingStops = null
+    }
+
+    /** Closes the directions (the place closed, or the user closed them). */
+    fun close() {
+        cancelJobs()
+        asking = null
         state.value = null
     }
 
     private fun set(directions: Directions) {
-        request?.cancel()
-        request = null
-        pagingRequest?.cancel()
-        pagingRequest = null
-        tripRunRequest?.cancel()
-        tripRunRequest = null
-        transitReplanJob?.cancel()
-        transitReplanJob = null
-        transitAutoReplannedFor = null
-        lastTransitFixAt = null
-        transitPlanStart = null
-        lastTransitAnswerMark = null
+        cancelJobs()
         asking = null
-        rebuildingForStopChange = false
-        pendingStops = null
         state.value = directions
     }
 
     private fun ask(directions: Directions) {
         val remainingStops = directions.stops.drop(directions.reachedStops)
         val points = directions.copy(stops = remainingStops).routePoints() ?: return
-        request?.cancel()
-        pagingRequest?.cancel()
-        pagingRequest = null
-        tripRunRequest?.cancel()
-        tripRunRequest = null
-        transitReplanJob?.cancel()
-        transitReplanJob = null
-        transitAutoReplannedFor = null
-        lastTransitFixAt = null
-        transitPlanStart = null
-        lastTransitAnswerMark = null
-        locating?.cancel()
-        locating = null
-        rebuildingForStopChange = false
-        pendingStops = null
+        cancelJobs()
         // A step tapped on the route before is not one of the next route's.
         val asked =
             directions.copy(

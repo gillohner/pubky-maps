@@ -101,13 +101,16 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    Details and the card's address, if it has one, takes their place.
    An event's line says when it is in place of what it is, as its row in
    [search](search.md#events) does: "Today, 19:00–22:00 · 850 m", in the zone its card names (else
-   the place's own clock, else the phone's). It is green while the event is under way and red once
-   it is over ("Ended"), cancelled ("Cancelled · Wed 6 Jan, 19:00–22:00", just "Cancelled" once its
-   time has begun) or postponed ("Postponed", with no time: the card's is the old one). One moved online says "Online · …"; an
-   all-day event says only its days ("Sat 19 Dec – Sun 20 Dec"). Its venue as its card names it
-   ("Löwenstrasse 64", "Hallenstadion") stands where an address goes, and its organiser, when its
-   card names one ("Organised by Bitcoin Switzerland"), stands under Details and opens its web page
-   when the card gives one.
+   the place's own clock, else the phone's). When opened from search or recent searches, it keeps
+   the row's timing while the card loads and if the card cannot be read, then updates to the card's
+   status, days or time zone once it arrives. It is green while the event is under way ("Now, until
+   22:00", or "Now" for three hours when no end is given) and red once it is over ("Ended"),
+   cancelled ("Cancelled · Wed 6 Jan, 19:00–22:00", just "Cancelled" once its time has begun) or
+   postponed ("Postponed", with no time: the card's is the old one). One moved online says
+   "Online · …"; an all-day event says only its days ("Sat 19 Dec – Sun 20 Dec"). Its venue as its
+   card names it ("Löwenstrasse 64", "Hallenstadion") stands where an address goes, and its
+   organiser, when its card names one ("Organised by Bitcoin Switzerland"), stands under Details and
+   opens its web page when the card gives one.
 2. The actions (see below), then inline Pubky Tags (chips with counts, your own filled, long-press
    for who used a tag; a final **+ Tag** chip that turns into a text field in place with suggestion
    chips below while focused, scrolled into view above the keyboard, or asks you to sign in first

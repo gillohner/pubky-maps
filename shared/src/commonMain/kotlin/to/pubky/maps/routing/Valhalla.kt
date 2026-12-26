@@ -178,6 +178,12 @@ fun valhallaRouteBody(
     units: DistanceUnit = DistanceUnit.Kilometres,
 ): String = valhallaRouteBody(listOf(from, to), mode, units)
 
+/** Valhalla's `/optimized_route` answer: the computed [route] and each location's [originalIndices]. */
+data class OptimizedValhallaRoute(
+    val route: Route,
+    val originalIndices: List<Int>,
+)
+
 /**
  * Reads Valhalla's route answer: every leg's line, summary and steps in order (a step without a
  * sentence is left out), the trip's time and length. A step is where its maneuver begins on its
@@ -186,7 +192,16 @@ fun valhallaRouteBody(
 fun parseValhallaRoute(
     json: String,
     units: DistanceUnit = DistanceUnit.Kilometres,
-): Route {
+): Route = parseValhallaOptimizedRoute(json, units).route
+
+/**
+ * Reads Valhalla's `/optimized_route` answer: the [Route] plus each waypoint's `original_index` in
+ * the returned [OptimizedValhallaRoute.originalIndices].
+ */
+fun parseValhallaOptimizedRoute(
+    json: String,
+    units: DistanceUnit = DistanceUnit.Kilometres,
+): OptimizedValhallaRoute {
     val response = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json)
     val trip = response.trip
     val metersPerUnit =
@@ -235,7 +250,10 @@ fun parseValhallaRoute(
             )
     }
     require(points.size >= 2) { "A route needs two points" }
-    return Route(points = points, seconds = trip.summary.time, meters = trip.summary.length * metersPerUnit, steps = steps, legs = legs)
+    val route =
+        Route(points = points, seconds = trip.summary.time, meters = trip.summary.length * metersPerUnit, steps = steps, legs = legs)
+    val indices = trip.locations.mapNotNull { it.originalIndex }
+    return OptimizedValhallaRoute(route, indices)
 }
 
 /** Valhalla's error code of a refused request, or null when [json] is not one. */
@@ -357,6 +375,12 @@ private data class ValhallaTrip(
     val legs: List<ValhallaLeg> = emptyList(),
     val summary: ValhallaSummary,
     val units: String? = null,
+    val locations: List<ValhallaTripLocation> = emptyList(),
+)
+
+@Serializable
+private data class ValhallaTripLocation(
+    @SerialName("original_index") val originalIndex: Int? = null,
 )
 
 @Serializable

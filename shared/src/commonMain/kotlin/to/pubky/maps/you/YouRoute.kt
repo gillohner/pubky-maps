@@ -10,10 +10,12 @@ import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.routes.SavedRoutesController
+import to.pubky.maps.routes.SavedRoutesState
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.WriteUi
 
-/** The You page wired to live [account] and [writes] state. */
+/** The You page wired to live [account], [writes] and [savedRoutes] state. */
 @Composable
 fun YouRoute(
     account: AccountUi?,
@@ -25,6 +27,9 @@ fun YouRoute(
     onOpenAllBookmarks: (() -> Unit)? = null,
     onOpenCollection: ((uri: String) -> Unit)? = null,
     onOpenAllCollections: (() -> Unit)? = null,
+    savedRoutes: SavedRoutesController? = null,
+    onOpenRoute: ((id: String) -> Unit)? = null,
+    onOpenAllRoutes: (() -> Unit)? = null,
     settings: AppSettings? = null,
     updateReady: Boolean = false,
 ) {
@@ -40,16 +45,30 @@ fun YouRoute(
             ?.own
             ?.collectAsStateWithLifecycle()
             ?.value ?: OwnData()
-    LaunchedEffect(account, writes) {
+    val routesState =
+        savedRoutes
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value ?: SavedRoutesState()
+    LaunchedEffect(account, writes, savedRoutes) {
         account?.controller?.refresh()
         writes?.controller?.refreshLists()
+        savedRoutes?.load()
     }
     val controller = writes?.controller
     val names = own.names
     val normalize: (String) -> String = remember(controller) { { controller?.normalize(it) ?: it } }
     val placeLabel: (String) -> String = remember(names, normalize) { { place -> accountPlaceLabel(place, names, normalize) } }
     YouScreen(
-        state = youUiState(account = accountState, own = own, placeLabel = placeLabel, refreshing = own.listsLoading, settings = settings),
+        state =
+            youUiState(
+                account = accountState,
+                own = own,
+                placeLabel = placeLabel,
+                refreshing = own.listsLoading,
+                settings = settings,
+                savedRoutes = routesState.routes,
+            ),
         onBack = onBack,
         onOpenSettings = onOpenSettings,
         onOpenAccount = onOpenAccount,
@@ -58,7 +77,10 @@ fun YouRoute(
         onOpenCollection = onOpenCollection,
         onOpenAllCollections = onOpenAllCollections,
         onCreateCollection = controller?.let { c -> { name, description, kept -> c.createList(null, name, kept, description) } },
+        onOpenRoute = onOpenRoute,
+        onOpenAllRoutes = onOpenAllRoutes,
         writeMessages = controller?.messages ?: emptyFlow(),
+        routeMessages = savedRoutes?.screenMessages ?: emptyFlow(),
         updateReady = updateReady,
     )
 }

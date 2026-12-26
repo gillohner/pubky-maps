@@ -1,6 +1,5 @@
 package to.pubky.maps.place
 
-import kotlinx.datetime.TimeZone
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -106,7 +105,7 @@ private fun PinakesCardRead.event(): CardEvent? {
         endMillis = end?.let(Instant::parseOrNull)?.toEpochMilliseconds(),
         allDay = allDay == true,
         // A zone the phone does not know is left out: the place's own clock tells the times then.
-        zone = tz?.takeIf { zone -> runCatching { TimeZone.of(zone) }.isSuccess },
+        zone = validTimeZoneId(tz),
         status =
             when (eventStatus) {
                 "cancelled" -> EventStatus.Cancelled

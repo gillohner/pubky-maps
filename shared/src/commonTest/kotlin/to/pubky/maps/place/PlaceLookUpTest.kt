@@ -212,6 +212,21 @@ class PlaceLookUpTest {
             )
         assertEquals(emptyList(), placeLookUpLinks(event, allSites))
 
+        val loadingEvent =
+            PlacePageState(
+                place = osmPlace(name = "Jazz Night", category = "Event").copy(event = CardEvent(startMillis = 1_800_000_000_000L)),
+                loading = setOf(PlacePart.Card),
+            )
+        assertEquals(emptyList(), placeLookUpLinks(loadingEvent, allSites))
+
+        val loadedNonEventCard =
+            PlacePageState(
+                place = osmPlace(name = "Grand Hotel", category = "Hotel").copy(event = CardEvent(startMillis = 1_800_000_000_000L)),
+                card = card(name = "Grand Hotel", type = "Hotel", category = "tourism/hotel"),
+                loading = emptySet(),
+            )
+        assertTrue(placeLookUpLinks(loadedNonEventCard, allSites).isNotEmpty())
+
         val nightclub =
             PlacePageState(
                 place =

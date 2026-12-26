@@ -49,6 +49,26 @@ class FakeMapLinks(
 
             else -> "$format-dir:${place.point.lat},${place.point.lon}"
         }
+
+    override fun routeLink(
+        format: LinkFormat,
+        origin: LinkTarget?,
+        waypoints: List<LinkTarget>,
+        destination: LinkTarget,
+        mode: TravelMode,
+    ): String? {
+        if (origin == null && waypoints.isEmpty()) return directionsLink(format, destination, mode)
+        return when (format) {
+            LinkFormat.GoogleMaps, LinkFormat.AppleMaps -> {
+                val stops = waypoints.joinToString("|") { "${it.point.lat},${it.point.lon}" }
+                "$format-route:${origin?.point?.lat},${origin?.point?.lon}|$stops|${destination.point.lat},${destination.point.lon}"
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
 }
 
 fun openedLink(

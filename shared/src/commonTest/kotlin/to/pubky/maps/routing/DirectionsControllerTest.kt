@@ -28,9 +28,12 @@ class DirectionsControllerTest {
 
     private class FakeRouting(
         var answer: (TravelMode) -> RouteAnswer,
-    ) : Routing {
+    ) : Routing,
+        OptimizedRouting {
+        var optimizeAnswer: ((List<GeoPoint>, TravelMode) -> OptimizedRouteAnswer)? = null
         val asked = ArrayList<Triple<GeoPoint, GeoPoint, TravelMode>>()
         val askedPoints = ArrayList<Pair<List<GeoPoint>, TravelMode>>()
+        val askedOptimize = ArrayList<Pair<List<GeoPoint>, TravelMode>>()
         var gate: CompletableDeferred<Unit>? = null
 
         override suspend fun route(
@@ -41,6 +44,15 @@ class DirectionsControllerTest {
             asked += Triple(points.first(), points.last(), mode)
             gate?.await()
             return answer(mode)
+        }
+
+        override suspend fun optimizeRoute(
+            points: List<GeoPoint>,
+            mode: TravelMode,
+        ): OptimizedRouteAnswer {
+            askedOptimize += points to mode
+            gate?.await()
+            return optimizeAnswer?.invoke(points, mode) ?: OptimizedRouteAnswer.Unreachable
         }
     }
 
@@ -1495,5 +1507,89 @@ class DirectionsControllerTest {
             )
             assertEquals(0, c.directions.value?.reachedStops)
             assertEquals(listOf(stop2.point, kunsthaus), routing.askedPoints.last().first)
+        }
+
+    @Test
+    fun optimizeStopsRequiresThreeStopsReordersAndSupportsSetStopsUndo() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "Schober")
+            val stop3 = RouteStop("osm:node/12", GeoPoint(47.3715, 8.5470), "Bellevue")
+            val optRoute = Route(listOf(here, stop3.point, stop1.point, stop2.point, kunsthaus), seconds = 300.0, meters = 1_500.0)
+            val routing =
+                FakeRouting { RouteAnswer.Found(route, "s") }.apply {
+                    optimizeAnswer = { _, _ -> OptimizedRouteAnswer.Found(optRoute, listOf(2, 0, 1), "s") }
+                }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2))
+            advanceUntilIdle()
+            assertEquals(false, c.directions.value?.canOptimizeStops)
+            c.optimizeStops()
+            advanceUntilIdle()
+            assertTrue(routing.askedOptimize.isEmpty())
+
+            c.addStop(stop3)
+            advanceUntilIdle()
+            assertEquals(true, c.directions.value?.canOptimizeStops)
+
+            var callbackResult: Pair<List<RouteStop>, Boolean>? = null
+            c.optimizeStops { prev, changed -> callbackResult = prev to changed }
+            advanceUntilIdle()
+
+            assertEquals(listOf(stop3, stop1, stop2), c.directions.value?.stops)
+            assertEquals(listOf(stop1, stop2, stop3) to true, callbackResult)
+            assertEquals(optRoute, (c.directions.value?.status as? RouteStatus.Found)?.route)
+
+            // Re-running when already optimal reports changed = false.
+            routing.optimizeAnswer = { _, _ -> OptimizedRouteAnswer.Found(optRoute, listOf(0, 1, 2), "s") }
+            c.optimizeStops { prev, changed -> callbackResult = prev to changed }
+            advanceUntilIdle()
+            assertEquals(listOf(stop3, stop1, stop2) to false, callbackResult)
+
+            // Undo restores previous stop order.
+            c.setStops(listOf(stop1, stop2, stop3))
+            advanceUntilIdle()
+            assertEquals(listOf(stop1, stop2, stop3), c.directions.value?.stops)
+        }
+
+    @Test
+    fun optimizeStopsFailuresPreserveStopsAndUpdateStatusAndHealth() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "Schober")
+            val stop3 = RouteStop("osm:node/12", GeoPoint(47.3715, 8.5470), "Bellevue")
+            val health = ServiceHealth()
+            val routing =
+                FakeRouting { RouteAnswer.Found(route, "s") }.apply {
+                    optimizeAnswer = { _, _ -> OptimizedRouteAnswer.NoRoute(NoRouteReason.NotConnected) }
+                }
+            val c = controller(routing, health)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2, stop3))
+            advanceUntilIdle()
+
+            var callbackCount = 0
+            c.optimizeStops { _, _ -> callbackCount++ }
+            advanceUntilIdle()
+            assertEquals(0, callbackCount)
+            assertEquals(listOf(stop1, stop2, stop3), c.directions.value?.stops)
+            assertEquals(RouteStatus.NoRoute(NoRouteReason.NotConnected), c.directions.value?.status)
+            assertEquals(emptySet(), health.missing.value)
+
+            routing.optimizeAnswer = { _, _ -> OptimizedRouteAnswer.Unreachable }
+            c.optimizeStops { _, _ -> callbackCount++ }
+            advanceUntilIdle()
+            assertEquals(0, callbackCount)
+            assertEquals(listOf(stop1, stop2, stop3), c.directions.value?.stops)
+            assertEquals(RouteStatus.Unreachable, c.directions.value?.status)
+            assertEquals(setOf(ServicePart.Routing), health.missing.value)
+        }
+
+    @Test
+    fun startingInTransitClearsInitialStops() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val c = controller(FakeRouting { RouteAnswer.Found(route, "s") })
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1), mode = TravelMode.Transit)
+            assertEquals(emptyList(), c.directions.value?.stops)
         }
 }

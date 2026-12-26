@@ -250,4 +250,70 @@ class HttpRoutingTest {
             assertEquals(0.0, fallbackDetours.single() ?: -1.0, 0.01)
             assertTrue(requests.any { it.endsWith("/route") })
         }
+
+    @Test
+    fun optimizeRoutePostsOptimizedRouteReordersStopsAndRespectsSpacing() =
+        runTest {
+            val stopA = GeoPoint(47.375, 8.543)
+            val stopB = GeoPoint(47.373, 8.546)
+            val stopC = GeoPoint(47.371, 8.547)
+            val times = ArrayList<Long>()
+            var calls = 0
+            val engine =
+                MockEngine { request ->
+                    requests += "${request.method.value} ${request.url}"
+                    times += testScheduler.currentTime
+                    calls += 1
+                    if (calls == 1) {
+                        respondError(HttpStatusCode.ServiceUnavailable)
+                    } else {
+                        val resp =
+                            """{"trip":{"locations":[{"original_index":0},{"original_index":3},""" +
+                                """{"original_index":1},{"original_index":2},{"original_index":4}],""" +
+                                """"legs":[{"shape":"_p~iF~ps|U_ulLnnqC","summary":{"time":60.0,"length":1.0}}],""" +
+                                """"summary":{"time":60.0,"length":1.0}}}"""
+                        respond(resp, HttpStatusCode.OK, json)
+                    }
+                }
+            val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }
+            val r = HttpRouting(client, { listOf("https://a.test", "https://b.test") }, timeSource = testScheduler.timeSource)
+            val answer = r.optimizeRoute(listOf(from, stopA, stopB, stopC, to), TravelMode.Bike)
+            val found = answer as OptimizedRouteAnswer.Found
+            assertEquals("https://b.test", found.server)
+            assertEquals(listOf(2, 0, 1), found.orderedStopIndices)
+            assertEquals(
+                listOf("POST https://a.test/optimized_route", "POST https://b.test/optimized_route"),
+                requests,
+            )
+            // First call to each server runs without waiting; repeat call on same server waits 1 s.
+            r.optimizeRoute(listOf(from, stopA, stopB, stopC, to), TravelMode.Bike)
+            assertEquals(1_000L, times.last() - times[1])
+        }
+
+    @Test
+    fun optimizeRouteReturnsNoRouteOn400AndUnreachableOnNetworkError() =
+        runTest {
+            val badClient =
+                HttpClient(
+                    MockEngine {
+                        respond(
+                            """{"error_code":171,"error":"No suitable edges near location","status_code":400}""",
+                            HttpStatusCode.BadRequest,
+                            json,
+                        )
+                    },
+                )
+            val noRouteRouting = HttpRouting(badClient, { listOf("https://a.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                OptimizedRouteAnswer.NoRoute(NoRouteReason.NoRoadNear),
+                noRouteRouting.optimizeRoute(listOf(from, GeoPoint(47.375, 8.543), to), TravelMode.Car),
+            )
+
+            val failingClient = HttpClient(MockEngine { throw kotlinx.io.IOException("offline") })
+            val unreachableRouting = HttpRouting(failingClient, { listOf("https://a.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                OptimizedRouteAnswer.Unreachable,
+                unreachableRouting.optimizeRoute(listOf(from, GeoPoint(47.375, 8.543), to), TravelMode.Car),
+            )
+        }
 }

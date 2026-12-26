@@ -5,7 +5,7 @@ use url::Url;
 use crate::coord::{lat_lon, number};
 use crate::geo::labelled_point;
 use crate::text::decode_segment;
-use crate::{MapLink, Point, Provider};
+use crate::{MapLink, Point, Provider, TravelMode, parse_stop_text};
 
 /// Apple Maps: unified URLs (`/place`, `/directions`, `/search`, `/frame`, `/look-around`),
 /// the legacy `/?ll=&q=&daddr=&address=&auid=` form, and `maps.apple/p/<id>` short links.
@@ -25,12 +25,53 @@ pub(crate) fn parse_apple(url: &Url, host: &str, original: &str) -> Option<MapLi
     let mut address = None;
     let mut view = None;
     let mut text_point = None;
+    let mut daddr_point = None;
+    let mut daddrs: Vec<String> = Vec::new();
     for (key, value) in url.query_pairs() {
         let value = value.trim();
         match key.as_ref() {
-            "coordinate" | "ll" | "destination" | "daddr" | "q" | "query" => {
+            "source" | "saddr" => {
+                if link.origin.is_none() {
+                    link.origin = parse_stop_text(value);
+                }
+            }
+            "waypoint" => {
+                if let Some(stop) = parse_stop_text(value) {
+                    link.waypoints.push(stop);
+                }
+            }
+            "waypoints" => {
+                for raw_stop in value.split('|') {
+                    if let Some(stop) = parse_stop_text(raw_stop) {
+                        link.waypoints.push(stop);
+                    }
+                }
+            }
+            "daddr" => {
+                if value.contains(" to:") {
+                    daddrs.extend(
+                        value
+                            .split(" to:")
+                            .map(|p| p.trim().to_string())
+                            .filter(|p| !p.is_empty()),
+                    );
+                } else {
+                    let trimmed = value.trim();
+                    if !trimmed.is_empty() {
+                        daddrs.push(trimmed.to_string());
+                    }
+                }
+            }
+            "coordinate" | "ll" | "destination" | "q" | "query" => {
                 match labelled_point(value) {
-                    Some((point, _)) => text_point = text_point.or(Some(point)),
+                    Some((point, name)) => {
+                        text_point = text_point.or(Some(point));
+                        if key.as_ref() == "destination"
+                            && let Some(name) = name
+                        {
+                            link.set_name(name);
+                        }
+                    }
                     None => match key.as_ref() {
                         // Legacy `q` next to `ll` is the pin's label; on its own a search.
                         "q" if path.is_empty() => {
@@ -40,10 +81,28 @@ pub(crate) fn parse_apple(url: &Url, host: &str, original: &str) -> Option<MapLi
                                 link.set_query(value);
                             }
                         }
-                        "destination" | "daddr" | "query" | "q" => link.set_query(value),
+                        "destination" | "query" | "q" => link.set_query(value),
                         _ => {}
                     },
                 }
+            }
+            "mode" => {
+                link.travel_mode = match value.to_ascii_lowercase().as_str() {
+                    "driving" => Some(TravelMode::Driving),
+                    "walking" => Some(TravelMode::Walking),
+                    "cycling" => Some(TravelMode::Cycling),
+                    "transit" => Some(TravelMode::Transit),
+                    _ => link.travel_mode,
+                };
+            }
+            "dirflg" => {
+                link.travel_mode = match value.to_ascii_lowercase().as_str() {
+                    "d" => Some(TravelMode::Driving),
+                    "w" => Some(TravelMode::Walking),
+                    "c" => Some(TravelMode::Cycling),
+                    "r" => Some(TravelMode::Transit),
+                    _ => link.travel_mode,
+                };
             }
             "center" | "sll" => view = view.or_else(|| lat_lon(value)),
             "name" => link.set_name(value),
@@ -55,6 +114,32 @@ pub(crate) fn parse_apple(url: &Url, host: &str, original: &str) -> Option<MapLi
             _ => {}
         }
     }
+    if !daddrs.is_empty() {
+        for stop in &daddrs[..daddrs.len() - 1] {
+            if let Some(parsed) = parse_stop_text(stop) {
+                link.waypoints.push(parsed);
+            }
+        }
+        if let Some(dest) = daddrs.last() {
+            let trimmed = dest.strip_prefix("loc:").unwrap_or(dest).trim();
+            let (label, at) = match trimmed.rsplit_once('@') {
+                Some((label, at)) if lat_lon(at).is_some() => (label, Some(at)),
+                _ => (trimmed, None),
+            };
+            if let Some(point) = at.and_then(lat_lon) {
+                daddr_point = Some(point);
+                link.set_name(label);
+            } else if let Some((point, name)) = labelled_point(trimmed) {
+                daddr_point = Some(point);
+                if let Some(name) = name {
+                    link.set_name(name);
+                }
+            } else {
+                link.set_query(trimmed);
+            }
+        }
+    }
+    let text_point = daddr_point.or(text_point);
     match path {
         "" | "/place" | "/directions" | "/search" | "/frame" | "/look-around" => {}
         _ => return None,
@@ -320,5 +405,64 @@ mod tests {
         );
         assert_eq!(parse("http://share.here.com/l/"), None);
         assert_eq!(parse("https://www.here.com/location?map="), None);
+    }
+
+    #[test]
+    fn apple_multi_stop_directions() {
+        let link = parse(
+            "https://maps.apple.com/directions?source=47.3769,8.5417&waypoint=47.3748,8.5435&waypoint=47.3722,8.5446&destination=47.3702,8.5486&mode=walking",
+        )
+        .unwrap();
+        assert_eq!(
+            link.origin.as_ref().and_then(|s| s.point),
+            Point::new(47.3769, 8.5417)
+        );
+        assert_eq!(
+            link.waypoints
+                .iter()
+                .filter_map(|s| s.point)
+                .collect::<Vec<_>>(),
+            vec![
+                Point::new(47.3748, 8.5435).unwrap(),
+                Point::new(47.3722, 8.5446).unwrap(),
+            ]
+        );
+        assert_eq!(link.point, Point::new(47.3702, 8.5486));
+        assert_eq!(link.travel_mode, Some(TravelMode::Walking));
+
+        // Legacy multiple daddr parameters
+        let legacy = parse(
+            "https://maps.apple.com/?saddr=47.3769,8.5417&daddr=47.3748,8.5435&daddr=47.3702,8.5486&dirflg=d",
+        )
+        .unwrap();
+        assert_eq!(
+            legacy.origin.as_ref().and_then(|s| s.point),
+            Point::new(47.3769, 8.5417)
+        );
+        assert_eq!(
+            legacy
+                .waypoints
+                .iter()
+                .filter_map(|s| s.point)
+                .collect::<Vec<_>>(),
+            vec![Point::new(47.3748, 8.5435).unwrap()]
+        );
+        assert_eq!(legacy.point, Point::new(47.3702, 8.5486));
+        assert_eq!(legacy.travel_mode, Some(TravelMode::Driving));
+
+        let trailing_empty = parse("https://maps.apple.com/?daddr=47.37,8.54&daddr=").unwrap();
+        assert_eq!(trailing_empty.point, Point::new(47.37, 8.54));
+        assert!(trailing_empty.waypoints.is_empty());
+
+        // daddr takes priority over ll in any parameter order and keeps its label.
+        for url in [
+            "https://maps.apple.com/?daddr=47.37,8.54(Kunsthaus)&ll=47.38,8.55",
+            "https://maps.apple.com/?ll=47.38,8.55&daddr=47.37,8.54(Kunsthaus)",
+        ] {
+            let link = parse(url).unwrap();
+            assert_eq!(link.point, Point::new(47.37, 8.54), "{url}");
+            assert!(!link.point_is_view, "{url}");
+            assert_eq!(link.name.as_deref(), Some("Kunsthaus"), "{url}");
+        }
     }
 }

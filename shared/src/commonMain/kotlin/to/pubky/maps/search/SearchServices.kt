@@ -1,6 +1,7 @@
 package to.pubky.maps.search
 
 import to.pubky.maps.config.ServerChecker
+import to.pubky.maps.place.PlaceRef
 
 /**
  * Search as the app runs it, for the life of the process: the map's search bar ([controller]), the
@@ -16,4 +17,6 @@ class SearchServices(
     val checkPinakes: ServerChecker? = null,
     val pinakesShapes: PinakesCardShapes? = null,
     val alongRoute: AlongRouteSearch? = null,
+    /** Resolves a text-only stop from an incoming multi-stop map link near [SearchArea]. */
+    val geocodeStop: (suspend (query: String, near: SearchArea) -> PlaceRef?)? = null,
 )

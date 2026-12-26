@@ -18,6 +18,14 @@ import to.pubky.maps.place.toPlaceRef
 import to.pubky.maps.tracks.SharedFile
 import kotlin.time.Clock
 
+/** A multi-stop route carried by an opened map link. */
+data class LinkedRoute(
+    val origin: LinkStop?,
+    val waypoints: List<LinkStop>,
+    val destination: LinkStop,
+    val mode: TravelMode?,
+)
+
 /** The place the map shows because a link was opened, and the links shared into the app. */
 data class LinkedPlaceState(
     val place: PlaceRef? = null,
@@ -35,6 +43,8 @@ data class LinkedPlaceState(
      * when the point came, or one more than the value before when the clock went back.
      */
     val placedAt: Long = 0,
+    /** Non-null when the opened link carries intermediate waypoints to open in route planning. */
+    val route: LinkedRoute? = null,
 )
 
 /**
@@ -80,9 +90,13 @@ class LinkedPlaces(
                     if (current.generation == generation) _messages.trySend(NOT_A_MAP_LINK)
                     return@launch
                 }
-                // Shown at once when the text names a point or a search; a short link waits for its
-                // redirect (its text holds no place).
-                val shownNow = fromText.point != null || fromText.query != null
+                // Shown at once when the text names a point, a search, or route stops; a short link
+                // waits for its redirect (its text holds no place).
+                val shownNow =
+                    fromText.point != null ||
+                        fromText.query != null ||
+                        fromText.origin != null ||
+                        fromText.waypoints.isNotEmpty()
                 if (shownNow) write(generation) { placed(fromText, generation, placedAt = nextPlacedAt(it)) }
                 val refined =
                     try {
@@ -140,7 +154,26 @@ class LinkedPlaces(
         link: OpenedLink,
         generation: Int,
         placedAt: Long,
-    ) = LinkedPlaceState(place = link.toPlaceRef(), provider = link.provider, generation = generation, placedAt = placedAt)
+    ): LinkedPlaceState {
+        val route =
+            if (link.origin != null || link.waypoints.isNotEmpty()) {
+                LinkedRoute(
+                    origin = link.origin,
+                    waypoints = link.waypoints,
+                    destination = LinkStop(link.point.takeUnless { link.pointIsView }, link.name, link.query),
+                    mode = link.travelMode,
+                )
+            } else {
+                null
+            }
+        return LinkedPlaceState(
+            place = link.toPlaceRef(),
+            provider = link.provider,
+            generation = generation,
+            placedAt = placedAt,
+            route = route,
+        )
+    }
 
     /** [block]'s result, or null when it throws (a shared link must never crash the app). */
     private inline fun <T> attempt(block: () -> T?): T? =

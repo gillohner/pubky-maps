@@ -52,6 +52,30 @@ sealed interface RouteAnswer {
     data object Unreachable : RouteAnswer
 }
 
+/** What the routing servers answered for an `/optimized_route` request. */
+sealed interface OptimizedRouteAnswer {
+    /** [server] found an optimized [route] with intermediate stop order [orderedStopIndices]. */
+    data class Found(
+        val route: Route,
+        val orderedStopIndices: List<Int>,
+        val server: String,
+    ) : OptimizedRouteAnswer
+
+    data class NoRoute(
+        val reason: NoRouteReason,
+    ) : OptimizedRouteAnswer
+
+    data object Unreachable : OptimizedRouteAnswer
+}
+
+/** Reorders intermediate stops between the fixed start and destination using `/optimized_route`. */
+interface OptimizedRouting {
+    suspend fun optimizeRoute(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+    ): OptimizedRouteAnswer
+}
+
 /** Routes through [points] in order (start, any stops, end), through the routing servers of the user's list. */
 fun interface Routing {
     suspend fun route(
@@ -133,7 +157,8 @@ class HttpRouting(
     private val spacing: Duration = 1.seconds,
     private val units: () -> DistanceUnit = { DistanceUnit.Kilometres },
 ) : Routing,
-    MatrixRouting {
+    MatrixRouting,
+    OptimizedRouting {
     private val fallback = ServerFallback(clock)
     private val mutex = Mutex()
     private val lastRequest = HashMap<String, TimeMark>()
@@ -141,14 +166,52 @@ class HttpRouting(
     override suspend fun route(
         points: List<GeoPoint>,
         mode: TravelMode,
-    ): RouteAnswer {
+    ): RouteAnswer =
+        executeRouteRequest(
+            points = points,
+            mode = mode,
+            urlFor = ::valhallaRouteUrl,
+            onSuccess = { text, routeUnits, server ->
+                val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
+                RouteAnswer.Found(route, server)
+            },
+            onRefusal = { RouteAnswer.NoRoute(it) },
+            onUnreachable = { RouteAnswer.Unreachable },
+        )
+
+    override suspend fun optimizeRoute(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+    ): OptimizedRouteAnswer =
+        executeRouteRequest(
+            points = points,
+            mode = mode,
+            urlFor = ::valhallaOptimizedRouteUrl,
+            onSuccess = { text, routeUnits, server ->
+                val optimized = withContext(Dispatchers.Default) { parseValhallaOptimizedRoute(text, routeUnits) }
+                val stopCount = (points.size - 2).coerceAtLeast(0)
+                val ordered = extractIntermediateOrder(optimized.originalIndices, points.size, stopCount)
+                OptimizedRouteAnswer.Found(optimized.route, ordered, server)
+            },
+            onRefusal = { OptimizedRouteAnswer.NoRoute(it) },
+            onUnreachable = { OptimizedRouteAnswer.Unreachable },
+        )
+
+    private suspend fun <T> executeRouteRequest(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        urlFor: (String) -> String,
+        onSuccess: suspend (text: String, routeUnits: DistanceUnit, server: String) -> T,
+        onRefusal: (NoRouteReason) -> T,
+        onUnreachable: () -> T,
+    ): T {
         val routeUnits = units()
         val body = valhallaRouteBody(points, mode, routeUnits)
-        var refusal: RouteAnswer.NoRoute? = null
+        var refusal: NoRouteReason? = null
         val answer =
             fallback.first(servers()) { server ->
                 waitTurn(server)
-                client.postLimited(valhallaRouteUrl(server), ResponseLimits.ROUTE_BYTES, block = {
+                client.postLimited(urlFor(server), ResponseLimits.ROUTE_BYTES, block = {
                     contentType(ContentType.Application.Json)
                     header(HttpHeaders.Accept, "application/json")
                     setBody(body)
@@ -156,14 +219,13 @@ class HttpRouting(
                     when {
                         response.status.isSuccess() -> {
                             val text = response.readLimitedText(ResponseLimits.ROUTE_BYTES)
-                            val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
-                            RouteAnswer.Found(route, server)
+                            onSuccess(text, routeUnits, server)
                         }
 
                         response.status == HttpStatusCode.BadRequest -> {
                             val text = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
                             val code = valhallaErrorCode(text) ?: throw SearchHttpException(response.status.value, null)
-                            if (refusal == null) refusal = RouteAnswer.NoRoute(noRouteReason(code))
+                            if (refusal == null) refusal = noRouteReason(code)
                             throw SearchHttpException(response.status.value, null)
                         }
 
@@ -176,7 +238,7 @@ class HttpRouting(
             }
         return when (answer) {
             is SourceAnswer.Answered -> answer.value
-            SourceAnswer.Unreachable -> refusal ?: RouteAnswer.Unreachable
+            SourceAnswer.Unreachable -> refusal?.let(onRefusal) ?: onUnreachable()
         }
     }
 
@@ -279,6 +341,27 @@ private val MATRIX_UNSUPPORTED_STATUSES =
 
 /** Valhalla's route endpoint on [server]. */
 fun valhallaRouteUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("route") }.buildString()
+
+/** Valhalla's optimized route endpoint on [server]. */
+fun valhallaOptimizedRouteUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("optimized_route") }.buildString()
+
+internal fun extractIntermediateOrder(
+    originalIndices: List<Int>,
+    totalPoints: Int,
+    stopCount: Int,
+): List<Int> {
+    if (stopCount == 0) return emptyList()
+    if (originalIndices.size == totalPoints &&
+        originalIndices.firstOrNull() == 0 &&
+        originalIndices.lastOrNull() == totalPoints - 1
+    ) {
+        val middle = originalIndices.subList(1, originalIndices.lastIndex).map { it - 1 }
+        if (middle.size == stopCount && middle.toSet().size == stopCount && middle.all { it in 0 until stopCount }) {
+            return middle
+        }
+    }
+    return (0 until stopCount).toList()
+}
 
 /** Valhalla's matrix endpoint on [server]. */
 fun valhallaMatrixUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("sources_to_targets") }.buildString()

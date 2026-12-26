@@ -33,11 +33,13 @@ if [ -n "$boot_again" ]; then
 fi
 wait_status=0
 python3 -I "$here/tile_hosts_wait.py" "${wait_args[@]}" || wait_status=$?
-if [ "$wait_status" = 3 ]; then
-    adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
-    exit 0
-elif [ "$wait_status" != 0 ]; then
-    adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
+if [ "$wait_status" != 0 ]; then
+    if timeout 5 adb get-state > /dev/null 2>&1; then
+        timeout 30 adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
+    fi
+    if [ "$wait_status" = 3 ]; then
+        exit 0
+    fi
     exit "$wait_status"
 fi
 
@@ -65,7 +67,8 @@ restart_budget_ms=20000
 check_start_time() {
     local status=3
     for _ in $(seq 1 30); do
-        adb logcat -d | grep -E "Displayed |Fully drawn | PubkyMapsMap: map drawn|Start proc [0-9]+:$pkg/" > "$out/start-$1.txt" || true
+        read_logcat > "$out/start-logcat-$1.txt" 2> /dev/null || fail "could not read start logcat ($1)"
+        grep -E "Displayed |Fully drawn | PubkyMapsMap: map drawn|Start proc [0-9]+:$pkg/" "$out/start-logcat-$1.txt" > "$out/start-$1.txt" || true
         status=0
         python3 -I "$here/start_time.py" "$out/start-$1.txt" "$pkg" "$1" "$2" || status=$?
         [ "$status" = 3 ] || [ "$status" = 4 ] || break
@@ -438,7 +441,10 @@ flung_south_of() { south_range "$1" 0.012; }
 # "lift" unless given) to the next destroy of MainActivity, and the destroy's time in seconds since
 # 1970; nothing before that destroy.
 mark_to_destroy() {
-    adb logcat -d -v epoch -b main -b events > "$out/logcat-$1.txt" || true
+    : > "$out/logcat-$1.txt"
+    if timeout 5 adb get-state > /dev/null 2>&1; then
+        timeout 30 adb logcat -d -v epoch -b main -b events > "$out/logcat-$1.txt" 2> /dev/null || true
+    fi
     awk -v tag="${2:-lift} $1" 'index($0, "PubkyMapsSmoke") && index($0, tag) { up = $1 }
         up && /wm_on_destroy_called.*MainActivity/ { printf "%d %.3f\n", ($1 - up) * 1000, $1; exit }' "$out/logcat-$1.txt"
 }
@@ -597,6 +603,5 @@ else
     echo "not a debug APK (no run-as): the reopened map view is not checked"
 fi
 
-adb logcat -d > "$out/logcat.txt"
-python3 -I "$here/strict_mode.py" "$out/logcat.txt" || fail "StrictMode caught our code (smoke test)"
+check_strict_mode "smoke test"
 echo "smoke test passed"

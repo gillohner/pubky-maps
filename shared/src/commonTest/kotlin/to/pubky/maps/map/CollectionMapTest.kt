@@ -7,10 +7,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.write.BookmarkSort
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
@@ -260,5 +262,144 @@ class CollectionMapTest {
 
         val shortPhone = collectionFitPadding(DpSize(412.dp, 480.dp), safeTop = 48.dp)
         assertTrue(shortPhone.top + shortPhone.bottom < 480.dp)
+    }
+
+    @Test
+    fun shownBookmarksReturnsNullForNullRequestOrEmptyMatch() {
+        val own = OwnData(saved = listOf(SavedEntry(schober, Kept.Private, "Conditorei Schober", summary = "Café · Zürich")))
+        assertNull(shownBookmarksOf(null, own))
+        assertNull(shownBookmarksOf(BookmarksMapRequest(), OwnData()))
+        assertNull(shownBookmarksOf(BookmarksMapRequest(query = "Berlin"), own))
+    }
+
+    @Test
+    fun shownBookmarksFiltersSortsDeduplicatesAndFormatsDistance() {
+        val coop = "https://www.openstreetmap.org/node/1"
+        val refPoint = GeoPoint(47.3720, 8.5445)
+        val own =
+            OwnData(
+                saved =
+                    listOf(
+                        SavedEntry(
+                            schober,
+                            Kept.Private,
+                            "Conditorei Schober",
+                            point = GeoPoint(47.3722, 8.5446),
+                            summary = "Café · Napfgasse 4",
+                            savedAt = 100L,
+                        ),
+                        SavedEntry(
+                            schober,
+                            Kept.Phone,
+                            "Conditorei Schober",
+                            point = null,
+                            summary = "Café · Napfgasse 4",
+                            savedAt = 200L,
+                        ),
+                        SavedEntry(
+                            unplaced,
+                            Kept.Private,
+                            "Hidden Café",
+                            point = null,
+                            summary = "Café · Secret",
+                            savedAt = 300L,
+                        ),
+                        SavedEntry(
+                            coop,
+                            Kept.Private,
+                            "Coop",
+                            point = GeoPoint(47.3759, 8.5425),
+                            summary = "Supermarket · Bahnhofbrücke 1",
+                            savedAt = 400L,
+                        ),
+                        SavedEntry(
+                            geoPlace,
+                            Kept.Phone,
+                            "Bench",
+                            point = GeoPoint(47.37689, 8.54169),
+                            summary = "Café · Altstadt",
+                            savedAt = 500L,
+                            pointPage = true,
+                        ),
+                    ),
+                pointPlaces = setOf(geoPlace),
+            )
+        val request =
+            BookmarksMapRequest(
+                sort = BookmarkSort.Nearest,
+                kindFilter = "Café",
+                query = "",
+                referencePoint = refPoint,
+            )
+        val shown = assertNotNull(shownBookmarksOf(request, own, DistanceUnit.Kilometres))
+        // Coop excluded by kindFilter; duplicate schober merged while preserving point from the Private entry.
+        assertEquals(listOf(schober, geoPlace, unplaced), shown.places.map { it.place })
+        assertEquals(2, shown.placedCount)
+        assertEquals(listOf(null, null, null), shown.places.map { it.number })
+        assertEquals("2\u00A0of\u00A03 places on map · Café · Nearest", bookmarksMapCountText(shown))
+        assertTrue(shown.places[0].line?.contains("Café · Napfgasse 4") == true)
+        assertTrue(shown.places[0].line?.contains(" m · ") == true)
+        assertTrue(shown.places[1].pointPage)
+        assertEquals(NO_COLLECTION_LOCATION_TEXT, shown.places[2].line)
+
+        val imperial = assertNotNull(shownBookmarksOf(request.copy(query = "Schober"), own, DistanceUnit.MilesFeet))
+        assertEquals(1, imperial.places.size)
+        assertEquals("1 place · Café · “Schober” · Nearest", bookmarksMapCountText(imperial))
+        assertTrue(
+            imperial.places
+                .single()
+                .line
+                ?.contains(" ft · ") == true,
+        )
+    }
+
+    @Test
+    fun bookmarksPinFeaturesAndTapLookupMatchByPlaceUri() {
+        val places =
+            listOf(
+                CollectionMapPlace(schober, "Schober", null, GeoPoint(47.3722, 8.5446), number = null, pointPage = false),
+                CollectionMapPlace(unplaced, "No point", NO_COLLECTION_LOCATION_TEXT, null, number = null, pointPage = false),
+                CollectionMapPlace(lindenhof, "Lindenhof", null, GeoPoint(47.373, 8.541), number = null, pointPage = false),
+            )
+        val features = bookmarksPinFeatures(places)
+        assertEquals(2, features.features.size)
+        val stale = JsonObject(mapOf(tapKeyProperty("https://www.openstreetmap.org/node/404")))
+        val hitSecond = features.features[1].properties
+        assertEquals(lindenhof, bookmarksPlaceOfPin(listOf(stale, hitSecond), places)?.place)
+        assertNull(bookmarksPlaceOfPin(listOf(stale), places))
+    }
+
+    @Test
+    fun shownPlaceListSelectsCollectionOrBookmarks() {
+        val own =
+            OwnData(
+                saved = listOf(SavedEntry(schober, Kept.Private, "Conditorei Schober", point = GeoPoint(47.3722, 8.5446))),
+                lists = listOf(OwnList("phone:1", Kept.Phone, "Walks", listOf(schober))),
+            )
+        assertNull(shownPlaceListOf(CollectionMapConfig(), own))
+        val col = shownPlaceListOf(CollectionMapConfig(shownUri = "phone:1"), own)
+        assertTrue(col is ShownPlaceList.Collection)
+        val bmk = shownPlaceListOf(CollectionMapConfig(bookmarks = BookmarksMapRequest()), own)
+        assertTrue(bmk is ShownPlaceList.Bookmarks)
+        assertEquals(BOOKMARKS_MAP_KEY, bmk?.mapKey)
+    }
+
+    @Test
+    fun shownBookmarksHandles500BookmarksAndBuildsOneFeaturePerPlacedBookmark() {
+        val entries =
+            (1..500).map { idx ->
+                SavedEntry(
+                    place = "https://www.openstreetmap.org/node/$idx",
+                    kept = Kept.Private,
+                    name = "Bookmark $idx",
+                    point = GeoPoint(47.0 + idx * 0.0001, 8.5 + idx * 0.0001),
+                    savedAt = idx.toLong(),
+                )
+            }
+        val shown = assertNotNull(shownBookmarksOf(BookmarksMapRequest(), OwnData(saved = entries)))
+        assertEquals(500, shown.places.size)
+        assertEquals(500, shown.placedCount)
+        assertEquals("500 places", bookmarksMapCountText(shown))
+        assertEquals(500, bookmarksPinFeatures(shown.places).features.size)
     }
 }

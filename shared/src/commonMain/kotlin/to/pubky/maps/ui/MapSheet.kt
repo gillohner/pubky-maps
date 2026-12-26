@@ -104,7 +104,7 @@ enum class SheetHeights {
     /** One height, its content's (Layers, Map data): it opens, and closes by a drag down. */
     One,
 
-    /** The lowest, and half the screen or its content's height if shorter (a track). */
+    /** The lowest, and half the screen or its content's height if shorter (or Full when taller at large font). */
     LowestAndHalf,
 
     /** The lowest, half the screen, and as high as the page goes (a place). */
@@ -246,7 +246,8 @@ fun MapSheet(
             }
         val fullWanted =
             when {
-                heights != SheetHeights.Three -> null
+                heights == SheetHeights.One -> null
+                heights == SheetHeights.LowestAndHalf -> if (whole > maxSheet * 0.5f) (whole + imeExtraPx).coerceAtMost(maxSheet) else null
                 lengthUnknown || listBody || (body != null && bodyPx == 0) -> maxSheet
                 else -> (whole + imeExtraPx).coerceAtMost(maxSheet)
             }

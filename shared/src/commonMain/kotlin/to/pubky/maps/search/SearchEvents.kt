@@ -8,8 +8,11 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.CardEvent
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.clock
+import to.pubky.maps.place.eventTimeZone
 import to.pubky.maps.place.formatCoordinate
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -26,14 +29,44 @@ data class EventTime(
     val end: Instant?,
     val site: String?,
     val allDay: Boolean = false,
+    /** IANA time zone id when Pinakes' search card names one (`Europe/Zurich`), else null. */
+    val zone: String? = null,
 ) {
+    /** The zone this event tells its times in: its card's [zone], else [point]'s own clock, else [phoneZone]. */
+    fun zoneOf(
+        point: GeoPoint?,
+        phoneZone: TimeZone,
+    ): TimeZone = eventTimeZone(zone, point, phoneZone)
+
+    /** Converts this search timing into the [CardEvent] carried by [to.pubky.maps.place.PlaceRef]. */
+    fun toCardEvent(): CardEvent =
+        CardEvent(
+            startMillis = start.toEpochMilliseconds(),
+            endMillis = end?.toEpochMilliseconds(),
+            allDay = allDay,
+            zone = zone,
+        )
+
+    /** Explicit end time when present and strictly after [start], else null. */
+    internal fun explicitEnd(): Instant? = end?.takeIf { it > start }
+
     /**
-     * Not over at [now]: it ends later, or it has no end (or one not after its start) and starts later.
+     * Effective end instant for a timed event: [explicitEnd] if present, otherwise [start] plus
+     * [START_ONLY_EVENT_DURATION].
+     */
+    internal fun timedEnd(): Instant = explicitEnd() ?: (start + START_ONLY_EVENT_DURATION)
+
+    /**
+     * Not over at [now]: before its explicit end, or when none is given (or not after [start]),
+     * within [START_ONLY_EVENT_DURATION] of [start].
      * Search's cards are never [allDay]; the page tells an all-day one by its days ([overAt]).
      */
-    fun upcomingAt(now: Instant): Boolean = (end?.takeIf { it > start } ?: start) > now
+    fun upcomingAt(now: Instant): Boolean = timedEnd() > now
 
-    /** Over at [now] in [zone]: past its end, or for an all-day one, past its last day. */
+    /**
+     * Over at [now] in [zone]: past its end (or [START_ONLY_EVENT_DURATION] without one), or for an
+     * all-day one, past its last day.
+     */
     fun overAt(
         now: Instant,
         zone: TimeZone,
@@ -54,12 +87,19 @@ data class EventTime(
      */
     fun allDayDays(zone: TimeZone): ClosedRange<LocalDate> {
         val first = (start + HALF_DAY).toLocalDateTime(zone).date
-        val last = end?.takeIf { it > start }?.let { (it - HALF_DAY).toLocalDateTime(zone).date }
+        val last = explicitEnd()?.let { (it - HALF_DAY).toLocalDateTime(zone).date }
         return first..(last?.takeIf { it >= first } ?: first)
     }
 }
 
 private val HALF_DAY = 12.hours
+
+/**
+ * How long a timed event with no end time stays under way ("Now") after [EventTime.start]:
+ * sources often omit the end time, so treating the event as over at its start minute would drop it
+ * from search and show "Ended" in red just as it begins.
+ */
+private val START_ONLY_EVENT_DURATION = 3.hours
 
 /**
  * True when [text] as a whole asks for events ("events", "Event", accents, case and spaces around it
@@ -124,8 +164,8 @@ fun pinakesEventsUrl(
  * ("Wed 6 Jan 2027, 19:00"); one within its day ends with its end time, as does one ending before 06:00 the next day
  * ("Today, 22:00–02:00"), any other ends with its last day ("Sat 19 Dec, 10:00 – Sun 20 Dec"); one
  * that has begun says until when: its time within a day, else its day ("Now, until 22:00", "Now,
- * until Sun 20 Dec"); one over says "Ended" (the list stays open past its end). An all-day event says
- * only its days ([allDayText]).
+ * until Sun 20 Dec"), or "Now" for three hours when no end is given; one over says "Ended" (the list
+ * stays open past its end). An all-day event says only its days ([allDayText]).
  */
 fun eventTimeText(
     event: EventTime,
@@ -135,13 +175,16 @@ fun eventTimeText(
     if (event.allDay) return allDayText(event, now, zone)
     val today = now.toLocalDateTime(zone).date
     val start = event.start.toLocalDateTime(zone)
-    val endsAt = event.end?.takeIf { it > event.start }
+    val endsAt = event.explicitEnd()
     val end = endsAt?.toLocalDateTime(zone)
     // The list stays open past an event's end: its row says so rather than "Now, until".
-    if ((endsAt ?: event.start) <= now) return "Ended"
-    if (event.start <= now && endsAt != null && end != null) {
-        val until = if (endsAt - now < 1.days) timeOf(end) else dayText(end, today, withYear = false).lowercaseDayWord()
-        return "Now, until $until"
+    if (event.timedEnd() <= now) return "Ended"
+    if (event.start <= now) {
+        if (endsAt != null && end != null) {
+            val until = if (endsAt - now < 1.days) timeOf(end) else dayText(end, today, withYear = false).lowercaseDayWord()
+            return "Now, until $until"
+        }
+        return "Now"
     }
     val far = event.start - now >= FAR_AHEAD
     val begins = "${dayText(start, today, withYear = far)}, ${timeOf(start)}"

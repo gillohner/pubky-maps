@@ -214,11 +214,18 @@ print(f"{share(0.36, 0.515, 0.64, 0.533, 1):.4f} {share(0, 0.1, 1, 0.94, 2):.4f}
 # dark map (the same sprite) had 0 when it drew no points of interest at all. MapLibre
 # refusing the edited filter (it would keep Liberty's filter at the new minzoom: every parking and
 # waste basket of rank 20 and more from 15) shows in logcat as a write the layer "kept its previous".
+check_no_refused_pattern() {
+    local name=$1 pattern=$2 out_file=$3 message=$4
+    read_logcat > "$out/logcat-$name.txt" 2> /dev/null || fail "could not read logcat ($name)"
+    if grep -E "$pattern" "$out/logcat-$name.txt" > "$out/$out_file"; then
+        fail "${message}$(head -1 "$out/$out_file"))"
+    fi
+}
+
 expect_dense() {
     local permille
-    if adb logcat -d | grep -E "Layer 'poi_r[0-9]+' .* kept its previous" > "$out/refused-poi-edits.txt"; then
-        fail "MapLibre refused an edit of the base map's points of interest ($(head -1 "$out/refused-poi-edits.txt"))"
-    fi
+    check_no_refused_pattern "$1" "Layer 'poi_r[0-9]+' .* kept its previous" "refused-poi-edits.txt" \
+        "MapLibre refused an edit of the base map's points of interest ("
     permille=$(python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -249,9 +256,8 @@ print(f"{near * 1000 / total:.2f}")
 # The bar is 0.3 per mille of the map: the CI emulator counted ~0 at 16 when the icons were invisible.
 expect_shortbread_dense() {
     local permille
-    if adb logcat -d | grep -E "Layer 'poi-[a-z_]+' .* kept its previous" > "$out/refused-shortbread-edits.txt"; then
-        fail "MapLibre refused an edit of the base map's points of interest ($(head -1 "$out/refused-shortbread-edits.txt"))"
-    fi
+    check_no_refused_pattern "$1" "Layer 'poi-[a-z_]+' .* kept its previous" "refused-shortbread-edits.txt" \
+        "MapLibre refused an edit of the base map's points of interest ("
     permille=$(python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -385,9 +391,8 @@ open_satellite() {
 
 check_no_refused_edits() {
     local name=$1
-    if adb logcat -d | grep -E "Layer '.*' .* kept its previous" > "$out/refused-$name.txt"; then
-        fail "MapLibre refused a layer edit ($name: $(head -1 "$out/refused-$name.txt"))"
-    fi
+    check_no_refused_pattern "$name" "Layer '.*' .* kept its previous" "refused-$name.txt" \
+        "MapLibre refused a layer edit ($name: "
 }
 
 # Returns "<magenta> <near_white_all> <near_white_label>" shares over the middle map band.

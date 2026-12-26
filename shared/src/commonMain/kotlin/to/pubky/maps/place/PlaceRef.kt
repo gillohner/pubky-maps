@@ -75,6 +75,11 @@ data class PlaceRef(
      * Overture key, Pinakes and Nexus are not asked, and write actions stay hidden.
      */
     val hasPubkyUri: Boolean = true,
+    /**
+     * When and where the event takes place, from a search result before its card loads (or when the
+     * card cannot be read); null for places.
+     */
+    val event: CardEvent? = null,
 ) {
     /** True when [point] is the place, so the map pins it: not a map view, not a search near it. */
     val pinned: Boolean get() = point != null && !pointIsView && query == null
@@ -100,6 +105,9 @@ fun OpenedLink.toPlaceRef(): PlaceRef =
         shortLinkUnfollowed = shortLinkUnfollowed && !fromPinakes,
         pointIsView = pointIsView,
     )
+
+/** Canonical `geo:<lat>,<lon>` URI with at most 5 fraction digits. */
+internal fun geoUri(point: GeoPoint): String = "geo:${formatCoordinate(point.lat)},${formatCoordinate(point.lon)}"
 
 /** At most 5 fraction digits (about 1 m), trailing zeros dropped. */
 internal fun formatCoordinate(value: Double): String {

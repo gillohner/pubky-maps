@@ -1,0 +1,1204 @@
+package to.pubky.maps.map
+
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.maplibre.compose.camera.CameraFit
+import org.maplibre.compose.camera.CameraMoveReason
+import org.maplibre.compose.interaction.ClickResult
+import org.maplibre.compose.interaction.MapInteractions
+import org.maplibre.compose.location.LocationState
+import org.maplibre.compose.map.MapEvent
+import org.maplibre.compose.map.MapState
+import org.maplibre.compose.map.MaplibreMap
+import org.maplibre.compose.map.StyleLoadState
+import org.maplibre.compose.style.BaseStyle
+import org.maplibre.spatialk.geojson.BoundingBox
+import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.account.AccountUser
+import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.NO_SHARPER_IMAGERY_TEXT
+import to.pubky.maps.config.SatelliteLayerWindow
+import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.config.ServerLists
+import to.pubky.maps.config.Service
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.offline.AreaBounds
+import to.pubky.maps.offline.OfflineMaps
+import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.place.ForagingFindCell
+import to.pubky.maps.place.MapPlace
+import to.pubky.maps.place.OpenInApps
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceRefSaver
+import to.pubky.maps.place.PlaceServices
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.StreetViewStart
+import to.pubky.maps.place.title
+import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.LastRouteStore
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.TransitItinerary
+import to.pubky.maps.routing.VoiceQueryInput
+import to.pubky.maps.search.SearchController
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchServices
+import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.categoryOnMap
+import to.pubky.maps.search.notListed
+import to.pubky.maps.search.osmIdFromUrl
+import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.Track
+import to.pubky.maps.ui.isAppDark
+import to.pubky.maps.ui.reducedMotion
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.SavedEntry
+import to.pubky.maps.write.WriteController
+import to.pubky.maps.write.WriteMessages
+
+/**
+ * Runs map-level side effects that observe [mapState] and [styleRetry] (compass turn, Pubky/POI
+ * style watchers, satellite overlay, style failover, first-drawn, render stats, resting views, and
+ * link/track/write messages).
+ */
+@Composable
+internal fun MapRouteMapEffects(
+    mapState: MapState,
+    chrome: MapChromeState,
+    poiTiles: PoiTiles,
+    pubkyPlaces: List<MapPlace>,
+    places: PlaceServices?,
+    satelliteActive: Boolean,
+    styleRetry: MapStyleRetry,
+    onMapDrawn: () -> Unit,
+    onMapRenderStats: ((MapRenderStats) -> Unit)?,
+    onViewRested: (MapView) -> Unit,
+    links: MapLinkConfig,
+    tracks: MapTrackConfig,
+    writeController: WriteController?,
+    snackbarHostState: SnackbarHostState,
+) {
+    LaunchedEffect(mapState) {
+        snapshotFlow { mapState.cameraPosition.let { it.bearing != 0.0 || it.pitch != 0.0 } }.collect { chrome.turned = it }
+    }
+
+    TrackPubkyPois(poiTiles, mapState, pubkyPlaces, places?.styleIcons)
+    DensePois(mapState)
+    SatelliteOverlay(mapState, active = satelliteActive)
+
+    // A style that fails to load hands over to the next one in the list, and an automatic retry
+    // runs once every style failed while the map is on screen and connected (rememberMapStyleRetry).
+    LaunchedEffect(mapState, styleRetry) {
+        snapshotFlow { mapState.style.loadState to mapState.style.baseStyle }
+            .collect { (loadState, style) ->
+                if (style is BaseStyle.Uri) {
+                    when (loadState) {
+                        is StyleLoadState.Failed -> styleRetry.onStyleFailed(style.uri)
+                        is StyleLoadState.Ready -> styleRetry.onStyleReady()
+                        else -> Unit
+                    }
+                }
+            }
+    }
+
+    // The first whole view of the map, for the start time (once per map: Android takes the first
+    // report of an activity and ignores the later ones, e.g. back from Settings). A start that leaves
+    // the map before it drew (a link to another page) reports when the user first comes back to it,
+    // so such a start counts more than its map.
+    val mapDrawn by rememberUpdatedState(onMapDrawn)
+    LaunchedEffect(mapState) {
+        val styleReady =
+            snapshotFlow { mapState.style.loadState is StyleLoadState.Ready && mapState.style.baseStyle is BaseStyle.Uri }
+        if (awaitMapDrawn(mapState.events, styleReady)) mapDrawn()
+    }
+
+    val mapRenderStatsCallback by rememberUpdatedState(onMapRenderStats)
+    LaunchedEffect(mapState, mapRenderStatsCallback != null) {
+        val callback = mapRenderStatsCallback ?: return@LaunchedEffect
+        var rasterLayers = runCatching { mapState.style.layers.count { it.type == "raster" } }.getOrDefault(0)
+        launch {
+            snapshotFlow {
+                runCatching { mapState.style.layers.count { it.type == "raster" } }.getOrDefault(rasterLayers)
+            }.collect { count ->
+                rasterLayers = count
+                callback(MapRenderStats(rasterLayers = count))
+            }
+        }
+        mapState.events.collect { event ->
+            val stats = (event as? MapEvent.FrameRendered)?.stats ?: return@collect
+            callback(
+                MapRenderStats(
+                    encodingMicros = stats.encodingTime.inWholeMicroseconds,
+                    renderingMicros = stats.renderingTime.inWholeMicroseconds,
+                    drawCalls = stats.drawCallCount,
+                    totalDrawCalls = stats.totalDrawCallCount,
+                    rasterLayers = rasterLayers,
+                ),
+            )
+        }
+    }
+
+    // The next start opens where the camera last rested, or where the user had moved it when the map
+    // left the screen.
+    val viewRested by rememberUpdatedState(onViewRested)
+    LaunchedEffect(mapState) {
+        val cameras =
+            snapshotFlow {
+                CameraReport(mapState.cameraPosition, mapState.isCameraMoving, mapState.cameraMoveReason == CameraMoveReason.Gesture)
+            }
+        saveRestingViews(cameras) { viewRested(it) }
+    }
+
+    LaunchedEffect(links.messages) { links.messages.collect { snackbarHostState.showOnly(it) } }
+    LaunchedEffect(tracks.messages) { tracks.messages.collect { snackbarHostState.showOnly(it) } }
+    LaunchedEffect(tracks.savedMessages) {
+        tracks.savedMessages.collectLatest { message ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result =
+                snackbarHostState.showSnackbar(
+                    message = message.text,
+                    actionLabel = message.undo?.let { "Undo" },
+                    duration = SnackbarDuration.Short,
+                )
+            if (result == SnackbarResult.ActionPerformed) message.undo?.invoke()
+        }
+    }
+    // A write that could not be made, or that waits for a connection, says so.
+    writeController?.let { WriteMessages(it, snackbarHostState) }
+}
+
+@Stable
+internal class MapStyleRouteState(
+    val shownTrack: Track?,
+    val openTrack: OpenTrack?,
+    val trackMark: TrackMarkAt?,
+    val routePoints: List<GeoPoint>?,
+    val drawnRoute: String?,
+    val onDrawnRouteChange: (String?) -> Unit,
+    val routeKey: String?,
+    val selectedTransit: TransitItinerary?,
+    val focusedTransitStop: GeoPoint?,
+    val routeStart: GeoPoint?,
+    val visibleStops: Pair<List<RouteStop>, Int>,
+    val markedStep: GeoPoint?,
+)
+
+@Stable
+internal class MapStylePinState(
+    val pubkyPlaces: List<MapPlace>,
+    val shownDetails: List<MapDetail>,
+    val savedPins: List<SavedEntry>,
+    val collectionData: ShownPlaceList?,
+    val onCollectionPinSelect: (CollectionMapPlace) -> Unit,
+    val pinnedPoint: GeoPoint?,
+    val grownPin: String?,
+    val onGrownPinChange: (String?) -> Unit,
+    val search: SearchServices?,
+    val searchPins: SearchState?,
+    val pinsUnderPage: Boolean,
+    val onClusterTarget: (Position) -> Unit,
+)
+
+@Stable
+internal class MapStyleLayersInput(
+    val servers: ServerLists,
+    val dark: Boolean,
+    val detailLayers: MapDetailLayers,
+    val satelliteWindow: MutableState<SatelliteLayerWindow?>,
+    val poiTiles: PoiTiles,
+    val guiding: Boolean,
+    val transitGuiding: Boolean,
+    val pickingArea: Boolean,
+    val locationState: LocationState,
+    val foraging: ForagingMapState,
+    val places: PlaceServices?,
+    val writes: MapWriteConfig,
+    val scope: CoroutineScope,
+    val currentLinkedPlace: () -> LinkedPlaceState,
+    val savedPinJob: MutableState<Job?>,
+    val openTapped: (PlaceRef) -> Unit,
+    val routes: MapStyleRouteState,
+    val pins: MapStylePinState,
+)
+
+/**
+ * Draws the map type, overlay layers, tracks, routes, POIs, bookmarks and search pins into
+ * `rememberMapState`.
+ */
+@Composable
+internal fun MapStyleLayers(input: MapStyleLayersInput) {
+    val noMotion = reducedMotion()
+    val detailLayers = input.detailLayers
+    val poiTiles = input.poiTiles
+    val poiBase = poiTiles.base
+    val openTapped = input.openTapped
+    // The map type over the base map's roads and areas, the overlays over it, all under its labels.
+    detailLayers.typeTiles.value?.let { (type, server) ->
+        val window = input.satelliteWindow.value
+        MapTypeTiles(
+            type,
+            server,
+            overlayAnchor = poiBase?.overlayAnchor,
+            satelliteAnchor = poiBase?.satelliteAnchor,
+            satelliteServers = input.servers[Service.Satellite],
+            satelliteViewBoxes = window?.boxes,
+            satelliteIncludeRegional = window?.includeRegional ?: false,
+            reducedMotion = noMotion,
+        )
+    }
+    for ((detail, server) in detailLayers.overlayTiles.value) {
+        DetailTiles(detail, server, overlayAnchor = poiBase?.overlayAnchor, reducedMotion = noMotion)
+    }
+    // Over the base map's fills, roads, and bridges; under its labels after them, the route, and every pin.
+    detailLayers.photoTiles.value?.let { StreetPhotoCoverage(it, overlayAnchor = poiBase?.overlayAnchor) }
+    detailLayers.trailWays.value?.let { shown ->
+        TrailLines(
+            shown,
+            under = poiBase?.overlayAnchor,
+            onSelect = { trail, at -> openTapped(trail.toPlaceRef(at)) },
+        )
+    }
+    val routes = input.routes
+    val pins = input.pins
+    // Under a route, the location dot and every pin.
+    routes.shownTrack?.let { TrackLine(it) }
+    // On the track's line, under a route and every pin.
+    val markPoint = remember(routes.openTrack, routes.trackMark) { trackMarkPoint(routes.openTrack, routes.trackMark) }
+    markPoint?.let { TrackProfileMark(it) }
+    // Under the location dot and every pin.
+    routes.routePoints?.let { points ->
+        val routeKey = routes.routeKey
+        RouteLine(
+            points,
+            drawn = routeLineDrawn(routes.drawnRoute, routeKey),
+            onDrawn = { routes.onDrawnRouteChange(routeKey) },
+        )
+    }
+    routes.selectedTransit?.let { itinerary ->
+        TransitRouteLine(itinerary, dark = input.dark, focusedStop = routes.focusedTransitStop)
+    }
+    routes.routeStart?.let { RouteStartMark(it) }
+    RouteStopPins(routes.visibleStops.first, firstNumber = routes.visibleStops.second, onSelect = if (input.guiding) null else openTapped)
+    UserLocationIndicator(input.locationState)
+    // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.
+    val pubkyPois = remember(pins.pubkyPlaces, poiBase, poiTiles.found) { poiTiles.split(pins.pubkyPlaces) }
+    // Under the highlights: a highlighted point is drawn in their place.
+    poiBase?.let { AddedBasePois(it, dark = input.dark, satellite = detailLayers.satelliteActive) }
+    // Over the base map's points of interest, under the highlights; a Pubky place or a
+    // bookmark keeps its own badge.
+    if (poiBase != null && MapDetail.Outdoor in pins.shownDetails) {
+        val drawn =
+            remember(pubkyPois, pins.savedPins) { categoryUnmarkedIds(emptyList(), null, pubkyPois.highlights, pins.savedPins) }
+        OutdoorPins(poiBase, drawn, onSelect = openTapped)
+    }
+    // On the base map's icons of their places, under its street names, the Pubky highlights and every pin.
+    detailLayers.wheelchairPlaces.value?.let { shown ->
+        WheelchairPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+    }
+    detailLayers.veganPlaces.value?.let { shown ->
+        VeganPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+    }
+    val foraging = input.foraging
+    foraging.cellsState.value?.let { shown ->
+        ForagingPins(shown, under = poiBase?.streetNames, onSelect = foraging.openCell)
+    }
+    foraging.forestsState.value?.let { shown ->
+        ForagingForestPins(shown, under = poiBase?.streetNames, onSelect = foraging.openForest)
+    }
+    foraging.findsState.value?.let { shown ->
+        ForagingFindPins(shown, under = poiBase?.streetNames, onSelect = foraging.openFind)
+    }
+    foraging.pickedCellState.value?.let { picked ->
+        ForagingFindPickerPin(picked, under = poiBase?.streetNames)
+    }
+    if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
+        PubkyPoiHighlights(
+            poiBase,
+            pubkyPois,
+            poiTiles.icons,
+            dark = input.dark,
+            satellite = detailLayers.satelliteActive,
+            onSelect = { place -> openTapped(place.toPlaceRef()) },
+            onDrawnSources = { poiTiles.drawnSources = it },
+        )
+    }
+    if (pubkyPois.dots.isNotEmpty()) {
+        MapPlacesPins(
+            pubkyPois,
+            onSelect = { place -> openTapped(place.toPlaceRef()) },
+            onCluster = pins.onClusterTarget,
+        )
+    }
+    // Above the Pubky places, under the track's waypoints and the bookmarks.
+    val btcPlaces = detailLayers.btcMapPlaces.value
+    val btcOsmPlaces = detailLayers.bitcoinOsmPlaces.value
+    if (btcPlaces != null || btcOsmPlaces != null) {
+        BitcoinPins(
+            places = btcPlaces.orEmpty(),
+            osmPlaces = btcOsmPlaces.orEmpty(),
+            onSelect = { place -> place.toPlaceRef()?.let(openTapped) },
+            onCluster = pins.onClusterTarget,
+        )
+    }
+    // The open track's waypoints: above the Pubky places, under the bookmarks and the opened place's pin.
+    routes.shownTrack?.waypoints?.takeIf { it.isNotEmpty() }?.let { waypoints ->
+        TrackWaypoints(
+            waypoints,
+            font = poiBase?.font,
+            dark = input.dark || detailLayers.satelliteActive,
+            onSelect = { waypoint -> openTapped(waypointPlace(waypoint)) },
+        )
+    }
+    // Typed posts' current conditions (experimental): composed only while their switch is on.
+    val typed = input.places?.typed
+    if (input.writes.typedPosts && typed != null) {
+        TypedConditionDots(typed, input.writes.controller) { dot ->
+            openTapped(
+                PlaceRef(uri = dot.place, name = null, point = dot.point, osm = osmIdFromUrl(dot.place), source = PlaceSource.Map),
+            )
+        }
+    }
+    // Above the Pubky places, under the opened place's pin (drawn on a saved place when it is opened).
+    when (val shownList = pins.collectionData) {
+        is ShownPlaceList.Collection -> CollectionPins(shownList.places, onSelect = pins.onCollectionPinSelect)
+        is ShownPlaceList.Bookmarks -> BookmarksMapPins(shownList.places, onSelect = pins.onCollectionPinSelect)
+        null -> Unit
+    }
+    if (pins.savedPins.isNotEmpty() && pins.collectionData == null) {
+        SavedPins(
+            pins.savedPins,
+            onSelect = select@{ entry ->
+                if (mapTapBlocked(input.transitGuiding, input.pickingArea)) return@select
+                input.savedPinJob.value?.cancel()
+                val findOverture = input.places?.findOverturePlace
+                if (entry.pointPage || osmIdFromUrl(entry.place) != null || findOverture == null) {
+                    openTapped(entry.toPlaceRef())
+                } else {
+                    val startGen = input.currentLinkedPlace().generation
+                    input.savedPinJob.value =
+                        input.scope.launch {
+                            val ovRef = findOverture.invoke(entry.place)
+                            if (input.currentLinkedPlace().generation != startGen) return@launch
+                            openTapped(ovRef ?: entry.toPlaceRef())
+                        }
+                }
+            },
+        )
+    }
+    pins.pinnedPoint?.let { point ->
+        PlacePin(point, grown = pins.grownPin == point.pinKey(), onGrown = { pins.onGrownPinChange(point.pinKey()) })
+    }
+    // Above the place's pin: the route's last step (its first, swapped) is at the place.
+    routes.markedStep?.let { RouteStepMark(it) }
+    pins.searchPins?.let { searchPins ->
+        val search = pins.search
+        if (search != null) {
+            val pick = { result: SearchResult -> if (!mapTapBlocked(input.guiding, input.pickingArea)) search.controller.select(result) }
+            // Under the results' pins: every other place of a category search in view.
+            val category = searchPins.categoryOnMap
+            if (poiBase != null && category != null) {
+                val pinned =
+                    remember(searchPins.results, searchPins.selected, pubkyPois, pins.savedPins) {
+                        categoryUnmarkedIds(searchPins.results, searchPins.selected, pubkyPois.highlights, pins.savedPins)
+                    }
+                CategoryPins(poiBase, category, pinned, onSelect = pick)
+            }
+            // A place picked from those marks is no row of the list, and gets its pin too.
+            val pinnedResults =
+                remember(searchPins.results, searchPins.selected) {
+                    searchPins.selected?.takeIf { notListed(it, searchPins.results) }?.let { searchPins.results + it } ?: searchPins.results
+                }
+            // They come in again each time the results come on the map from a phone's search page.
+            SearchPins(pinnedResults, searchPins.selected, shownKey = pins.pinsUnderPage, onSelect = pick)
+        }
+    }
+}
+
+/** Mutable UI states for [MapRoute] and [MapRouteOverlaysAndScreen], remembered once per map route. */
+@Stable
+internal class MapRouteUiState(
+    val tappedState: MutableState<PlaceRef?>,
+    val routeHostPlaceState: MutableState<PlaceRef?>,
+    val choosingEndState: MutableState<RouteEndChoice?>,
+    val pickingMapEndState: MutableState<RouteEndChoice?>,
+    val pickingAreaState: MutableState<Boolean>,
+    val trackMarkState: MutableState<TrackMarkAt?>,
+    val savedPinJobState: MutableState<Job?>,
+    val onMapRoutePickState: MutableState<((PlaceRef) -> Unit)?>,
+    val guidedTappedPlaceState: MutableState<PlaceRef?>,
+    val mapDataShown: MutableState<Boolean>,
+    val uncoveredMapState: MutableState<Pair<String, DpRect>?>,
+    val sheetAtTopState: MutableState<Boolean>,
+    val cardCoverState: MutableState<Dp?>,
+    val trackCardPlacedForState: MutableLongState,
+    val sheetMovedState: MutableState<Boolean>,
+) {
+    val pickingArea: Boolean get() = pickingAreaState.value
+
+    fun roomsOf(uri: String): Flow<DpRect?> = snapshotFlow { uncoveredMapState.value?.takeIf { it.first == uri }?.second }
+
+    fun pageRoomsOf(uri: String): Flow<PageRoom?> =
+        snapshotFlow {
+            uncoveredMapState.value
+                ?.takeIf { it.first == uri }
+                ?.second
+                ?.let { PageRoom(it, sheetAtTopState.value) }
+        }
+}
+
+@Composable
+internal fun rememberMapRouteUiState(): MapRouteUiState {
+    val tappedState = rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
+    val routeHostPlaceState = rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
+    val choosingEndState = rememberSaveable(stateSaver = RouteEndChoiceSaver) { mutableStateOf<RouteEndChoice?>(null) }
+    val pickingMapEndState = rememberSaveable(stateSaver = RouteEndChoiceSaver) { mutableStateOf<RouteEndChoice?>(null) }
+    val pickingAreaState = remember { mutableStateOf(false) }
+    val trackMarkState = rememberSaveable(stateSaver = TrackMarkAtSaver) { mutableStateOf<TrackMarkAt?>(null) }
+    val savedPinJobState = remember { mutableStateOf<Job?>(null) }
+    val onMapRoutePickState = remember { mutableStateOf<((PlaceRef) -> Unit)?>(null) }
+    val guidedTappedPlaceState = remember { mutableStateOf<PlaceRef?>(null) }
+    val mapDataShown = rememberSaveable { mutableStateOf(false) }
+    val uncoveredMapState = remember { mutableStateOf<Pair<String, DpRect>?>(null) }
+    val sheetAtTopState = remember { mutableStateOf(false) }
+    val cardCoverState = remember { mutableStateOf<Dp?>(null) }
+    val trackCardPlacedForState = remember { mutableLongStateOf(-1L) }
+    val sheetMovedState = remember { mutableStateOf(false) }
+    return remember(
+        tappedState,
+        routeHostPlaceState,
+        choosingEndState,
+        pickingMapEndState,
+        pickingAreaState,
+        trackMarkState,
+        savedPinJobState,
+        onMapRoutePickState,
+        guidedTappedPlaceState,
+        mapDataShown,
+        uncoveredMapState,
+        sheetAtTopState,
+        cardCoverState,
+        trackCardPlacedForState,
+        sheetMovedState,
+    ) {
+        MapRouteUiState(
+            tappedState = tappedState,
+            routeHostPlaceState = routeHostPlaceState,
+            choosingEndState = choosingEndState,
+            pickingMapEndState = pickingMapEndState,
+            pickingAreaState = pickingAreaState,
+            trackMarkState = trackMarkState,
+            savedPinJobState = savedPinJobState,
+            onMapRoutePickState = onMapRoutePickState,
+            guidedTappedPlaceState = guidedTappedPlaceState,
+            mapDataShown = mapDataShown,
+            uncoveredMapState = uncoveredMapState,
+            sheetAtTopState = sheetAtTopState,
+            cardCoverState = cardCoverState,
+            trackCardPlacedForState = trackCardPlacedForState,
+            sheetMovedState = sheetMovedState,
+        )
+    }
+}
+
+@Stable
+internal class MapRouteOverlaysContext(
+    val servers: ServerLists,
+    val onOpenYou: () -> Unit,
+    val you: AccountUser?,
+    val updates: MapUpdateConfig,
+    val health: MapMissingServices,
+    val links: MapLinkConfig,
+    val search: SearchServices?,
+    val places: PlaceServices?,
+    val openIn: OpenInApps?,
+    val writes: MapWriteConfig,
+    val onReportProblem: ((NoteTarget) -> Unit)?,
+    val onOpenStreetView: (StreetViewStart) -> Unit,
+    val offline: OfflineMaps?,
+    val onDownloadStarted: () -> Unit,
+    val voiceGuidance: Boolean,
+    val onVoiceGuidanceChange: (Boolean) -> Unit,
+    val tracks: MapTrackConfig,
+    val zoomButtons: Boolean,
+    val regions: MapRegionConfig,
+    val mushroomPickingBans: Boolean,
+    val onOpenMushroomPickingBans: () -> Unit,
+    val onPickRouteBookmark: ((RouteEndChoice) -> Unit)?,
+    val voiceQueryInput: VoiceQueryInput?,
+    val lastRoute: LastRouteStore? = null,
+)
+
+@Stable
+internal class MapRouteMapState(
+    val scope: CoroutineScope,
+    val connected: Boolean,
+    val restState: MutableState<MapRestView?>,
+    val areas: List<AreaBounds>,
+    val sources: List<ServerEntry>,
+    val fallback: StyleFallback,
+    val styleRetry: MapStyleRetry,
+    val locationState: LocationState,
+    val mapState: MapState,
+    val moves: CameraMoves,
+    val chrome: MapChromeState,
+    val snackbarHostState: SnackbarHostState,
+    val myLocation: () -> Unit,
+    val layerChoice: MapLayerChoice,
+    val layerState: MapPlacesState?,
+    val pubkyPlaces: List<MapPlace>,
+    val own: OwnData?,
+    val collectionData: ShownPlaceList?,
+    val onCollectionPinSelect: MutableState<(CollectionMapPlace) -> Unit>,
+    val foraging: ForagingMapState,
+    val detailLayers: MapDetailLayers,
+    val layerHeld: MutableState<Boolean>,
+    val poiTiles: PoiTiles,
+    val satelliteWindow: MutableState<SatelliteLayerWindow?>,
+)
+
+@Stable
+internal class MapRouteSessionState(
+    val searchState: SearchState?,
+    val selected: SearchResult?,
+    val mapSearch: MapSearch?,
+    val searchOpen: Boolean,
+    val startController: SearchController?,
+    val directions: DirectionsController?,
+    val directionsState: Directions?,
+    val foundRoute: RouteStatus.Found?,
+    val foundTransit: RouteStatus.TransitFound?,
+    val guiding: Boolean,
+    val transitGuiding: Boolean,
+    val shown: ShownPlace?,
+    val linkedShownPlace: PlaceRef?,
+    val linkOpening: Boolean,
+    val mapDirections: MapDirectionsState,
+    val directionsUi: DirectionsUi? = mapDirections.directionsUi,
+    val openTapped: (PlaceRef) -> Unit,
+    val openMapPlace: (PlaceRef) -> Unit,
+)
+
+@Stable
+private class MapRouteScreenSlots(
+    val placePage: PlacePageSlot?,
+    val guidance: GuidanceUi?,
+    val startSearch: StartSearch?,
+    val areaPicker: AreaPickerUi?,
+    val pickedForagingCell: ForagingFindCell?,
+    val update: UpdateNotice?,
+    val collectionSlot: PlacePageSlot?,
+    val trackSlot: PlacePageSlot?,
+    val satellite: SatelliteImageryState,
+    val mapCredits: List<AttributionLink>,
+    val regionsUi: MapRegionsUi?,
+)
+
+/**
+ * Composes the map's sheets, prompts, foraging/track effects, credits and [MapRouteScreen] while
+ * keeping [MapRoute]'s camera and search state outside this slot scope.
+ */
+@Composable
+internal fun MapRouteOverlaysAndScreen(
+    context: MapRouteOverlaysContext,
+    ui: MapRouteUiState,
+    map: MapRouteMapState,
+    session: MapRouteSessionState,
+) {
+    val dark = isAppDark
+    val places = context.places
+    val search = context.search
+    val writes = context.writes
+    val links = context.links
+    val regions = context.regions
+    val servers = context.servers
+    val directions = session.directions
+    val directionsState = session.directionsState
+    val shown = session.shown
+    val selected = session.selected
+    val linkedPlace = links.linkedPlace
+    val currentLinkedPlace by rememberUpdatedState(linkedPlace)
+    val startDirections = session.mapDirections.startDirections
+    val directionsUi = session.directionsUi
+    val placePage =
+        places?.let {
+            rememberPlacePage(
+                it,
+                shown,
+                session.mapSearch?.userLocation,
+                links.onSharePlace,
+                context.openIn,
+                writes.controller,
+                writes.photos,
+                writes.photoLocationsPublic,
+                writes.onWrite,
+                writes.onSignInAgainForTypedPosts,
+                startDirections,
+                directionsUi,
+                onAddToRoute =
+                    directions?.takeIf { directionsState != null && directionsState.canAddStop && !directionsState.guiding }?.let { dir ->
+                        { picked, title, point ->
+                            dir.addStop(RouteStop(picked.uri, point, title, picked.osm))
+                            search?.controller?.close()
+                            links.onClosePlace()
+                            ui.tappedState.value = ui.routeHostPlaceState.value
+                        }
+                    },
+                context.onReportProblem,
+                onNotHere =
+                    shown?.place?.takeIf { it.source == PlaceSource.Overture }?.overtureId?.let { ovId ->
+                        {
+                            val fromSearch = selected?.place?.overtureId == ovId
+                            writes.controller?.hideOverture(ovId)
+                            search?.controller?.hideOverture(ovId)
+                            if (!fromSearch) shown.onClose()
+                            map.scope.launch {
+                                map.snackbarHostState.currentSnackbarData?.dismiss()
+                                val result =
+                                    map.snackbarHostState.showSnackbar(
+                                        message = "Hidden from offline search",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Long,
+                                    )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    writes.controller?.unhideOverture(ovId)
+                                    search?.controller?.unhideOverture(ovId)
+                                }
+                            }
+                        }
+                    },
+                onOpenStreetView = context.onOpenStreetView,
+                typedPosts = writes.typedPosts,
+                typedPostsGrant = writes.typedPostsGrant,
+                opening = session.linkOpening,
+                offlineMode = regions.offlineMode,
+            ) {
+                ui.sheetMovedState.value = true
+            }
+        }
+    // After the place page: its Back (close the place) is composed first, so guidance's Back (end the
+    // guidance) is the one composed last and gets the system back also when both come in one pass
+    // (the activity recreated while guiding).
+    val pageTitle =
+        places
+            ?.pages
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            ?.takeIf { it.place.uri == directionsState?.placeUri }
+            ?.title
+    val guidancePlaceName =
+        if (directionsState?.reversed == true) {
+            directionsState.from?.name ?: "your location"
+        } else {
+            pageTitle ?: shown?.place?.title ?: "the place"
+        }
+    val guidance =
+        directions?.let {
+            rememberGuidance(
+                it,
+                directionsState,
+                guidancePlaceName,
+                map.locationState,
+                map.mapState,
+                map.moves,
+                voice = context.voiceGuidance,
+                onVoiceChange = context.onVoiceGuidanceChange,
+                offlineMode = regions.offlineMode,
+                alongRouteSearch = search?.alongRoute,
+                voiceInput = context.voiceQueryInput,
+                guidedTappedPlace = ui.guidedTappedPlaceState.value,
+                onClearGuidedTappedPlace = { ui.guidedTappedPlaceState.value = null },
+                snackbarHostState = map.snackbarHostState,
+            )
+        }
+    // After the place page and the map's search: its Back (close the start search) is composed last.
+    val startController = session.startController
+    val startSearch =
+        if (search != null && startController != null && directions != null) {
+            rememberStartSearch(
+                controller = startController,
+                recents = search.recents,
+                directions = directions,
+                open = directionsState?.takeIf { it.placeUri == shown?.place?.uri },
+                choosing = ui.choosingEndState.value,
+                onDone = { ui.choosingEndState.value = null },
+                mapState = map.mapState,
+                userLocation =
+                    map.locationState.lastLocation
+                        ?.position
+                        ?.let { GeoPoint(it.latitude, it.longitude) },
+                // Places from the offline maps are the map's own data, as for the map's search.
+                creditsFor = { searchCredits(servers, it) },
+                // Another place in this place's stead: its page opens with directions the same way round.
+                onPickPlace = { picked ->
+                    val next = directionsForPickedPlace(picked.place, directionsState)
+                    if (next != null && startDirections != null) {
+                        session.openTapped(picked.place)
+                        startDirections(next.uri, next.to, next.osm, next.reversed, directionsState?.stops.orEmpty())
+                    }
+                },
+                onYourLocation = {
+                    val open = directionsState
+                    if (open != null && startDirections != null) {
+                        directions.leaveStart()
+                        startDirections.again(open)
+                    }
+                },
+                onOpenBookmarks = context.onPickRouteBookmark,
+                onChooseOnMap = { choice -> ui.pickingMapEndState.value = choice },
+            )
+        } else {
+            null
+        }
+    // The area on screen goes offline in the style on screen and the other theme's of the same server.
+    val areaPicker =
+        context.offline?.let {
+            rememberAreaPicker(
+                offline = it,
+                mapState = map.mapState,
+                styleUrls = listOfNotNull(map.fallback.current?.url, map.fallback.otherTheme(servers.mapStyles(!dark))?.url),
+                onDownloadStarted = context.onDownloadStarted,
+            )
+        }
+    val foraging = map.foraging
+    LaunchedEffect(areaPicker != null) {
+        if (areaPicker == null) return@LaunchedEffect
+        search?.controller?.close()
+        links.onClosePlace()
+        ui.tappedState.value = null
+        foraging.clearSelection()
+    }
+    val pickedForagingCell =
+        foragingIdleEffects(
+            mapState = map.mapState,
+            places = places,
+            servers = servers,
+            foraging = foraging,
+            online = map.layerChoice.usable,
+            layerHeld = map.layerHeld,
+            areaPickerOpen = areaPicker != null,
+            typedPosts = writes.typedPosts,
+            writes = writes.controller,
+        )
+    // An offline map's area the user asked to see (its row in Offline maps): the map frames it, with no
+    // place open over it, above an open track's card as a track's fit does. The move waits for the map,
+    // attached again on the way back from Settings, to have a viewport; it is taken then, before the
+    // move, so a rotation during the move does not move again, and one before it still moves.
+    val trackOpen by rememberUpdatedState(context.tracks.track)
+    LaunchedEffect(context.offline, map.mapState) {
+        context.offline?.areaToShow?.filterNotNull()?.collectLatest { area ->
+            links.onClosePlace()
+            ui.tappedState.value = null
+            val size = snapshotFlow { map.mapState.viewport?.size }.filterNotNull().first()
+            context.offline.areaShown()
+            val openTrack = trackOpen
+            val padding =
+                if (openTrack != null) {
+                    trackFitPadding(
+                        size,
+                        trackCardCover(
+                            openTrack.openedAt,
+                            snapshotFlow { CardLaidOut(ui.trackCardPlacedForState.longValue, ui.cardCoverState.value) },
+                        ),
+                    )
+                } else {
+                    areaFitPadding(size)
+                }
+            map.moves.toFit(
+                BoundingBox(west = area.west, south = area.south, east = area.east, north = area.north),
+                CameraFit(fitPadding = padding),
+            )
+        }
+    }
+    SideEffect { ui.pickingAreaState.value = areaPicker != null || foraging.pickingFind }
+    // An update offered on the map: the chip's swipe puts it away until the app starts again.
+    var updateDismissed by rememberSaveable { mutableLongStateOf(0L) }
+    val update =
+        updateNotice(
+            context.updates.prompt,
+            dismissedVersion = updateDismissed,
+            onShown = context.updates.onPromptShown,
+            onInstall = context.updates.onInstall,
+            onDismiss = { updateDismissed = it },
+        )
+    // Guidance follows the user and a picker has the map: neither leaves the map to a track.
+    val mapTaken = guidance != null || areaPicker != null || foraging.pickingFind
+    // A track opened from a file: the map fits it once per opening, above its card, and search and the
+    // open place (tapped, picked or a link's) close so the card shows. Saved, as for a link's place, so
+    // returning from Settings or recreating the activity keeps where the user has moved the map since.
+    // The fit waits (a frame or two) for this opening's card to be laid out, so it fits above the card
+    // as tall as it is at the phone's font size; a card that does not show in time gets the fit for one
+    // at the usual size. While guidance or the area picker has the map, all of it waits for the map to
+    // be free (trackFit): closing the place guidance leads to would end the guidance.
+    var trackFittedAt by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(context.tracks.track?.openedAt, mapTaken) {
+        val fit = trackFit(context.tracks.track?.openedAt, trackFittedAt, mapTaken)
+        trackFittedAt = fit.fittedAt
+        val opened = context.tracks.track?.takeIf { fit.now } ?: return@LaunchedEffect
+        search?.controller?.close()
+        links.onClosePlace()
+        ui.tappedState.value = null
+        // Counted as fitted already: a rotation in these frames leaves the map where it is, as a pick's
+        // move cut short does.
+        val cover =
+            trackCardCover(
+                opened.openedAt,
+                snapshotFlow { CardLaidOut(ui.trackCardPlacedForState.longValue, ui.cardCoverState.value) },
+            )
+        map.moves.toFit(
+            trackBounds(opened.track),
+            CameraFit(fitPadding = trackFitPadding(map.mapState.viewport?.size, cover)),
+        )
+    }
+    // A link from another app opened while the fit waits takes the map instead (fittedAtAfterOpening):
+    // it would end guidance, and the waiting fit would then close it again. Each open, show or close of
+    // a link's place grows the generation.
+    val openings = linkedPlace.generation
+    var openingsSeen by remember { mutableStateOf(openings) }
+    LaunchedEffect(openings) {
+        if (openings == openingsSeen) return@LaunchedEffect
+        openingsSeen = openings
+        // Runs in the same composition where `shown` changes, while `mapTaken` is still true in this
+        // frame: `directions.close()` (above) updates `directionsState` for the next composition, so
+        // `trackFittedAt` is marked before the fit effect above sees `mapTaken = false`.
+        trackFittedAt = fittedAtAfterOpening(context.tracks.track?.openedAt, trackFittedAt, mapTaken)
+    }
+    val hasPlacePage = placePage != null || selected != null || session.linkOpening || session.linkedShownPlace != null
+    val collectionSlot =
+        rememberCollectionMapUi(
+            config = writes.collectionMap,
+            own = map.own,
+            shown = map.collectionData,
+            findOverturePlace = places?.findOverturePlace,
+            searchOpen = session.searchOpen,
+            linkedPlaceOpening = session.linkOpening || session.linkedShownPlace != null,
+            linkedPlaceGeneration = linkedPlace.generation,
+            latestLinkedPlaceGeneration = { currentLinkedPlace.generation },
+            trackOpenedAt = context.tracks.track?.openedAt,
+            mapTaken = mapTaken,
+            hasPlacePage = hasPlacePage,
+            onPrepareFit = {
+                links.onClosePlace()
+                ui.tappedState.value = null
+                foraging.closeSheets()
+            },
+            openTapped = session.openTapped,
+            openLinkedPlace = links.onOpenPlace,
+            showLinkedPlace = links.onShowPlace,
+            onPinSelect = { handler -> map.onCollectionPinSelect.value = handler },
+            mapState = map.mapState,
+            moves = map.moves,
+            latestRoomTop = {
+                ui.uncoveredMapState.value
+                    ?.takeIf { shown == null && it.first == map.collectionData?.mapKey }
+                    ?.second
+                    ?.top ?: 0.dp
+            },
+        )
+    val trackSlot =
+        rememberOpenTrackUi(
+            track = context.tracks.track,
+            onCloseTrack = context.tracks.onClose,
+            onShareTrack = context.tracks.onShare,
+            trackSaved = context.tracks.saved,
+            onSaveTrack = context.tracks.onSave,
+            placeOpen = hasPlacePage,
+            searchOpen = session.searchOpen,
+            mapTaken = mapTaken,
+            hasPlacePage = placePage != null,
+            trackMark = ui.trackMarkState.value,
+            onTrackMarkChange = { ui.trackMarkState.value = it },
+            onCardPlacedFor = { ui.trackCardPlacedForState.longValue = it },
+            cardCover = { ui.cardCoverState.value },
+            startDirections = startDirections,
+            openTapped = session.openTapped,
+            mapState = map.mapState,
+            moves = map.moves,
+        )
+
+    val satellite = rememberSatelliteImageryState(map.mapState, servers, map.detailLayers.typeTiles.value, map.satelliteWindow)
+    val mapCredits =
+        mapCreditsOf(
+            style = (map.fallback.current ?: map.sources.first()).attribution,
+            layers = map.detailLayers.creditLayers(satellite.credits) + foraging.credits,
+            wheelchair = map.detailLayers.wheelchairPlaces.value != null,
+            openStreetMap = map.detailLayers.creditOsm || foraging.forestsState.value != null,
+        )
+    // A download from the chip that does not fit says so here, as on Offline maps.
+    regions.regions?.let { RegionMessages(it.messages, map.snackbarHostState) }
+    val regionsUi =
+        regions.regions?.let {
+            mapRegionsUi(
+                it,
+                map.mapState,
+                map.restState.value,
+                { at -> map.restState.value = at },
+                map.areas,
+                regions.offlineMode,
+                map.connected,
+                regions.wifiOnly,
+                regions.onOfflineModeChange,
+                regions.onOpenOfflineMaps,
+            )
+        }
+    val slots =
+        MapRouteScreenSlots(
+            placePage = placePage,
+            guidance = guidance,
+            startSearch = startSearch,
+            areaPicker = areaPicker,
+            pickedForagingCell = pickedForagingCell,
+            update = update,
+            collectionSlot = collectionSlot,
+            trackSlot = trackSlot,
+            satellite = satellite,
+            mapCredits = mapCredits,
+            regionsUi = regionsUi,
+        )
+    MapRouteScreen(context = context, ui = ui, map = map, session = session, slots = slots)
+}
+
+/** Draws [MapScreen] and the live [MaplibreMap] canvas with tap and long-click callbacks. */
+@Composable
+private fun MapRouteScreen(
+    context: MapRouteOverlaysContext,
+    ui: MapRouteUiState,
+    map: MapRouteMapState,
+    session: MapRouteSessionState,
+    slots: MapRouteScreenSlots,
+) {
+    val openStreetView by rememberUpdatedState(context.onOpenStreetView)
+    // Updated for the MapInteractions callback, which is remembered across recompositions.
+    val currentMap by rememberUpdatedState(map)
+    val currentSession by rememberUpdatedState(session)
+    val currentShown by rememberUpdatedState(session.shown)
+    val currentRouteUri by rememberUpdatedState(session.directionsState?.placeUri)
+    val haptics = LocalHapticFeedback.current
+    val foraging = map.foraging
+    val servers = context.servers
+    val foundRoute = session.foundRoute
+    val foundTransit = session.foundTransit
+    val mapState = map.mapState
+    val places = context.places
+    MapScreen(
+        regions = slots.regionsUi,
+        attribution = slots.mapCredits,
+        mapUnavailable = map.styleRetry.unavailable,
+        onRetryMap = map.styleRetry::retryNow,
+        onMyLocation = map.myLocation,
+        onOpenYou = context.onOpenYou,
+        you = context.you,
+        updateReady = context.updates.ready,
+        missing = context.health.missing,
+        onTryAgain = context.health.onTryAgain,
+        retrying = context.health.retrying,
+        pinakesFallback = map.layerState?.fallback,
+        foragingCell = foraging.selectedForaging,
+        foragingForest = foraging.selectedForest,
+        foragingForestSummary = foraging.forestSummary,
+        foragingFind = foraging.selectedFind,
+        foragingCellFinds = foraging.cellFinds,
+        foragingFindsUnreachable = foraging.findsUnreachable,
+        onRetryForagingFinds = foraging.retryFinds,
+        onShareForagingFind = {
+            foraging.startSharePicker(
+                map.locationState.lastLocation?.position,
+                mapState.cameraPosition.center,
+                mapState.cameraPosition.zoom,
+            ) { target, zoom ->
+                map.scope.launch { map.moves.toPlace(target, zoom = zoom) }
+            }
+        },
+        foragingPicker =
+            slots.pickedForagingCell?.let { cell ->
+                ForagingGridPickerUi(
+                    cell = cell,
+                    region = foraging.regions[cell.parentCell],
+                    mushroomPickingBans = context.mushroomPickingBans,
+                    onShareHere = {
+                        foraging.finishPicker()
+                        session.openMapPlace(cell.toPlaceRef())
+                    },
+                    onCancel = foraging.cancelPicker,
+                )
+            },
+        onOpenForagingPlace = { ref ->
+            foraging.closeSheets()
+            session.openTapped(ref)
+        },
+        foragingRegion = foraging.activeCell?.let { foraging.regions[it] },
+        mushroomPickingBans = context.mushroomPickingBans,
+        onOpenMushroomPickingBans = context.onOpenMushroomPickingBans,
+        foragingCredits = servers[Service.OpenMeteo].flatMap { it.attribution }.distinct(),
+        onCloseForagingCell = foraging.closeSheets,
+        imageryNote = NO_SHARPER_IMAGERY_TEXT.takeIf { slots.satellite.noSharperImagery },
+        update = slots.update,
+        snackbarHostState = map.snackbarHostState,
+        search = session.mapSearch,
+        placePage = slots.placePage,
+        areaPicker = slots.areaPicker,
+        onUncoveredMap = { room ->
+            ui.uncoveredMapState.value =
+                room?.let { r ->
+                    (session.shown?.place?.uri ?: map.collectionData?.mapKey)?.let { it to r }
+                }
+        },
+        onSheetAtTop = { ui.sheetAtTopState.value = it },
+        onCardCover = { ui.cardCoverState.value = it },
+        guidance = slots.guidance,
+        startSearch = slots.startSearch,
+        routePickPrompt =
+            ui.pickingMapEndState.value?.let { choice ->
+                RoutePickPrompt(
+                    title = "Tap a place or hold to drop a pin",
+                    onBack = {
+                        session.startController?.startEditing()
+                        ui.choosingEndState.value = choice
+                        ui.pickingMapEndState.value = null
+                    },
+                )
+            },
+        chrome = map.chrome,
+        mapDataShown = ui.mapDataShown,
+        mapData =
+            MapDataUi(
+                map = slots.mapCredits,
+                search =
+                    session.searchState
+                        ?.takeIf { it.mode == SearchMode.Results }
+                        ?.let { searchCredits(servers, it) }
+                        .orEmpty(),
+                routing =
+                    when {
+                        foundRoute != null -> routeCredits(servers, foundRoute.server)
+                        foundTransit != null -> transitCredits(servers, foundTransit.plan.server, foundTransit.plan.enrichedBySwiss)
+                        else -> emptyList()
+                    },
+            ),
+        controls = mapControlsUi(map.connected, map.snackbarHostState, map.scope, context.zoomButtons, map.moves, mapState),
+        layers = map.detailLayers.layersUi,
+        track = slots.trackSlot,
+        collection = slots.collectionSlot,
+    ) {
+        MaplibreMap(
+            state = mapState,
+            interactions =
+                remember(mapState, places) {
+                    MapInteractions {
+                        callbacks {
+                            click {
+                                onUnhandled { event ->
+                                    val liveMap = currentMap
+                                    val liveSession = currentSession
+                                    if (places != null && !mapTapBlocked(liveSession.transitGuiding, ui.pickingArea)) {
+                                        // Only highlights whose base style source is drawn count on a tap.
+                                        val highlighted = liveMap.poiTiles.drawnHighlights(liveMap.pubkyPlaces)
+                                        val coverage =
+                                            !liveSession.guiding &&
+                                                liveMap.detailLayers.photoTiles.value != null &&
+                                                ui.onMapRoutePickState.value == null
+                                        liveMap.scope.launch {
+                                            // A place at the tap opens; else street view's coverage opens street view there;
+                                            // a tap on neither closes an open place sheet (outside route planning) or does nothing.
+                                            when (
+                                                val tap =
+                                                    mapTapAt(
+                                                        coverage,
+                                                        placeAt = { mapState.tappedAt(event.screenOffset, highlighted) },
+                                                        streetAt = { mapState.streetViewAt(event.screenOffset) },
+                                                    )
+                                            ) {
+                                                is MapTap.Place -> {
+                                                    liveSession.openTapped(tap.place)
+                                                }
+
+                                                is MapTap.Street -> {
+                                                    openStreetView(tap.start)
+                                                }
+
+                                                MapTap.Empty -> {
+                                                    if (liveSession.guiding) {
+                                                        ui.guidedTappedPlaceState.value = null
+                                                    } else {
+                                                        val mapPick = ui.onMapRoutePickState.value
+                                                        val at = event.position
+                                                        if (mapPick != null && at != null) {
+                                                            mapPick(droppedPin(at.latitude, at.longitude))
+                                                        } else {
+                                                            val open = currentShown
+                                                            if (open != null) {
+                                                                closeOnEmptyMapTap(
+                                                                    placeOpen = true,
+                                                                    routeOpen = open.place.uri == currentRouteUri,
+                                                                    closePlace = open.onClose,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    ClickResult.Pass
+                                }
+                            }
+                            // Anywhere, also on a point of interest: the point itself, as in Google Maps.
+                            longClick {
+                                onEvent { event ->
+                                    // No position while the map cannot yet convert screen points.
+                                    val at = event.position
+                                    val liveSession = currentSession
+                                    if (places == null || mapTapBlocked(liveSession.transitGuiding, ui.pickingArea) ||
+                                        at == null
+                                    ) {
+                                        return@onEvent ClickResult.Pass
+                                    }
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    liveSession.openTapped(droppedPin(at.latitude, at.longitude))
+                                    ClickResult.Consume
+                                }
+                            }
+                        }
+                    }
+                },
+        ) {
+            // No overlay of the library's own: its default draws MapLibre's logo and an attribution line,
+            // where the app shows its credits chip; the scale bar and the compass are in MapScreen.
+        }
+    }
+}

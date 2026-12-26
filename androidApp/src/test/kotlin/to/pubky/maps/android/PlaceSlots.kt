@@ -61,6 +61,7 @@ internal fun trackSlot(
     stop: SheetStop = SheetStop.Lowest,
     mark: Double? = null,
     directions: Boolean = track.track.lines.isNotEmpty(),
+    saved: Boolean = false,
 ) = PlacePageSlot(
     full = false,
     sheet = { frame ->
@@ -71,6 +72,8 @@ internal fun trackSlot(
             onClosed = {},
             frame = frame,
             onShare = {},
+            saved = saved,
+            onSave = {},
             onDirectionsToStart = if (directions) ({}) else null,
             profileMark = mark,
             onProfileMark = {},
@@ -84,6 +87,8 @@ internal fun trackSlot(
             onClose = {},
             modifier = modifier,
             onShare = {},
+            saved = saved,
+            onSave = {},
             onDirectionsToStart = if (directions) ({}) else null,
             profileMark = mark,
             onProfileMark = {},

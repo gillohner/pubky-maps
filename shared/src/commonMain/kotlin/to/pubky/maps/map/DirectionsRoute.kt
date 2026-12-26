@@ -2,8 +2,13 @@ package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
@@ -25,18 +30,25 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkStop
+import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.RouteStartChoice
+import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.title
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.MAX_ROUTE_STOPS
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitRunState
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.Space
 
 /**
@@ -80,7 +92,8 @@ internal fun rememberStartDirections(
         missingPositionReason(locationState.permission, locationState.status is LocationTrackingStatus.Unavailable)
     }
     return remember(directions, locationState) {
-        start@{ uri, to, osm, reversed, stops ->
+        StartDirections { uri, to, osm, reversed, stops, mode, mayAsk ->
+            val chosenMode = mode ?: directions.directions.value?.mode
             val fix = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
             val step =
                 directionsLocationStep(
@@ -88,22 +101,30 @@ internal fun rememberStartDirections(
                     permission = locationState.permission,
                     trackingUnavailable = locationState.status is LocationTrackingStatus.Unavailable,
                     hasFix = fix != null,
+                    mayAsk = mayAsk,
                 )
+            val startAt = { pos: GeoPoint? ->
+                if (chosenMode != null) {
+                    directions.start(uri, to, pos, reversed, whyMissing, osm, stops, mode = chosenMode)
+                } else {
+                    directions.start(uri, to, pos, reversed, whyMissing, osm, stops)
+                }
+            }
             if (step == null) {
-                directions.start(uri, to, fix, reversed, whyMissing, osm, stops)
-                return@start
+                startAt(fix)
+                return@StartDirections
             }
             when (step) {
                 MyLocationStep.MoveToLastFix -> {
-                    directions.start(uri, to, fix, reversed, whyMissing, osm, stops)
+                    startAt(fix)
                 }
 
                 MyLocationStep.CenterOnNextFix -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
+                    startAt(null)
                 }
 
                 MyLocationStep.RetryThenCenter -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
+                    startAt(null)
                     scope.retryLocationFor(
                         directions = directions,
                         retry = locationState::retry,
@@ -112,12 +133,12 @@ internal fun rememberStartDirections(
                 }
 
                 MyLocationStep.ExplainPermissionOff -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
-                    directions.locationMissing(NoLocationReason.AccessOff)
+                    startAt(null)
+                    directions.locationMissing(missingPositionReason(locationState.permission, trackingUnavailable = false))
                 }
 
                 MyLocationStep.RequestPermission -> {
-                    directions.start(uri, to, null, reversed, whyMissing, osm, stops)
+                    startAt(null)
                     locationState.requestPermission()
                 }
             }
@@ -156,20 +177,46 @@ internal fun missingPositionReason(
 
 /**
  * What Directions do about the user's position: nothing from a chosen start (null: no permission
- * asked, no position awaited), else what the my-location button does ([myLocationStep]).
+ * asked, no position awaited), else what the my-location button does ([myLocationStep]). Without
+ * [mayAsk] (a route restored at start, which nobody tapped) the permission's dialog stays away: the
+ * directions say that location access is needed, with a button that asks.
  */
 internal fun directionsLocationStep(
     fromChosenStart: Boolean,
     permission: LocationPermission,
     trackingUnavailable: Boolean,
     hasFix: Boolean,
-): MyLocationStep? = if (fromChosenStart) null else myLocationStep(permission, trackingUnavailable, hasFix)
+    mayAsk: Boolean = true,
+): MyLocationStep? {
+    if (fromChosenStart) return null
+    val step = myLocationStep(permission, trackingUnavailable, hasFix)
+    return if (step == MyLocationStep.RequestPermission && !mayAsk) MyLocationStep.ExplainPermissionOff else step
+}
 
 /**
  * How a place page opens directions ([rememberStartDirections]): to the place's link at a point, with
  * its OpenStreetMap element, which tells it from a chosen start beside it ([RouteStart.isPlace]).
+ * `mayAsk` is false for a route nobody tapped (restored at start): no permission dialog then.
  */
-internal typealias StartDirections = (uri: String, to: GeoPoint, osm: OsmId?, reversed: Boolean, stops: List<RouteStop>) -> Unit
+internal fun interface StartDirections {
+    operator fun invoke(
+        uri: String,
+        to: GeoPoint,
+        osm: OsmId?,
+        reversed: Boolean,
+        stops: List<RouteStop>,
+        mode: TravelMode?,
+        mayAsk: Boolean,
+    )
+}
+
+internal operator fun StartDirections.invoke(
+    uri: String,
+    to: GeoPoint,
+    osm: OsmId?,
+    reversed: Boolean,
+    stops: List<RouteStop>,
+) = invoke(uri, to, osm, reversed, stops, null, true)
 
 /** Directions on the page of [place] at [to], from [start]: to the place, none without a point. */
 internal fun directionsAction(
@@ -398,3 +445,158 @@ internal fun directionsForPickedPlace(
     picked: PlaceRef,
     open: Directions?,
 ): DirectionsToOpen? = picked.point?.let { DirectionsToOpen(picked.uri, it, picked.osm, reversed = open?.reversed == true) }
+
+/**
+ * The [PlaceRef] to show as a place page for [linkedPlace]: null while opening, for view-only
+ * links, or while the link carries route stops being resolved for route planning (so the raw route
+ * URL never opens a place page or queries Pinakes/Nexus).
+ */
+internal fun shownLinkedPlace(linkedPlace: LinkedPlaceState): PlaceRef? =
+    linkedPlace.place?.takeIf { !linkedPlace.opening && !it.viewOnly && linkedPlace.route == null }
+
+/**
+ * Whether [linkedPlace] is still opening and should show the loading place sheet: while the
+ * link is being followed ([LinkedPlaceState.opening]), or while its route stops are being
+ * resolved when routing is active ([hasDirections]).
+ */
+fun isLinkedPlaceOpening(
+    linkedPlace: LinkedPlaceState,
+    hasDirections: Boolean,
+): Boolean = linkedPlace.opening || (hasDirections && linkedPlace.route != null)
+
+/** Resolved destination, start, and stops ready to open in route planning from an incoming link. */
+internal data class ResolvedLinkedRoute(
+    val destination: PlaceRef,
+    val destinationPoint: GeoPoint,
+    val origin: RouteStart?,
+    val stops: List<RouteStop>,
+    val mode: TravelMode?,
+    val unresolvedCount: Int,
+)
+
+/**
+ * Resolves [linkedPlace]'s incoming route stops via [geocode] when a stop carries only text
+ * (`query` or `name`), keeping the destination's own `osm` or `geo:` URI rather than any raw
+ * route link. Returns `null` when the destination cannot be resolved.
+ */
+internal suspend fun resolveLinkedRoute(
+    linkedPlace: LinkedPlaceState,
+    geocode: (suspend (String) -> PlaceRef?)?,
+): ResolvedLinkedRoute? {
+    val route = linkedPlace.route ?: return null
+    val place = linkedPlace.place
+
+    suspend fun resolveStop(stop: LinkStop): Pair<GeoPoint, PlaceRef?>? {
+        stop.point?.let { return it to null }
+        val q = (stop.query ?: stop.name)?.takeIf { it.isNotBlank() } ?: return null
+        val found = geocode?.invoke(q) ?: return null
+        val pt = found.point ?: return null
+        return pt to found
+    }
+
+    val resolvedDest = resolveStop(route.destination) ?: return null
+    val destPoint = resolvedDest.first
+    val destRef =
+        resolvedDest.second ?: PlaceRef(
+            uri = place?.osm?.url ?: geoUri(destPoint),
+            name = place?.name ?: route.destination.name ?: route.destination.query,
+            point = destPoint,
+            osm = place?.osm,
+            source = place?.source ?: PlaceSource.LinkText,
+        )
+    var unresolved = 0
+    val originStart =
+        route.origin?.let { orig ->
+            val resolved = resolveStop(orig)
+            if (resolved == null) {
+                unresolved++
+                null
+            } else {
+                val (pt, ref) = resolved
+                RouteStart(
+                    placeUri = ref?.uri ?: geoUri(pt),
+                    point = pt,
+                    name = ref?.title ?: orig.name ?: orig.query ?: formatCoordLabel(pt),
+                    osm = ref?.osm,
+                )
+            }
+        }
+    val stops =
+        route.waypoints.take(MAX_ROUTE_STOPS).mapNotNull { wp ->
+            val resolved = resolveStop(wp)
+            if (resolved == null) {
+                unresolved++
+                null
+            } else {
+                val (pt, ref) = resolved
+                RouteStop(
+                    placeUri = ref?.uri ?: geoUri(pt),
+                    point = pt,
+                    name = ref?.title ?: wp.name ?: wp.query ?: formatCoordLabel(pt),
+                    osm = ref?.osm,
+                )
+            }
+        }
+    return ResolvedLinkedRoute(
+        destination = destRef,
+        destinationPoint = destPoint,
+        origin = originStart,
+        stops = stops,
+        mode = route.mode?.toRoutingMode(),
+        unresolvedCount = unresolved,
+    )
+}
+
+internal const val ROUTE_LINK_DESTINATION_NOT_FOUND = "Could not find the destination"
+internal const val ROUTE_LINK_STOPS_NOT_FOUND = "Could not find one or more stops"
+
+/**
+ * Whether closing route planning (`directionsState == null`) should dismiss a currently shown
+ * snackbar [message]: true for route-editing notices (such as Undo remove stop), false for
+ * incoming-link messages that outlive closing an earlier route.
+ */
+internal fun shouldDismissSnackbarOnDirectionsClose(message: String?): Boolean =
+    message != ROUTE_LINK_DESTINATION_NOT_FOUND &&
+        message != ROUTE_LINK_STOPS_NOT_FOUND &&
+        message != LinkedPlaces.NOT_A_MAP_LINK
+
+/**
+ * Opens an incoming multi-stop/origin route link in route planning once per [LinkedPlaceState.placedAt].
+ * Closes active search instead of dropping the link, and records [openedRouteAt] only after stop
+ * lookup completes so activity recreation mid-lookup resumes and opens the route.
+ */
+@Composable
+fun IncomingLinkedRouteEffect(
+    linkedPlace: LinkedPlaceState,
+    searchOpen: Boolean,
+    closeSearch: () -> Unit,
+    directions: DirectionsController?,
+    ready: Boolean,
+    geocode: (suspend (String) -> PlaceRef?)?,
+    closeLinkedPlace: () -> Unit,
+    onResolved: (PlaceRef, GeoPoint, List<RouteStop>, TravelMode?) -> Unit,
+    showMessage: suspend (String) -> Unit,
+) {
+    val messageScope = rememberCoroutineScope()
+    val currentShowMessage by rememberUpdatedState(showMessage)
+    var openedRouteAt by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(linkedPlace.placedAt, linkedPlace.route, directions, ready) {
+        if (linkedPlace.route == null) return@LaunchedEffect
+        if (linkedPlace.placedAt == openedRouteAt) return@LaunchedEffect
+        val dir = directions ?: return@LaunchedEffect
+        if (!ready) return@LaunchedEffect
+        if (searchOpen) closeSearch()
+        val resolved = resolveLinkedRoute(linkedPlace, geocode)
+        openedRouteAt = linkedPlace.placedAt
+        closeLinkedPlace()
+        if (resolved == null) {
+            messageScope.launch { currentShowMessage(ROUTE_LINK_DESTINATION_NOT_FOUND) }
+            return@LaunchedEffect
+        }
+        if (resolved.origin != null) dir.chooseStart(resolved.origin) else dir.clearStart()
+        onResolved(resolved.destination, resolved.destinationPoint, resolved.stops, resolved.mode)
+        if (resolved.unresolvedCount > 0) {
+            messageScope.launch { currentShowMessage(ROUTE_LINK_STOPS_NOT_FOUND) }
+        }
+    }
+}

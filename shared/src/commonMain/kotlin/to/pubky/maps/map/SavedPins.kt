@@ -28,7 +28,7 @@ import to.pubky.maps.ui.MapColors
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.geoLinkPoint
 
-private val SavedPinSize = DpSize(22.dp, 22.dp)
+internal val SavedPinSize = DpSize(22.dp, 22.dp)
 
 /** The Material "bookmark" glyph (Apache-2.0, google/material-design-icons), as the Saved page's rows. */
 private const val BOOKMARK = "M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2z"
@@ -121,7 +121,7 @@ internal fun SavedPins(
     )
 }
 
-private fun savedPinIcon(): ImageVector =
+internal fun savedPinIcon(): ImageVector =
     ImageVector
         .Builder(name = "SavedPin", defaultWidth = 22.dp, defaultHeight = 22.dp, viewportWidth = 24f, viewportHeight = 24f)
         .addPath(

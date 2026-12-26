@@ -309,6 +309,32 @@ class RouteScreenshotTest {
     @Test
     fun withStopsLandscapePhoneLight() = capture("route-plan-stops", Device.LandscapePhone, dark = false) { RouteScreen(withStops) }
 
+    private val withThreeStops =
+        RouteFixtures.ui(
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2, RouteFixtures.stop3),
+            ),
+            arrival = "12:09",
+            legArrivals = listOf("12:03", "12:07", "12:09"),
+        )
+
+    @Test
+    fun withThreeStopsPhoneLight() = capture("route-plan-best-order", Device.Phone, dark = false) { RouteScreen(withThreeStops) }
+
+    @Test
+    fun withThreeStopsPhoneDark() = capture("route-plan-best-order", Device.Phone, dark = true) { RouteScreen(withThreeStops) }
+
+    @Test
+    fun withThreeStopsTabletLight() = capture("route-plan-best-order", Device.Tablet, dark = false) { RouteScreen(withThreeStops) }
+
+    @Test
+    fun withThreeStopsTabletDark() = capture("route-plan-best-order", Device.Tablet, dark = true) { RouteScreen(withThreeStops) }
+
+    @Test
+    fun withThreeStopsLargeFontPhoneLight() =
+        capture("route-plan-best-order", Device.Phone, dark = false, largeFont = true) { RouteScreen(withThreeStops) }
+
     @Test
     fun placeAddStopPhoneLight() =
         capture("place-add-stop", Device.Phone, dark = false) { RouteScreen(route = null, onAddStopToRoute = {}) }

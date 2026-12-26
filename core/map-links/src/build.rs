@@ -67,6 +67,13 @@ pub enum Target {
         destination: Place,
         mode: TravelMode,
     },
+    /// Directions with an optional starting point and intermediate stops in order.
+    Route {
+        origin: Option<Place>,
+        waypoints: Vec<Place>,
+        destination: Place,
+        mode: TravelMode,
+    },
 }
 
 /// Encodes everything but unreserved characters (RFC 3986), for path segments.
@@ -107,7 +114,13 @@ fn zoom_of(place: &Place) -> u8 {
 pub fn build(app: App, target: &Target) -> Option<String> {
     match target {
         Target::Place(place) => build_place(app, place),
-        Target::Directions { destination, mode } => build_directions(app, destination, *mode),
+        Target::Directions { destination, mode } => build_route(app, None, &[], destination, *mode),
+        Target::Route {
+            origin,
+            waypoints,
+            destination,
+            mode,
+        } => build_route(app, origin.as_ref(), waypoints, destination, *mode),
     }
 }
 
@@ -183,7 +196,13 @@ fn build_place(app: App, place: &Place) -> Option<String> {
     })
 }
 
-fn build_directions(app: App, place: &Place, mode: TravelMode) -> Option<String> {
+fn build_route(
+    app: App,
+    origin: Option<&Place>,
+    waypoints: &[Place],
+    place: &Place,
+    mode: TravelMode,
+) -> Option<String> {
     let ll = pair(place.point);
     let name = name_of(place);
     Some(match app {
@@ -194,9 +213,27 @@ fn build_directions(app: App, place: &Place, mode: TravelMode) -> Option<String>
                 TravelMode::Cycling => "bicycling",
                 TravelMode::Transit => "transit",
             };
-            format!("https://www.google.com/maps/dir/?api=1&destination={ll}&travelmode={mode}")
+            let mut url = String::from("https://www.google.com/maps/dir/?api=1");
+            if let Some(start) = origin {
+                url.push_str("&origin=");
+                url.push_str(&pair(start.point));
+            }
+            if !waypoints.is_empty() {
+                url.push_str("&waypoints=");
+                for (i, stop) in waypoints.iter().enumerate() {
+                    if i > 0 {
+                        url.push_str("%7C");
+                    }
+                    url.push_str(&pair(stop.point));
+                }
+            }
+            url.push_str(&format!("&destination={ll}&travelmode={mode}"));
+            url
         }
         App::GoogleNavigation => {
+            if origin.is_some() || !waypoints.is_empty() {
+                return None;
+            }
             let mode = match mode {
                 TravelMode::Driving => "d",
                 TravelMode::Walking => "w",
@@ -212,20 +249,51 @@ fn build_directions(app: App, place: &Place, mode: TravelMode) -> Option<String>
                 TravelMode::Cycling => "cycling",
                 TravelMode::Transit => "transit",
             };
-            format!("https://maps.apple.com/directions?destination={ll}&mode={mode}")
+            let mut url = String::from("https://maps.apple.com/directions?");
+            if let Some(start) = origin {
+                url.push_str("source=");
+                url.push_str(&pair(start.point));
+                url.push('&');
+            }
+            for stop in waypoints {
+                url.push_str("waypoint=");
+                url.push_str(&pair(stop.point));
+                url.push('&');
+            }
+            url.push_str(&format!("destination={ll}&mode={mode}"));
+            url
         }
-        App::Waze => match mode {
-            TravelMode::Driving => format!("https://waze.com/ul?ll={ll}&navigate=yes"),
-            _ => return None,
-        },
+        App::Waze => {
+            if origin.is_some() || !waypoints.is_empty() {
+                return None;
+            }
+            match mode {
+                TravelMode::Driving => format!("https://waze.com/ul?ll={ll}&navigate=yes"),
+                _ => return None,
+            }
+        }
         App::HereWeGo => {
+            if !waypoints.is_empty() {
+                return None;
+            }
             let mode = match mode {
                 TravelMode::Driving => "d",
                 TravelMode::Walking => "w",
                 TravelMode::Cycling => "b",
                 TravelMode::Transit => "pt",
             };
-            let mut url = format!("https://share.here.com/r/mylocation/{ll}");
+            let mut url = String::from("https://share.here.com/r/");
+            if let Some(start) = origin {
+                url.push_str(&pair(start.point));
+                if let Some(start_name) = name_of(start) {
+                    url.push(',');
+                    url.push_str(&segment(start_name));
+                }
+            } else {
+                url.push_str("mylocation");
+            }
+            url.push('/');
+            url.push_str(&ll);
             if let Some(name) = name {
                 url.push(',');
                 url.push_str(&segment(name));
@@ -234,14 +302,18 @@ fn build_directions(app: App, place: &Place, mode: TravelMode) -> Option<String>
             url
         }
         App::OpenStreetMap => {
+            if !waypoints.is_empty() {
+                return None;
+            }
             let engine = match mode {
                 TravelMode::Driving => "fossgis_osrm_car",
                 TravelMode::Walking => "fossgis_osrm_foot",
                 TravelMode::Cycling => "fossgis_osrm_bike",
                 TravelMode::Transit => return None,
             };
+            let from = origin.map(|s| q(&pair(s.point))).unwrap_or_default();
             format!(
-                "https://www.openstreetmap.org/directions?engine={engine}&route=%3B{}",
+                "https://www.openstreetmap.org/directions?engine={engine}&route={from}%3B{}",
                 q(&ll)
             )
         }
@@ -375,6 +447,58 @@ mod tests {
         );
         for app in [App::OsmAnd, App::OrganicMaps, App::CoMapsWeb, App::Geo] {
             assert_eq!(build(app, &d(TravelMode::Driving)), None, "{app:?}");
+        }
+    }
+
+    #[test]
+    fn multi_stop_routes() {
+        let stop1 = Place {
+            point: Point::new(47.3748, 8.5435).unwrap(),
+            name: Some("Central".into()),
+            osm: None,
+            zoom: None,
+        };
+        let stop2 = Place {
+            point: Point::new(47.3722, 8.5446).unwrap(),
+            name: Some("Schober".into()),
+            osm: None,
+            zoom: None,
+        };
+        let origin = Place {
+            point: Point::new(47.3779, 8.5403).unwrap(),
+            name: Some("HB".into()),
+            osm: None,
+            zoom: None,
+        };
+        let target = Target::Route {
+            origin: Some(origin),
+            waypoints: vec![stop1, stop2],
+            destination: place(Some("Kunsthaus")),
+            mode: TravelMode::Cycling,
+        };
+        assert_eq!(
+            build(App::GoogleMaps, &target).as_deref(),
+            Some(
+                "https://www.google.com/maps/dir/?api=1&origin=47.3779,8.5403&waypoints=47.3748,8.5435%7C47.3722,8.5446&destination=47.37,8.54&travelmode=bicycling"
+            )
+        );
+        assert_eq!(
+            build(App::AppleMaps, &target).as_deref(),
+            Some(
+                "https://maps.apple.com/directions?source=47.3779,8.5403&waypoint=47.3748,8.5435&waypoint=47.3722,8.5446&destination=47.37,8.54&mode=cycling"
+            )
+        );
+        for app in [
+            App::GoogleNavigation,
+            App::Waze,
+            App::HereWeGo,
+            App::OpenStreetMap,
+            App::OsmAnd,
+            App::OrganicMaps,
+            App::CoMaps,
+            App::Geo,
+        ] {
+            assert_eq!(build(app, &target), None, "{app:?}");
         }
     }
 }

@@ -1,9 +1,11 @@
 package to.pubky.maps.search
 
 import io.ktor.http.Url
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.PlaceTimeZones
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -81,7 +83,9 @@ class SearchEventsTest {
         assertTrue(EventTime(at("2026-12-15T18:00:00Z"), at("2026-12-15T21:00:00Z"), null).upcomingAt(now), "under way")
         assertFalse(EventTime(at("2026-12-15T17:00:00Z"), at("2026-12-15T19:00:00Z"), null).upcomingAt(now), "over")
         assertTrue(EventTime(at("2026-12-16T18:00:00Z"), null, null).upcomingAt(now))
-        assertFalse(EventTime(at("2026-12-15T19:00:00Z"), null, null).upcomingAt(now), "begun, with no end it says")
+        assertTrue(EventTime(at("2026-12-15T19:00:00Z"), null, null).upcomingAt(now), "begun an hour ago with no end")
+        assertTrue(EventTime(at("2026-12-15T17:00:01Z"), null, null).upcomingAt(now), "still within three hours without an end")
+        assertFalse(EventTime(at("2026-12-15T17:00:00Z"), null, null).upcomingAt(now), "three hours past start without an end")
     }
 
     @Test
@@ -107,7 +111,10 @@ class SearchEventsTest {
         assertEquals("Today, 19:00", text("2026-12-14T18:00:00Z", "2026-12-14T18:00:00Z"), "an end no later than the start is none")
         assertEquals("Today, 12:00 – tomorrow", text("2026-12-14T11:00:00Z", "2026-12-15T08:00:00Z"), "not an evening run late")
         assertEquals("Ended", text("2026-12-14T07:00:00Z", "2026-12-14T09:00:00Z"), "the list stays open past its end")
-        assertEquals("Ended", text("2026-12-14T08:00:00Z"), "begun, with no end it says")
+        assertEquals("Now", text("2026-12-14T09:00:00Z"), "just started, no end")
+        assertEquals("Now", text("2026-12-14T08:00:00Z"), "begun an hour ago, no end")
+        assertEquals("Now", text("2026-12-14T06:00:01Z"), "just before three hours without an end")
+        assertEquals("Ended", text("2026-12-14T06:00:00Z"), "three hours past start without an end")
     }
 
     @Test
@@ -199,7 +206,42 @@ class SearchEventsTest {
     fun anEndNotAfterItsStartIsNoEnd() {
         val now = at("2026-12-14T09:00:00Z")
         assertTrue(EventTime(at("2026-12-14T10:00:00Z"), at("2026-12-14T10:00:00Z"), null).upcomingAt(now))
-        assertFalse(EventTime(at("2026-12-14T08:00:00Z"), at("2026-12-14T08:00:00Z"), null).upcomingAt(now))
-        assertTrue(EventTime(at("2026-12-14T08:00:00Z"), at("2026-12-14T07:00:00Z"), null).overAt(now, zurich))
+        assertTrue(EventTime(at("2026-12-14T08:00:00Z"), at("2026-12-14T08:00:00Z"), null).upcomingAt(now))
+        assertFalse(EventTime(at("2026-12-14T08:00:00Z"), at("2026-12-14T07:00:00Z"), null).overAt(now, zurich))
+        assertEquals("Now", eventTimeText(EventTime(at("2026-12-14T08:00:00Z"), at("2026-12-14T07:00:00Z"), null), now, zurich))
+        assertFalse(EventTime(at("2026-12-14T06:00:00Z"), at("2026-12-14T06:00:00Z"), null).upcomingAt(now))
+        assertTrue(EventTime(at("2026-12-14T06:00:00Z"), at("2026-12-14T05:00:00Z"), null).overAt(now, zurich))
     }
+
+    @Test
+    fun aSearchEventCardReadsOptionalTimeZoneAndCarriesTimingOntoPlaceRef() =
+        runTest {
+            registerTestSearchAssets()
+            PlaceTimeZones.ensureLoaded()
+            val json =
+                """
+                {"items":[
+                  {"uri":"https://example.com/ny","type":"Event","type_path":["Thing","Event"],"name":"NY Talk","site":"Luma","point":{"lat":47.3769,"lon":8.5384},"start":"2026-12-20T18:00:00Z","end":"2026-12-20T20:00:00Z","tz":"America/New_York"},
+                  {"uri":"https://example.com/bad","type":"Event","type_path":["Thing","Event"],"name":"Bad Zone","point":{"lat":47.3769,"lon":8.5384},"start":"2026-12-20T18:00:00Z","tz":"Mars/Olympus"}
+                ]}
+                """.trimIndent()
+            val cards = parsePinakes(json)
+            assertEquals("America/New_York", cards[0].event?.zone)
+            assertNull(cards[1].event?.zone, "an unknown zone is left out")
+
+            val nyPoint = GeoPoint(47.3769, 8.5384)
+            assertEquals(TimeZone.of("America/New_York"), cards[0].event!!.zoneOf(nyPoint, TimeZone.UTC))
+            assertEquals(zurich, cards[1].event!!.zoneOf(nyPoint, TimeZone.UTC), "else the place's own clock")
+
+            val ranked = SearchRanking.rank("events", Fixtures.zurich, emptyList(), cards)
+            val nyPlace = ranked.first { it.place.uri == "https://example.com/ny" }.place
+            assertEquals(
+                to.pubky.maps.place.CardEvent(
+                    startMillis = at("2026-12-20T18:00:00Z").toEpochMilliseconds(),
+                    endMillis = at("2026-12-20T20:00:00Z").toEpochMilliseconds(),
+                    zone = "America/New_York",
+                ),
+                nyPlace.event,
+            )
+        }
 }

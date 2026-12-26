@@ -502,4 +502,37 @@ class TrackFilesTest {
             runCurrent()
             assertEquals(emptyList(), shared)
         }
+
+    @Test
+    fun openTextPrefersGivenNameComputesHashAndKeepsOriginalGpx() =
+        runTest(StandardTestDispatcher()) {
+            val kept = FakeKept()
+            val files = files(kept) { TrackFile.Unreadable }
+            files.openText(name = "Custom saved title", text = gpx, preferName = true)
+            assertTrue(files.opening.value)
+            runCurrent()
+            assertFalse(files.opening.value)
+            val open = assertNotNull(files.state.value)
+            assertEquals("Custom saved title", open.title)
+            assertNotNull(open.gpxHash)
+            assertEquals(gpx, files.currentKeptGpx(open.openedAt))
+        }
+
+    @Test
+    fun openingIsTrueWhileReadingTrackAndFalseAfterFinish() =
+        runTest(StandardTestDispatcher()) {
+            val gate = CompletableDeferred<Unit>()
+            val files =
+                files {
+                    gate.await()
+                    TrackFile.Read("ride.gpx", gpx)
+                }
+            assertFalse(files.opening.value)
+            files.open("content://a")
+            runCurrent()
+            assertTrue(files.opening.value)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals("Ride" to false, files.state.value?.title to files.opening.value)
+        }
 }

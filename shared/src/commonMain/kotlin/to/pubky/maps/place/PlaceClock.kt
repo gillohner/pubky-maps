@@ -30,3 +30,14 @@ data class PlaceClock(
  * (open ocean, or outside Central Europe while the bundled boundaries are still loading).
  */
 fun placeTimeZone(point: GeoPoint): TimeZone? = PlaceTimeZones.timeZoneAt(point)
+
+/** [zone] trimmed when it names a known IANA time zone, else null. */
+internal fun validTimeZoneId(zone: String?): String? =
+    zone?.trim()?.takeIf { id -> id.isNotEmpty() && runCatching { TimeZone.of(id) }.isSuccess }
+
+/** The zone an event tells its times in: its card's [zone], else [point]'s own clock, else [phoneZone]. */
+internal fun eventTimeZone(
+    zone: String?,
+    point: GeoPoint?,
+    phoneZone: TimeZone,
+): TimeZone = validTimeZoneId(zone)?.let(TimeZone::of) ?: point?.let(::placeTimeZone) ?: phoneZone

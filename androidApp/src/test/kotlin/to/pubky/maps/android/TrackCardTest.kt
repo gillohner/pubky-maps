@@ -2,17 +2,20 @@ package to.pubky.maps.android
 
 import android.os.Bundle
 import android.view.View
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
@@ -293,5 +297,61 @@ class TrackCardTest {
         }
         compose.waitForIdle()
         assertEquals(1.0, marks.last(), 0.0)
+    }
+
+    @Test
+    fun saveButtonCallsActionAndUpdatesLabelForSavedAndWaypoints() {
+        var taps = 0
+        var saved by mutableStateOf(false)
+        var shown by mutableStateOf(hike)
+        compose.setContent {
+            PubkyMapsTheme { TrackPanel(shown, onClose = {}, saved = saved, onSave = { taps++ }) }
+        }
+        compose.onNodeWithContentDescription("Keep track").performClick()
+        assertEquals(1, taps)
+        saved = true
+        compose.onNodeWithContentDescription("Kept in Routes").assertExists()
+        saved = false
+        shown = hike.copy(track = Track(null, emptyList(), waypoints = listOf(Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914)))))
+        compose.onNodeWithContentDescription("Keep waypoints").assertExists()
+    }
+
+    @Test
+    fun largeFontTrackSheetOffersFullStopToRevealWrappedActions() {
+        val longClimbing =
+            hike.copy(
+                title = "Uetliberg & Felsenegg",
+                track =
+                    Track(
+                        "Uetliberg & Felsenegg",
+                        hike.track.lines + listOf(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.35, 8.49))),
+                        started = Instant.parse("2026-11-29T08:12:00Z"),
+                        duration = 2.hours,
+                        climb = Climb(up = 468.0, down = 7.0),
+                        profile = profile,
+                    ),
+            )
+        var stop by mutableStateOf(SheetStop.Half)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    TrackSheet(
+                        track = longClimbing,
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        onClosed = {},
+                        frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp),
+                        onDirectionsToStart = {},
+                        onSave = {},
+                        onShare = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        stop = SheetStop.Full
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Share track as GPX file").assertIsDisplayed()
     }
 }
