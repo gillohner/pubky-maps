@@ -46,6 +46,14 @@ data class OwnPost(
     val attachments: List<String> = emptyList(),
     /** Post kind (`"note"` or `"image"`). */
     val kind: String = if (photoFiles.isNotEmpty() || attachments.isNotEmpty()) "image" else "note",
+    /** Optional alt text per attached file URI, in the same order as [attachments]. */
+    val attachmentAlts: List<String?> = emptyList(),
+    /** True while creation or an edit waits in the outbox to be sent to the homeserver. */
+    val pending: Boolean = uri == null,
+    /** True when an edit was applied locally in this run and should supersede a stale Nexus copy. */
+    val edited: Boolean = false,
+    /** Local outbox file paths keyed by their remote attachment URI, when still on disk. */
+    val localFiles: Map<String, String> = emptyMap(),
 ) {
     /** Single-photo convenience constructor kept compatible with existing callers and tests. */
     constructor(
@@ -118,6 +126,8 @@ data class OwnData(
     val deletedTypedPosts: Set<String> = emptySet(),
     /** Of [deletedTypedPosts], those the homeserver confirmed in this run: the kept index forgets them. */
     val sentTypedPostDeletes: Set<String> = emptySet(),
+    /** The user's social posts being deleted or deleted in this run, by address: no source shows them. */
+    val deletedPosts: Set<String> = emptySet(),
     /** Writes waiting to be sent. */
     val pending: Int = 0,
     /** Writes wait: the last attempt to send failed for lack of a connection (or [busy]). */
@@ -239,6 +249,7 @@ internal fun ownData(
     val typedPosts = mutableListOf<OwnTypedPost>()
     val deletedTypedPosts = mutableSetOf<String>()
     val sentTypedPostDeletes = mutableSetOf<String>()
+    val deletedPosts = mutableSetOf<String>()
     val deletedLists = mutableSetOf<String>()
     val named = labels.mapKeys { normalize(it.key) }
     phone.saved.forEach {
@@ -297,6 +308,7 @@ internal fun ownData(
                     uri = post.uri,
                     attachments = post.attachments,
                     kind = post.kind,
+                    attachmentAlts = post.attachmentAlts,
                 )
         }
         val readAt = cached.refreshedAt ?: 0
@@ -322,8 +334,16 @@ internal fun ownData(
                     val uri = done.uri
                     if (uri != null) {
                         val existing = postsByUri[uri]
+                        val uploadedAttachments = op.uploads.map { "pubky://$viewer${it.filePath}" }
+                        val uploadedLocalFiles = uploadedAttachments.zip(files).toMap()
                         if (existing != null) {
-                            postsByUri[uri] = existing.copy(photoFiles = files)
+                            postsByUri[uri] =
+                                existing.copy(
+                                    photoFiles = files,
+                                    attachments = existing.attachments.ifEmpty { uploadedAttachments },
+                                    attachmentAlts = existing.attachmentAlts.ifEmpty { op.attachmentAlts },
+                                    localFiles = existing.localFiles.ifEmpty { uploadedLocalFiles },
+                                )
                         } else if (!postScanned) {
                             postsByUri[uri] =
                                 OwnPost(
@@ -332,6 +352,9 @@ internal fun ownData(
                                     op.at,
                                     uri,
                                     photoFiles = files,
+                                    attachments = uploadedAttachments,
+                                    attachmentAlts = op.attachmentAlts,
+                                    localFiles = uploadedLocalFiles,
                                 )
                         }
                     } else if (!postScanned) {
@@ -342,8 +365,20 @@ internal fun ownData(
                                 op.at,
                                 uri = null,
                                 photoFiles = files,
+                                attachmentAlts = op.attachmentAlts,
                             )
                     }
+                }
+
+                op is WriteOp.EditPost -> {
+                    if (!postScanned) {
+                        postsByUri.applyEditPost(op, viewer, normalize, pending = false)
+                    }
+                }
+
+                op is WriteOp.DeletePost -> {
+                    deletedPosts += op.uri
+                    postsByUri.remove(op.uri)
                 }
 
                 op is WriteOp.TypedPost -> {
@@ -385,7 +420,17 @@ internal fun ownData(
                             op.at,
                             uri = null,
                             photoFiles = op.uploads.map { it.file },
+                            attachmentAlts = op.attachmentAlts,
                         )
+                }
+
+                is WriteOp.EditPost -> {
+                    postsByUri.applyEditPost(op, viewer, normalize, pending = true)
+                }
+
+                is WriteOp.DeletePost -> {
+                    deletedPosts += op.uri
+                    postsByUri.remove(op.uri)
                 }
 
                 is WriteOp.TypedPost -> {
@@ -429,6 +474,7 @@ internal fun ownData(
                 }.sortedByDescending { it.at },
         deletedTypedPosts = deletedTypedPosts,
         sentTypedPostDeletes = sentTypedPostDeletes,
+        deletedPosts = deletedPosts,
         pending = if (signedIn) queue.size else 0,
         names =
             phone.saved.mapNotNull { saved -> saved.name?.let { normalize(saved.place) to it } }.toMap() +
@@ -517,6 +563,8 @@ private fun apply(
 
         is WriteOp.Post,
         is WriteOp.Photo,
+        is WriteOp.EditPost,
+        is WriteOp.DeletePost,
         is WriteOp.TypedPost,
         is WriteOp.DeleteTypedPost,
         is WriteOp.DeleteList,
@@ -569,6 +617,63 @@ fun mergeOwnTags(
 }
 
 /** The user's own posts and photos about the place as page rows, newest first, minus those Nexus already shows. */
+private fun MutableMap<String, OwnPost>.applyEditPost(
+    op: WriteOp.EditPost,
+    viewer: String,
+    normalize: (String) -> String,
+    pending: Boolean,
+) {
+    val existing = this[op.postUri]
+    val addedAttachments = op.addUploads.map { "pubky://$viewer${it.filePath}" }
+    val attachments =
+        when {
+            op.keepAttachments != null -> op.keepAttachments + addedAttachments
+            addedAttachments.isNotEmpty() -> existing?.attachments.orEmpty() + addedAttachments
+            else -> existing?.attachments.orEmpty()
+        }
+    val alts =
+        when {
+            op.keepAttachments != null -> op.keepAttachmentAlts + op.addAttachmentAlts
+            addedAttachments.isNotEmpty() -> existing?.attachmentAlts.orEmpty() + op.addAttachmentAlts
+            else -> existing?.attachmentAlts.orEmpty()
+        }
+    val existingLocalFiles =
+        existing
+            ?.let { post ->
+                post.localFiles.ifEmpty {
+                    if (post.attachments.size == post.photoFiles.size) post.attachments.zip(post.photoFiles).toMap() else emptyMap()
+                }
+            }.orEmpty()
+    val keptLocalFiles =
+        if (op.keepAttachments != null) {
+            existingLocalFiles.filterKeys { it in op.keepAttachments }
+        } else {
+            existingLocalFiles
+        }
+    // confirm() deletes EditPost's outbox files once accepted by the homeserver, so only queued edits reference addUploads on disk.
+    val addedLocalFiles =
+        if (pending) addedAttachments.zip(op.addUploads.map { it.file }).toMap() else emptyMap()
+    val mergedLocalFiles = keptLocalFiles + addedLocalFiles
+    this[op.postUri] =
+        (
+            existing ?: OwnPost(
+                place = normalize(op.place),
+                text = op.text,
+                at = op.at,
+                uri = op.postUri,
+                kind = if (attachments.isNotEmpty()) "image" else "note",
+            )
+        ).copy(
+            text = op.text,
+            attachments = attachments,
+            attachmentAlts = alts,
+            photoFiles = attachments.mapNotNull { mergedLocalFiles[it] },
+            localFiles = mergedLocalFiles,
+            pending = if (pending) true else existing?.pending == true,
+            edited = true,
+        )
+}
+
 fun ownPostRows(
     own: List<OwnPost>,
     shown: List<PlacePost>,
@@ -582,10 +687,14 @@ fun ownPostRows(
         .sortedByDescending { it.at }
         .map { post ->
             val images =
-                if (post.photoFiles.isNotEmpty()) {
+                if (post.attachments.isNotEmpty()) {
+                    post.attachments.mapNotNull { attachment ->
+                        post.localFiles[attachment]?.let { local ->
+                            PlacePhoto(viewer, url = "file://$local", thumbnailUrl = "file://$local")
+                        } ?: firstNexus?.let { nexusImage(attachment, it) }
+                    }
+                } else if (post.photoFiles.isNotEmpty()) {
                     post.photoFiles.map { PlacePhoto(viewer, url = "file://$it", thumbnailUrl = "file://$it") }
-                } else if (firstNexus != null) {
-                    post.attachments.mapNotNull { nexusImage(it, firstNexus) }
                 } else {
                     emptyList()
                 }
@@ -596,7 +705,7 @@ fun ownPostRows(
                 content = post.text,
                 indexedAt = post.at,
                 images = images,
-                pending = post.uri == null,
+                pending = post.pending,
             )
         }
 }

@@ -399,7 +399,8 @@ class YouStateTest {
             listOf(null, TypedKind.Paid, TypedKind.Condition, TypedKind.Found, TypedKind.Facts, TypedKind.Rating),
             onState.posts.map { it.typedKind },
         )
-        assertEquals(listOf(false, false, false, false, false, true), onState.posts.map { it.canDelete })
+        assertEquals(listOf(true, false, false, false, false, true), onState.posts.map { it.canDelete })
+        assertEquals(listOf(true, false, false, false, false, false), onState.posts.map { it.canEdit })
 
         val offState =
             youUiState(
@@ -443,5 +444,82 @@ class YouStateTest {
         val filteredKeys = postRowKeys(listOf(paid))
         assertEquals(allKeys[2], filteredKeys[0])
         assertEquals(4, allKeys.distinct().size)
+    }
+
+    @Test
+    fun ownPostsExposeEditDeleteEditableCaptionAndRawPostAlts() {
+        val noteUri = "pubky://$pk/pub/social/v1/posts/n1"
+        val captionlessPhotoUri = "pubky://$pk/pub/social/v1/posts/i1"
+        val pendingUri = null
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                posts =
+                    listOf(
+                        OwnPost(cafe, "Edited note", at = 300L, uri = noteUri, edited = true),
+                        OwnPost(
+                            coop1,
+                            "",
+                            at = 250L,
+                            uri = "pubky://$pk/pub/social/v1/posts/i0",
+                            attachments = listOf("pubky://$pk/pub/social/v1/files/s.jpg"),
+                            attachmentAlts = listOf("Patio"),
+                            kind = "image",
+                            pending = false,
+                        ),
+                        OwnPost(
+                            coop1,
+                            "",
+                            at = 200L,
+                            uri = captionlessPhotoUri,
+                            attachments = listOf("pubky://$pk/pub/social/v1/files/a.jpg", "pubky://$pk/pub/social/v1/files/b.jpg"),
+                            attachmentAlts = listOf("Barista", null),
+                            kind = "image",
+                            pending = true,
+                            edited = true,
+                        ),
+                        OwnPost(coop2, "Queued post", at = 100L, uri = pendingUri, pending = true),
+                    ),
+                names = mapOf(cafe to "Café", coop1 to "Coop", coop2 to "Bench"),
+            )
+        val cached = CachedAccount(pk, user.name, 1L, emptyList(), emptyList())
+        val online = AccountState.SignedIn(user, cached, Connection.Online)
+        val offline = AccountState.SignedIn(user, cached, Connection.Offline)
+
+        val onlinePosts = youUiState(online, own, placeLabel = { own.names[it] ?: it }).posts
+        assertEquals(4, onlinePosts.size)
+
+        val noteItem = onlinePosts[0]
+        assertTrue(noteItem.canEdit)
+        assertTrue(noteItem.canDelete)
+        assertTrue(noteItem.rawPost?.edited == true)
+        assertEquals("Edited note", noteItem.editableText)
+
+        val syncedPhotoItem = onlinePosts[1]
+        assertEquals("1 photo", syncedPhotoItem.text)
+        assertEquals("", syncedPhotoItem.editableText, "caption-less photo post must edit as empty string, not placeholder text")
+        assertTrue(syncedPhotoItem.canEdit)
+        assertTrue(syncedPhotoItem.canDelete)
+        assertEquals(listOf("Patio"), syncedPhotoItem.rawPost?.attachmentAlts)
+
+        val photoItem = onlinePosts[2]
+        assertEquals("2 photos", photoItem.text)
+        assertEquals("", photoItem.editableText, "caption-less photo post must edit as empty string, not placeholder text")
+        assertFalse(photoItem.canEdit, "pending edits lock further editing until sent")
+        assertFalse(photoItem.canDelete, "pending edits lock deleting until sent")
+        assertTrue(photoItem.pending)
+        assertTrue(photoItem.rawPost?.edited == true)
+        assertEquals(listOf("Barista", null), photoItem.rawPost.attachmentAlts)
+
+        val queuedItem = onlinePosts[3]
+        assertFalse(queuedItem.canEdit, "unsent post without URI cannot be edited on homeserver yet")
+        assertFalse(queuedItem.canDelete)
+        assertTrue(queuedItem.pending)
+
+        // Works offline too (edits and deletes queue through the outbox).
+        val offlinePosts = youUiState(offline, own, placeLabel = { own.names[it] ?: it }).posts
+        assertTrue(offlinePosts[0].canEdit)
+        assertTrue(offlinePosts[0].canDelete)
     }
 }

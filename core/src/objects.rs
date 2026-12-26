@@ -475,6 +475,7 @@ pub(crate) struct ScannedPlacePost {
     pub content: String,
     pub at: i64,
     pub attachments: Vec<String>,
+    pub attachment_alts: Vec<Option<String>>,
 }
 
 /// Reads a stored `note` or `image` post if its `parent` or `embed` is a place on a map
@@ -492,11 +493,12 @@ pub(crate) fn place_post_of(id: &str, post_json: &str) -> Option<ScannedPlacePos
         .find(|uri| may_be_map_place(uri))?;
     let place = normalize_place_uri(raw_place.to_string()).ok()?;
     let content = pubky_social_specs::frozen_trim(&post.content).to_string();
-    let attachments: Vec<String> = post
-        .attachments
-        .into_iter()
-        .map(|attachment| attachment.uri)
-        .collect();
+    let mut attachments = Vec::with_capacity(post.attachments.len());
+    let mut attachment_alts = Vec::with_capacity(post.attachments.len());
+    for attachment in post.attachments {
+        attachments.push(attachment.uri);
+        attachment_alts.push(attachment.alt);
+    }
     if kind == "note" && content.is_empty() {
         return None;
     }
@@ -513,7 +515,114 @@ pub(crate) fn place_post_of(id: &str, post_json: &str) -> Option<ScannedPlacePos
         content,
         at,
         attachments,
+        attachment_alts,
     })
+}
+
+/// Post id of a public social post URI or path belonging to `author`.
+pub(crate) fn own_social_post_id(author: &str, uri: &str) -> Result<String, CoreError> {
+    let dir = social_path(Root::Pub, "posts/");
+    let prefix = format!("pubky://{author}{dir}");
+    let Some(rest) = uri.strip_prefix(&prefix).or_else(|| uri.strip_prefix(&dir)) else {
+        return Err(CoreError::validation("not one of your public posts"));
+    };
+    let id = rest.split('/').next().unwrap_or_default();
+    pubky_social_specs::validate_timestamp_id_format(id).map_err(validation)?;
+    Ok(id.to_string())
+}
+
+/// Current attachments on a stored post JSON (for keeping existing attachments when appending new ones).
+pub(crate) fn post_attachments_of(post_json: &str) -> Vec<PhotoAttachment> {
+    serde_json::from_str::<PubkySocialPost>(post_json)
+        .map(|post| {
+            post.attachments
+                .into_iter()
+                .map(|item| PhotoAttachment {
+                    file_uri: item.uri,
+                    alt: item.alt,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A new version of a public `note` or `image` place post with updated `text` and optional
+/// `attachments` applied to (`head_edit_id`, `head_json`). `None` when nothing changed. Unknown
+/// members of the post and kept attachments, as well as `parent`, `embed` and `lock`, survive.
+#[uniffi::export]
+pub fn edit_place_post(
+    author: String,
+    post_id: String,
+    head_edit_id: String,
+    head_json: String,
+    text: String,
+    attachments: Option<Vec<PhotoAttachment>>,
+) -> Result<Option<BuiltObject>, CoreError> {
+    let owner = owner_id(&author)?;
+    let head: PubkySocialPost = serde_json::from_str(&head_json)
+        .map_err(|e| CoreError::validation(format!("stored post is not a post: {e}")))?;
+    let next_content = pubky_social_specs::frozen_trim(&text).to_string();
+    let (content, next_attachments) = match head.kind {
+        PubkySocialPostKind::Note => {
+            if attachments.is_some() {
+                return Err(CoreError::validation("a note post cannot have photos"));
+            }
+            if next_content.is_empty() {
+                return Err(CoreError::validation("a note post cannot be empty"));
+            }
+            if next_content == head.content {
+                return Ok(None);
+            }
+            (next_content, Vec::new())
+        }
+        PubkySocialPostKind::Image => {
+            let updated_attachments = match attachments {
+                None => head.attachments.clone(),
+                Some(items) => {
+                    if items.is_empty() {
+                        return Err(CoreError::validation(
+                            "a photo post needs at least one photo",
+                        ));
+                    }
+                    items
+                        .into_iter()
+                        .map(|item| {
+                            if let Some(existing) =
+                                head.attachments.iter().find(|a| a.uri == item.file_uri)
+                            {
+                                PubkySocialAttachment {
+                                    alt: item.alt,
+                                    ..existing.clone()
+                                }
+                            } else {
+                                PubkySocialAttachment::new(item.file_uri, item.alt, None)
+                            }
+                        })
+                        .collect()
+                }
+            };
+            if next_content == head.content && updated_attachments == head.attachments {
+                return Ok(None);
+            }
+            (next_content, updated_attachments)
+        }
+        ref other => {
+            return Err(CoreError::validation(format!(
+                "post {post_id} is a {other} post, not a note or image"
+            )));
+        }
+    };
+    let post = PostEnvelope {
+        content,
+        attachments: next_attachments,
+        ..head
+    };
+    let minted = post
+        .edit_version(&post_id, &head_edit_id, Root::Pub, &owner, None)
+        .map_err(validation)?;
+    let mut built = built_post(&author, &post, minted.id, minted.edit_id, minted.path)?;
+    built.uri = post_uri_in(Root::Pub, &author, &built.id);
+    Ok(Some(built))
 }
 
 /// The kind of a stored post, `None` when it is not a post.
@@ -1897,7 +2006,11 @@ mod tests {
         assert_eq!(parsed_photo.place, "geo:47.37687,8.54169");
         assert_eq!(parsed_photo.kind, "image");
         assert_eq!(parsed_photo.content, "");
-        assert_eq!(parsed_photo.attachments, vec![file.uri]);
+        assert_eq!(parsed_photo.attachments, vec![file.uri.clone()]);
+        assert_eq!(
+            parsed_photo.attachment_alts,
+            vec![Some("Front".to_string())]
+        );
 
         let status = PubkySocialPost::new(
             "Just saying hello".into(),
@@ -1907,5 +2020,173 @@ mod tests {
             vec![],
         );
         assert!(place_post_of("0034A0000002", &serde_json::to_string(&status).unwrap()).is_none());
+    }
+
+    #[test]
+    fn edit_place_post_mints_new_versions_keeps_extras_and_enforces_kind_rules() {
+        let review = build_review(
+            AUTHOR.into(),
+            "https://osm.org/node/42".into(),
+            "Nice terrace".into(),
+        )
+        .unwrap();
+        let mut head_value: serde_json::Value = serde_json::from_str(&review.json).unwrap();
+        head_value["ext"] = serde_json::json!({"client": "other"});
+        let head_json = serde_json::to_string(&head_value).unwrap();
+        let head_edit = review.edit_id.unwrap();
+
+        // Unchanged text is a no-op (even with surrounding whitespace).
+        assert_eq!(
+            edit_place_post(
+                AUTHOR.into(),
+                review.id.clone(),
+                head_edit.clone(),
+                head_json.clone(),
+                "  Nice terrace  ".into(),
+                None,
+            )
+            .unwrap(),
+            None
+        );
+
+        let edited = edit_place_post(
+            AUTHOR.into(),
+            review.id.clone(),
+            head_edit.clone(),
+            head_json.clone(),
+            "Updated terrace note".into(),
+            None,
+        )
+        .unwrap()
+        .expect("new version");
+        assert_eq!(edited.id, review.id);
+        let new_edit = edited.edit_id.clone().unwrap();
+        assert!(new_edit > head_edit);
+        assert_eq!(
+            edited.path,
+            format!("/pub/social/v1/posts/{}/{new_edit}.json", review.id)
+        );
+        let edited_json: serde_json::Value = serde_json::from_str(&edited.json).unwrap();
+        assert_eq!(edited_json["content"], "Updated terrace note");
+        assert_eq!(
+            edited_json["parent"],
+            "https://www.openstreetmap.org/node/42"
+        );
+        assert_eq!(edited_json["ext"]["client"], "other");
+
+        // Blank note and attaching photos to a note are refused.
+        assert!(
+            edit_place_post(
+                AUTHOR.into(),
+                review.id.clone(),
+                new_edit.clone(),
+                edited.json.clone(),
+                "   ".into(),
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            edit_place_post(
+                AUTHOR.into(),
+                review.id.clone(),
+                new_edit.clone(),
+                edited.json,
+                "Updated".into(),
+                Some(vec![]),
+            )
+            .is_err()
+        );
+
+        // Image post: edit caption, alt and attachments while keeping existing attachment extras.
+        let file1 = build_photo_file(
+            AUTHOR.into(),
+            b"\xFF\xD8\xFF\xE0first".to_vec(),
+            "image/jpeg".into(),
+        )
+        .unwrap();
+        let file2 = build_photo_file(
+            AUTHOR.into(),
+            b"\xFF\xD8\xFF\xE0second".to_vec(),
+            "image/jpeg".into(),
+        )
+        .unwrap();
+        let photo_post = build_photo_post(
+            AUTHOR.into(),
+            "geo:47.37687,8.54169".into(),
+            vec![PhotoAttachment {
+                file_uri: file1.uri.clone(),
+                alt: Some("Front".into()),
+            }],
+            Some("Old caption".into()),
+        )
+        .unwrap();
+        let mut photo_val: serde_json::Value = serde_json::from_str(&photo_post.json).unwrap();
+        photo_val["attachments"][0]["extra_field"] = serde_json::json!("kept");
+        let photo_head_json = serde_json::to_string(&photo_val).unwrap();
+        let photo_head_edit = photo_post.edit_id.unwrap();
+
+        assert!(
+            edit_place_post(
+                AUTHOR.into(),
+                photo_post.id.clone(),
+                photo_head_edit.clone(),
+                photo_head_json.clone(),
+                "Caption".into(),
+                Some(vec![]),
+            )
+            .is_err(),
+            "photo post requires at least one attachment"
+        );
+
+        let edited_photo = edit_place_post(
+            AUTHOR.into(),
+            photo_post.id.clone(),
+            photo_head_edit,
+            photo_head_json,
+            "".into(),
+            Some(vec![
+                PhotoAttachment {
+                    file_uri: file1.uri.clone(),
+                    alt: Some("Updated alt".into()),
+                },
+                PhotoAttachment {
+                    file_uri: file2.uri.clone(),
+                    alt: None,
+                },
+            ]),
+        )
+        .unwrap()
+        .expect("new photo version");
+        let parsed = place_post_of(&photo_post.id, &edited_photo.json).unwrap();
+        assert_eq!(parsed.content, "");
+        assert_eq!(parsed.attachments, vec![file1.uri, file2.uri]);
+        assert_eq!(
+            parsed.attachment_alts,
+            vec![Some("Updated alt".to_string()), None]
+        );
+        let raw_edited_photo: serde_json::Value = serde_json::from_str(&edited_photo.json).unwrap();
+        assert_eq!(raw_edited_photo["attachments"][0]["extra_field"], "kept");
+
+        // Refuses editing a collection post or another user's post URI.
+        let list = build_collection(AUTHOR.into(), "Cafes".into(), None, vec![]).unwrap();
+        assert!(
+            edit_place_post(
+                AUTHOR.into(),
+                list.id.clone(),
+                list.edit_id.unwrap(),
+                list.json,
+                "Other".into(),
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            own_social_post_id(
+                AUTHOR,
+                "pubky://otheruser000000000000000000000000000000000000000000/pub/social/v1/posts/0034A00000000"
+            )
+            .is_err()
+        );
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -68,6 +69,7 @@ import to.pubky.maps.routes.savedRouteFactsText
 import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.typed.toDraftSummary
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
@@ -88,6 +90,8 @@ import to.pubky.maps.write.NewCollectionPage
 import to.pubky.maps.write.NewCollectionRow
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
+import to.pubky.maps.write.OwnPost
+import to.pubky.maps.write.PhotoInput
 import to.pubky.maps.write.ROW_LINES
 import to.pubky.maps.write.RowText
 import to.pubky.maps.write.TypedDraft
@@ -151,7 +155,14 @@ data class YouPostItem(
     val photoAttachments: List<String> = emptyList(),
     val hasText: Boolean = true,
     val canDelete: Boolean = false,
-)
+    val canEdit: Boolean = false,
+    val attachmentAlts: List<String?> = emptyList(),
+    val rawPost: OwnPost? = null,
+    val localFiles: Map<String, String> = emptyMap(),
+) {
+    val editableText: String get() = if (hasText) text else ""
+    val isRating: Boolean get() = typedKind == TypedKind.Rating || (typedKind == null && typedKindTitle != null && rawPost == null)
+}
 
 /** One tag put on a place. */
 data class YouTagItem(
@@ -315,11 +326,16 @@ fun youUiState(
                         text = body,
                         at = post.at,
                         photo = post.isPhoto,
-                        pending = post.uri == null,
+                        pending = post.pending,
                         uri = post.uri,
                         photoFiles = post.photoFiles,
                         photoAttachments = post.attachments,
                         hasText = trimmed.isNotEmpty(),
+                        canDelete = post.uri != null && !post.pending,
+                        canEdit = post.uri != null && !post.pending && (!post.isPhoto || post.attachments.isNotEmpty()),
+                        attachmentAlts = post.attachmentAlts,
+                        rawPost = post,
+                        localFiles = post.localFiles,
                     )
                 } + sessionTyped + indexedTyped
             ).sortedByDescending { it.at }
@@ -441,7 +457,10 @@ fun YouScreen(
     onOpenRoute: ((id: String) -> Unit)? = null,
     onOpenAllRoutes: (() -> Unit)? = null,
     onOpenAllPosts: (() -> Unit)? = null,
+    onEditPost: ((EditPostSubmission) -> Unit)? = null,
     onDeletePost: ((YouPostItem) -> Unit)? = null,
+    photos: PhotoInput? = null,
+    maxPhotoAttachments: Int? = null,
     writeMessages: Flow<WriteMessage> = emptyFlow(),
     routeMessages: Flow<SavedRouteMessage> = emptyFlow(),
     updateReady: Boolean = false,
@@ -453,11 +472,13 @@ fun YouScreen(
     val signingOut = signedIn?.signingOut == true
     val isSignedInActive = signedIn != null && !signingOut
     val openPlace = onOpenPlace.takeUnless { signingOut }
+    val editPost = onEditPost.takeUnless { signingOut }
     val deletePost = onDeletePost.takeUnless { signingOut }
     var showAllPosts by rememberSaveable { mutableStateOf(false) }
     var showAllTags by rememberSaveable { mutableStateOf(false) }
     var selectedTagLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var newCollectionOpen by rememberSaveable { mutableStateOf(false) }
+    var editingPostUri by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingPostUri by rememberSaveable { mutableStateOf<String?>(null) }
     var focusNewRow by remember { mutableStateOf(false) }
     val scroll = rememberLazyListState()
@@ -466,6 +487,12 @@ fun YouScreen(
     LaunchedEffect(tagCloud, selectedTagLabel, state.tagsKnown, signingOut) {
         if (signingOut || (state.tagsKnown && selectedTagLabel != null && tagCloud.none { it.label == selectedTagLabel })) {
             selectedTagLabel = null
+        }
+    }
+    LaunchedEffect(isSignedInActive) {
+        if (!isSignedInActive) {
+            editingPostUri = null
+            deletingPostUri = null
         }
     }
     val showSpinner = state.refreshing || signedIn?.refreshing == true || signedIn?.signingOut == true
@@ -510,9 +537,26 @@ fun YouScreen(
         return
     }
 
+    val editingPost = editingPostUri?.let { uri -> state.posts.firstOrNull { it.uri == uri && it.canEdit } }
+    if (editingPost != null && editPost != null) {
+        EditPostPage(
+            item = editingPost,
+            nexusServers = state.nexusServers,
+            onSave = { submission ->
+                editingPostUri = null
+                editPost(submission)
+            },
+            onClose = { editingPostUri = null },
+            photos = photos,
+            maxPhotoAttachments = maxPhotoAttachments,
+        )
+        return
+    }
+
     val deletingPost = deletingPostUri?.let { uri -> state.posts.firstOrNull { it.uri == uri && it.canDelete } }
     if (deletingPost != null && deletePost != null) {
-        DeleteRatingDialog(
+        DeletePostDialog(
+            isRating = deletingPost.isRating,
             onConfirm = {
                 deletingPostUri = null
                 deletePost(deletingPost)
@@ -676,6 +720,12 @@ fun YouScreen(
                             nowMillis = nowMillis,
                             timeZone = timeZone,
                             onClick = openPlace?.let { open -> { open(item.place) } },
+                            onEdit =
+                                if (item.canEdit && editPost != null && item.uri != null) {
+                                    { editingPostUri = item.uri }
+                                } else {
+                                    null
+                                },
                             onDelete =
                                 if (item.canDelete && deletePost != null && item.uri != null) {
                                     { deletingPostUri = item.uri }
@@ -960,12 +1010,14 @@ private fun PostPreviewRow(
     nowMillis: Long,
     timeZone: TimeZone,
     onClick: (() -> Unit)?,
+    onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
     val line = item.typedKindTitle?.takeUnless { it == item.text }?.let { "$it · ${item.text}" } ?: item.text
     val dateLine = postAgeText(item.at, nowMillis, timeZone)
-    val localThumb = item.photoFiles.firstOrNull()?.let { "file://$it" }
-    val remoteThumb = if (localThumb == null) item.photoAttachments.firstOrNull() else null
+    val firstAttachment = item.photoAttachments.firstOrNull()
+    val localThumb = (firstAttachment?.let { item.localFiles[it] } ?: item.photoFiles.firstOrNull())?.let { "file://$it" }
+    val remoteThumb = if (localThumb == null) firstAttachment else null
     ListItem(
         headlineContent = { Text(item.placeName, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
@@ -1002,15 +1054,56 @@ private fun PostPreviewRow(
             }
         },
         trailingContent =
-            onDelete?.let { delete ->
-                {
-                    IconButton(onClick = delete) {
-                        Icon(AppIcons.Delete, contentDescription = "Delete rating")
-                    }
-                }
+            if (onEdit != null || onDelete != null) {
+                { PostRowActions(onEdit = onEdit, onDelete = onDelete, isRating = item.isRating) }
+            } else {
+                null
             },
         modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
     )
+}
+
+@Composable
+internal fun PostRowActions(
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+    isRating: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (onEdit != null && onDelete != null) {
+        var menuOpen by remember { mutableStateOf(false) }
+        Box(modifier = modifier) {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(AppIcons.MoreVert, contentDescription = "Post options")
+            }
+            AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Edit") },
+                    leadingIcon = { Icon(AppIcons.Edit, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onEdit()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Delete") },
+                    leadingIcon = { Icon(AppIcons.Delete, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onDelete()
+                    },
+                )
+            }
+        }
+    } else if (onDelete != null) {
+        IconButton(onClick = onDelete, modifier = modifier) {
+            Icon(AppIcons.Delete, contentDescription = if (isRating) "Delete rating" else "Delete post")
+        }
+    } else if (onEdit != null) {
+        IconButton(onClick = onEdit, modifier = modifier) {
+            Icon(AppIcons.Edit, contentDescription = "Edit post")
+        }
+    }
 }
 
 @Composable
@@ -1066,15 +1159,22 @@ internal fun KeptAndPendingRow(
 }
 
 @Composable
-internal fun DeleteRatingDialog(
+internal fun DeletePostDialog(
+    isRating: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete this rating?") },
+        title = { Text(if (isRating) "Delete this rating?" else "Delete this post?") },
         text = { Text("It is deleted from your homeserver. Apps and indexers that read it may still show it for a while.") },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+@Composable
+internal fun DeleteRatingDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) = DeletePostDialog(isRating = true, onConfirm = onConfirm, onDismiss = onDismiss)

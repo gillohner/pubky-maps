@@ -46,7 +46,7 @@ pub use crate::maps::{
 pub use crate::objects::{
     BuiltFile, BuiltObject, CollectionEdit, CollectionItem, PhotoAttachment, build_bookmark,
     build_collection, build_list, build_photo_file, build_photo_post, build_review, build_tag,
-    edit_collection, max_post_attachments,
+    edit_collection, edit_place_post, max_post_attachments,
 };
 pub use crate::place::{
     GEO_MAX_FRACTION_DIGITS, OsmElement, geo_place_uri, normalize_place_uri, osm_place_uri,

@@ -171,6 +171,7 @@ class MyPostsScreenshotTest {
                         onOpenPlace = {},
                         onRetryWrites = {},
                         onOpenLink = {},
+                        onEditPost = {},
                         onDeletePost = {},
                         nowMillis = now,
                         timeZone = TimeZone.UTC,

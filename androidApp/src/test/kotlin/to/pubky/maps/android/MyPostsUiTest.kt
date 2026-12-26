@@ -14,8 +14,10 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -100,6 +103,7 @@ import to.pubky.maps.write.WriteOp
 import to.pubky.maps.write.WriteStore
 import to.pubky.maps.write.WriteUi
 import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
+import to.pubky.maps.you.EditPostSubmission
 import to.pubky.maps.you.MyPostsRoute
 import to.pubky.maps.you.MyPostsScreen
 import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
@@ -930,4 +934,52 @@ class MyPostsUiTest {
             compose.waitForIdle()
             compose.onAllNodesWithText("Paid here · Paid with Lightning").assertCountEquals(0)
         }
+
+    @Test
+    fun socialPostRowActionsOpenEditPostPageAndDeleteConfirmationDialog() {
+        val noteUri = "pubky://${user.publicKey}/pub/social/v1/posts/n1"
+        val edited = mutableListOf<EditPostSubmission>()
+        val deleted = mutableListOf<YouPostItem>()
+        val own =
+            OwnData(
+                viewer = user.publicKey,
+                known = true,
+                postsKnown = true,
+                posts = listOf(OwnPost(cafe, "Original note", at = 200L, uri = noteUri)),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(user.publicKey, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        val state =
+            youUiState(
+                account = AccountState.SignedIn(user, cached, Connection.Online),
+                own = own,
+                placeLabel = { own.names[it] ?: it },
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MyPostsScreen(
+                    state = state,
+                    onBack = {},
+                    onEditPost = { edited += it },
+                    onDeletePost = { deleted += it },
+                )
+            }
+        }
+
+        // MoreVert opens Edit / Delete menu.
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Edit").performClick()
+        compose.onNodeWithText("Edit post").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).performTextReplacement("Updated note")
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        assertEquals(listOf("Updated note"), edited.map { it.text })
+        assertEquals(listOf(noteUri), edited.map { it.item.uri })
+
+        // Back on MyPostsScreen, open Delete confirmation for social post.
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete this post?").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf(noteUri), deleted.map { it.uri })
+    }
 }

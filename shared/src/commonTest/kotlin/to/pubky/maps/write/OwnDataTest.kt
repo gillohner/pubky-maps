@@ -8,6 +8,7 @@ import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceTag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -483,5 +484,105 @@ class OwnDataTest {
 
         assertEquals(listOf(freshPost.uri, keptPhoto.uri), own.posts.map { it.uri })
         assertEquals(listOf("/outbox/2.photo"), own.posts[1].photoFiles)
+    }
+
+    @Test
+    fun queuedAndConfirmedEditsAndDeletesUpdatePostsAndSuppressStaleNexusRows() {
+        val noteUri = "pubky://$ME/pub/social/v1/posts/N1"
+        val photoUri = "pubky://$ME/pub/social/v1/posts/I1"
+        val deletedUri = "pubky://$ME/pub/social/v1/posts/D1"
+        val oldFile = "pubky://$ME/pub/social/v1/files/old.jpg"
+        val newFileOutbox = "/outbox/edit-2.photo"
+
+        val cachedPosts =
+            listOf(
+                CachedOwnPost(noteUri, OSM, "note", "Original note", 10L, emptyList()),
+                CachedOwnPost(
+                    photoUri,
+                    OSM,
+                    "image",
+                    "Old caption",
+                    20L,
+                    listOf(oldFile),
+                    listOf("Old alt"),
+                ),
+                CachedOwnPost(deletedUri, OSM, "note", "To delete", 30L, emptyList()),
+            )
+        val queue =
+            listOf(
+                WriteOp.EditPost(
+                    place = OSM,
+                    postUri = photoUri,
+                    text = "Edited caption",
+                    at = 50L,
+                    keepAttachments = listOf(oldFile),
+                    keepAttachmentAlts = listOf("New alt"),
+                    addUploads = listOf(WriteOp.PhotoUpload(newFileOutbox, "/f/edit-2.jpg")),
+                    addAttachmentAlts = listOf("Added alt"),
+                ),
+                WriteOp.DeletePost(place = OSM, uri = deletedUri),
+            )
+        val confirmed =
+            listOf(
+                Confirmed(
+                    op =
+                        WriteOp.EditPost(
+                            place = OSM,
+                            postUri = noteUri,
+                            text = "Edited note",
+                            at = 40L,
+                        ),
+                    at = 41L,
+                    uri = noteUri,
+                ),
+            )
+
+        val own = data(cachedPosts = cachedPosts, queue = queue, confirmed = confirmed)
+        assertTrue(deletedUri in own.deletedPosts)
+        assertEquals(2, own.pending)
+        assertEquals(listOf(photoUri, noteUri), own.posts.map { it.uri })
+
+        val editedPhoto = own.posts[0]
+        assertTrue(editedPhoto.pending)
+        assertTrue(editedPhoto.edited)
+        assertEquals("Edited caption", editedPhoto.text)
+        val uploadedUri = "pubky://$ME/f/edit-2.jpg"
+        assertEquals(listOf(oldFile, uploadedUri), editedPhoto.attachments)
+        assertEquals(listOf("New alt", "Added alt"), editedPhoto.attachmentAlts)
+        assertEquals(listOf(newFileOutbox), editedPhoto.photoFiles)
+        assertEquals(mapOf(uploadedUri to newFileOutbox), editedPhoto.localFiles)
+
+        val editedNote = own.posts[1]
+        assertFalse(editedNote.pending)
+        assertTrue(editedNote.edited)
+        assertEquals("Edited note", editedNote.text)
+
+        val forPlace = own.forPlace(setOf(OSM))
+        val staleNexus =
+            listOf(
+                PlacePost(deletedUri, ME, "note", "To delete", 30L, emptyList()),
+                PlacePost(noteUri, ME, "note", "Original note", 10L, emptyList()),
+                PlacePost(photoUri, ME, "image", "Old caption", 20L, emptyList()),
+            )
+        val hiddenUris = own.deletedPosts + (forPlace.posts + forPlace.photos).filter { it.edited || it.pending }.mapNotNull { it.uri }
+        val rows =
+            ownPostRows(
+                forPlace.posts + forPlace.photos,
+                staleNexus.filterNot { it.uri in hiddenUris },
+                ME,
+                nexusServers = listOf("https://nexus.example.org"),
+            )
+        assertEquals(listOf(photoUri, noteUri), rows.map { it.uri })
+        assertEquals("Edited caption", rows[0].content)
+        assertEquals(
+            listOf(
+                "https://nexus.example.org/v1/static/files/$ME/old.jpg/main",
+                "file://$newFileOutbox",
+            ),
+            rows[0].images.map { it.url },
+        )
+        assertEquals("Edited note", rows[1].content)
+        assertTrue(rows[0].pending)
+        assertFalse(rows[1].pending)
     }
 }

@@ -4661,6 +4661,145 @@ class WriteControllerTest {
             )
             assertTrue(covers.accountCovers.isEmpty())
         }
+
+    @Test
+    fun editPostQueuesOfflineUpdatesPendingPostsAndDeletesUnusedAddedPhotoOnConfirm() =
+        runTest {
+            val postUri = "pubky://$ME/pub/social/v1/posts/I1"
+            val oldFile = "pubky://$ME/pub/social/v1/files/old.jpg"
+            val initial = CachedOwnPost(postUri, OSM, "image", "Original caption", 100L, listOf(oldFile), listOf("Old alt"))
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), posts = listOf(initial)),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+
+            signedIn(connection = Connection.Online)
+            val writer = controller()
+            runCurrent()
+            writes.failures += CoreFailure.Network("offline")
+
+            val post =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+            val addedPhoto = PreparedPhoto(byteArrayOf(7, 8, 9), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            writer.editPost(
+                target = target,
+                post = post,
+                newText = "Edited caption",
+                keptAttachments = listOf(EditPostAttachment(oldFile, "Updated alt")),
+                addedPhotos = listOf(ComposerPhoto(1, addedPhoto, "Fresh slice")),
+            )
+            runCurrent()
+
+            // Immediate optimistic UI while offline: edited text, kept + added attachments & alts, pending = true.
+            val pendingPost =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+            assertEquals("Edited caption", pendingPost.text)
+            assertTrue(pendingPost.pending)
+            assertTrue(pendingPost.edited)
+            assertEquals(listOf("Updated alt", "Fresh slice"), pendingPost.attachmentAlts)
+            assertEquals(1, files.files.size, "added photo written to outbox while offline")
+            assertEquals(1, pendingPost.photoFiles.size)
+
+            // Flush when back online sends editPost, clears outbox + pending, and cleans outbox photo file.
+            clock += 100L
+            writer.flush()
+            runCurrent()
+
+            assertTrue(sent.any { it.startsWith("editPost($postUri, text=Edited caption, keep=1, add=1)") })
+            val confirmed =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+            assertFalse(confirmed.pending)
+            assertTrue(confirmed.edited)
+            assertEquals("Edited caption", confirmed.text)
+            assertEquals(listOf("Updated alt", "Fresh slice"), confirmed.attachmentAlts)
+            assertEquals(2, confirmed.attachments.size)
+            assertTrue(confirmed.photoFiles.isEmpty(), "deleted outbox files must not linger on confirmed EditPost")
+            assertTrue(files.files.isEmpty(), "outbox photo file deleted after confirm")
+        }
+
+    @Test
+    fun deletePostQueuesOfflineHidesImmediatelyAndDoesNotDeleteSharedSocialFiles() =
+        runTest {
+            val postUri = "pubky://$ME/pub/social/v1/posts/I2"
+            val sharedFile = "pubky://$ME/pub/social/v1/files/shared.jpg"
+            val initial = CachedOwnPost(postUri, OSM, "image", "Photo to remove", 100L, listOf(sharedFile))
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), posts = listOf(initial)),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+
+            signedIn(connection = Connection.Online)
+            val writer = controller()
+            runCurrent()
+            assertEquals(1, writer.own.value.posts.size)
+            writes.failures += CoreFailure.Network("offline")
+
+            writer.deletePost(target, postUri)
+            runCurrent()
+
+            assertTrue(
+                writer.own.value.posts
+                    .isEmpty(),
+            )
+            assertTrue(postUri in writer.own.value.deletedPosts)
+            assertEquals(1, writer.own.value.pending)
+
+            clock += 100L
+            writer.flush()
+            runCurrent()
+
+            assertTrue("deletePost($postUri)" in sent)
+            assertFalse(sent.any { it.startsWith("deleteFile(") }, "shared /pub/social/v1/files/ must never be deleted")
+            assertTrue(
+                writer.own.value.posts
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun editPostRefusedByHomeserverRestoresPreviousPostAndEmitsErrorMessage() =
+        runTest {
+            val postUri = "pubky://$ME/pub/social/v1/posts/N1"
+            val initial = CachedOwnPost(postUri, OSM, "note", "Valid text", 100L, emptyList())
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), posts = listOf(initial)),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            val refusingWrites =
+                object : PubkyWrites by writes {
+                    override suspend fun editPost(
+                        postUri: String,
+                        text: String,
+                        keepAttachments: List<EditPostAttachment>?,
+                        addPhotos: List<PhotoAttachmentInput>,
+                    ): CachedOwnPost = throw CoreFailure.Other("Post content invalid")
+                }
+
+            signedIn(connection = Connection.Online)
+            val writer = controller(pubkyWrites = refusingWrites)
+            runCurrent()
+            messages.clear()
+
+            val post =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+            writer.editPost(target, post, newText = "Refused update", keptAttachments = null, addedPhotos = emptyList())
+            runCurrent()
+
+            val restored =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+            assertEquals("Valid text", restored.text)
+            assertFalse(restored.pending)
+            assertTrue(store.outbox.isEmpty())
+            assertTrue(messages.any { "Post content invalid" in it }, "messages: $messages")
+        }
 }
 
 private class MemoryCollectionCoverStore : CollectionCoverStore {

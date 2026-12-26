@@ -1,0 +1,3 @@
+-- Version 12: cache alt text per attached photo on own place posts so post editing preserves and displays alt text.
+
+ALTER TABLE own_post ADD COLUMN attachment_alts TEXT NOT NULL DEFAULT '[]';

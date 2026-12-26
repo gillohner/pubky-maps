@@ -34,6 +34,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -71,6 +72,7 @@ import to.pubky.maps.write.SavedScreenState
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.explanation
 import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
+import to.pubky.maps.you.EditPostSubmission
 import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
 import to.pubky.maps.you.SIGN_IN_ADDS_LINE
 import to.pubky.maps.you.YouPostItem
@@ -788,5 +790,56 @@ class YouPageTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Tags (1)").assertIsDisplayed()
+    }
+
+    @Test
+    fun recentPostActionsOnYouOpenEditPostAndDeleteConfirmationDialog() {
+        val postUri = "pubky://$pk/pub/social/v1/posts/p1"
+        val edited = mutableListOf<EditPostSubmission>()
+        val deleted = mutableListOf<YouPostItem>()
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                posts = listOf(OwnPost(cafe, "Warm croissant", at = 200L, uri = postUri)),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedIn(user, cached, Connection.Online),
+                            own = own,
+                            placeLabel = { accountPlaceLabel(it, own.names) { s -> s } },
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onEditPost = { edited += it },
+                    onDeletePost = { deleted += it },
+                )
+            }
+        }
+
+        scrollTo("Posts (1)")
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Edit").performClick()
+        compose.onNodeWithText("Edit post").assertIsDisplayed()
+        compose
+            .onNode(
+                androidx.compose.ui.test
+                    .hasSetTextAction(),
+            ).performTextReplacement("Warm croissant and coffee")
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        assertEquals(1, edited.size)
+        assertEquals("Warm croissant and coffee", edited.single().text)
+
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete this post?").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf(postUri), deleted.map { it.uri })
     }
 }

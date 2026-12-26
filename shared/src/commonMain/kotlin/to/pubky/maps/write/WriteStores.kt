@@ -2,6 +2,7 @@ package to.pubky.maps.write
 
 import app.cash.sqldelight.db.SqlDriver
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -67,6 +68,9 @@ interface WriteStore {
 
     /** Inserts or updates one cached own place post. */
     fun putPost(post: CachedOwnPost) {}
+
+    /** Removes a deleted cached own place post by [uri]. */
+    fun deletePost(uri: String) {}
 
     fun otherPosts(private: Boolean): List<String>
 
@@ -212,6 +216,13 @@ class SqlWriteStore(
                             row.attachments,
                         )
                     }.getOrDefault(emptyList())
+                val attachmentAlts =
+                    runCatching {
+                        storeJson.decodeFromString(
+                            ListSerializer(String.serializer().nullable),
+                            row.attachment_alts,
+                        )
+                    }.getOrDefault(emptyList())
                 CachedOwnPost(
                     uri = row.uri,
                     place = row.place,
@@ -219,6 +230,7 @@ class SqlWriteStore(
                     text = row.text,
                     at = row.at,
                     attachments = attachments,
+                    attachmentAlts = attachmentAlts,
                 )
             }
 
@@ -236,7 +248,16 @@ class SqlWriteStore(
             text = post.text,
             at = post.at,
             attachments = storeJson.encodeToString(ListSerializer(String.serializer()), post.attachments),
+            attachment_alts =
+                storeJson.encodeToString(
+                    ListSerializer(String.serializer().nullable),
+                    post.attachmentAlts,
+                ),
         )
+    }
+
+    override fun deletePost(uri: String) {
+        queries.deleteOwnPost(uri)
     }
 
     override fun otherPosts(private: Boolean): List<String> = queries.otherPosts(if (private) 1L else 0L).executeAsList()

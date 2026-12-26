@@ -252,6 +252,66 @@ class FakePubkyWrites : PubkyWrites {
         scans = scans.mapValues { (_, scan) -> scan.copy(lists = scan.lists.filterNot { it.uri == listUri }) }
     }
 
+    override suspend fun editPost(
+        postUri: String,
+        text: String,
+        keepAttachments: List<EditPostAttachment>?,
+        addPhotos: List<PhotoAttachmentInput>,
+    ): CachedOwnPost {
+        call("editPost($postUri, text=$text, keep=${keepAttachments?.size}, add=${addPhotos.size})")
+        val existing = scans[false]?.posts?.firstOrNull { it.uri == postUri }
+        val author =
+            postUri
+                .removePrefix("pubky://")
+                .substringBefore('/', "")
+                .ifEmpty { "author" }
+        val addedUris =
+            addPhotos.mapIndexed { index, item ->
+                "pubky://$author/pub/social/v1/files/E${item.image.size}-$index.jpg"
+            }
+        val nextAttachments =
+            when {
+                keepAttachments != null -> keepAttachments.map { it.fileUri } + addedUris
+                else -> (existing?.attachments.orEmpty()) + addedUris
+            }
+        val nextAlts =
+            when {
+                keepAttachments != null -> keepAttachments.map { it.alt } + addPhotos.map { it.alt }
+                else -> (existing?.attachmentAlts.orEmpty()) + addPhotos.map { it.alt }
+            }
+        val updated =
+            CachedOwnPost(
+                uri = postUri,
+                place = existing?.place ?: "",
+                kind = existing?.kind ?: if (nextAttachments.isNotEmpty()) "image" else "note",
+                text = frozenTrim(text),
+                at = existing?.at ?: 0L,
+                attachments = nextAttachments,
+                attachmentAlts = nextAlts,
+            )
+        scans =
+            scans.mapValues { (isPrivate, scan) ->
+                if (isPrivate) {
+                    scan
+                } else {
+                    scan.copy(posts = scan.posts.map { if (it.uri == postUri) updated else it })
+                }
+            }
+        return updated
+    }
+
+    override suspend fun deletePost(uri: String) {
+        call("deletePost($uri)")
+        scans =
+            scans.mapValues { (isPrivate, scan) ->
+                if (isPrivate) {
+                    scan
+                } else {
+                    scan.copy(posts = scan.posts.filterNot { it.uri == uri })
+                }
+            }
+    }
+
     override suspend fun lists(
         private: Boolean,
         skip: List<String>,
@@ -319,6 +379,10 @@ open class MemoryWriteStore : WriteStore {
 
     override fun putPost(post: CachedOwnPost) {
         storedPosts = listOf(post) + storedPosts.filterNot { it.uri == post.uri }
+    }
+
+    override fun deletePost(uri: String) {
+        storedPosts = storedPosts.filterNot { it.uri == uri }
     }
 
     override fun otherPosts(private: Boolean): List<String> = others[private].orEmpty().toList()
