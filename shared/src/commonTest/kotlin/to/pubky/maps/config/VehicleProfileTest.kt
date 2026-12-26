@@ -58,6 +58,9 @@ class VehicleProfileTest {
         assertEquals("3.2 m", formatVehicleDimension(3.2, VehicleDimension.Height, DistanceUnit.Kilometres))
         assertEquals("2.35 m", formatVehicleDimension(2.35, VehicleDimension.Width, DistanceUnit.Kilometres))
         assertEquals("3.5 t", formatVehicleDimension(3.5, VehicleDimension.Weight, DistanceUnit.Kilometres))
+        assertEquals("3.44 t", formatVehicleDimension(3.44, VehicleDimension.Weight, DistanceUnit.Kilometres))
+        assertEquals("3.44 t", formatVehicleDimension(3.44, VehicleDimension.Weight, DistanceUnit.MilesYards))
+        assertEquals("3.45 t", formatVehicleDimension(3.444, VehicleDimension.Weight, DistanceUnit.Kilometres))
         assertEquals(
             "In metres (0.5–10). Leave blank to clear.",
             vehicleDimensionRangeHint(VehicleDimension.Height, DistanceUnit.Kilometres),
@@ -67,9 +70,18 @@ class VehicleProfileTest {
             vehicleDimensionRangeHint(VehicleDimension.Weight, DistanceUnit.Kilometres),
         )
 
-        // US imperial converts metres -> feet and metric tonnes -> short tons.
+        // US imperial converts metres -> feet and metric tonnes -> short tons without rounding down.
         assertEquals("10.5 ft", formatVehicleDimension(3.2, VehicleDimension.Height, DistanceUnit.MilesFeet))
+        assertEquals("11.4 ft", formatVehicleDimension(3.45, VehicleDimension.Height, DistanceUnit.MilesFeet))
+        assertEquals("11.4 ft", formatVehicleDimension(3.45, VehicleDimension.Height, DistanceUnit.MilesYards))
         assertEquals("3.9 tons", formatVehicleDimension(3.5, VehicleDimension.Weight, DistanceUnit.MilesFeet))
+        assertEquals("3.8 tons", formatVehicleDimension(3.4, VehicleDimension.Weight, DistanceUnit.MilesFeet))
+        val elevenFeet =
+            assertIs<ParseDimensionResult.Valid>(parseVehicleDimension("11", VehicleDimension.Height, DistanceUnit.MilesFeet))
+        assertEquals("11 ft", formatVehicleDimension(elevenFeet.canonicalValue, VehicleDimension.Height, DistanceUnit.MilesFeet))
+        val threeEightTons =
+            assertIs<ParseDimensionResult.Valid>(parseVehicleDimension("3.8", VehicleDimension.Weight, DistanceUnit.MilesFeet))
+        assertEquals("3.8 tons", formatVehicleDimension(threeEightTons.canonicalValue, VehicleDimension.Weight, DistanceUnit.MilesFeet))
         assertEquals(
             "In feet (1.7–32.8). Leave blank to clear.",
             vehicleDimensionRangeHint(VehicleDimension.Height, DistanceUnit.MilesFeet),

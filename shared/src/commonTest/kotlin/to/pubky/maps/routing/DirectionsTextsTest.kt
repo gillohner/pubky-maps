@@ -215,6 +215,11 @@ class DirectionsTextsTest {
         val tall = VehicleProfile(heightMeters = 3.2)
         assertEquals("Checked for 3.2 m", routeVehicleSummary(tall, DistanceUnit.Kilometres))
         assertEquals("Checked for 10.5 ft", routeVehicleSummary(tall, DistanceUnit.MilesFeet))
+        // Never print a smaller size than the checked value (3.45 m is 11.32 ft -> 11.4 ft; 3.44 t keeps two decimals; 3.4 t -> 3.8 tons).
+        assertEquals("Checked for 11.4 ft", routeVehicleSummary(VehicleProfile(heightMeters = 3.45), DistanceUnit.MilesFeet))
+        assertEquals("Checked for 11.4 ft", routeVehicleSummary(VehicleProfile(heightMeters = 3.45), DistanceUnit.MilesYards))
+        assertEquals("Checked for 3.44 t", routeVehicleSummary(VehicleProfile(weightTonnes = 3.44), DistanceUnit.Kilometres))
+        assertEquals("Checked for 3.8 tons", routeVehicleSummary(VehicleProfile(weightTonnes = 3.4), DistanceUnit.MilesFeet))
 
         val full =
             VehicleProfile(

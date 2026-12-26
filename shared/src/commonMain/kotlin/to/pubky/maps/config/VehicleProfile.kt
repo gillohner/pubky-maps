@@ -5,7 +5,6 @@ import to.pubky.maps.place.OsmDetails
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 
 /** Vehicle type selected in Settings → My vehicle (kept on this phone only). */
 enum class VehicleKind(
@@ -142,7 +141,7 @@ data class VehicleProfile(
 private const val TONNES_PER_SHORT_TON = 0.90718474
 private const val ONE_DECIMAL = 10.0
 private const val TWO_DECIMALS = 100.0
-private const val CANONICAL_DECIMALS = 1_000.0
+private const val DISPLAY_ROUNDING_EPSILON = 1e-9
 
 private fun Double.isValidFor(dimension: VehicleDimension): Boolean = isFinite() && this in dimension.minCanonical..dimension.maxCanonical
 
@@ -167,19 +166,16 @@ private fun toCanonicalValue(
     displayValue: Double,
     dimension: VehicleDimension,
     unit: DistanceUnit,
-): Double {
-    val raw =
-        when (dimension) {
-            VehicleDimension.Weight -> {
-                if (unit == DistanceUnit.MilesFeet) displayValue * TONNES_PER_SHORT_TON else displayValue
-            }
-
-            VehicleDimension.Height, VehicleDimension.Width, VehicleDimension.Length -> {
-                if (unit == DistanceUnit.Kilometres) displayValue else displayValue * METERS_PER_FOOT
-            }
+): Double =
+    when (dimension) {
+        VehicleDimension.Weight -> {
+            if (unit == DistanceUnit.MilesFeet) displayValue * TONNES_PER_SHORT_TON else displayValue
         }
-    return (raw * CANONICAL_DECIMALS).roundToLong() / CANONICAL_DECIMALS
-}
+
+        VehicleDimension.Height, VehicleDimension.Width, VehicleDimension.Length -> {
+            if (unit == DistanceUnit.Kilometres) displayValue else displayValue * METERS_PER_FOOT
+        }
+    }
 
 /** Unit suffix shown after formatted values for [dimension] in [unit]. */
 fun vehicleDimensionUnitSuffix(
@@ -191,16 +187,36 @@ fun vehicleDimensionUnitSuffix(
         VehicleDimension.Height, VehicleDimension.Width, VehicleDimension.Length -> if (unit == DistanceUnit.Kilometres) "m" else "ft"
     }
 
-/** Formats [canonicalValue] for [dimension] in [unit] (e.g. `"3.2 m"`, `"10.5 ft"`, `"3.5 t"`, `"3.9 tons"`). */
+private fun usesTwoDecimals(
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): Boolean =
+    when (dimension) {
+        VehicleDimension.Weight -> unit != DistanceUnit.MilesFeet
+        VehicleDimension.Height, VehicleDimension.Width, VehicleDimension.Length -> unit == DistanceUnit.Kilometres
+    }
+
+private fun roundDisplayUp(
+    canonicalValue: Double,
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): Pair<Double, Boolean> {
+    val display = toDisplayValue(canonicalValue, dimension, unit)
+    val twoDecimals = usesTwoDecimals(dimension, unit)
+    val decimals = if (twoDecimals) TWO_DECIMALS else ONE_DECIMAL
+    // Round up so displayed sizes (e.g. "Checked for 11.4 ft") never under-report the stored/checked limit.
+    val rounded = ceil(display * decimals - DISPLAY_ROUNDING_EPSILON).roundToInt() / decimals
+    return rounded to twoDecimals
+}
+
+/** Formats [canonicalValue] for [dimension] in [unit] (e.g. `"3.2 m"`, `"10.5 ft"`, `"3.44 t"`, `"3.9 tons"`). */
 fun formatVehicleDimension(
     canonicalValue: Double,
     dimension: VehicleDimension,
     unit: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
-    val display = toDisplayValue(canonicalValue, dimension, unit)
-    val decimals = if (dimension != VehicleDimension.Weight && unit == DistanceUnit.Kilometres) TWO_DECIMALS else ONE_DECIMAL
-    val rounded = (display * decimals).roundToInt() / decimals
-    return "${formatCleanDecimal(rounded, decimals == TWO_DECIMALS)} ${vehicleDimensionUnitSuffix(dimension, unit)}"
+    val (rounded, twoDecimals) = roundDisplayUp(canonicalValue, dimension, unit)
+    return "${formatCleanDecimal(rounded, twoDecimals)} ${vehicleDimensionUnitSuffix(dimension, unit)}"
 }
 
 /** Numeric text prefilled when editing [dimension] in [unit]. */
@@ -209,10 +225,8 @@ fun editVehicleDimensionText(
     dimension: VehicleDimension,
     unit: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
-    val display = toDisplayValue(canonicalValue, dimension, unit)
-    val decimals = if (dimension != VehicleDimension.Weight && unit == DistanceUnit.Kilometres) TWO_DECIMALS else ONE_DECIMAL
-    val rounded = (display * decimals).roundToInt() / decimals
-    return formatCleanDecimal(rounded, decimals == TWO_DECIMALS)
+    val (rounded, twoDecimals) = roundDisplayUp(canonicalValue, dimension, unit)
+    return formatCleanDecimal(rounded, twoDecimals)
 }
 
 private fun displayRangeBounds(

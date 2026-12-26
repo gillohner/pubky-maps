@@ -64,7 +64,7 @@ fun MyVehicleScreen(
         }
         item { SectionHeader("Vehicle") }
         item {
-            Column(Modifier.selectableGroup()) {
+            Column(Modifier.selectableGroup().padding(horizontal = Space.lg)) {
                 for (kind in VehicleKind.entries) {
                     RadioRow(
                         selected = vehicle.kind == kind,
@@ -173,12 +173,18 @@ fun VehicleDimensionDialog(
     onSave: (Double?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var text by rememberSaveable(dimension, distanceUnit) {
+    var text by rememberSaveable(dimension, distanceUnit, initialCanonical) {
         mutableStateOf(initialCanonical?.let { editVehicleDimensionText(it, dimension, distanceUnit) }.orEmpty())
     }
-    var error by rememberSaveable(dimension) { mutableStateOf<String?>(null) }
+    var edited by rememberSaveable(dimension, distanceUnit, initialCanonical) { mutableStateOf(false) }
+    var error by rememberSaveable(dimension, distanceUnit, initialCanonical) { mutableStateOf<String?>(null) }
 
     fun submit() {
+        // Keep sub-display precision intact when the user opens a size and saves without changing it.
+        if (!edited && initialCanonical != null) {
+            onSave(initialCanonical)
+            return
+        }
         when (val result = parseVehicleDimension(text, dimension, distanceUnit)) {
             ParseDimensionResult.Cleared -> onSave(null)
             is ParseDimensionResult.Valid -> onSave(result.canonicalValue)
@@ -198,8 +204,11 @@ fun VehicleDimensionDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = {
-                        text = it
-                        error = null
+                        if (it != text) {
+                            text = it
+                            edited = true
+                            error = null
+                        }
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -209,6 +218,7 @@ fun VehicleDimensionDialog(
                             {
                                 IconButton(onClick = {
                                     text = ""
+                                    edited = true
                                     error = null
                                 }) {
                                     Icon(AppIcons.Cancel, contentDescription = "Clear")

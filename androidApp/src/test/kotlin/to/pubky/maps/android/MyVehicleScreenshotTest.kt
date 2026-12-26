@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -180,6 +181,70 @@ class MyVehicleInteractionTest {
         compose.onNodeWithText("Reset vehicle").performClick()
         assertEquals(VehicleProfile.Default, current)
         compose.onNodeWithText("Reset vehicle").assertDoesNotExist()
+    }
+
+    @Test
+    fun vehicleRadioRowsAlignWithPageMargin() {
+        compose.setContent {
+            PubkyMapsTheme {
+                MyVehicleScreen(
+                    vehicle = VehicleProfile.Default,
+                    distanceUnit = DistanceUnit.Kilometres,
+                    onVehicleChange = {},
+                    onBack = {},
+                )
+            }
+        }
+        val headerLeft = compose.onNodeWithText("Vehicle").getBoundsInRoot().left
+        assertEquals(16f, headerLeft.value, 0.5f)
+        for (label in listOf("Car", "Motorhome", "Van")) {
+            assertEquals(
+                headerLeft.value,
+                compose
+                    .onNodeWithText(label)
+                    .getBoundsInRoot()
+                    .left.value,
+                0.5f,
+            )
+        }
+    }
+
+    @Test
+    fun savingUneditedSizeKeepsStoredValueInKilometres() = assertSavingUneditedSizeKeepsStoredValue(DistanceUnit.Kilometres)
+
+    @Test
+    fun savingUneditedSizeKeepsStoredValueInMilesYards() = assertSavingUneditedSizeKeepsStoredValue(DistanceUnit.MilesYards)
+
+    @Test
+    fun savingUneditedSizeKeepsStoredValueInMilesFeet() = assertSavingUneditedSizeKeepsStoredValue(DistanceUnit.MilesFeet)
+
+    private fun assertSavingUneditedSizeKeepsStoredValue(unit: DistanceUnit) {
+        var current by mutableStateOf(
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                heightMeters = 3.45,
+                weightTonnes = 3.444,
+            ),
+        )
+        compose.setContent {
+            PubkyMapsTheme {
+                MyVehicleScreen(
+                    vehicle = current,
+                    distanceUnit = unit,
+                    onVehicleChange = { current = it },
+                    onBack = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("Height").performClick()
+        compose.onNodeWithText("Save").performClick()
+        assertEquals("height unchanged in $unit", 3.45, current.heightMeters ?: 0.0, 0.0)
+
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Weight"))
+        compose.onNodeWithText("Weight").performClick()
+        compose.onNodeWithText("Save").performClick()
+        assertEquals("weight unchanged in $unit", 3.444, current.weightTonnes ?: 0.0, 0.0)
     }
 
     @Test
