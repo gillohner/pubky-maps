@@ -17,7 +17,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.write.PhotoInput
@@ -25,41 +28,43 @@ import to.pubky.maps.write.PhotoLaunchers
 import to.pubky.maps.write.PhotoResult
 import to.pubky.maps.write.PreparedPhoto
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+
+private const val CAMERA_DIR = "camera"
+private val nextCameraFileId = AtomicInteger(0)
 
 /** Hands camera photos to the camera app: a file in the cache's camera/ folder (res/xml/photo_files.xml). */
 class PhotoFileProvider : FileProvider()
 
 /** Photos from Android's photo picker (no storage permission) or the camera app, prepared by [PhotoPreparer]. */
-val AndroidPhotoInput = PhotoInput(rememberLaunchers = { onResult -> rememberAndroidPhotoLaunchers(onResult) })
+val AndroidPhotoInput = androidPhotoInput()
+
+internal fun androidPhotoInput(io: CoroutineDispatcher = Dispatchers.IO): PhotoInput =
+    PhotoInput(rememberLaunchers = { onResult -> rememberAndroidPhotoLaunchers(onResult, io) })
 
 @Composable
-private fun rememberAndroidPhotoLaunchers(onResult: (PhotoResult) -> Unit): PhotoLaunchers {
+private fun rememberAndroidPhotoLaunchers(
+    onResult: (PhotoResult) -> Unit,
+    io: CoroutineDispatcher,
+): PhotoLaunchers {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val report by rememberUpdatedState(onResult)
     var keepLocation by rememberSaveable { mutableStateOf(false) }
     var cameraFile by rememberSaveable { mutableStateOf<String?>(null) }
+    var launchingCamera by remember { mutableStateOf(false) }
 
-    fun prepare(read: () -> PreparedPhoto) {
+    suspend fun runPrepare(read: () -> PreparedPhoto) {
         report(PhotoResult.Preparing)
-        scope.launch {
-            val result =
-                withContext(Dispatchers.Default) {
-                    try {
-                        PhotoResult.Ready(read())
-                    } catch (e: PhotoException) {
-                        PhotoResult.Failed(e.message)
-                    } catch (e: OutOfMemoryError) {
-                        PhotoResult.Failed("The photo is too large for this phone (${e.message ?: "out of memory"}).")
-                    } catch (
-                        // Anything else a photo app or a decoder throws must not take the app down.
-                        @Suppress("TooGenericExceptionCaught") e: Exception,
-                    ) {
-                        PhotoResult.Failed("The photo could not be read (${e.message ?: e::class.simpleName}).")
-                    }
+        val result =
+            withContext(io) {
+                when (val outcome = tryPrepare(read)) {
+                    is PrepareOutcome.Ok -> PhotoResult.Ready(outcome.photo)
+                    is PrepareOutcome.Failed -> PhotoResult.Failed(outcome.message)
                 }
-            report(result)
-        }
+            }
+        report(result)
     }
 
     fun prepareMany(uris: List<Uri>) {
@@ -67,19 +72,11 @@ private fun rememberAndroidPhotoLaunchers(onResult: (PhotoResult) -> Unit): Phot
         scope.launch {
             val prepared = mutableListOf<PreparedPhoto>()
             var failure: String? = null
-            withContext(Dispatchers.Default) {
+            withContext(io) {
                 for (uri in uris) {
-                    try {
-                        prepared += PhotoPreparer.prepare(context.contentResolver, uri, keepLocation)
-                    } catch (e: PhotoException) {
-                        if (failure == null) failure = e.message
-                    } catch (e: OutOfMemoryError) {
-                        if (failure == null) failure = "The photo is too large for this phone (${e.message ?: "out of memory"})."
-                    } catch (
-                        // Anything else a photo app or a decoder throws must not take the app down.
-                        @Suppress("TooGenericExceptionCaught") e: Exception,
-                    ) {
-                        if (failure == null) failure = "The photo could not be read (${e.message ?: e::class.simpleName})."
+                    when (val outcome = tryPrepare { PhotoPreparer.prepare(context.contentResolver, uri, keepLocation) }) {
+                        is PrepareOutcome.Ok -> prepared += outcome.photo
+                        is PrepareOutcome.Failed -> if (failure == null) failure = outcome.message
                     }
                 }
             }
@@ -108,15 +105,25 @@ private fun rememberAndroidPhotoLaunchers(onResult: (PhotoResult) -> Unit): Phot
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
             val file = cameraFile?.let(::File)
             cameraFile = null
-            if (!taken || file == null || !file.isFile) {
-                file?.delete()
+            if (file == null) {
+                report(PhotoResult.Cancelled)
+            } else if (!taken) {
+                scope.launch(NonCancellable + io) { file.delete() }
                 report(PhotoResult.Cancelled)
             } else {
-                prepare {
-                    try {
-                        PhotoPreparer.prepare(context.contentResolver, Uri.fromFile(file), keepLocation)
-                    } finally {
-                        file.delete()
+                scope.launch {
+                    val exists = withContext(io) { file.isFile }
+                    if (!exists) {
+                        withContext(NonCancellable + io) { file.delete() }
+                        report(PhotoResult.Cancelled)
+                    } else {
+                        runPrepare {
+                            try {
+                                PhotoPreparer.prepare(context.contentResolver, Uri.fromFile(file), keepLocation)
+                            } finally {
+                                file.delete()
+                            }
+                        }
                     }
                 }
             }
@@ -149,14 +156,36 @@ private fun rememberAndroidPhotoLaunchers(onResult: (PhotoResult) -> Unit): Phot
         take =
             if (hasCamera) {
                 { keep ->
-                    keepLocation = keep
-                    val file = cameraFileFor(context)
-                    cameraFile = file.path
-                    try {
-                        camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.photos", file))
-                    } catch (_: ActivityNotFoundException) {
-                        cameraFile = null
-                        report(PhotoResult.Failed("There is no camera app on this phone."))
+                    if (!launchingCamera) {
+                        launchingCamera = true
+                        keepLocation = keep
+                        scope.launch {
+                            val target =
+                                try {
+                                    withContext(io) { prepareCameraTarget(context) }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (
+                                    // Storage, folder creation, or FileProvider failures report to the user instead of crashing.
+                                    @Suppress("TooGenericExceptionCaught") _: Exception,
+                                ) {
+                                    null
+                                } finally {
+                                    launchingCamera = false
+                                }
+                            if (target == null) {
+                                report(PhotoResult.Failed("The camera photo file could not be prepared."))
+                                return@launch
+                            }
+                            cameraFile = target.file.path
+                            try {
+                                camera.launch(target.uri)
+                            } catch (_: ActivityNotFoundException) {
+                                cameraFile = null
+                                scope.launch(NonCancellable + io) { target.file.delete() }
+                                report(PhotoResult.Failed("There is no camera app on this phone."))
+                            }
+                        }
                     }
                 }
             } else {
@@ -165,9 +194,43 @@ private fun rememberAndroidPhotoLaunchers(onResult: (PhotoResult) -> Unit): Phot
     )
 }
 
-/** A new file for the camera app to write a photo into. */
-private fun cameraFileFor(context: Context): File {
-    val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+private sealed interface PrepareOutcome {
+    data class Ok(
+        val photo: PreparedPhoto,
+    ) : PrepareOutcome
+
+    data class Failed(
+        val message: String,
+    ) : PrepareOutcome
+}
+
+private fun tryPrepare(read: () -> PreparedPhoto): PrepareOutcome =
+    try {
+        PrepareOutcome.Ok(read())
+    } catch (e: PhotoException) {
+        PrepareOutcome.Failed(e.message)
+    } catch (e: OutOfMemoryError) {
+        PrepareOutcome.Failed("The photo is too large for this phone (${e.message ?: "out of memory"}).")
+    } catch (
+        // Anything else a photo app or a decoder throws must not take the app down.
+        @Suppress("TooGenericExceptionCaught") e: Exception,
+    ) {
+        PrepareOutcome.Failed("The photo could not be read (${e.message ?: e::class.simpleName}).")
+    }
+
+private class CameraTarget(
+    val file: File,
+    val uri: Uri,
+)
+
+/** Creates the cache/camera/ folder, removes prior camera files, and resolves a [FileProvider] URI. */
+private fun prepareCameraTarget(context: Context): CameraTarget {
+    val dir = File(context.cacheDir, CAMERA_DIR)
+    if (!dir.isDirectory && !dir.mkdirs()) {
+        throw IOException("The camera folder could not be created.")
+    }
     dir.listFiles()?.forEach { it.delete() }
-    return File(dir, "photo-${System.currentTimeMillis()}.jpg")
+    val file = File(dir, "photo-${System.currentTimeMillis()}-${nextCameraFileId.incrementAndGet()}.jpg")
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.photos", file)
+    return CameraTarget(file = file, uri = uri)
 }
