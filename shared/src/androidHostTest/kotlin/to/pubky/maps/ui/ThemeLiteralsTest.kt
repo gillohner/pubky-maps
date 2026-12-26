@@ -12,7 +12,9 @@ import kotlin.test.assertTrue
  * `RoundedCornerShape(…)` only in `ui/Theme.kt`, which the screens reach through
  * `MaterialTheme.shapes`, `SheetShape` and `pillShape`. `Color.White`, `Color.Black` and
  * `Color.Transparent` are not literals of the app's own. The XML resources (the launcher icon's
- * background, the window's background before the first frame) are outside this check.
+ * background, the window's background before the first frame) are outside this check. Production
+ * code enters the theme only through `AppTheme` (`App.kt`), so no screen bypasses Settings > Theme
+ * with `PubkyMapsTheme(...)` or `isSystemInDarkTheme()`.
  */
 class ThemeLiteralsTest {
     /** The repository's root: the test runs in the module's folder. */
@@ -28,13 +30,17 @@ class ThemeLiteralsTest {
 
     private fun File.inUi() = invariantSeparatorsPath.contains("/to/pubky/maps/ui/")
 
+    private fun File.isThemeOwner() = invariantSeparatorsPath.endsWith("/to/pubky/maps/App.kt") || (inUi() && name == "Theme.kt")
+
     @Test
     fun theCheckReadsTheAppsSources() {
         val names = appSources().map { it.name }
         assertTrue(names.size > 200, "only ${names.size} Kotlin files found under $root")
-        for (name in listOf("Theme.kt", "MapColors.kt", "MapScreen.kt", "MainActivity.kt", "AssistiveService.android.kt")) {
+        for (name in listOf("Theme.kt", "MapColors.kt", "MapScreen.kt", "MainActivity.kt", "AssistiveService.android.kt", "App.kt")) {
             assertTrue(name in names, "$name is not among the files read")
         }
+        assertTrue(appSources().any { it.isThemeOwner() && it.name == "App.kt" }, "App.kt path check matched nothing")
+        assertTrue(appSources().any { it.isThemeOwner() && it.name == "Theme.kt" }, "Theme.kt path check matched nothing")
     }
 
     @Test
@@ -55,6 +61,19 @@ class ThemeLiteralsTest {
     }
 
     @Test
+    fun themeEntryPointsStayInAppThemeAndTheme() {
+        val found =
+            appSources()
+                .filterNot { it.isThemeOwner() }
+                .flatMap { file -> themeBypasses(file.relativeTo(root).invariantSeparatorsPath, file.readText()) }
+        assertEquals(
+            emptyList(),
+            found,
+            "PubkyMapsTheme( or isSystemInDarkTheme( outside App.kt/Theme.kt: route production UI through AppTheme",
+        )
+    }
+
+    @Test
     fun theCheckFindsALiteralInCodeAndLeavesCommentsAlone() {
         val lines =
             listOf(
@@ -71,6 +90,30 @@ class ThemeLiteralsTest {
             COLOURS.flatMap { literals("Sample.kt", lines, it) },
         )
         assertEquals(listOf("Sample.kt:4: shape = RoundedCornerShape(topStart = 16.dp)"), literals("Sample.kt", lines, CORNERS))
+
+        val themeSample =
+            """
+            |// PubkyMapsTheme { Ignored() }
+            |/*
+            |PubkyMapsTheme { IgnoredBlock() }
+            |*/
+            |val inlineComment = 1 // isSystemInDarkTheme()
+            |val inString = "PubkyMapsTheme {}"
+            |*/ PubkyMapsTheme { AfterBlockComment() }
+            |PubkyMapsTheme
+            |{ MultiLine() }
+            |val dark = isSystemInDarkTheme()
+            |PubkyMapsTheme /* comment */ { Spaced() }
+            """.trimMargin()
+        assertEquals(
+            listOf(
+                "Sample.kt:7: PubkyMapsTheme {",
+                "Sample.kt:8: PubkyMapsTheme {",
+                "Sample.kt:10: isSystemInDarkTheme(",
+                "Sample.kt:11: PubkyMapsTheme {",
+            ),
+            themeBypasses("Sample.kt", themeSample),
+        )
     }
 
     private fun literals(
@@ -90,8 +133,108 @@ class ThemeLiteralsTest {
             if (!comment && what in code) "$name:${index + 1}: $code" else null
         }
 
+    /** "file:line: match" for each non-comment, non-string theme bypass call in [source]. */
+    private fun themeBypasses(
+        name: String,
+        source: String,
+    ): List<String> {
+        val code = stripCommentsAndStrings(source)
+        return THEME_BYPASS_PATTERN
+            .findAll(code)
+            .map { match ->
+                val line = code.take(match.range.first).count { it == '\n' } + 1
+                "$name:$line: ${match.value.replace(WHITESPACE, " ")}"
+            }.toList()
+    }
+
+    /**
+     * Replaces Kotlin comments (`//`, nested `/* ... */`) and string literals (`"..."`, `"""..."""`)
+     * with spaces while preserving newlines so match offsets keep exact 1-based line numbers.
+     */
+    private fun stripCommentsAndStrings(source: String): String {
+        val out = StringBuilder(source.length)
+        var i = 0
+        var blockDepth = 0
+        while (i < source.length) {
+            if (blockDepth > 0) {
+                when {
+                    source.startsWith("/*", i) -> {
+                        blockDepth++
+                        out.append("  ")
+                        i += 2
+                    }
+
+                    source.startsWith("*/", i) -> {
+                        blockDepth--
+                        out.append("  ")
+                        i += 2
+                    }
+
+                    else -> {
+                        out.append(if (source[i] == '\n') '\n' else ' ')
+                        i++
+                    }
+                }
+                continue
+            }
+            when {
+                source.startsWith("//", i) -> {
+                    while (i < source.length && source[i] != '\n') {
+                        out.append(' ')
+                        i++
+                    }
+                }
+
+                source.startsWith("/*", i) -> {
+                    blockDepth = 1
+                    out.append("  ")
+                    i += 2
+                }
+
+                source.startsWith("\"\"\"", i) -> {
+                    out.append("   ")
+                    i += 3
+                    while (i < source.length && !source.startsWith("\"\"\"", i)) {
+                        out.append(if (source[i] == '\n') '\n' else ' ')
+                        i++
+                    }
+                    if (source.startsWith("\"\"\"", i)) {
+                        out.append("   ")
+                        i += 3
+                    }
+                }
+
+                source[i] == '"' -> {
+                    out.append(' ')
+                    i++
+                    while (i < source.length && source[i] != '"' && source[i] != '\n') {
+                        if (source[i] == '\\' && i + 1 < source.length) {
+                            out.append("  ")
+                            i += 2
+                        } else {
+                            out.append(' ')
+                            i++
+                        }
+                    }
+                    if (i < source.length && source[i] == '"') {
+                        out.append(' ')
+                        i++
+                    }
+                }
+
+                else -> {
+                    out.append(source[i])
+                    i++
+                }
+            }
+        }
+        return out.toString()
+    }
+
     private companion object {
         val COLOURS = listOf("Color(0x", "Color.argb(", "Color.rgb(", "Color.parseColor(")
         const val CORNERS = "RoundedCornerShape("
+        val THEME_BYPASS_PATTERN = Regex("""\b(?:PubkyMapsTheme\s*[({]|isSystemInDarkTheme\s*\()""")
+        val WHITESPACE = Regex("""\s+""")
     }
 }

@@ -1,6 +1,7 @@
 package to.pubky.maps.android
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Rule
 import org.junit.Test
@@ -8,6 +9,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.map.MapLayersUi
+import to.pubky.maps.map.MapSearch
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.update.UpdateDialog
 import to.pubky.maps.update.UpdateDialogHost
@@ -24,6 +30,7 @@ private const val TABLET_DARK = "w1280dp-h800dp-night-mdpi"
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@OptIn(ExperimentalRoborazziApi::class)
 class UpdateCheckingScreenshotTest {
     @get:Rule
     val compose = createComposeRule()
@@ -32,7 +39,10 @@ class UpdateCheckingScreenshotTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             PubkyMapsTheme {
-                PlaceholderMap()
+                PlaceholderMap(
+                    search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
+                    layers = MapLayersUi(MapLayerChoice.atStart()),
+                )
                 UpdateDialogHost(
                     dialog = UpdateDialog.Checking,
                     onInstall = {},

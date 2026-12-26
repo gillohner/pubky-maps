@@ -61,6 +61,7 @@ Maps, CoMaps and OsmAnd handle the same screen.
 - 2026-11-27 **In dark, the map's floating containers draw a 1 dp `outlineVariant` edge; the area picker's bar takes the search bar's container.** The default dark styles' lands differ, so a tone matched to one fades on the other, and the full outline role would frame every control in a bright line.
 - 2026-11-27 **The wide screen's search and place panels take the same edge in dark; the phone sheets have none.** The panels float over the map like the search bar, while the sheets are anchored to the screen's bottom, as Google Maps' dark sheets.
 - 2026-12-22 **In dark mode every dropdown menu takes the same 1 dp `outlineVariant` edge (`AppDropdownMenu`), while keeping `surfaceContainer`.** Without a shadow in dark mode, `surfaceContainer` (`#1D201F`) sat at 1.05:1 on a side panel or sheet (`#191C1B`), 1.13:1 on a list page (`#101413`) and 1.15:1 on the phone search page (`#272B2A`), leaving the recent-search Remove menu and More menus without a visible boundary; the 1 dp `outlineVariant` edge reaches 1.54:1 to 1.99:1 against those surfaces, matching the floating controls and side panels.
+- 2026-12-26 **Production UI enters the theme only through `AppTheme` (`ThemeLiteralsTest` rejects `PubkyMapsTheme` and `isSystemInDarkTheme` outside `App.kt` and `Theme.kt`), and system bar icon contrast is verified through `applyAppSystemBars` (`enableEdgeToEdge`).** A production screen calling `PubkyMapsTheme` directly would silently ignore Settings > Theme when the app's theme differs from the phone's.
 
 ## Redesign
 
