@@ -1821,17 +1821,19 @@ class TransitDirectionsTest {
         }
         compose.waitForIdle()
 
-        // Trip list shows tight change, Stop C for bus, and Today label
-        compose.onNodeWithText("Tight: 4 min to change, 4 min walk").assertIsDisplayed()
+        // Trip list shows "Tight change", Stop C for bus, and Today label
+        compose.onNodeWithText("Tight change").assertIsDisplayed()
+        compose.onNodeWithText("Tight: 4 min for 330 m").assertDoesNotExist()
         compose.onAllNodesWithText("From Kriens · Stop\u00A0C")[0].assertIsDisplayed()
 
-        // Open trip page
-        compose.onNodeWithText("Tight: 4 min to change, 4 min walk").performClick()
+        // Open trip page: no top banner, one tight-change row with plain Next safer trip button
+        compose.onNodeWithText("Tight change").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("Today 16:50 → 17:20").assertIsDisplayed()
-        compose.onNodeWithText("Tight connection").assertIsDisplayed()
-        compose.onNodeWithText("Tight: 4 min to change, 4 min walk").assertIsDisplayed()
+        compose.onNodeWithText("Tight connection").assertDoesNotExist()
+        compose.onNodeWithText("Less than 2 min to spare at the change.").assertDoesNotExist()
+        compose.onNodeWithText("Tight: 4 min for 330 m").assertIsDisplayed()
         compose.onNodeWithText("Stop\u00A0C").assertIsDisplayed()
         compose.onNodeWithText("Pl.\u00A011").assertIsDisplayed()
         compose.onNodeWithText("Verkehrsbetriebe Luzern").assertDoesNotExist()
@@ -1839,10 +1841,148 @@ class TransitDirectionsTest {
         compose.onNodeWithContentDescription("Occupancy: 1st class low, 2nd class medium").assertIsDisplayed()
 
         // One tap switches to safer trip, where low/low occupancy hides the people icon
-        compose.onNodeWithText("Next safer option · 17:10").performClick()
+        compose.onNodeWithText("Next safer trip · 17:10").performClick()
         compose.waitForIdle()
         assertEquals(1, status.selectedIndex)
         compose.onNodeWithContentDescription("Occupancy: 1st class low, 2nd class low").assertDoesNotExist()
+    }
+
+    @Test
+    fun stayOnBoardInterlinedLegShowsCalmRowAndTightWithoutLaterSaferHidesLoadLater() {
+        val bus1 =
+            TransitLeg(
+                mode = TransitLegMode.Bus,
+                routeShortName = "1",
+                routeLongName = null,
+                routeColorHex = "6a1b9a",
+                routeTextColorHex = "ffffff",
+                headsign = "Luzern",
+                agencyName = "vbl",
+                from =
+                    TransitStopPoint(
+                        "Kriens",
+                        luzern,
+                        track = "C",
+                        time = Instant.parse("2026-12-25T15:50:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Luzern",
+                        luzern,
+                        time = Instant.parse("2026-12-25T16:02:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T16:02:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 720,
+                distanceMeters = null,
+                points = listOf(luzern, luzern),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val bus2Interlined =
+            bus1.copy(
+                routeShortName = "7",
+                from =
+                    TransitStopPoint(
+                        "Luzern",
+                        luzern,
+                        time = Instant.parse("2026-12-25T16:02:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Biregghof",
+                        zurich,
+                        time = Instant.parse("2026-12-25T16:12:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T16:12:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                interlineWithPreviousLeg = true,
+            )
+        val walk326 =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Biregghof", zurich, timeZoneId = "Europe/Zurich"),
+                to = TransitStopPoint("Bahnhof", zurich, timeZoneId = "Europe/Zurich"),
+                durationSeconds = 240,
+                distanceMeters = 326.0,
+                points = listOf(zurich, zurich),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val train =
+            bus1.copy(
+                mode = TransitLegMode.Rail,
+                routeShortName = "S3",
+                from =
+                    TransitStopPoint(
+                        "Bahnhof",
+                        zurich,
+                        track = "11",
+                        time = Instant.parse("2026-12-25T16:16:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Merlischachen",
+                        zurich,
+                        time = Instant.parse("2026-12-25T16:30:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T16:30:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+            )
+        val earlierTrain =
+            train.copy(
+                from = train.from.copy(time = Instant.parse("2026-12-25T15:20:00Z")),
+                to = train.to.copy(arrivalTime = Instant.parse("2026-12-25T16:00:00Z")),
+            )
+        val earlierSafe =
+            TransitItinerary(
+                id = "earlier-safe",
+                startTime = Instant.parse("2026-12-25T15:20:00Z"),
+                endTime = Instant.parse("2026-12-25T16:00:00Z"),
+                durationSeconds = 2400,
+                transfers = 0,
+                legs = listOf(earlierTrain),
+            )
+        val trip =
+            TransitItinerary(
+                id = "interline-tight",
+                startTime = Instant.parse("2026-12-25T15:50:00Z"),
+                endTime = Instant.parse("2026-12-25T16:30:00Z"),
+                durationSeconds = 2400,
+                transfers = 1,
+                legs = listOf(bus1, bus2Interlined, walk326, train),
+            )
+        val plan =
+            TransitPlan(
+                itineraries = listOf(earlierSafe, trip),
+                nextCursor = "LATER|1",
+                server = "https://api.transitous.org",
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    transitUi(status = RouteStatus.TransitFound(plan, selectedIndex = 1, tripPageOpen = true)),
+                    stop = SheetStop.Full,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Stay on board").assertIsDisplayed()
+        compose.onNodeWithText("Tight: 4 min for 330 m").assertIsDisplayed()
+        compose.onNodeWithText("Next safer trip", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Load later trips").assertDoesNotExist()
     }
 
     @Test

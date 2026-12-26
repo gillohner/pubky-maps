@@ -172,6 +172,7 @@ data class TransitLeg(
     val tripId: String? = null,
     val tripShortName: String? = null,
     val occupancy: TransitOccupancy? = null,
+    val interlineWithPreviousLeg: Boolean = false,
 ) {
     val isTransit: Boolean get() = mode.isTransit
 
@@ -306,19 +307,17 @@ data class TransitPlan(
     val server: String,
     val enrichedBySwiss: Boolean = false,
 ) {
-    /** Index of the earliest non-disrupted, non-tight itinerary departing at or after [fromIndex], else any non-tight one. */
+    /** Index of the earliest loaded later, non-disrupted, non-tight itinerary departing after [fromIndex]. */
     fun nextSaferOptionIndex(fromIndex: Int): Int? {
         val current = itineraries.getOrNull(fromIndex) ?: return null
-        val after =
-            itineraries.indices.firstOrNull { idx ->
-                idx != fromIndex &&
-                    !itineraries[idx].isDisrupted &&
-                    !itineraries[idx].hasTightConnection &&
-                    itineraries[idx].startTime >= current.startTime
-            }
-        if (after != null) return after
+        val currentDep = current.displayEndpoints().first
         return itineraries.indices.firstOrNull { idx ->
-            idx != fromIndex && !itineraries[idx].isDisrupted && !itineraries[idx].hasTightConnection
+            val candidate = itineraries[idx]
+            val candidateDep = candidate.displayEndpoints().first
+            idx != fromIndex &&
+                !candidate.isDisrupted &&
+                !candidate.hasTightConnection &&
+                (candidateDep > currentDep || (candidateDep == currentDep && idx > fromIndex))
         }
     }
 
@@ -326,6 +325,11 @@ data class TransitPlan(
     fun nextViableOptionIndex(fromIndex: Int): Int? {
         nextSaferOptionIndex(fromIndex)?.let { return it }
         val current = itineraries.getOrNull(fromIndex) ?: return null
+        val saferEarlier =
+            itineraries.indices.firstOrNull { idx ->
+                idx != fromIndex && !itineraries[idx].isDisrupted && !itineraries[idx].hasTightConnection
+            }
+        if (saferEarlier != null) return saferEarlier
         val after =
             itineraries.indices.firstOrNull { idx ->
                 idx != fromIndex && !itineraries[idx].isDisrupted && itineraries[idx].startTime >= current.startTime
@@ -335,8 +339,8 @@ data class TransitPlan(
     }
 }
 
-/** Spare seconds below which a connection is flagged as tight (`< 2 min`). */
-internal const val TIGHT_TRANSFER_SPARE_SECONDS = 120L
+/** Walking speed used to judge whether a transfer walk leaves enough time (`1.2 m/s`). */
+private const val TIGHT_WALK_SPEED_MPS = 1.2
 
 /** Change/transfer details between two consecutive transit legs ([fromLeg] -> [toLeg]). */
 data class TransitTransferInfo(
@@ -347,9 +351,23 @@ data class TransitTransferInfo(
     val missedConnection: Boolean,
     val tightConnection: Boolean = false,
     val walkMinutes: Int? = null,
+    val stayOnBoard: Boolean = false,
 )
 
-/** Computes transfer wait times, missed connections, and tight connections (< 2 min spare) in [itinerary]. */
+private fun walkNeedSeconds(walk: TransitLeg): Double {
+    val distance = walk.distanceMeters
+    return if (distance != null && distance >= 0.0) {
+        distance / TIGHT_WALK_SPEED_MPS
+    } else {
+        walk.durationSeconds.coerceAtLeast(0L).toDouble()
+    }
+}
+
+/**
+ * Computes transfer wait times, stay-on-board interlined pairs, missed connections, and tight
+ * connections (`diffSec < walkNeedSec` where `walkNeedSec` is `distanceMeters / 1.2` or
+ * `durationSeconds` without a distance, `0` without a walk leg) in [itinerary].
+ */
 fun itineraryTransfers(itinerary: TransitItinerary): List<TransitTransferInfo> {
     val legs = itinerary.legs
     val transitIndices = legs.indices.filter { legs[it].isTransit }
@@ -360,23 +378,45 @@ fun itineraryTransfers(itinerary: TransitItinerary): List<TransitTransferInfo> {
             val toIdx = transitIndices[k + 1]
             val prev = legs[fromIdx]
             val next = legs[toIdx]
-            val walk = legs.subList(fromIdx + 1, toIdx).firstOrNull { !it.isTransit }
             val prevArr = prev.to.expectedArrivalTime
             val nextDep = next.from.expectedTime
             val diffSec = if (prevArr != null && nextDep != null) (nextDep - prevArr).inWholeSeconds else null
             val changeMinutes = diffSec?.let { (it / 60.0).roundToInt() }
+            if (next.interlineWithPreviousLeg) {
+                add(
+                    TransitTransferInfo(
+                        fromLegIndex = fromIdx,
+                        toLegIndex = toIdx,
+                        walkLeg = null,
+                        changeMinutes = changeMinutes,
+                        missedConnection = false,
+                        tightConnection = false,
+                        walkMinutes = null,
+                        stayOnBoard = true,
+                    ),
+                )
+                continue
+            }
+            val betweenWalks = legs.subList(fromIdx + 1, toIdx).filter { !it.isTransit }
+            val walk = betweenWalks.firstOrNull()
+            val walkNeedSec = betweenWalks.sumOf(::walkNeedSeconds)
+            val walkDurationSec = betweenWalks.sumOf { it.durationSeconds.coerceAtLeast(0L) }.toDouble()
+            val missedThresholdSec = if (betweenWalks.isEmpty()) 0.0 else minOf(walkDurationSec, walkNeedSec)
             val anyCancelled = prev.cancelled || prev.to.cancelled || next.cancelled || next.from.cancelled
             val missed =
                 !anyCancelled &&
                     diffSec != null &&
-                    (diffSec < 0L || (walk != null && walk.durationSeconds >= 60L && diffSec < walk.durationSeconds))
-            val walkSec = walk?.durationSeconds?.coerceAtLeast(0L) ?: 0L
+                    (diffSec < 0L || diffSec < missedThresholdSec)
             val walkMinutes =
                 walk
                     ?.takeIf { it.durationSeconds >= 60L || (it.distanceMeters ?: 0.0) >= 50.0 }
                     ?.let { (it.durationSeconds / 60.0).roundToInt().coerceAtLeast(1) }
-            val spareSec = diffSec?.minus(walkSec)
-            val tight = !anyCancelled && !missed && spareSec != null && spareSec < TIGHT_TRANSFER_SPARE_SECONDS
+            val tight =
+                !anyCancelled &&
+                    !missed &&
+                    diffSec != null &&
+                    betweenWalks.isNotEmpty() &&
+                    diffSec < walkNeedSec
             add(
                 TransitTransferInfo(
                     fromLegIndex = fromIdx,
@@ -590,6 +630,7 @@ private fun parseMotisLeg(
         cancelled = obj.bool("cancelled") == true,
         tripId = obj.str("tripId"),
         tripShortName = obj.str("tripShortName"),
+        interlineWithPreviousLeg = obj.bool("interlineWithPreviousLeg") == true,
     )
 }
 
@@ -1070,9 +1111,9 @@ fun formatTransitTimeChoiceClock(
 }
 
 /**
- * Formats trip header times (`"14:05 → 14:50"`, `"Today 16:51 → 17:45"`, `"Tomorrow 08:18 → 09:12"`).
- * Includes `"Today"` when the trip departs at least 1 hour after [now] (or when an explicit future
- * time was chosen), and `"Tomorrow"` / weekday when on another calendar day.
+ * Formats trip header times (`"14:05 → 14:50"`, `"Today 16:51 → 17:45"`, `"Tomorrow 08:18 → 09:12"`,
+ * `"23:40 → Sun 00:15"`). Shares [transitCardDayLabel] and [formatTransitClock] with the trip card
+ * so over-midnight and future-day trips match everywhere.
  */
 fun formatTransitHeaderTimes(
     departure: Instant,
@@ -1081,23 +1122,11 @@ fun formatTransitHeaderTimes(
     now: Instant,
     explicitTime: Boolean = false,
 ): String {
-    val refDate = now.toLocalDateTime(zone).date
-    val depDt = departure.toLocalDateTime(zone)
-    val arrDt = arrival.toLocalDateTime(zone)
-    val depHhmm = "${depDt.hour.toString().padStart(2, '0')}:${depDt.minute.toString().padStart(2, '0')}"
-    val arrHhmm = "${arrDt.hour.toString().padStart(2, '0')}:${arrDt.minute.toString().padStart(2, '0')}"
-    val minsAhead = (departure - now).inWholeMinutes
-    val sayToday = depDt.date == refDate && (minsAhead >= 60L || (explicitTime && minsAhead >= 15L))
-    val depPrefix = transitDayPrefix(depDt.date, refDate, includeToday = sayToday)
-    val arrPrefix =
-        if (arrDt.date == depDt.date) {
-            null
-        } else {
-            transitDayPrefix(arrDt.date, refDate, includeToday = true)
-        }
-    val depPart = if (depPrefix != null) "$depPrefix $depHhmm" else depHhmm
-    val arrPart = if (arrPrefix != null) "$arrPrefix $arrHhmm" else arrHhmm
-    return "$depPart → $arrPart"
+    val depPrefix = transitCardDayLabel(departure, zone, now, explicitTime)
+    val depClock = formatTransitClock(departure, zone, reference = null)
+    val arrText = formatTransitClock(arrival, zone, reference = departure)
+    val depPart = if (depPrefix != null) "$depPrefix $depClock" else depClock
+    return "$depPart → $arrText"
 }
 
 /**

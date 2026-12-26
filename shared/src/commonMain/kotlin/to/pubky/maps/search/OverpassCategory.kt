@@ -11,7 +11,6 @@ import to.pubky.maps.offline.overpassRecords
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OverpassCellAnswer
 import to.pubky.maps.place.fetchOverpassCell
-import to.pubky.maps.place.isBareHouseNumber
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.cos
@@ -380,16 +379,14 @@ internal fun parseOverpassCategoryResult(
                 idx >= 0 && cells[BASE_COLS + idx].trim() == tag.value
             } ?: category.tags.first()
         val categoryLabel = categoryOf(matchedTag.key, matchedTag.value, photonType = null)
-        val streetLine = street?.let { listOfNotNull(it, houseNumber ?: rawName.takeIf(::isBareHouseNumber)).joinToString(" ") }
         val title =
             rawName
-                .takeUnless { isBareHouseNumber(it) && streetLine != null }
-                .orEmpty()
                 .ifEmpty { brand }
                 .ifEmpty { operator }
-                .ifEmpty { streetLine.orEmpty() }
                 .ifEmpty { if (category.allowsUnnamed) categoryLabel.orEmpty() else "" }
         if (title.isEmpty()) continue
+
+        val streetLine = street?.let { listOfNotNull(it, houseNumber).joinToString(" ") }
         val town = listOfNotNull(postcode, city).joinToString(" ").ifEmpty { null }
         val address =
             listOfNotNull(streetLine, town)

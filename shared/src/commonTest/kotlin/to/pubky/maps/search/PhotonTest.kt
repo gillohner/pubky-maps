@@ -158,6 +158,68 @@ class PhotonTest {
                         "countrycode": "CH"
                       },
                       "geometry": { "type": "Point", "coordinates": [8.025, 46.621] }
+                    },
+                    {
+                      "type": "Feature",
+                      "properties": {
+                        "osm_type": "N",
+                        "osm_id": 9001,
+                        "osm_key": "amenity",
+                        "osm_value": "restaurant",
+                        "type": "house",
+                        "housenumber": "5",
+                        "name": "22",
+                        "street": "Bahnhofstrasse",
+                        "city": "Zürich",
+                        "postcode": "8001",
+                        "countrycode": "CH"
+                      },
+                      "geometry": { "type": "Point", "coordinates": [8.539, 47.371] }
+                    },
+                    {
+                      "type": "Feature",
+                      "properties": {
+                        "osm_type": "N",
+                        "osm_id": 9002,
+                        "osm_key": "highway",
+                        "osm_value": "bus_stop",
+                        "type": "other",
+                        "name": "4",
+                        "street": "Bahnhofstrasse",
+                        "city": "Zürich",
+                        "countrycode": "CH"
+                      },
+                      "geometry": { "type": "Point", "coordinates": [8.539, 47.372] }
+                    },
+                    {
+                      "type": "Feature",
+                      "properties": {
+                        "osm_type": "W",
+                        "osm_id": 9003,
+                        "osm_key": "building",
+                        "osm_value": "house",
+                        "type": "house",
+                        "housenumber": "5",
+                        "name": "22",
+                        "street": "Bahnhofstrasse",
+                        "city": "Zürich",
+                        "postcode": "8001",
+                        "countrycode": "CH"
+                      },
+                      "geometry": { "type": "Point", "coordinates": [8.539, 47.373] }
+                    },
+                    {
+                      "type": "Feature",
+                      "properties": {
+                        "osm_type": "N",
+                        "osm_id": 9004,
+                        "type": "other",
+                        "name": "22",
+                        "street": "Bahnhofstrasse",
+                        "city": "Zürich",
+                        "countrycode": "CH"
+                      },
+                      "geometry": { "type": "Point", "coordinates": [8.539, 47.374] }
                     }
                   ]
                 }
@@ -168,5 +230,11 @@ class PhotonTest {
         assertEquals("Seestrasse 22a", withHouseNumber[1].title)
         assertEquals("6403 Küssnacht", withHouseNumber[1].address)
         assertEquals("22", withHouseNumber[2].title)
+        assertEquals("22", withHouseNumber[3].title)
+        assertEquals("Bahnhofstrasse 5, 8001 Zürich", withHouseNumber[3].address)
+        assertEquals("4", withHouseNumber[4].title)
+        assertEquals("22", withHouseNumber[5].title)
+        assertEquals("Bahnhofstrasse 5, 8001 Zürich", withHouseNumber[5].address)
+        assertEquals("22", withHouseNumber[6].title)
     }
 }

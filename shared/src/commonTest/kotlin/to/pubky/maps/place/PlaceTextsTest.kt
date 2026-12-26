@@ -1001,7 +1001,6 @@ class PlaceTextsTest {
     }
 
     @Test
-<<<<<<< HEAD
     fun fileDescriptionSuppressesRepeatedLinkedSummaryOnceCardAnswers() {
         fun linkedRef(description: String?) =
             PlaceRef(
@@ -1223,6 +1222,152 @@ class PlaceTextsTest {
                 keptDetails = KeptDetails(mapOf("addr:street" to "Rigistrasse", "addr:housenumber" to "22"), 1_000L),
             )
         assertEquals("Rigistrasse 22", offlineKeptFactsWithoutCard.title)
->>>>>>> b2885dd6 (feat(transit): calm box-free trip timeline, tight changes, and street-numbered names)
+
+        // Restaurant "22" and bus stop "4" keep their real numeric names.
+        val restaurant22 =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/9001",
+                        name = "22",
+                        point = point,
+                        osm = OsmId(OsmType.Node, 9001),
+                        source = PlaceSource.Map,
+                        category = "Restaurant",
+                        address = "Bahnhofstrasse 5, 8001 Zürich",
+                    ),
+                card =
+                    bareCardWithFacts.card!!.copy(
+                        uri = "https://www.openstreetmap.org/node/9001",
+                        name = "22",
+                        type = "Restaurant",
+                        category = "amenity/restaurant",
+                        address = "Bahnhofstrasse 22, 8001 Zürich",
+                        facts = mapOf("amenity" to "restaurant", "addr:street" to "Bahnhofstrasse", "addr:housenumber" to "22"),
+                    ),
+            )
+        assertEquals("22", restaurant22.place.title)
+        assertEquals("22", restaurant22.title)
+
+        val busStop4 =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/9002",
+                        name = "4",
+                        point = point,
+                        osm = OsmId(OsmType.Node, 9002),
+                        source = PlaceSource.Map,
+                        category = "Bus stop",
+                        address = "Bahnhofstrasse 4, 8001 Zürich",
+                    ),
+                card =
+                    bareCardWithFacts.card!!.copy(
+                        uri = "https://www.openstreetmap.org/node/9002",
+                        name = "4",
+                        type = "BusStop",
+                        category = "highway/bus_stop",
+                        address = "Bahnhofstrasse 4, 8001 Zürich",
+                        facts = mapOf("highway" to "bus_stop", "addr:street" to "Bahnhofstrasse", "addr:housenumber" to "4"),
+                    ),
+            )
+        assertEquals("4", busStop4.place.title)
+        assertEquals("4", busStop4.title)
+
+        // Building "22" with addr:housenumber = "5" (not matching "22") keeps "22".
+        val building22AtNumber5 =
+            bareCardWithFacts.copy(
+                card =
+                    bareCardWithFacts.card!!.copy(
+                        facts = mapOf("addr:street" to "Bahnhofstrasse", "addr:housenumber" to "5"),
+                    ),
+            )
+        assertEquals("22", building22AtNumber5.title)
+
+        // Tapped vector-tile POI features keep numeric names for POIs/stops and resolve bare building numbers.
+        assertEquals(
+            "22",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90010,
+                    properties =
+                        mapOf(
+                            "name" to "22",
+                            "amenity" to "restaurant",
+                            "addr:street" to "Bahnhofstrasse",
+                            "addr:housenumber" to "5",
+                        ),
+                    point = point,
+                )?.name,
+        )
+        assertEquals(
+            "4",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90020,
+                    properties =
+                        mapOf(
+                            "name" to "4",
+                            "class" to "bus",
+                            "subclass" to "bus_stop",
+                            "addr:street" to "Bahnhofstrasse",
+                            "addr:housenumber" to "4",
+                        ),
+                    point = point,
+                )?.name,
+        )
+        assertEquals(
+            "Bahnhofstrasse 22",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90030,
+                    properties =
+                        mapOf(
+                            "name" to "22",
+                            "building" to "house",
+                            "addr:street" to "Bahnhofstrasse",
+                            "addr:housenumber" to "22",
+                        ),
+                    point = point,
+                )?.name,
+        )
+        assertEquals(
+            "22",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90031,
+                    properties = mapOf("name" to "22", "building" to "house", "addr:street" to "Bahnhofstrasse", "addr:housenumber" to "5"),
+                    point = point,
+                )?.name,
+        )
+        assertEquals(
+            "Bahnhofstrasse 22",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90032,
+                    properties =
+                        mapOf(
+                            "name" to "22",
+                            "class" to "building",
+                            "subclass" to "yes",
+                            "addr:street" to "Bahnhofstrasse",
+                            "addr:housenumber" to "22",
+                        ),
+                    point = point,
+                )?.name,
+        )
+
+        // Restaurant mapped on a building way keeps its numeric name because schemaType is Restaurant.
+        assertEquals(
+            "22",
+            resolveAddressPlaceName(
+                name = "22",
+                street = "Bahnhofstrasse",
+                houseNumber = "22",
+                osmKey = "building",
+                osmValue = "yes",
+                schemaType = "Restaurant",
+            ),
+        )
     }
 }

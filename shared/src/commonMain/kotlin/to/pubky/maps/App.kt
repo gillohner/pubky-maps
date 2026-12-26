@@ -1249,15 +1249,32 @@ fun AppNavigation(
                                 val resolved =
                                     overture ?: card?.point?.let { pt ->
                                         val rawName = card.name ?: own.names[place]
+                                        val cardCategory =
+                                            card.category?.let { cat ->
+                                                val key = cat.substringBefore('/', "")
+                                                val value = cat.substringAfter('/', "")
+                                                to.pubky.maps.search
+                                                    .categoryOf(key.ifEmpty { null }, value.ifEmpty { null }, photonType = null)
+                                            } ?: card.type?.let {
+                                                to.pubky.maps.search
+                                                    .schemaTypeLabel(it)
+                                            }
                                         PlaceRef(
                                             uri = place,
                                             name =
                                                 to.pubky.maps.place
-                                                    .resolveStreetPlaceName(rawName, card.address, card.facts),
+                                                    .resolveAddressPlaceName(
+                                                        name = rawName,
+                                                        address = card.address,
+                                                        facts = card.facts,
+                                                        category = card.category,
+                                                        schemaType = card.type,
+                                                    ),
                                             point = pt,
                                             osm = osmIdFromUrl(place),
                                             source = PlaceSource.Pinakes,
                                             address = card.address,
+                                            category = cardCategory,
                                         )
                                     }
                                 if (resolved != null) {

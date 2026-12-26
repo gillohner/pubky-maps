@@ -995,7 +995,8 @@ class TransitTest {
                 realTime = false,
                 cancelled = false,
             )
-        val walk4 =
+        // Gil's case: 17:02 -> 17:06 (240 s), 326 m walk needs 272 s at 1.2 m/s -> tight, not missed.
+        val walk326 =
             TransitLeg(
                 mode = TransitLegMode.Walk,
                 routeShortName = null,
@@ -1007,7 +1008,7 @@ class TransitTest {
                 from = TransitStopPoint("Luzern", p),
                 to = TransitStopPoint("Luzern Bahnhof", p),
                 durationSeconds = 240,
-                distanceMeters = 330.0,
+                distanceMeters = 326.0,
                 points = listOf(p, p),
                 intermediateStops = emptyList(),
                 realTime = false,
@@ -1027,7 +1028,7 @@ class TransitTest {
                 endTime = Instant.parse("2026-12-26T17:20:00Z"),
                 durationSeconds = 1800,
                 transfers = 1,
-                legs = listOf(bus, walk4, trainAt06),
+                legs = listOf(bus, walk326, trainAt06),
             )
         val info0 = itineraryTransfers(tightTrip).single()
         assertFalse(info0.missedConnection)
@@ -1036,23 +1037,122 @@ class TransitTest {
         assertEquals(4, info0.walkMinutes)
         assertTrue(tightTrip.hasTightConnection)
 
-        // 1 min spare (5 min change, 4 min walk) -> still tight
+        // 272 s needed for 326 m: 5 min (300 s) is enough -> NOT tight (no extra spare minutes on top).
         val trainAt07 = trainAt06.copy(from = trainAt06.from.copy(time = Instant.parse("2026-12-26T17:07:00Z")))
-        assertTrue(tightTrip.copy(id = "tight-1", legs = listOf(bus, walk4, trainAt07)).hasTightConnection)
-
-        // 2 min spare (6 min change, 4 min walk) -> safe
-        val trainAt08 = trainAt06.copy(from = trainAt06.from.copy(time = Instant.parse("2026-12-26T17:08:00Z")))
-        val safeTrip =
+        val safeAt07 =
             tightTrip.copy(
-                id = "safe",
+                id = "safe-07",
                 startTime = Instant.parse("2026-12-26T17:00:00Z"),
-                legs = listOf(bus, walk4, trainAt08),
+                legs = listOf(bus, walk326, trainAt07),
             )
-        assertFalse(safeTrip.hasTightConnection)
+        assertFalse(safeAt07.hasTightConnection)
 
-        val plan = TransitPlan(listOf(tightTrip, tightTrip.copy(id = "tight-2"), safeTrip), server = "https://api.transitous.org")
-        assertEquals(2, plan.nextSaferOptionIndex(0))
-        assertEquals(2, plan.nextViableOptionIndex(0))
+        // 20 m change with MOTIS' 120 s minimum walk duration and a 1 min delay (60 s left) -> NOT missed, NOT tight.
+        val walk20m =
+            walk326.copy(
+                durationSeconds = 120,
+                distanceMeters = 20.0,
+            )
+        val busDelayed =
+            bus.copy(
+                to = bus.to.copy(arrivalTime = Instant.parse("2026-12-26T17:05:00Z")),
+            )
+        val shortChange =
+            tightTrip.copy(
+                id = "short-20m",
+                legs = listOf(busDelayed, walk20m, trainAt06),
+            )
+        assertFalse(shortChange.hasMissedConnection)
+        assertFalse(shortChange.hasTightConnection)
+
+        // Without a distance, the walk leg's durationSeconds is used; without a walk leg, 0 s.
+        val walkNoDist = walk326.copy(durationSeconds = 240, distanceMeters = null)
+        assertFalse(tightTrip.copy(id = "no-dist-ok", legs = listOf(bus, walkNoDist, trainAt06)).hasTightConnection)
+        assertTrue(
+            tightTrip
+                .copy(
+                    id = "no-dist-missed",
+                    legs =
+                        listOf(
+                            bus,
+                            walkNoDist,
+                            trainAt06.copy(from = trainAt06.from.copy(time = Instant.parse("2026-12-26T17:05:00Z"))),
+                        ),
+                ).hasMissedConnection,
+        )
+        assertFalse(tightTrip.copy(id = "no-walk", legs = listOf(bus, trainAt06)).hasTightConnection)
+
+        // Interlined through-running pair is never tight or missed and is marked stayOnBoard.
+        val stayOnBoardTrip =
+            tightTrip.copy(
+                id = "stay-on-board",
+                legs =
+                    listOf(
+                        bus,
+                        trainAt06.copy(
+                            from = trainAt06.from.copy(time = Instant.parse("2026-12-26T17:01:00Z")),
+                            interlineWithPreviousLeg = true,
+                        ),
+                    ),
+            )
+        val stayInfo = itineraryTransfers(stayOnBoardTrip).single()
+        assertTrue(stayInfo.stayOnBoard)
+        assertFalse(stayInfo.tightConnection)
+        assertFalse(stayInfo.missedConnection)
+        assertFalse(stayOnBoardTrip.hasTightConnection)
+        assertFalse(stayOnBoardTrip.hasMissedConnection)
+
+        // nextSaferOptionIndex picks only a later loaded safer trip, never an earlier one.
+        val earlierSafe = safeAt07.copy(id = "earlier-safe", startTime = Instant.parse("2026-12-26T16:30:00Z"))
+        val onlyEarlierPlan = TransitPlan(listOf(earlierSafe, tightTrip), server = "https://api.transitous.org")
+        assertNull(onlyEarlierPlan.nextSaferOptionIndex(1))
+        assertEquals(0, onlyEarlierPlan.nextViableOptionIndex(1))
+
+        val plan = TransitPlan(listOf(earlierSafe, tightTrip, safeAt07), server = "https://api.transitous.org")
+        assertEquals(2, plan.nextSaferOptionIndex(1))
+        assertEquals(2, plan.nextViableOptionIndex(1))
+    }
+
+    @Test
+    fun parsesInterlineWithPreviousLegFromMotisPlan() {
+        val json =
+            """
+            {
+              "itineraries": [
+                {
+                  "startTime": "2026-12-26T17:00:00Z",
+                  "endTime": "2026-12-26T17:30:00Z",
+                  "duration": 1800,
+                  "transfers": 0,
+                  "legs": [
+                    {
+                      "mode": "BUS",
+                      "routeShortName": "1",
+                      "from": {"name": "A", "lat": 47.0, "lon": 8.3, "departure": "2026-12-26T17:00:00Z"},
+                      "to": {"name": "B", "lat": 47.02, "lon": 8.31, "arrival": "2026-12-26T17:15:00Z"},
+                      "duration": 900,
+                      "interlineWithPreviousLeg": false
+                    },
+                    {
+                      "mode": "BUS",
+                      "routeShortName": "2",
+                      "from": {"name": "B", "lat": 47.02, "lon": 8.31, "departure": "2026-12-26T17:15:00Z"},
+                      "to": {"name": "C", "lat": 47.05, "lon": 8.35, "arrival": "2026-12-26T17:30:00Z"},
+                      "duration": 900,
+                      "interlineWithPreviousLeg": true
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val trip = parseMotisPlan(json, "https://api.transitous.org").itineraries.single()
+        assertFalse(trip.legs[0].interlineWithPreviousLeg)
+        assertTrue(trip.legs[1].interlineWithPreviousLeg)
+        val transfer = itineraryTransfers(trip).single()
+        assertTrue(transfer.stayOnBoard)
+        assertFalse(transfer.tightConnection)
+        assertFalse(transfer.missedConnection)
     }
 
     @Test
@@ -1128,5 +1228,12 @@ class TransitTest {
         val tomorrowArr = Instant.parse("2026-12-27T08:12:00Z") // 09:12 CET
         assertEquals("Tomorrow 08:18 → 09:12", formatTransitHeaderTimes(tomorrowDep, tomorrowArr, zurich, now))
         assertEquals("Tomorrow 08:18", formatTransitTimeChoiceClock(tomorrowDep, zurich, now))
+
+        // Over-midnight trip matches the card's weekday clock ("Sun 00:15") instead of "Tomorrow 00:15".
+        val lateNow = Instant.parse("2026-12-26T22:00:00Z") // 23:00 CET (Sat)
+        val lateDep = Instant.parse("2026-12-26T22:40:00Z") // 23:40 CET (Sat)
+        val midnightArr = Instant.parse("2026-12-26T23:15:00Z") // 00:15 CET (Sun)
+        assertEquals("Sun 00:15", formatTransitClock(midnightArr, zurich, reference = lateDep))
+        assertEquals("23:40 → Sun 00:15", formatTransitHeaderTimes(lateDep, midnightArr, zurich, lateNow))
     }
 }

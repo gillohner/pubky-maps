@@ -108,15 +108,34 @@ internal fun formatStopVehicles(vehicles: List<StopVehicle>): String {
     }
 }
 
-/** The page's title: the card's name, else what the place was opened as, replacing a bare house number with `"Street <number>"` when known. */
+/** The page's title: the card's name, else what the place was opened as, replacing a bare house number on an address/building with `"Street <number>"` when known. */
 val PlacePageState.title: String
     get() {
-        val raw = card?.name ?: place.title
-        if (!isBareHouseNumber(raw)) return raw
-        val resolved = resolveStreetPlaceName(raw, streetAddress, transitFacts())
-        if (resolved != null && !isBareHouseNumber(resolved)) return resolved
-        return place.title.takeUnless { isBareHouseNumber(it) || (place.name == null && place.query == null) }
-            ?: raw
+        val facts = transitFacts()
+        val resolvedCategory = card?.category ?: place.category
+        val cardOrPlaceName = card?.name ?: place.name
+        if (cardOrPlaceName != null) {
+            val resolved =
+                resolveAddressPlaceName(
+                    name = cardOrPlaceName,
+                    address = streetAddress,
+                    facts = facts,
+                    category = resolvedCategory,
+                    schemaType = card?.type,
+                )
+            if (resolved != null && !isBareHouseNumber(resolved)) return resolved
+            if (card != null &&
+                isBareHouseNumber(cardOrPlaceName) &&
+                isAddressOrBuildingPlace(facts = facts, category = resolvedCategory, schemaType = card.type) &&
+                facts["addr:housenumber"]?.trim()?.takeIf { it.isNotEmpty() }?.equals(cardOrPlaceName.trim(), ignoreCase = true) != false &&
+                !isBareHouseNumber(place.title) &&
+                (place.name != null || place.query != null)
+            ) {
+                return place.title
+            }
+            return resolved ?: cardOrPlaceName
+        }
+        return place.title
     }
 
 /**

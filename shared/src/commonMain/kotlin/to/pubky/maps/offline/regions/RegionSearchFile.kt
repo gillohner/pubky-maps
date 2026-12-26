@@ -527,10 +527,16 @@ internal class RegionSearchFile private constructor(
             val kind = kinds[row.kind]
             val streetName = row.street?.let(streets::get)
             val displayName =
-                if (to.pubky.maps.place
-                        .isBareHouseNumber(row.name) && streetName != null
-                ) {
-                    listOfNotNull(streetName, row.number ?: row.name).joinToString(" ")
+                if (kind != null && kind.key.isNotEmpty()) {
+                    to.pubky.maps.place
+                        .resolveAddressPlaceName(
+                            name = row.name,
+                            street = streetName,
+                            houseNumber = row.number,
+                            osmKey = kind.key,
+                            osmValue = kind.value,
+                            category = kind.category,
+                        ) ?: row.name
                 } else {
                     row.name
                 }

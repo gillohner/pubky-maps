@@ -23,10 +23,11 @@ a chosen start to any place.
 - Each trip card shows planned door-to-door start and arrival times in the stop's local time zone
   (including initial and trailing walks so the times match the duration and **Arrive by** shows
   when you reach the destination, with a day label when on another day or departing an hour or more
-  later), real-time delay in red, duration and number of changes, coloured line badges, walking time
-  to the stop, boarding platform (`Stop C` for bus/tram/ferry, `Pl. 11` for trains) and 1st/2nd
-  class occupancy where known. Fields that a feed does not provide (such as platforms outside
-  Switzerland/Germany or occupancy outside Switzerland) are left out.
+  later, matching the trip header across midnight with `"Sun 00:15"`), real-time delay in red,
+  duration and number of changes, coloured line badges, walking time to the stop, boarding platform
+  (`Stop C` for bus/tram/ferry, `Pl. 11` for trains) and 1st/2nd class occupancy where known. Fields
+  that a feed does not provide (such as platforms outside Switzerland/Germany or occupancy outside
+  Switzerland) are left out.
 - The selected trip is drawn on the map with dashed walking legs, transit legs in each line's own
   colour (lightened in dark mode for contrast) over a light or dark casing, small circles for
   intermediate stops and larger rings for boarding, alighting and transfer stops.
@@ -38,19 +39,26 @@ a chosen start to any place.
 ## Trip page and full vehicle run
 
 - The trip header shows the trip's times (including `"Today …"` when departing later and
-  `"Tomorrow …"` or weekday on another day), total duration and changes; a continuous, box-free
-  vertical timeline connects dotted walking/transfer segments with solid coloured transit lines.
+  `"Tomorrow …"` or weekday on another day, using the same day/clock rules as the trip card across
+  midnight), total duration and changes; a continuous, box-free vertical timeline connects dotted
+  walking/transfer segments with solid coloured transit lines.
 - Each leg lists its boarding and alighting times (with real-time delays in red), direction
   (`→ headsign`), line badge and train/line name, a small people icon on train legs with medium or
   high occupancy, and boarding/alighting platform (`Stop C` for bus/tram/ferry, `Pl. 11` for trains,
   highlighting changed platforms in red).
-- Transfers between transit legs show the change wait time and any transfer walk distance and time.
-  Walking distances follow [Distance](settings-and-servers.md#map) in Settings (`m`/`km`, `ft`/`mi` or `yd`/`mi`).
-- Cancelled transit legs, missed connections (arriving after the next leg departs or without enough
-  time for the transfer walk), and tight connections (less than two minutes to spare after the
-  transfer walk, `"Tight: 4 min to change, 4 min walk"`) are flagged in red on the trip card, on
-  the affected transfer, and in a banner at the top of the trip page with a one-tap **Next option**
-  or **Next safer option** button (or **Load later trips** when no later option is loaded yet).
+- Transfers between transit legs show the change wait time and any transfer walk distance and time,
+  or `"Stay on board"` when continuing on the same vehicle (`interlineWithPreviousLeg`). Walking
+  distances follow [Distance](settings-and-servers.md#map) in Settings (`m`/`km`, `ft`/`mi` or
+  `yd`/`mi`).
+- Cancelled transit legs and missed connections (arriving after the next leg departs or with less
+  time than the smaller of the planner's walk duration and `distance / 1.2 m/s`) are flagged in red
+  on the trip card, on the affected transfer, and in a banner at the top of the trip page with a
+  one-tap **Next option** button (or **Load later trips** when no later option is loaded yet).
+- Tight connections (not cancelled, missed, or stay-on-board, and with shorter change time than the
+  transfer walk needs at `1.2 m/s`, or the leg's walk duration when no distance is given) show
+  `"Tight change"` with a warning icon in the normal text colour on the trip card, and on the trip
+  page show `"Tight: 4 min for 330 m"` on the affected change row with a plain **Next safer trip**
+  button underneath when a later safer trip is already loaded.
 - Legs with intermediate stops show a plain-text `<N> stops` toggle (collapsed by default) listing
   every intermediate stop with arrival/departure times and platforms.
 - Tapping a leg's line badge row opens the full vehicle run from `/api/v5/trip` (cached in

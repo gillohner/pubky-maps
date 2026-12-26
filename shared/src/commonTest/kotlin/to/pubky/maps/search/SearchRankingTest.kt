@@ -649,6 +649,34 @@ class SearchRankingTest {
                 offline = listOf(offline),
             )
         assertEquals("Gotthardstrasse 22", ranked.single().place.title)
+
+        // A restaurant "22" keeps its numeric name even when Pinakes and Photon/offline carry an address.
+        val restaurantOsm = OsmId(OsmType.Node, 9001)
+        val restaurantOffline =
+            OfflinePlace(
+                name = "22",
+                osm = restaurantOsm,
+                key = "amenity",
+                value = "restaurant",
+                category = "Restaurant",
+                point = point,
+                address = "Bahnhofstrasse 5, 8001 Zürich",
+            )
+        val restaurantCard =
+            bareCard.copy(
+                uri = restaurantOsm.url,
+                name = "22",
+                type = "Restaurant",
+                osm = restaurantOsm,
+            )
+        assertEquals(
+            "22",
+            SearchRanking
+                .rank("22", Fixtures.oldTownArea, emptyList(), listOf(restaurantCard), offline = listOf(restaurantOffline))
+                .single()
+                .place
+                .title,
+        )
     }
 
     @Serializable

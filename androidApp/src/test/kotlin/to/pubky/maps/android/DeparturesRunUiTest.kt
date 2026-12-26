@@ -340,7 +340,13 @@ class DeparturesRunUiTest {
             ).performClick()
         assertEquals("Amsterdam, Dam", focused?.name)
 
-        compose.onNodeWithContentDescription("Open Centraal Station").performClick()
+        compose
+            .onNode(
+                SemanticsMatcher("OnClick label 'Open Centraal Station'") {
+                    it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open Centraal Station"
+                },
+            ).performScrollTo()
+            .performClick()
         assertEquals("Centraal Station", opened?.name)
 
         compose.onNodeWithContentDescription("Back to stop").performClick()
@@ -767,7 +773,13 @@ class DeparturesRunUiTest {
         compose.onNodeWithText("This stop", substring = true).assertIsDisplayed()
 
         // Open Stop B ("Centraal Station") out of the run.
-        compose.onNodeWithContentDescription("Open Centraal Station").performClick()
+        compose
+            .onNode(
+                SemanticsMatcher("OnClick label 'Open Centraal Station'") {
+                    it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open Centraal Station"
+                },
+            ).performScrollTo()
+            .performClick()
         compose.waitForIdle()
         assertNotNull(uiRef?.browsingDepartureStopState?.value)
         assertNull(servicesRef?.departures?.runState?.value)
@@ -864,7 +876,13 @@ class DeparturesRunUiTest {
         compose.waitUntil(5_000) { servicesRef?.departures?.runState?.value != null }
         compose.waitForIdle()
 
-        compose.onNodeWithContentDescription("Open Centraal Station").performClick()
+        compose
+            .onNode(
+                SemanticsMatcher("OnClick label 'Open Centraal Station'") {
+                    it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open Centraal Station"
+                },
+            ).performScrollTo()
+            .performClick()
         compose.waitForIdle()
         val browsedUri = uiRef?.browsingDepartureStopState?.value?.uri
         assertNotNull(browsedUri)
