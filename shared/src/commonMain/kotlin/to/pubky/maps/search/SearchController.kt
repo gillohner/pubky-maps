@@ -893,9 +893,11 @@ class SearchController(
                 scope.launch {
                     val found = keptDetails(listOf(osm))
                     if (found.hours.isEmpty() && found.facts.isEmpty()) return@launch
+                    var updatedPlace: PlaceRef? = null
                     _state.update { s ->
                         if (s.mode != SearchMode.Idle && s.results.size == 1 && s.results.single().place == place) {
                             val updated = s.results.single().withFacts(found.facts, found.hours, found.askedPlugs)
+                            if (updated.place != place) updatedPlace = updated.place
                             s.copy(
                                 results = listOf(updated),
                                 selected = s.selected?.takeIf { it.place == place }?.withFacts(found.facts, found.hours, found.askedPlugs),
@@ -904,6 +906,7 @@ class SearchController(
                             s
                         }
                     }
+                    updatedPlace?.let { recents.add(RecentSearch(entry.query, it)) }
                 }
         }
     }

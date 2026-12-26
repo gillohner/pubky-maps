@@ -5155,6 +5155,45 @@ class WriteControllerTest {
             assertEquals(listOf(f1, f2Concurrent), updated.attachments)
             assertEquals(listOf("Updated", "Other"), updated.attachmentAlts)
         }
+
+    @Test
+    fun rememberUpdatesGenericOrBusStopSummaryWhenRefinedToTramStop() =
+        runTest {
+            val stop = "https://www.openstreetmap.org/node/6841654483"
+            val damPoint = GeoPoint(52.3735426, 4.8936043)
+            phone.data = PhoneData(saved = listOf(PhoneSaved(stop, "Dam", 7L, damPoint, "Bus stop · Dam, Amsterdam")))
+            signedIn()
+            val writer = controller()
+            runCurrent()
+            // Also save to the homeserver store so KeptSummary.replacedBy is covered for both stores.
+            writer.save(WriteTarget(stop, "Dam", damPoint, summary = "Bus stop · Dam, Amsterdam"))
+            runCurrent()
+
+            writer.remember(
+                WriteTarget(stop, "Dam", damPoint, summary = "Tram stop · Dam, Amsterdam"),
+                setOf(stop),
+            )
+            runCurrent()
+            assertEquals(
+                "Tram stop · Dam, Amsterdam",
+                phone.data.saved
+                    .single()
+                    .summary,
+            )
+            assertEquals(KeptSummary("Tram stop · Dam, Amsterdam"), store.summaries()[stop])
+
+            // An address-less offline stop label never overwrites the existing address, and a tram stop does not revert to Bus stop.
+            writer.remember(WriteTarget(stop, "Dam", damPoint, summary = "Tram and bus stop"), setOf(stop))
+            writer.remember(WriteTarget(stop, "Dam", damPoint, summary = "Bus stop · Dam, Amsterdam"), setOf(stop))
+            runCurrent()
+            assertEquals(
+                "Tram stop · Dam, Amsterdam",
+                phone.data.saved
+                    .single()
+                    .summary,
+            )
+            assertEquals(KeptSummary("Tram stop · Dam, Amsterdam"), store.summaries()[stop])
+        }
 }
 
 private class MemoryCollectionCoverStore : CollectionCoverStore {

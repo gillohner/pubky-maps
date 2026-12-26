@@ -13,8 +13,8 @@ with its next departures, as Google Maps lists them on a stop's page.
 ## Which pages show departures
 
 - A place counts as a stop by its Pinakes card's OpenStreetMap category or schema.org type, else by
-  the kind the map or search named it (including `railway=subway`, `railway=light_rail` and
-  `railway=monorail`). Airports do not count.
+  the kind the map or search named it (including `railway=subway`, `railway=light_rail`,
+  `railway=monorail`, `railway=funicular` and `aerialway=station`). Airports do not count.
 - Inside the box around Switzerland and Liechtenstein (`45.81°..47.81° N`, `5.95°..10.50° E`, which
   takes in border towns such as Konstanz, Lörrach and Annecy), the app asks Opendata.ch's Transport
   API first and falls back to Transitous (MOTIS 2) when Opendata.ch fails or has no stop there.
@@ -29,17 +29,21 @@ with its next departures, as Google Maps lists them on a stop's page.
   whose modes do not fit the place (such as a bus stop for a `railway=*` station) sort after
   fitting or mode-less stops, followed by exact name before boundary name, fitting modes before
   mode-less stops, and nearest distance. When OpenStreetMap facts tag a platform with `tram`,
-  `bus`, `trolleybus`, `subway`, `train` or `ferry` = `yes`, matching follows all tagged modes
+  `light_rail`, `bus`, `trolleybus`, `subway`, `train`, `monorail`, `funicular`, `ferry` = `yes` or
+  `aerialway` = `yes` / `station`, matching follows all tagged modes
   rather than forcing `Bus stop` on combined platforms. MOTIS platforms sharing a `parentId` merge
   into one candidate using the same order, and a stop whose departures list is empty (including
   rows with `pickupType: NOT_ALLOWED` that only set down) is skipped for the next candidate.
 - On street-level stops and platforms (`Bus stop`, `Tram stop`, `Stop`, `Platform`, `Stop position`,
-  `Pole`), the kind line under the stop name reads `tram`, `bus`, `trolleybus`, `subway`, `train`
-  and `ferry` = `yes` tags from the card, or from kept offline details and search-carried tags when
+  `Pole`), the kind line under the stop name reads `tram`, `light_rail`, `bus`, `trolleybus`,
+  `subway`, `train`, `monorail`, `funicular` and `ferry` = `yes` (and `aerialway` = `yes` /
+  `station`) tags from the card, or from kept offline details and search-carried tags when
   the card brings no vehicle tags (`"Tram and bus stop"`, even when the card carries partial
-  OpenStreetMap details such as `wheelchair`). When
+  OpenStreetMap details such as `wheelchair`). Search rows, reopened recent searches and saved
+  place summaries read those same kept details (and loaded departures on the open page) so they
+  carry the specific stop kind too. When
   those tags are absent or list only a single mismatched mode (such as a `highway=bus_stop`
-  platform serving trams), the modes of the loaded departures update the kind on the page once
+  platform serving trams or cable cars), the modes of the loaded departures update the kind on the page once
   they arrive, and vehicles seen while the stop stays open keep their place in it. Rail, bus and
   ferry stations (`Station`, `Halt`, `Bus station`, `Ferry terminal`)
   keep their station category.

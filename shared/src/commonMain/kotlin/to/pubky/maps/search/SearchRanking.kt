@@ -11,6 +11,7 @@ import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.isAddressOrBuildingPlace
 import to.pubky.maps.place.isBareHouseNumber
 import to.pubky.maps.place.resolveAddressPlaceName
+import to.pubky.maps.place.stopCategoryLabel
 import kotlin.math.min
 
 /**
@@ -893,16 +894,17 @@ object SearchRanking {
     }
 }
 
-/** The category of a platform: a platform repeats any stop of its name. */
-private const val PLATFORM = "Platform"
+/** Generic transit stop markers whose rows repeat a stop or platform of the same name. */
+private val GENERIC_STOP_REPEAT_CATEGORIES = setOf("Platform", "Stop position", "Pole")
 
 /** Stops of one name and kind closer than this are one stop (its platforms and poles). */
 private const val SAME_STOP_METERS = 150.0
 
 /**
  * Drops a transit stop, platform or signpost that repeats a better ranked one of the same name and
- * category (a platform repeats any stop of its name) within [SAME_STOP_METERS]: OSM maps one stop as
- * several platforms and poles, map apps show the stop once. Places people use on Pubky always stay.
+ * category (a platform, stop position or pole repeats any transit stop of its name) within
+ * [SAME_STOP_METERS]: OSM maps one stop as several platforms, stop positions and poles, and map
+ * apps show the stop once. Places people use on Pubky always stay.
  */
 internal fun List<SearchResult>.withoutRepeatedStops(): List<SearchResult> {
     val kept = ArrayList<SearchResult>(size)
@@ -914,7 +916,17 @@ internal fun List<SearchResult>.withoutRepeatedStops(): List<SearchResult> {
                 point != null &&
                 kept.any { k ->
                     k.prominence == Prominence.Minor &&
-                        (k.place.category == row.place.category || PLATFORM in setOf(k.place.category, row.place.category)) &&
+                        (
+                            k.place.category == row.place.category ||
+                                (
+                                    k.kind == PlaceKind.Transit &&
+                                        row.kind == PlaceKind.Transit &&
+                                        (
+                                            k.place.category in GENERIC_STOP_REPEAT_CATEGORIES ||
+                                                row.place.category in GENERIC_STOP_REPEAT_CATEGORIES
+                                        )
+                                )
+                        ) &&
                         normalizeForMatch(k.place.title) == normalizeForMatch(row.place.title) &&
                         k.place.point?.let { distanceMeters(it, point) <= SAME_STOP_METERS } == true
                 }
@@ -1163,11 +1175,17 @@ internal fun SearchResult.withFacts(
     val details = if (merged.isEmpty()) osmDetails else OsmDetails.from(merged)
     val hour = openingHours ?: details?.openingHours ?: osm?.let(keptHours::get)
     val askedPlugs = place.askedPlugs || (osm != null && osm in keptAskedPlugs)
+    val category =
+        if (place.source == PlaceSource.Coordinates) {
+            place.category
+        } else {
+            stopCategoryLabel(place.category, merged) ?: place.category
+        }
     val nextPlace =
-        if (merged == place.facts && askedPlugs == place.askedPlugs) {
+        if (merged == place.facts && askedPlugs == place.askedPlugs && category == place.category) {
             place
         } else {
-            place.copy(facts = merged, askedPlugs = askedPlugs)
+            place.copy(facts = merged, askedPlugs = askedPlugs, category = category)
         }
     return if (nextPlace === place && hour == openingHours && details == osmDetails) {
         this

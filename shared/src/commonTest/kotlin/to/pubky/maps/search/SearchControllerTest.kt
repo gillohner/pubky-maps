@@ -62,6 +62,9 @@ class SearchControllerTest {
         /** Photon answers with no place. */
         var photonEmpty = false
 
+        /** Photon answers with these places in place of [fixture]'s. */
+        var photonPlaces: List<PhotonPlace>? = null
+
         /** Pinakes answers with these cards in place of [fixture]'s. */
         var pinakesCards: List<PinakesPlace>? = null
 
@@ -98,6 +101,7 @@ class SearchControllerTest {
             return when {
                 photonDown -> SourceAnswer.Unreachable
                 photonEmpty -> SourceAnswer.Answered(emptyList(), "p")
+                photonPlaces != null -> SourceAnswer.Answered(photonPlaces!!, "p")
                 else -> SourceAnswer.Answered(Fixtures.photon(fixture), "p")
             }
         }
@@ -168,17 +172,28 @@ class SearchControllerTest {
             }
         }
 
-    /** The opening hours the offline areas keep, by element; the elements each look-up asked for. */
+    /** The opening hours and OSM facts the offline areas keep, by element; the elements each look-up asked for. */
     private var keptHours: Map<OsmId, String> = emptyMap()
+    private var keptFacts: Map<OsmId, Map<String, String>> = emptyMap()
     private var keptHoursFail = false
     private var keptHoursDelay = 0L
     private val hoursAsked = ArrayList<Set<OsmId>>()
     private val hours =
-        KeptOpeningHours { elements ->
-            hoursAsked += elements.toSet()
-            if (keptHoursDelay > 0L) delay(keptHoursDelay)
-            if (keptHoursFail) error("the offline places db cannot be read")
-            keptHours.filterKeys { it in elements }
+        object : KeptOpeningHours {
+            override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> {
+                hoursAsked += elements.toSet()
+                if (keptHoursDelay > 0L) delay(keptHoursDelay)
+                if (keptHoursFail) error("the offline places db cannot be read")
+                return keptHours.filterKeys { it in elements }
+            }
+
+            override suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> {
+                if (keptFacts.isEmpty()) return emptyMap()
+                hoursAsked += elements.toSet()
+                if (keptHoursDelay > 0L) delay(keptHoursDelay)
+                if (keptHoursFail) error("the offline places db cannot be read")
+                return keptFacts.filterKeys { it in elements }
+            }
         }
 
     private fun TestScope.controller(viewer: String? = null) =
@@ -1489,6 +1504,79 @@ class SearchControllerTest {
             assertNull(
                 c.state.value.selected
                     ?.openingHours,
+            )
+        }
+
+    @Test
+    fun stopSearchRowAndRecentEntryUseKeptDetailsVehicleTagsWithoutNewRequest() =
+        runTest {
+            val stopOsm = OsmId(OsmType.Node, 9140785825)
+            val stopPoint = GeoPoint(52.37357, 4.89151)
+            search.pinakesEmpty = true
+            search.photonPlaces =
+                listOf(
+                    PhotonPlace(
+                        osm = stopOsm,
+                        name = "Dam",
+                        point = stopPoint,
+                        osmKey = "highway",
+                        osmValue = "bus_stop",
+                        type = null,
+                        street = null,
+                        houseNumber = null,
+                        postcode = null,
+                        city = "Amsterdam",
+                        state = null,
+                        country = "Netherlands",
+                        rank = 0,
+                    ),
+                )
+            keptFacts = mapOf(stopOsm to mapOf("tram" to "yes", "opening_hours" to "Mo-Su 05:00-24:00"))
+            val c = controller()
+            c.onQueryChange("Dam", area)
+            advanceUntilIdle()
+            val row =
+                c.state.value.results
+                    .single()
+            assertEquals("Tram stop", row.place.category)
+            assertEquals("Mo-Su 05:00-24:00", row.openingHours)
+
+            c.select(row)
+            assertEquals(
+                "Tram stop",
+                recents.entries.value
+                    .single()
+                    .place
+                    ?.category,
+            )
+
+            // Reopening an older recent stored as "Bus stop" upgrades result, selection, and stored recent from keptDetails.
+            val staleRecent = RecentSearch("Dam", row.place.copy(category = "Bus stop", facts = emptyMap()))
+            recents.clear()
+            recents.add(staleRecent)
+            c.close()
+            search.photonQueries.clear()
+            c.selectRecent(staleRecent, area)
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertEquals(
+                "Tram stop",
+                c.state.value.selected
+                    ?.place
+                    ?.category,
+            )
+            assertEquals(
+                "Tram stop",
+                c.state.value.results
+                    .single()
+                    .place.category,
+            )
+            assertEquals(
+                "Tram stop",
+                recents.entries.value
+                    .single()
+                    .place
+                    ?.category,
             )
         }
 

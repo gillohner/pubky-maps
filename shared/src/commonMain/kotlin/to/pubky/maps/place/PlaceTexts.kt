@@ -58,6 +58,66 @@ internal fun PlacePageState.transitFacts(): Map<String, String> {
     }
 }
 
+/**
+ * Returns the vehicle-specific label (`"Tram stop"`, `"Tram and bus stop"`, ...) when [baseCategory]
+ * is a street-level stop or platform and [facts] carry OSM transit vehicle tags, or null otherwise.
+ */
+internal fun stopCategoryLabel(
+    baseCategory: String?,
+    facts: Map<String, String>?,
+): String? {
+    if (baseCategory !in STOP_CATEGORY_BASES) return null
+    val osmModes = stopVehiclesFromFacts(facts)
+    if (osmModes.isEmpty()) return null
+    return formatStopVehicles(osmModes)
+}
+
+private val GENERIC_UNSPECIFIED_STOP_LABELS = setOf("Stop", "Platform", "Stop position", "Pole")
+private val STOP_VEHICLE_BY_LABEL: Map<String, StopVehicle> by lazy { StopVehicle.entries.associateBy { it.label.lowercase() } }
+
+private fun stopVehiclesFromLabel(label: String): List<StopVehicle>? {
+    if (!label.endsWith(" stop")) return null
+    val parts = label.removeSuffix(" stop").split(", ", " and ")
+    if (parts.isEmpty()) return null
+    return parts.map { STOP_VEHICLE_BY_LABEL[it.trim().lowercase()] ?: return null }
+}
+
+/**
+ * True when [current] is a street-level stop summary (`"Bus stop"`, `"Platform · ..."`) and
+ * [incoming] refines it to a specific vehicle stop label (`"Tram stop"`, `"Tram and bus stop"`, ...)
+ * without dropping an existing address suffix or downgrading `"Tram stop"` back to `"Bus stop"`.
+ */
+internal fun isRefinedStopSummary(
+    current: String,
+    incoming: String,
+): Boolean {
+    val currentKind = current.substringBefore(" · ").trim()
+    val incomingKind = incoming.substringBefore(" · ").trim()
+    if (incomingKind.equals(currentKind, ignoreCase = true)) return false
+    val incomingVehicles = stopVehiclesFromLabel(incomingKind) ?: return false
+    val refines =
+        when {
+            currentKind in GENERIC_UNSPECIFIED_STOP_LABELS -> {
+                true
+            }
+
+            currentKind == "Bus stop" -> {
+                incomingVehicles != listOf(StopVehicle.Bus)
+            }
+
+            else -> {
+                val currentVehicles = stopVehiclesFromLabel(currentKind)
+                currentVehicles != null &&
+                    incomingVehicles.size > currentVehicles.size &&
+                    currentVehicles.all { it in incomingVehicles }
+            }
+        }
+    if (!refines) return false
+    val currentRest = if (" · " in current) current.substringAfter(" · ").trim().ifEmpty { null } else null
+    val incomingRest = if (" · " in incoming) incoming.substringAfter(" · ").trim().ifEmpty { null } else null
+    return currentRest == null || currentRest == incomingRest
+}
+
 private val STOP_CATEGORY_BASES = setOf("Bus stop", "Tram stop", "Stop", "Platform", "Stop position", "Pole")
 
 private fun PlacePageState.stopCategoryText(
@@ -107,7 +167,8 @@ private fun stopVehicleOf(mode: TransitLegMode?): StopVehicle? =
         TransitLegMode.Subway -> StopVehicle.Subway
         TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail -> StopVehicle.Train
         TransitLegMode.Ferry -> StopVehicle.Ferry
-        TransitLegMode.Walk, TransitLegMode.CableCar, TransitLegMode.Other, null -> null
+        TransitLegMode.CableCar -> StopVehicle.CableCar
+        TransitLegMode.Walk, TransitLegMode.Other, null -> null
     }
 
 internal fun formatStopVehicles(vehicles: List<StopVehicle>): String {
@@ -203,15 +264,7 @@ private fun partMatchesCategory(
     return isStopCategoryLabel(headerCategory) && isStopCategoryLabel(part)
 }
 
-private val STOP_VEHICLE_LABELS: Set<String> by lazy { StopVehicle.entries.mapTo(HashSet()) { it.label.lowercase() } }
-
-private fun isStopCategoryLabel(label: String): Boolean {
-    if (label in STOP_CATEGORY_BASES) return true
-    if (!label.endsWith(" stop")) return false
-    val vehicles = label.removeSuffix(" stop")
-    val parts = vehicles.split(", ", " and ")
-    return parts.isNotEmpty() && parts.all { it.trim().lowercase() in STOP_VEHICLE_LABELS }
-}
+private fun isStopCategoryLabel(label: String): Boolean = label in STOP_CATEGORY_BASES || stopVehiclesFromLabel(label) != null
 
 private fun partMatchesAddress(
     part: String,
@@ -325,12 +378,20 @@ val PlacePageState.streetAddress: String? get() = place.address ?: card?.address
  * stays: [summaryPartial]), and when the page knows neither.
  */
 val PlacePageState.summary: String?
-    get() =
-        if (cardLoading || (localityLoading && address == null)) {
-            null
-        } else {
-            listOfNotNull(categoryText(), address).joinToString(" · ").ifEmpty { null }
-        }
+    get() = summary(departures = null)
+
+/**
+ * What and where the place is, `"Café · Napfgasse 4, 8001 Zürich"` or `"Tram stop · Dam, Amsterdam"`
+ * (using [departures] when loaded so a stop's saved summary matches its page): null while the
+ * card loads or, with no address yet, the offline areas' district and town, and when neither is
+ * known.
+ */
+fun PlacePageState.summary(departures: DeparturesState? = null): String? =
+    if (cardLoading || (localityLoading && address == null)) {
+        null
+    } else {
+        listOfNotNull(categoryText(departures), address).joinToString(" · ").ifEmpty { null }
+    }
 
 /**
  * Whether [summary] was taken while Pinakes could not be reached, with no card kept for the place and

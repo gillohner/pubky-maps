@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.cache.db.CacheDatabase
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.isRefinedStopSummary
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.write.db.PhoneDataDatabase
 
@@ -159,7 +160,13 @@ data class KeptSummary(
 internal fun KeptSummary?.replacedBy(
     summary: String?,
     partial: Boolean,
-): Boolean = summary != null && (this == null || (this.partial && !partial))
+): Boolean =
+    summary != null &&
+        (
+            this == null ||
+                (this.partial && !partial) ||
+                (!partial && isRefinedStopSummary(this.text, summary))
+        )
 
 /** [WriteStore] in the account cache's SQLite database ([to.pubky.maps.cache.SqlAccountCache] clears it). */
 class SqlWriteStore(

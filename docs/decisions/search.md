@@ -30,6 +30,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-25 **Ranking = (0.55 text + 0.25 nearness + 0.20 source order) × prominence + 0.15 social, with fixed text-match grades; prominence 0.5 for stops and signposts, 1.15 for landmarks.** Text must lead, nearby, prominent and socially used places should win among similar matches, and stops named after a place must not beat it. On the Zürich query set 14 of 15 first results were right.
 - 2026-11-25 **Results merge on the OSM element (Photon's type and id against the Pinakes card's URI, refs or an exact "Also on" OSM link); merged rows keep the Pinakes card plus Photon's address and category; street pieces of one name and town are one row.** Map apps list a street once.
 - 2026-11-25 **Stops, platforms and signposts of one name and kind within 150 m are one result; same-name shops stay separate.** They are different places: Zürich has several Sprüngli shops 100 m apart.
+- 2026-12-26 **Search result enrichment (`withFacts`) and `selectRecent` refine street-level stop categories from kept vehicle tags alongside opening hours, and `withoutRepeatedStops` collapses `Platform`, `Stop position` and `Pole` against any same-name `PlaceKind.Transit` minor stop within 150 m.** Without this, search rows and recent searches kept saying `"Bus stop"` for tram stops while `Stop position` rows repeated a `Platform` or `Tram stop` of the same name.
 
 ## Layout
 

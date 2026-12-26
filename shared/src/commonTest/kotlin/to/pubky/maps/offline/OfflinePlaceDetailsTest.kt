@@ -187,12 +187,32 @@ class OverpassDetailsTest {
     @Test
     fun transitVehicleTagsAreParsedWithoutEmptyOsmDetails() {
         val prefix = "node\t9140785825" + "\t".repeat(OsmDetails.KEYS.size + WIKI_DETAIL_KEYS.size)
+        val modeCells =
+            TRANSIT_MODE_KEYS.joinToString("\t") { key ->
+                when (key) {
+                    "tram", "bus", "light_rail", "monorail", "funicular" -> "yes"
+                    "aerialway" -> "station"
+                    else -> ""
+                }
+            }
         val trailing = "\t".repeat(OsmDetails.CHARGER_OUTPUT_KEYS.size + OsmDetails.MOTORHOME_EXTRA_KEYS.size)
         val suffix = "\t".repeat(OVERPASS_DETAIL_KEYS.size)
-        val text = "$prefix\tyes\tyes\t\t\t\t$trailing\nend\t1$suffix\n"
+        val text = "$prefix\t$modeCells$trailing\nend\t1$suffix\n"
         val parsed = assertNotNull(parseOverpassDetails(text))
         assertEquals(
-            listOf(ElementDetails(OsmId(OsmType.Node, 9140785825), mapOf("tram" to "yes", "bus" to "yes"))),
+            listOf(
+                ElementDetails(
+                    OsmId(OsmType.Node, 9140785825),
+                    mapOf(
+                        "tram" to "yes",
+                        "bus" to "yes",
+                        "light_rail" to "yes",
+                        "monorail" to "yes",
+                        "funicular" to "yes",
+                        "aerialway" to "station",
+                    ),
+                ),
+            ),
             parsed,
         )
         assertNull(OsmDetails.from(parsed.single().facts), "Transit mode tags alone produce no empty Details section")

@@ -184,8 +184,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan),
    [Motorhomes](map.md#motorhomes) or
    [Hiking](map.md#hiking) layer got for the place. When a public transport
-   stop's card carries partial OpenStreetMap details without vehicle tags (`tram`, `bus`,
-   `trolleybus`, `subway`, `train`, `ferry`), kept offline and search-carried vehicle tags are still
+   stop's card carries partial OpenStreetMap details without vehicle tags (`tram`, `light_rail`,
+   `bus`, `trolleybus`, `subway`, `train`, `monorail`, `funicular`, `ferry` or `aerialway`), kept
+   offline and search-carried vehicle tags are still
    preserved for the stop's kind line and [departures](departures.md) matching.
    Open or closed is judged at the place's own time: a Zürich café looked at from a phone set to
    New York, or a New York or Tokyo shop looked at from Zürich, says whether it is open there
