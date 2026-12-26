@@ -1,8 +1,8 @@
 # OpenStreetMap account
 
 You can optionally sign in with an OpenStreetMap account to send map notes under your
-OpenStreetMap name and to correct OpenStreetMap place details. Everything else in Pubky Maps works
-without an OpenStreetMap account.
+OpenStreetMap name, correct place details and add missing places. Everything else in Pubky Maps
+works without an OpenStreetMap account.
 
 ## What you can do
 
@@ -14,6 +14,9 @@ without an OpenStreetMap account.
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
   website, wheelchair access, vegan and vegetarian diet options, payment methods, or to mark a
   place closed for good (`disused:<tag>`).
+- On a dropped pin or typed coordinates page, tap **Add a missing place** to check nearby
+  OpenStreetMap places and add a new place node (`PUT /api/0.6/node/create`) with its category,
+  name and optional details.
 
 ## Correcting a place
 
@@ -50,6 +53,26 @@ without an OpenStreetMap account.
 - Moving or deleting objects and drawing lines or areas are not supported, and values from Pinakes,
   Overture, Mangrove or other maps are never copied into OpenStreetMap edits.
 
+## Adding a missing place
+
+- **Nearby check first:** opening **Add a missing place** on a dropped pin or typed coordinates
+  reads `/api/0.6/map?bbox=...` around the pin on the active OpenStreetMap server and lists places
+  already on OpenStreetMap nearby.
+- **Update instead of duplicating:** tapping **Update instead** on a nearby place switches straight
+  to **Correct this place** for that existing OpenStreetMap element. If a nearby place looks like
+  the same place, you must confirm **This is a different place** before continuing.
+- **Place type, name and details:** pick a place type (searchable by name and OpenStreetMap preset
+  translations), enter the name (optional for utilities such as toilets, ATMs, benches or drinking
+  water), and fill any optional opening hours, phone, website, wheelchair, diet, payment and
+  in-person verification fields. Never prefills from private pin names, Pinakes, Overture or
+  Mangrove.
+- **Live check and outbox:** right before creating (`PUT /api/0.6/node/create`), the app checks
+  `/api/0.6/map?bbox=...` again. Offline creations wait in `note-outbox.db` (`local_created_osm_place`
+  and `waiting_osm_edit`), group into nearby changesets (within 5 km), hold as nearby duplicates if
+  a matching place appears online first, and show on the pin's place page at once with
+  **"The map updates later."** (and **Correct this place** once OpenStreetMap returns the new node
+  ID).
+
 ## How sign-in works
 
 - Each built-in OpenStreetMap API server carries its own public OAuth 2 client ID in `ServerDefaults`
@@ -80,7 +103,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`:
 - `osm/OsmAuth.kt`: PKCE `S256`, authorization URL, callback parser, OAuth token/user/revoke HTTP client.
 - `osm/OsmAccountController.kt`: serialized sign-in, restore, refresh, 401 clearing and sign-out queue.
 - `osm/OsmAccountScreen.kt`: Settings row and account screen.
-- `osm/OsmEdits.kt`, `osm/OsmPlaceForm.kt`, `osm/OsmEditOutbox.kt`, `osm/OsmEditController.kt`, `osm/OsmEditPage.kt`: OpenStreetMap API v0.6 place-correction client, form diffing, changeset batching, outbox queue and edit screen.
+- `osm/OsmEdits.kt`, `osm/OsmPlaceForm.kt`, `osm/OsmEditOutbox.kt`, `osm/OsmEditController.kt`, `osm/OsmEditPage.kt`, `osm/OsmAddPlacePage.kt`: OpenStreetMap API v0.6 place-correction and node-creation client, nearby duplicate check, form diffing, changeset batching, outbox queue and edit/add screens.
 - `androidApp/src/main/AndroidManifest.xml`, `androidApp/src/main/kotlin/to/pubky/maps/android/links/AndroidLinks.kt`: `pubkymaps://osm` callback handling.
 
 ## Decisions

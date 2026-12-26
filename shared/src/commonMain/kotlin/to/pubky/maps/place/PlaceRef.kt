@@ -268,3 +268,14 @@ internal fun formatCoordinate(value: Double): String {
     val sign = if (negative && (whole != 0L || fraction.isNotEmpty())) "-" else ""
     return if (fraction.isEmpty()) "$sign$whole" else "$sign$whole.$fraction"
 }
+
+/** Up to 7 fraction digits (OpenStreetMap coordinate precision), without scientific notation. */
+internal fun formatOsmCoordinate(value: Double): String {
+    val scaled = kotlin.math.round(value * 10_000_000.0).toLong()
+    val negative = scaled < 0
+    val abs = kotlin.math.abs(scaled)
+    val whole = abs / 10_000_000L
+    val fraction = (abs % 10_000_000L).toString().padStart(7, '0')
+    val sign = if (negative && (whole != 0L || fraction.any { it != '0' })) "-" else ""
+    return "$sign$whole.$fraction"
+}

@@ -22,6 +22,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -35,7 +36,14 @@ import to.pubky.maps.net.getLimited
 import to.pubky.maps.net.isOfflineMode
 import to.pubky.maps.net.putLimited
 import to.pubky.maps.net.readLimitedText
+import to.pubky.maps.place.formatOsmCoordinate
+import to.pubky.maps.search.OsmPlaceCategory
+import to.pubky.maps.search.OsmTag
+import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.normalizeForMatch
+import kotlin.math.PI
+import kotlin.math.cos
 
 /** OpenStreetMap API v0.6 tag key/value length limit in Unicode characters. */
 const val OSM_TAG_MAX_CHARS = 255
@@ -53,6 +61,49 @@ data class OsmEditTarget(
     val name: String? = null,
     val point: GeoPoint? = null,
 )
+
+/** Target coordinates and category for adding a missing OpenStreetMap place node. */
+data class OsmCreateTarget(
+    val point: GeoPoint,
+    val name: String? = null,
+    val categoryLabel: String? = null,
+    val primaryKey: String,
+    val primaryValue: String,
+    val nearbyConfirmed: Boolean = false,
+    val confirmedOsmIds: Set<String> = emptySet(),
+)
+
+/** An existing OpenStreetMap element found near a pin when checking for duplicates. */
+data class OsmNearbyPlace(
+    val osm: OsmId,
+    val name: String? = null,
+    val categoryLabel: String? = null,
+    val primaryKey: String? = null,
+    val primaryValue: String? = null,
+    val point: GeoPoint,
+    val distanceMeters: Double,
+    val tags: Map<String, String> = emptyMap(),
+) {
+    val displayTitle: String
+        get() = name?.trim()?.ifEmpty { null } ?: categoryLabel ?: osm.routeText
+}
+
+/** A nearby OpenStreetMap place paired with whether it likely matches what the user is adding. */
+data class OsmNearbyMatch(
+    val place: OsmNearbyPlace,
+    val isLikelySame: Boolean,
+)
+
+/** Result of reading `/api/0.6/map?bbox=...` around a pin. */
+sealed interface OsmNearbyFetchResult {
+    data class Loaded(
+        val places: List<OsmNearbyPlace>,
+    ) : OsmNearbyFetchResult
+
+    data object Unreachable : OsmNearbyFetchResult
+
+    data object Failed : OsmNearbyFetchResult
+}
 
 /** One member of an OpenStreetMap relation, preserved unchanged when updating tags. */
 data class OsmRelationMember(
@@ -210,16 +261,21 @@ sealed interface OsmEditFetchResult {
     data object Failed : OsmEditFetchResult
 }
 
-/** Result of sending a place correction to OpenStreetMap API v0.6. */
+/** Result of sending a place correction or creation to OpenStreetMap API v0.6. */
 sealed interface OsmEditAnswer {
     data class Sent(
         val newVersion: Long,
         val mergedTags: Map<String, String>,
+        val createdOsm: OsmId? = null,
     ) : OsmEditAnswer
 
     data class Conflict(
         val liveElement: OsmElementSnapshot?,
         val conflicts: List<OsmTagConflict>,
+    ) : OsmEditAnswer
+
+    data class NearbyDuplicate(
+        val matches: List<OsmNearbyPlace>,
     ) : OsmEditAnswer
 
     data object Deleted : OsmEditAnswer
@@ -237,21 +293,48 @@ sealed interface OsmEditAnswer {
     data object NoAnswer : OsmEditAnswer
 }
 
-/** One queued or single edit sent through [OsmEdits.submitBatch]. */
+/** One queued or single edit or place creation sent through [OsmEdits.submitBatch]. */
 data class OsmEditBatchItem(
     val id: String,
-    val target: OsmEditTarget,
+    val target: OsmEditTarget? = null,
     val patch: OsmEditPatch,
     val comment: String,
     val surveyed: Boolean,
     val expectedServerUrl: String? = null,
     val expectedUserId: Long? = null,
     val expectedSignInId: String? = null,
-)
+    val createTarget: OsmCreateTarget? = null,
+) {
+    constructor(
+        id: String,
+        target: OsmEditTarget,
+        patch: OsmEditPatch,
+        comment: String,
+        surveyed: Boolean,
+        expectedServerUrl: String? = null,
+        expectedUserId: Long? = null,
+        expectedSignInId: String? = null,
+    ) : this(
+        id = id,
+        target = target,
+        patch = patch,
+        comment = comment,
+        surveyed = surveyed,
+        expectedServerUrl = expectedServerUrl,
+        expectedUserId = expectedUserId,
+        expectedSignInId = expectedSignInId,
+        createTarget = null,
+    )
+
+    val batchPoint: GeoPoint? get() = target?.point ?: createTarget?.point
+    val batchPlaceName: String? get() = target?.name ?: createTarget?.name ?: createTarget?.categoryLabel
+}
 
 /** Reads and updates OpenStreetMap elements through OSM API v0.6. */
 interface OsmEdits {
     suspend fun fetch(osm: OsmId): OsmEditFetchResult
+
+    suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult = OsmNearbyFetchResult.Unreachable
 
     suspend fun submit(
         target: OsmEditTarget,
@@ -259,6 +342,25 @@ interface OsmEdits {
         comment: String,
         surveyed: Boolean,
     ): OsmEditAnswer = submitBatch(listOf(OsmEditBatchItem("single", target, patch, comment, surveyed)))["single"] ?: OsmEditAnswer.Failed
+
+    suspend fun submitCreate(
+        target: OsmCreateTarget,
+        tags: Map<String, String>,
+        comment: String,
+        surveyed: Boolean,
+    ): OsmEditAnswer =
+        submitBatch(
+            listOf(
+                OsmEditBatchItem(
+                    id = "single",
+                    target = null,
+                    patch = OsmEditPatch(setTags = tags),
+                    comment = comment,
+                    surveyed = surveyed,
+                    createTarget = target,
+                ),
+            ),
+        )["single"] ?: OsmEditAnswer.Failed
 
     suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer>
 }
@@ -411,6 +513,27 @@ internal fun osmChangesetCloseUrl(
             appendPathSegments("api", "0.6", "changeset", changesetId.toString(), "close")
         }.buildString()
 
+internal fun osmNodeCreateUrl(server: String): String =
+    URLBuilder(server.trimEnd('/')).apply { appendPathSegments("api", "0.6", "node", "create") }.buildString()
+
+internal fun osmMapBboxUrl(
+    server: String,
+    point: GeoPoint,
+): String {
+    val halfLat = 0.0005
+    val cosLat = cos(point.lat * PI / 180.0).coerceAtLeast(0.1)
+    val halfLon = (halfLat / cosLat).coerceIn(0.0005, 0.005)
+    val minLon = formatOsmCoordinate((point.lon - halfLon).coerceIn(-180.0, 179.999))
+    val maxLon = formatOsmCoordinate((point.lon + halfLon).coerceIn(-179.999, 180.0))
+    val minLat = formatOsmCoordinate((point.lat - halfLat).coerceIn(-85.0, 84.999))
+    val maxLat = formatOsmCoordinate((point.lat + halfLat).coerceIn(-84.999, 85.0))
+    return URLBuilder(server.trimEnd('/'))
+        .apply {
+            appendPathSegments("api", "0.6", "map")
+            parameters.append("bbox", "$minLon,$minLat,$maxLon,$maxLat")
+        }.buildString()
+}
+
 internal fun xmlEscape(value: String): String =
     buildString(value.length) {
         for (ch in value) {
@@ -473,6 +596,205 @@ internal fun elementUpdateXml(
         }
         append("</$typeTag></osm>")
     }
+
+internal fun nodeCreateXml(
+    point: GeoPoint,
+    changesetId: Long,
+    tags: Map<String, String>,
+): String =
+    buildString {
+        append(
+            "<osm><node changeset=\"$changesetId\" lat=\"${formatOsmCoordinate(point.lat)}\" lon=\"${formatOsmCoordinate(point.lon)}\">",
+        )
+        for ((k, v) in tags.entries.sortedBy { it.key }) {
+            append("<tag k=\"${xmlEscape(k)}\" v=\"${xmlEscape(v)}\"/>")
+        }
+        append("</node></osm>")
+    }
+
+private val NON_PLACE_LINEAR_HIGHWAYS =
+    setOf(
+        "motorway",
+        "trunk",
+        "primary",
+        "secondary",
+        "tertiary",
+        "unclassified",
+        "residential",
+        "living_street",
+        "service",
+        "pedestrian",
+        "track",
+        "footway",
+        "cycleway",
+        "path",
+        "steps",
+    )
+
+internal fun parseOsmNearbyMapJson(
+    body: String,
+    origin: GeoPoint,
+    maxDistanceMeters: Double = 60.0,
+): List<OsmNearbyPlace>? {
+    val root = runCatching { osmEditJson.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
+    val elements = root["elements"]?.jsonArray ?: return null
+
+    val nodePoints = HashMap<Long, GeoPoint>()
+    val wayCenters = HashMap<Long, GeoPoint>()
+    val parsedObjects = ArrayList<JsonObject>(elements.size)
+
+    for (raw in elements) {
+        val el = raw as? JsonObject ?: continue
+        parsedObjects += el
+        val type = (el["type"] as? JsonPrimitive)?.contentOrNull
+        val visible = el["visible"]?.jsonPrimitive?.booleanOrNull ?: true
+        if (type == "node" && visible) {
+            val id = el["id"]?.jsonPrimitive?.longOrNull ?: continue
+            val lat = el["lat"]?.jsonPrimitive?.doubleOrNull ?: continue
+            val lon = el["lon"]?.jsonPrimitive?.doubleOrNull ?: continue
+            nodePoints[id] = GeoPoint(lat, lon)
+        }
+    }
+
+    for (el in parsedObjects) {
+        val type = (el["type"] as? JsonPrimitive)?.contentOrNull
+        val visible = el["visible"]?.jsonPrimitive?.booleanOrNull ?: true
+        if (type == "way" && visible) {
+            val id = el["id"]?.jsonPrimitive?.longOrNull ?: continue
+            val rawNodes = el["nodes"] as? JsonArray ?: continue
+            var latSum = 0.0
+            var lonSum = 0.0
+            var count = 0
+            for (n in rawNodes) {
+                val nId = (n as? JsonPrimitive)?.longOrNull ?: continue
+                val pt = nodePoints[nId] ?: continue
+                latSum += pt.lat
+                lonSum += pt.lon
+                count++
+            }
+            if (count > 0) wayCenters[id] = GeoPoint(latSum / count, lonSum / count)
+        }
+    }
+
+    val places = mutableListOf<OsmNearbyPlace>()
+    for (el in parsedObjects) {
+        val visible = el["visible"]?.jsonPrimitive?.booleanOrNull ?: true
+        if (!visible) continue
+        val typeName = (el["type"] as? JsonPrimitive)?.contentOrNull ?: continue
+        val osmType =
+            when (typeName) {
+                "node" -> OsmType.Node
+                "way" -> OsmType.Way
+                "relation" -> OsmType.Relation
+                else -> continue
+            }
+        val id = el["id"]?.jsonPrimitive?.longOrNull ?: continue
+        val tags =
+            (el["tags"] as? JsonObject)
+                ?.entries
+                ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }
+                ?.toMap()
+                .orEmpty()
+        if (tags.isEmpty()) continue
+        val primary = primaryPoiTag(tags)
+        val hasName = !tags["name"].isNullOrBlank()
+        val isRoadOrTrack =
+            tags["highway"] in NON_PLACE_LINEAR_HIGHWAYS || tags["waterway"] != null || tags["railway"] in setOf("rail", "tram", "subway")
+        if (primary == null && (!hasName || isRoadOrTrack)) continue
+
+        val point =
+            when (osmType) {
+                OsmType.Node -> {
+                    nodePoints[id]
+                }
+
+                OsmType.Way -> {
+                    wayCenters[id]
+                }
+
+                OsmType.Relation -> {
+                    val members = el["members"] as? JsonArray
+                    var latSum = 0.0
+                    var lonSum = 0.0
+                    var count = 0
+                    if (members != null) {
+                        for (m in members) {
+                            val obj = m as? JsonObject ?: continue
+                            val mType = (obj["type"] as? JsonPrimitive)?.contentOrNull ?: continue
+                            val mRef = (obj["ref"] as? JsonPrimitive)?.longOrNull ?: continue
+                            val pt =
+                                when (mType) {
+                                    "node" -> nodePoints[mRef]
+                                    "way" -> wayCenters[mRef]
+                                    else -> null
+                                } ?: continue
+                            latSum += pt.lat
+                            lonSum += pt.lon
+                            count++
+                        }
+                    }
+                    if (count > 0) GeoPoint(latSum / count, lonSum / count) else null
+                }
+            } ?: continue
+
+        val dist = distanceMeters(origin, point)
+        if (dist > maxDistanceMeters) continue
+        val label =
+            primary?.let { categoryOf(it.first, it.second, photonType = null) }
+                ?: tags["public_transport"]?.let { categoryOf("public_transport", it, photonType = null) }
+                ?: tags["building"]?.let { categoryOf("building", it, photonType = null) }
+        places +=
+            OsmNearbyPlace(
+                osm = OsmId(osmType, id),
+                name = tags["name"]?.trim()?.ifEmpty { null },
+                categoryLabel = label,
+                primaryKey = primary?.first,
+                primaryValue = primary?.second,
+                point = point,
+                distanceMeters = dist,
+                tags = tags,
+            )
+    }
+    return places.sortedBy { it.distanceMeters }
+}
+
+/** Scores [places] against the user's chosen [category] and typed [name] to spot likely duplicates. */
+fun findNearbyPlaceMatches(
+    places: List<OsmNearbyPlace>,
+    category: OsmPlaceCategory?,
+    name: String,
+): List<OsmNearbyMatch> {
+    val normName = normalizeForMatch(name)
+    val inputWords = normName.split(' ').filter { it.length >= 2 }.toSet()
+    return places
+        .map { place ->
+            val normPlace = place.name?.let(::normalizeForMatch).orEmpty()
+            val placeWords = normPlace.split(' ').filter { it.length >= 2 }.toSet()
+            val nameMatch =
+                normName.isNotEmpty() &&
+                    normPlace.isNotEmpty() &&
+                    (
+                        normPlace == normName ||
+                            (normName.length >= 4 && normPlace.contains(normName)) ||
+                            (normPlace.length >= 4 && normName.contains(normPlace)) ||
+                            (
+                                inputWords.isNotEmpty() &&
+                                    placeWords.isNotEmpty() &&
+                                    inputWords.intersect(placeWords).size.toDouble() / maxOf(inputWords.size, placeWords.size) >= 0.6
+                            )
+                    )
+            val samePrimary =
+                category != null &&
+                    (
+                        place.tags[category.tag.key] == category.tag.value ||
+                            (place.primaryKey == category.tag.key && place.primaryValue == category.tag.value)
+                    )
+            val likelySame =
+                nameMatch ||
+                    (samePrimary && place.distanceMeters <= 35.0 && (normName.isEmpty() || normPlace.isEmpty() || nameMatch))
+            OsmNearbyMatch(place = place, isLikelySame = likelySame)
+        }.sortedWith(compareByDescending<OsmNearbyMatch> { it.isLikelySame }.thenBy { it.place.distanceMeters })
+}
 
 private val osmEditJson =
     Json {
@@ -538,8 +860,8 @@ internal fun groupNearbyEditBatches(items: List<OsmEditBatchItem>): List<List<Os
             batches.firstOrNull { batch ->
                 val anchor = batch.first()
                 if (anchor.surveyed != item.surveyed) return@firstOrNull false
-                val p1 = anchor.target.point
-                val p2 = item.target.point
+                val p1 = anchor.batchPoint
+                val p2 = item.batchPoint
                 p1 != null && p2 != null && distanceMeters(p1, p2) <= OSM_CHANGESET_BATCH_METERS
             }
         if (targetBatch != null) {
@@ -594,6 +916,32 @@ class HttpOsmEdits(
         return if (reachedOne) OsmEditFetchResult.Failed else OsmEditFetchResult.Unreachable
     }
 
+    override suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult {
+        val activeServers = servers()
+        val authNow = auth()
+        val candidates =
+            if (authNow != null && activeServers.any { ServerUrl.parse(it) == ServerUrl.parse(authNow.serverUrl) }) {
+                listOf(authNow.serverUrl)
+            } else {
+                activeServers
+            }
+        var reachedOne = false
+        for (server in candidates) {
+            when (val res = fetchNearbyFromServer(server, point)) {
+                is NearbyOutcome.Loaded -> {
+                    return OsmNearbyFetchResult.Loaded(res.places)
+                }
+
+                NearbyOutcome.Unauthorized, NearbyOutcome.Failed -> {
+                    reachedOne = true
+                }
+
+                NearbyOutcome.Unreachable -> {}
+            }
+        }
+        return if (reachedOne) OsmNearbyFetchResult.Failed else OsmNearbyFetchResult.Unreachable
+    }
+
     override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
         if (items.isEmpty()) return emptyMap()
         val activeAuth = auth() ?: return items.associate { it.id to OsmEditAnswer.Unauthorized }
@@ -609,16 +957,89 @@ class HttpOsmEdits(
         val projectedTags = mutableMapOf<OsmId, Map<String, String>>()
         val step1AppliedPrior = mutableMapOf<OsmId, OsmEditPatch>()
         val currentSnapshots = mutableMapOf<OsmId, OsmElementSnapshot>()
+        val createdInBatch = mutableListOf<OsmNearbyPlace>()
+        var batchCreateSeq = 0L
 
-        // Step 1: read each distinct object live right before writing, before opening any changeset.
+        // Step 1: read each distinct object (or nearby map box for creations) live right before writing.
         for ((itemIdx, item) in items.withIndex()) {
             if (!osmAccountMatches(item.expectedServerUrl, item.expectedUserId, item.expectedSignInId, activeAuth)) {
                 results[item.id] = OsmEditAnswer.Unauthorized
                 continue
             }
+            val create = item.createTarget
+            if (create != null) {
+                if (item.patch.setTags.isEmpty() || create.primaryKey.isBlank() || create.primaryValue.isBlank()) {
+                    results[item.id] = OsmEditAnswer.Refused("Missing required place type")
+                    continue
+                }
+                when (val nearby = fetchNearbyFromServer(activeAuth.serverUrl, create.point, activeAuth.accessToken)) {
+                    NearbyOutcome.Unauthorized -> {
+                        onUnauthorized(activeAuth.accessToken)
+                        for (i in itemIdx until items.size) {
+                            val pending = items[i]
+                            if (pending.id !in results) results[pending.id] = OsmEditAnswer.Unauthorized
+                        }
+                        return results
+                    }
+
+                    NearbyOutcome.Unreachable -> {
+                        for (rest in items) {
+                            if (rest.id !in results) results[rest.id] = OsmEditAnswer.Unreachable
+                        }
+                        return results
+                    }
+
+                    NearbyOutcome.Failed -> {
+                        results[item.id] = OsmEditAnswer.Failed
+                    }
+
+                    is NearbyOutcome.Loaded -> {
+                        val combined =
+                            nearby.places +
+                                createdInBatch.map { prior ->
+                                    prior.copy(distanceMeters = distanceMeters(create.point, prior.point))
+                                }
+                        val cat =
+                            OsmPlaceCategory(
+                                tag = OsmTag(create.primaryKey, create.primaryValue),
+                                label = create.categoryLabel ?: "",
+                                allowsUnnamed = true,
+                            )
+                        val unconfirmedMatches =
+                            findNearbyPlaceMatches(combined, cat, create.name.orEmpty())
+                                .filter { match ->
+                                    match.isLikelySame &&
+                                        (!create.nearbyConfirmed || match.place.osm.routeText !in create.confirmedOsmIds)
+                                }.map { it.place }
+                        if (unconfirmedMatches.isNotEmpty()) {
+                            results[item.id] = OsmEditAnswer.NearbyDuplicate(unconfirmedMatches)
+                        } else {
+                            batchCreateSeq++
+                            createdInBatch +=
+                                OsmNearbyPlace(
+                                    osm = OsmId(OsmType.Node, -batchCreateSeq),
+                                    name = create.name,
+                                    categoryLabel = create.categoryLabel,
+                                    primaryKey = create.primaryKey,
+                                    primaryValue = create.primaryValue,
+                                    point = create.point,
+                                    distanceMeters = 0.0,
+                                    tags = item.patch.setTags,
+                                )
+                            readyItems += item
+                        }
+                    }
+                }
+                continue
+            }
+            val editTarget = item.target
+            if (editTarget == null) {
+                results[item.id] = OsmEditAnswer.Failed
+                continue
+            }
             val outcome =
-                fetched.getOrPut(item.target.osm) {
-                    fetchFromServer(activeAuth.serverUrl, item.target.osm, activeAuth.accessToken)
+                fetched.getOrPut(editTarget.osm) {
+                    fetchFromServer(activeAuth.serverUrl, editTarget.osm, activeAuth.accessToken)
                 }
             when (outcome) {
                 FetchOutcome.Unauthorized -> {
@@ -646,11 +1067,11 @@ class HttpOsmEdits(
                 }
 
                 is FetchOutcome.Loaded -> {
-                    if (item.target.osm !in currentSnapshots) {
-                        currentSnapshots[item.target.osm] = outcome.snapshot
+                    if (editTarget.osm !in currentSnapshots) {
+                        currentSnapshots[editTarget.osm] = outcome.snapshot
                     }
-                    val baselineTags = projectedTags[item.target.osm] ?: outcome.snapshot.tags
-                    val effectivePatch = item.patch.withPriorBaseline(step1AppliedPrior[item.target.osm])
+                    val baselineTags = projectedTags[editTarget.osm] ?: outcome.snapshot.tags
+                    val effectivePatch = item.patch.withPriorBaseline(step1AppliedPrior[editTarget.osm])
                     val conflicts = detectOsmConflicts(baselineTags, effectivePatch)
                     if (conflicts.isNotEmpty()) {
                         results[item.id] = OsmEditAnswer.Conflict(outcome.snapshot, conflicts)
@@ -665,9 +1086,9 @@ class HttpOsmEdits(
                         if (merged == baselineTags) {
                             results[item.id] = OsmEditAnswer.Sent(outcome.snapshot.version, merged)
                         } else {
-                            projectedTags[item.target.osm] = merged
-                            step1AppliedPrior[item.target.osm] =
-                                step1AppliedPrior[item.target.osm]?.merge(effectivePatch) ?: effectivePatch
+                            projectedTags[editTarget.osm] = merged
+                            step1AppliedPrior[editTarget.osm] =
+                                step1AppliedPrior[editTarget.osm]?.merge(effectivePatch) ?: effectivePatch
                             readyItems += item
                         }
                     }
@@ -699,16 +1120,24 @@ class HttpOsmEdits(
                 if (batch.size == 1) {
                     batch.single().comment
                 } else {
+                    val hasCreate = batch.any { it.createTarget != null }
+                    val hasEdit = batch.any { it.target != null }
+                    val verb =
+                        when {
+                            hasCreate && hasEdit -> "Update and add"
+                            hasCreate -> "Add"
+                            else -> "Update"
+                        }
                     val firstPlace =
                         batch
                             .first()
-                            .target.name
+                            .batchPlaceName
                             ?.trim()
                             ?.ifEmpty { null }
                     if (firstPlace != null) {
-                        "Update ${batch.size} places near $firstPlace"
+                        "$verb ${batch.size} places near $firstPlace"
                     } else {
-                        "Update ${batch.size} places"
+                        "$verb ${batch.size} places"
                     }
                 }
             val surveyed = batch.first().surveyed
@@ -736,8 +1165,29 @@ class HttpOsmEdits(
                     val csId = cs.id
                     try {
                         for ((itemIdx, item) in batch.withIndex()) {
-                            val snapshot = currentSnapshots.getValue(item.target.osm)
-                            val effectivePatch = item.patch.withPriorBaseline(step2AppliedPrior[item.target.osm])
+                            val create = item.createTarget
+                            if (create != null) {
+                                val answer = uploadNewNode(activeAuth, csId, create, item.patch.setTags)
+                                results[item.id] = answer
+                                when (answer) {
+                                    OsmEditAnswer.Unauthorized -> {
+                                        onUnauthorized(activeAuth.accessToken)
+                                        fillRemaining(batchIndex, itemIdx + 1, OsmEditAnswer.Unauthorized)
+                                        return results
+                                    }
+
+                                    OsmEditAnswer.Unreachable -> {
+                                        fillRemaining(batchIndex, itemIdx + 1, OsmEditAnswer.Unreachable)
+                                        return results
+                                    }
+
+                                    else -> {}
+                                }
+                                continue
+                            }
+                            val editTarget = item.target ?: continue
+                            val snapshot = currentSnapshots.getValue(editTarget.osm)
+                            val effectivePatch = item.patch.withPriorBaseline(step2AppliedPrior[editTarget.osm])
                             val conflicts = detectOsmConflicts(snapshot.tags, effectivePatch)
                             if (conflicts.isNotEmpty()) {
                                 results[item.id] = OsmEditAnswer.Conflict(snapshot, conflicts)
@@ -754,22 +1204,22 @@ class HttpOsmEdits(
                             val merged = effectivePatch.applyTo(snapshot.tags)
                             if (merged == snapshot.tags) {
                                 results[item.id] = OsmEditAnswer.Sent(snapshot.version, merged)
-                                step2AppliedPrior[item.target.osm] =
-                                    step2AppliedPrior[item.target.osm]?.merge(effectivePatch) ?: effectivePatch
+                                step2AppliedPrior[editTarget.osm] =
+                                    step2AppliedPrior[editTarget.osm]?.merge(effectivePatch) ?: effectivePatch
                                 continue
                             }
                             val answer = uploadElement(activeAuth, csId, snapshot, merged, effectivePatch)
                             results[item.id] = answer
                             when (answer) {
                                 is OsmEditAnswer.Sent -> {
-                                    currentSnapshots[item.target.osm] =
+                                    currentSnapshots[editTarget.osm] =
                                         snapshot.copy(version = answer.newVersion, tags = answer.mergedTags)
-                                    step2AppliedPrior[item.target.osm] =
-                                        step2AppliedPrior[item.target.osm]?.merge(effectivePatch) ?: effectivePatch
+                                    step2AppliedPrior[editTarget.osm] =
+                                        step2AppliedPrior[editTarget.osm]?.merge(effectivePatch) ?: effectivePatch
                                 }
 
                                 is OsmEditAnswer.Conflict -> {
-                                    answer.liveElement?.let { currentSnapshots[item.target.osm] = it }
+                                    answer.liveElement?.let { currentSnapshots[editTarget.osm] = it }
                                 }
 
                                 OsmEditAnswer.Unauthorized -> {
@@ -794,6 +1244,62 @@ class HttpOsmEdits(
         }
         return results
     }
+
+    private sealed interface NearbyOutcome {
+        data class Loaded(
+            val places: List<OsmNearbyPlace>,
+        ) : NearbyOutcome
+
+        data object Unauthorized : NearbyOutcome
+
+        data object Unreachable : NearbyOutcome
+
+        data object Failed : NearbyOutcome
+    }
+
+    private suspend fun fetchNearbyFromServer(
+        server: String,
+        point: GeoPoint,
+        token: String? = null,
+    ): NearbyOutcome =
+        try {
+            client.getLimited(
+                osmMapBboxUrl(server, point),
+                ResponseLimits.SEARCH_AND_PLACE_BYTES,
+                block = {
+                    header(HttpHeaders.Accept, "application/json")
+                    if (token != null) header(HttpHeaders.Authorization, "Bearer $token")
+                },
+            ) { response ->
+                when {
+                    token != null && response.status == HttpStatusCode.Unauthorized -> {
+                        NearbyOutcome.Unauthorized
+                    }
+
+                    response.status.value in 300..399 -> {
+                        NearbyOutcome.Unreachable
+                    }
+
+                    !response.status.isSuccess() -> {
+                        NearbyOutcome.Failed
+                    }
+
+                    else -> {
+                        val body = response.readLimitedText(ResponseLimits.SEARCH_AND_PLACE_BYTES)
+                        val parsed = parseOsmNearbyMapJson(body, point)
+                        if (parsed != null) NearbyOutcome.Loaded(parsed) else NearbyOutcome.Failed
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is ConnectTimeoutException || failedBeforeSending(e) || e.isOfflineMode()) {
+                NearbyOutcome.Unreachable
+            } else {
+                NearbyOutcome.Failed
+            }
+        }
 
     private sealed interface FetchOutcome {
         data class Loaded(
@@ -965,6 +1471,62 @@ class HttpOsmEdits(
                     response.status.isSuccess() -> {
                         val newVersion = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES).trim().toLongOrNull()
                         if (newVersion != null) OsmEditAnswer.Sent(newVersion, mergedTags) else OsmEditAnswer.NoAnswer
+                    }
+
+                    response.status.value in 400..499 && response.status != HttpStatusCode.TooManyRequests -> {
+                        OsmEditAnswer.Refused(readOsmError(response))
+                    }
+
+                    else -> {
+                        OsmEditAnswer.Failed
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: HttpRequestTimeoutException) {
+            OsmEditAnswer.NoAnswer
+        } catch (e: Exception) {
+            when {
+                e is ConnectTimeoutException || failedBeforeSending(e) || e.isOfflineMode() -> OsmEditAnswer.Unreachable
+                e is SocketTimeoutException -> OsmEditAnswer.NoAnswer
+                else -> OsmEditAnswer.Failed
+            }
+        }
+
+    private suspend fun uploadNewNode(
+        auth: OsmNoteAuth,
+        changesetId: Long,
+        create: OsmCreateTarget,
+        tags: Map<String, String>,
+    ): OsmEditAnswer =
+        try {
+            val xml = nodeCreateXml(create.point, changesetId, tags)
+            client.putLimited(
+                url = osmNodeCreateUrl(auth.serverUrl),
+                maxBytes = ResponseLimits.SMALL_JSON_BYTES,
+                block = {
+                    header(HttpHeaders.Authorization, "Bearer ${auth.accessToken}")
+                    contentType(ContentType.Application.Xml)
+                    setBody(xml)
+                },
+            ) { response ->
+                when {
+                    response.status == HttpStatusCode.Unauthorized -> {
+                        OsmEditAnswer.Unauthorized
+                    }
+
+                    response.status.value in 300..399 -> {
+                        OsmEditAnswer.Unreachable
+                    }
+
+                    response.status.isSuccess() -> {
+                        val newNodeId = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES).trim().toLongOrNull()
+                        if (newNodeId != null) {
+                            OsmEditAnswer.Sent(1L, tags, createdOsm = OsmId(OsmType.Node, newNodeId))
+                        } else {
+                            OsmEditAnswer.NoAnswer
+                        }
                     }
 
                     response.status.value in 400..499 && response.status != HttpStatusCode.TooManyRequests -> {

@@ -8,6 +8,7 @@ import kotlinx.datetime.plus
 import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
+import to.pubky.maps.osm.primaryPoiTag
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.search.EventTime
 import to.pubky.maps.search.categoryOf
@@ -32,7 +33,12 @@ fun PlacePageState.categoryText(departures: DeparturesState? = null): String? {
             val value = category.substringAfter('/', "")
             categoryOf(key.ifEmpty { null }, value.ifEmpty { null }, photonType = null)
         }
-    val base = osm ?: card?.type?.let(::schemaTypeLabel) ?: place.category
+    val createdCategory =
+        localCreatedOsmPlace?.let { created ->
+            primaryPoiTag(osmFacts ?: created.tags)
+                ?.let { (k, v) -> categoryOf(k, v, photonType = null) }
+        }
+    val base = osm ?: card?.type?.let(::schemaTypeLabel) ?: createdCategory ?: place.category
     return stopCategoryText(base, departures) ?: base
 }
 
@@ -111,6 +117,14 @@ internal fun formatStopVehicles(vehicles: List<StopVehicle>): String {
 /** The page's title: the card's name, else what the place was opened as, replacing a bare house number on an address/building with `"Street <number>"` when known. */
 val PlacePageState.title: String
     get() {
+        val created = localCreatedOsmPlace
+        if (card?.name == null && place.source == PlaceSource.Coordinates && created != null) {
+            val createdName =
+                osmFacts?.get("name")?.trim()?.ifEmpty { null }
+                    ?: created.tags["name"]?.trim()?.ifEmpty { null }
+                    ?: categoryText()
+            if (createdName != null) return createdName
+        }
         val facts = transitFacts()
         val resolvedCategory = card?.category ?: place.category
         val cardOrPlaceName = card?.name ?: place.name

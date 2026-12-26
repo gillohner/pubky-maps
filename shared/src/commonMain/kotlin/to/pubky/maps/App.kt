@@ -89,6 +89,7 @@ import to.pubky.maps.osm.NotesWaitingRoute
 import to.pubky.maps.osm.OsmAccountRoute
 import to.pubky.maps.osm.OsmAccountState
 import to.pubky.maps.osm.OsmAccountUi
+import to.pubky.maps.osm.OsmAddPlaceRoute
 import to.pubky.maps.osm.OsmEditRoute
 import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.osm.notesAndEditsWaitingSummary
@@ -274,6 +275,22 @@ internal data class OsmEditDestination(
                 lon?.toDoubleOrNull()?.let { lo -> GeoPoint(la, lo) }
             }
         return OsmEditTarget(osm = parsedOsm, name = name, point = point)
+    }
+}
+
+/**
+ * The OpenStreetMap missing-place page at [lat], [lon], or opened from a waiting creation [waitingEditId].
+ */
+@Serializable
+internal data class OsmAddPlaceDestination(
+    val lat: String,
+    val lon: String,
+    val waitingEditId: String? = null,
+) {
+    fun point(): GeoPoint? {
+        val la = lat.toDoubleOrNull() ?: return null
+        val lo = lon.toDoubleOrNull() ?: return null
+        return GeoPoint(la, lo)
     }
 }
 
@@ -770,6 +787,10 @@ fun AppNavigation(
                         onEditOsmPlace =
                             places?.osmEdits?.let {
                                 { target -> navController.open(OsmEditDestination(target)) }
+                            },
+                        onAddOsmPlace =
+                            places?.osmEdits?.let {
+                                { point -> navController.open(OsmAddPlaceDestination(point.lat.toString(), point.lon.toString())) }
                             },
                     )
                 }
@@ -1343,7 +1364,19 @@ fun AppNavigation(
                     onBack = back,
                     osmEdits = places.osmEdits,
                     onOpenEdit = { edit ->
-                        navController.open(OsmEditDestination(edit.target, waitingEditId = edit.id))
+                        val create = edit.createTarget
+                        val target = edit.target
+                        if (create != null) {
+                            navController.open(
+                                OsmAddPlaceDestination(
+                                    lat = create.point.lat.toString(),
+                                    lon = create.point.lon.toString(),
+                                    waitingEditId = edit.id,
+                                ),
+                            )
+                        } else if (target != null) {
+                            navController.open(OsmEditDestination(target, waitingEditId = edit.id))
+                        }
                     },
                     onOpenAccount = osmAccount?.let { { navController.open(OsmAccountDestination) } },
                 )
@@ -1366,6 +1399,34 @@ fun AppNavigation(
                         activeServerName = activeOsm?.name ?: "OpenStreetMap",
                         activeServerUrl = activeOsm?.url.orEmpty(),
                         waitingEditId = route.waitingEditId,
+                    )
+                }
+            }
+            composable<OsmAddPlaceDestination> { entry ->
+                val route = entry.toRoute<OsmAddPlaceDestination>()
+                val point = route.point()
+                if (point == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                } else {
+                    val activeOsm = settings.servers[Service.OsmApi].firstOrNull() ?: osmAccount?.activeServer()
+                    val lang =
+                        androidx.compose.ui.text.intl.Locale.current.language
+                    OsmAddPlaceRoute(
+                        osmEdits = osmEdits,
+                        point = point,
+                        onClose = back,
+                        onSwitchToEdit = { target ->
+                            navController.navigate(OsmEditDestination(target)) {
+                                popUpTo<OsmAddPlaceDestination> { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenOsmAccount = { navController.open(OsmAccountDestination) },
+                        osmAccount = osmAccount,
+                        activeServerName = activeOsm?.name ?: "OpenStreetMap",
+                        activeServerUrl = activeOsm?.url.orEmpty(),
+                        waitingEditId = route.waitingEditId,
+                        languages = { listOf(lang, "en").distinct() },
                     )
                 }
             }

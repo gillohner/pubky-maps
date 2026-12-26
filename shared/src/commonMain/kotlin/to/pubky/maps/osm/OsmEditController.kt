@@ -21,8 +21,10 @@ import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.loadedServers
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.place.KeptDetails
+import to.pubky.maps.search.distanceMeters
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 
@@ -83,9 +85,13 @@ class OsmEditController(
     private val _localEdits = MutableStateFlow<Map<OsmId, LocalOsmEdit>>(emptyMap())
     val localEdits: StateFlow<Map<OsmId, LocalOsmEdit>> = _localEdits.asStateFlow()
 
+    private val _localCreatedPlaces = MutableStateFlow<List<LocalCreatedOsmPlace>>(emptyList())
+    val localCreatedPlaces: StateFlow<List<LocalCreatedOsmPlace>> = _localCreatedPlaces.asStateFlow()
+
     private val outboxLock = Mutex()
     private var kept = emptyList<WaitingOsmEdit>()
     private var sentLocals = mutableMapOf<OsmId, LocalOsmEdit>()
+    private var sentCreated = mutableMapOf<String, LocalCreatedOsmPlace>()
     private var trying = emptySet<String>()
     private var notTried = emptySet<String>()
     private var settled = emptySet<String>()
@@ -111,6 +117,14 @@ class OsmEditController(
                             onDisk { box.deleteLocalEdit(osm) }
                         }
                     }
+                    val storedCreated = onDisk { box.localCreatedPlaces() } ?: emptyList()
+                    for (created in storedCreated) {
+                        if (created.sent && now - created.createdAt < LOCAL_OSM_EDIT_TTL_MS) {
+                            sentCreated[created.id] = created
+                        } else {
+                            onDisk { box.deleteLocalCreatedPlace(created.id) }
+                        }
+                    }
                     republishLocalEdits()
                     _sends.update { sends -> kept.associate { it.id to it.shownAtStart() } + sends }
                     publish()
@@ -125,12 +139,15 @@ class OsmEditController(
     /** Looks up a currently kept waiting/held edit by [id], for reopening from Settings. */
     fun waitingEdit(id: String): WaitingOsmEdit? = _editsWaiting.value?.edits?.firstOrNull { it.id == id }
 
+    /** Reads nearby existing OpenStreetMap places around [point] from the active OpenStreetMap server. */
+    suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult = edits.fetchNearby(point)
+
     /** Reads the live OpenStreetMap object and clears any sent local override that live OSM already reverted or superseded. */
     suspend fun fetchLive(osm: OsmId): OsmEditFetchResult {
         val result = edits.fetch(osm)
         when (result) {
             is OsmEditFetchResult.Loaded -> reconcileWithLive(osm, result.element.tags)
-            OsmEditFetchResult.Deleted -> clearSentLocalEdit(osm)
+            OsmEditFetchResult.Deleted -> clearSentLocalForOsm(osm)
             OsmEditFetchResult.Unreachable, OsmEditFetchResult.Failed -> Unit
         }
         return result
@@ -162,26 +179,51 @@ class OsmEditController(
     ) {
         scope.launch {
             outboxLock.withLock {
-                val sent = sentLocals[osm] ?: return@withLock
+                var changed = false
+                val sent = sentLocals[osm]
                 val now = clock.now().toEpochMilliseconds()
-                val expired = now - sent.editedAt >= LOCAL_OSM_EDIT_TTL_MS
-                val newerKept = keptDetails != null && keptDetails.fetchedAt > sent.editedAt
-                val cardCaughtUp = !cardFacts.isNullOrEmpty() && sent.patch.isAlreadyAppliedTo(cardFacts)
-                if (expired || newerKept || cardCaughtUp) {
-                    sentLocals.remove(osm)
-                    outbox?.let { box -> onDisk { box.deleteLocalEdit(osm) } }
-                    republishLocalEdits()
+                if (sent != null) {
+                    val expired = now - sent.editedAt >= LOCAL_OSM_EDIT_TTL_MS
+                    val newerKept = keptDetails != null && keptDetails.fetchedAt > sent.editedAt
+                    val cardCaughtUp = !cardFacts.isNullOrEmpty() && sent.patch.isAlreadyAppliedTo(cardFacts)
+                    if (expired || newerKept || cardCaughtUp) {
+                        sentLocals.remove(osm)
+                        outbox?.let { box -> onDisk { box.deleteLocalEdit(osm) } }
+                        changed = true
+                    }
                 }
+                val matchingCreated = sentCreated.values.filter { it.osm == osm }
+                for (created in matchingCreated) {
+                    val expired = now - created.createdAt >= LOCAL_OSM_EDIT_TTL_MS
+                    val newerKept = keptDetails != null && keptDetails.fetchedAt > created.createdAt
+                    val cardCaughtUp =
+                        !cardFacts.isNullOrEmpty() &&
+                            primaryPoiTag(created.tags)?.let { (k, v) -> cardFacts[k] == v } == true
+                    if (expired || newerKept || cardCaughtUp) {
+                        sentCreated.remove(created.id)
+                        outbox?.let { box -> onDisk { box.deleteLocalCreatedPlace(created.id) } }
+                        changed = true
+                    }
+                }
+                if (changed) republishLocalEdits()
             }
         }
     }
 
-    private suspend fun clearSentLocalEdit(osm: OsmId) {
+    private suspend fun clearSentLocalForOsm(osm: OsmId) {
         outboxLock.withLock {
+            var changed = false
             if (sentLocals.remove(osm) != null) {
                 outbox?.let { box -> onDisk { box.deleteLocalEdit(osm) } }
-                republishLocalEdits()
+                changed = true
             }
+            val matchingCreated = sentCreated.values.filter { it.osm == osm }
+            for (created in matchingCreated) {
+                sentCreated.remove(created.id)
+                outbox?.let { box -> onDisk { box.deleteLocalCreatedPlace(created.id) } }
+                changed = true
+            }
+            if (changed) republishLocalEdits()
         }
     }
 
@@ -242,7 +284,74 @@ class OsmEditController(
                     }
 
                     else -> {
-                        updateHeldIfWaiting(pageId, target, patch, comment, surveyed, authAtStart, answer)
+                        updateHeldIfWaiting(pageId, target, null, patch, comment, surveyed, authAtStart, answer)
+                        OsmEditSend.NotSent(answer)
+                    }
+                }
+            _sends.update { if (pageId in it) it + (pageId to send) else it }
+        }
+    }
+
+    /** Sends a new OpenStreetMap node creation for [target], queuing in the outbox when offline. */
+    fun sendCreate(
+        pageId: String,
+        target: OsmCreateTarget,
+        tags: Map<String, String>,
+        comment: String,
+        surveyed: Boolean,
+    ) {
+        val earlier = _sends.value[pageId]
+        if (tags.isEmpty() || earlier == OsmEditSend.Sending || earlier == OsmEditSend.Sent || earlier == OsmEditSend.Waiting) {
+            return
+        }
+        val patch = OsmEditPatch(setTags = tags)
+        _sends.update { it + (pageId to OsmEditSend.Sending) }
+        scope.launch {
+            val epochAtStart = signedOutEpoch
+            val authAtStart = currentAuth()
+            val answer = edits.submitCreate(target, tags, comment, surveyed)
+            val now = clock.now().toEpochMilliseconds()
+            val send =
+                when (answer) {
+                    is OsmEditAnswer.Sent -> {
+                        removeIfWaiting(pageId)
+                        recordSentCreatedPlace(pageId, target.point, answer.createdOsm, tags, now)
+                        OsmEditSend.Sent
+                    }
+
+                    OsmEditAnswer.Unreachable -> {
+                        val latestAuth = currentAuth()
+                        val signedOutDuringSend =
+                            signedOutEpoch != epochAtStart ||
+                                (authAtStart != null && !sameOsmSignInSession(authAtStart, latestAuth))
+                        if (signedOutDuringSend) {
+                            OsmEditSend.NotSent(OsmEditAnswer.Unauthorized)
+                        } else {
+                            val boundUserId = boundOsmUserId(authAtStart, latestAuth)
+                            val queued =
+                                WaitingOsmEdit(
+                                    id = pageId,
+                                    target = null,
+                                    patch = patch,
+                                    comment = comment,
+                                    surveyed = surveyed,
+                                    writtenAt = now,
+                                    serverUrl = authAtStart?.serverUrl,
+                                    userId = boundUserId,
+                                    signInId = authAtStart?.signInId,
+                                    status = WaitingOsmEditStatus.Waiting,
+                                    createTarget = target,
+                                )
+                            when (keep(queued, expectedEpoch = epochAtStart)) {
+                                OutboxKeepResult.Kept -> OsmEditSend.Waiting
+                                OutboxKeepResult.SignedOut -> OsmEditSend.NotSent(OsmEditAnswer.Unauthorized)
+                                OutboxKeepResult.Failed -> OsmEditSend.NotSent(answer)
+                            }
+                        }
+                    }
+
+                    else -> {
+                        updateHeldIfWaiting(pageId, null, target, patch, comment, surveyed, authAtStart, answer)
                         OsmEditSend.NotSent(answer)
                     }
                 }
@@ -347,7 +456,8 @@ class OsmEditController(
 
     private suspend fun updateHeldIfWaiting(
         id: String,
-        target: OsmEditTarget,
+        target: OsmEditTarget?,
+        createTarget: OsmCreateTarget?,
         patch: OsmEditPatch,
         comment: String,
         surveyed: Boolean,
@@ -358,10 +468,17 @@ class OsmEditController(
         val newStatus =
             when (answer) {
                 is OsmEditAnswer.Conflict -> WaitingOsmEditStatus.Conflict
+                is OsmEditAnswer.NearbyDuplicate -> WaitingOsmEditStatus.DuplicateNearby
                 is OsmEditAnswer.Refused -> WaitingOsmEditStatus.Refused
                 OsmEditAnswer.Deleted -> WaitingOsmEditStatus.Deleted
                 OsmEditAnswer.Unauthorized -> WaitingOsmEditStatus.NeedsSignIn
                 else -> return
+            }
+        val storedConflict =
+            when (answer) {
+                is OsmEditAnswer.Conflict -> StoredOsmConflict.from(answer)
+                is OsmEditAnswer.NearbyDuplicate -> StoredOsmConflict.fromNearby(answer)
+                else -> null
             }
         outboxLock.withLock {
             val existing = kept.firstOrNull { it.id == id } ?: return@withLock
@@ -376,6 +493,7 @@ class OsmEditController(
             val updated =
                 existing.copy(
                     target = target,
+                    createTarget = createTarget,
                     patch = patch,
                     comment = comment,
                     surveyed = surveyed,
@@ -395,7 +513,7 @@ class OsmEditController(
                         },
                     status = newStatus,
                     errorReason = reasonFor(answer),
-                    conflict = (answer as? OsmEditAnswer.Conflict)?.let(StoredOsmConflict::from),
+                    conflict = storedConflict,
                 )
             if (onDisk { box.put(updated) } != null) {
                 kept = kept.map { if (it.id == id) updated else it }
@@ -415,6 +533,21 @@ class OsmEditController(
             val edit = LocalOsmEdit(osm = osm, patch = mergedPatch, sent = true, editedAt = now)
             sentLocals[osm] = edit
             outbox?.let { box -> onDisk { box.putLocalEdit(edit) } }
+            republishLocalEdits()
+        }
+    }
+
+    private suspend fun recordSentCreatedPlace(
+        id: String,
+        point: GeoPoint,
+        osm: OsmId?,
+        tags: Map<String, String>,
+        now: Long,
+    ) {
+        outboxLock.withLock {
+            val created = LocalCreatedOsmPlace(id = id, point = point, osm = osm, tags = tags, sent = true, createdAt = now)
+            sentCreated[id] = created
+            outbox?.let { box -> onDisk { box.putLocalCreatedPlace(created) } }
             republishLocalEdits()
         }
     }
@@ -516,6 +649,7 @@ class OsmEditController(
                         expectedServerUrl = it.serverUrl,
                         expectedUserId = it.userId,
                         expectedSignInId = it.signInId,
+                        createTarget = it.createTarget,
                     )
                 },
             )
@@ -531,9 +665,15 @@ class OsmEditController(
                         notTried = notTried - item.id
                         trying = trying + item.id
                         kept = kept.map { if (it.id == item.id) it.copy(onItsWay = true) else it }
+                        val targetOsm = current.target?.osm
                         markedItems +=
                             item.copy(
-                                patch = current.patch.withPriorBaseline(sentLocals[current.target.osm]?.patch),
+                                patch =
+                                    if (targetOsm != null) {
+                                        current.patch.withPriorBaseline(sentLocals[targetOsm]?.patch)
+                                    } else {
+                                        current.patch
+                                    },
                                 expectedUserId = current.userId,
                                 expectedSignInId = current.signInId,
                             )
@@ -550,7 +690,7 @@ class OsmEditController(
                 val answer = answers[item.id] ?: OsmEditAnswer.Failed
                 when (answer) {
                     is OsmEditAnswer.Sent -> {
-                        settleSent(box, edit)
+                        settleSent(box, edit, answer.createdOsm)
                     }
 
                     OsmEditAnswer.Unreachable, OsmEditAnswer.Failed, OsmEditAnswer.NoAnswer -> {
@@ -596,6 +736,17 @@ class OsmEditController(
                         )
                     }
 
+                    is OsmEditAnswer.NearbyDuplicate -> {
+                        holdFromRun(
+                            box,
+                            edit,
+                            WaitingOsmEditStatus.DuplicateNearby,
+                            editNotSentText(answer),
+                            StoredOsmConflict.fromNearby(answer),
+                            answer,
+                        )
+                    }
+
                     is OsmEditAnswer.Refused -> {
                         holdFromRun(
                             box,
@@ -626,6 +777,7 @@ class OsmEditController(
     private suspend fun settleSent(
         box: OsmEditOutbox,
         edit: WaitingOsmEdit,
+        createdOsm: OsmId?,
     ) {
         val now = clock.now().toEpochMilliseconds()
         outboxLock.withLock {
@@ -636,10 +788,26 @@ class OsmEditController(
                 settled = settled + edit.id
             }
             dropAfterRun = dropAfterRun - edit.id
-            val mergedPatch = sentLocals[edit.target.osm]?.patch?.merge(edit.patch) ?: edit.patch
-            val localEdit = LocalOsmEdit(edit.target.osm, mergedPatch, sent = true, editedAt = now)
-            sentLocals[edit.target.osm] = localEdit
-            onDisk { box.putLocalEdit(localEdit) }
+            val editTarget = edit.target
+            val createTarget = edit.createTarget
+            if (editTarget != null) {
+                val mergedPatch = sentLocals[editTarget.osm]?.patch?.merge(edit.patch) ?: edit.patch
+                val localEdit = LocalOsmEdit(editTarget.osm, mergedPatch, sent = true, editedAt = now)
+                sentLocals[editTarget.osm] = localEdit
+                onDisk { box.putLocalEdit(localEdit) }
+            } else if (createTarget != null) {
+                val created =
+                    LocalCreatedOsmPlace(
+                        id = edit.id,
+                        point = createTarget.point,
+                        osm = createdOsm,
+                        tags = edit.patch.setTags,
+                        sent = true,
+                        createdAt = now,
+                    )
+                sentCreated[edit.id] = created
+                onDisk { box.putLocalCreatedPlace(created) }
+            }
             trying = trying - edit.id
             republishLocalEdits()
             publish()
@@ -757,10 +925,11 @@ class OsmEditController(
         val activePending =
             kept
                 .filter {
-                    it.id !in settled &&
+                    it.target != null &&
+                        it.id !in settled &&
                         it.id !in dropAfterRun &&
                         (it.status == WaitingOsmEditStatus.Waiting || it.status == WaitingOsmEditStatus.NeedsSignIn)
-                }.groupBy { it.target.osm }
+                }.groupBy { it.target!!.osm }
         val allOsms = sentLocals.keys + activePending.keys
         val next = mutableMapOf<OsmId, LocalOsmEdit>()
         for (osm in allOsms) {
@@ -776,6 +945,36 @@ class OsmEditController(
             }
         }
         _localEdits.value = next
+
+        val expiredCreatedIds =
+            sentCreated.entries
+                .filter { (_, created) -> now - created.createdAt >= LOCAL_OSM_EDIT_TTL_MS }
+                .map { it.key }
+        for (id in expiredCreatedIds) {
+            sentCreated.remove(id)
+            outbox?.let { box -> onDisk { box.deleteLocalCreatedPlace(id) } }
+        }
+        val pendingCreates =
+            kept.mapNotNull { edit ->
+                val create = edit.createTarget ?: return@mapNotNull null
+                if (
+                    edit.id in settled ||
+                    edit.id in dropAfterRun ||
+                    (edit.status != WaitingOsmEditStatus.Waiting && edit.status != WaitingOsmEditStatus.NeedsSignIn)
+                ) {
+                    return@mapNotNull null
+                }
+                LocalCreatedOsmPlace(
+                    id = edit.id,
+                    point = create.point,
+                    osm = null,
+                    tags = edit.patch.setTags,
+                    sent = false,
+                    createdAt = edit.writtenAt,
+                )
+            }
+        val sentList = sentCreated.values.filter { s -> pendingCreates.none { it.id == s.id } }
+        _localCreatedPlaces.value = (sentList + pendingCreates).sortedBy { it.createdAt }
     }
 
     private fun publish() {
@@ -793,6 +992,7 @@ class OsmEditController(
             OsmEditAnswer.Deleted -> editNotSentText(answer)
             OsmEditAnswer.Unauthorized -> OSM_SIGN_IN_ENDED_REASON
             is OsmEditAnswer.Conflict -> editNotSentText(answer)
+            is OsmEditAnswer.NearbyDuplicate -> editNotSentText(answer)
             else -> null
         }
 
@@ -802,6 +1002,7 @@ class OsmEditController(
 
             WaitingOsmEditStatus.NeedsSignIn,
             WaitingOsmEditStatus.Conflict,
+            WaitingOsmEditStatus.DuplicateNearby,
             WaitingOsmEditStatus.Refused,
             WaitingOsmEditStatus.Deleted,
             -> OsmEditSend.NotSent(toAnswer())

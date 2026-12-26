@@ -322,6 +322,7 @@ data class MapWriteConfig(
     val collectionMap: CollectionMapConfig? = null,
     val onUserLocation: (GeoPoint?) -> Unit = {},
     val onEditOsmPlace: ((OsmEditTarget) -> Unit)? = null,
+    val onAddOsmPlace: ((GeoPoint) -> Unit)? = null,
 )
 
 /** One MapLibre render frame measurement and the number of raster layers in the live style. */
@@ -1750,6 +1751,7 @@ fun rememberPlacePage(
     onAddToRoute: ((PlaceRef, String, GeoPoint) -> Unit)?,
     onReportProblem: ((NoteTarget) -> Unit)?,
     onEditOsmPlace: ((OsmEditTarget) -> Unit)? = null,
+    onAddOsmPlace: ((GeoPoint) -> Unit)? = null,
     onNotHere: (() -> Unit)? = null,
     onOpenStreetView: (StreetViewStart) -> Unit,
     typedPosts: Boolean,
@@ -1949,7 +1951,7 @@ fun rememberPlacePage(
             directions = route,
             onReportProblem = page.noteTarget?.let { target -> onReportProblem?.let { open -> { open(target) } } },
             onEditPlace =
-                page.place.osm
+                (page.place.osm ?: page.localCreatedOsmPlace?.takeIf { it.sent }?.osm)
                     ?.takeIf { !page.place.pointIsView && page.place.source != PlaceSource.Overture }
                     ?.let { osm ->
                         onEditOsmPlace?.let { open ->
@@ -1957,13 +1959,25 @@ fun rememberPlacePage(
                                 open(
                                     OsmEditTarget(
                                         osm = osm,
-                                        name = page.place.name ?: page.card?.name,
+                                        name =
+                                            page.place.name?.takeUnless { page.place.source == PlaceSource.Coordinates }
+                                                ?: page.card?.name
+                                                ?: page.localCreatedOsmPlace?.tags?.get("name"),
                                         point = placeActionPoint(page.place, page.card),
                                     ),
                                 )
                             }
                         }
                     },
+            onAddPlace =
+                page.place.point
+                    ?.takeIf {
+                        page.place.source == PlaceSource.Coordinates &&
+                            page.place.osm == null &&
+                            page.place.pinned &&
+                            !page.place.pointIsView &&
+                            page.localCreatedOsmPlace == null
+                    }?.let { pt -> onAddOsmPlace?.let { open -> { open(pt) } } },
             onNotHere = onNotHere,
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),

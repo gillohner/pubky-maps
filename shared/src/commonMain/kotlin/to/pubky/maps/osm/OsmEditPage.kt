@@ -67,6 +67,10 @@ fun editNotSentText(answer: OsmEditAnswer): String =
             "Someone updated this place on OpenStreetMap after you opened it. Your changes were not overwritten."
         }
 
+        is OsmEditAnswer.NearbyDuplicate -> {
+            "A similar place already exists nearby on OpenStreetMap. Update it instead, or confirm this is a different place."
+        }
+
         OsmEditAnswer.Deleted -> {
             "This place was deleted on OpenStreetMap, so it can no longer be edited."
         }
@@ -260,195 +264,217 @@ fun OsmEditPage(
                 }
 
                 val fieldsEnabled = !fetching && !form.closedForGood
-                WriteSection("Details") {
-                    val hoursTrimmed = form.openingHours.trim()
-                    val hoursHint =
-                        when {
-                            validation.hoursTooLong -> {
-                                "Too long for OpenStreetMap"
-                            }
-
-                            hoursTrimmed.isNotEmpty() && OpeningSchedule.parse(hoursTrimmed) == null -> {
-                                "Check format (e.g. Mo-Fr 09:00-18:00 or 24/7)"
-                            }
-
-                            else -> {
-                                "e.g. Mo-Fr 09:00-18:00; Sa 09:00-14:00"
-                            }
-                        }
-                    OutlinedTextField(
-                        value = form.openingHours,
-                        onValueChange = { onFormChange(form.copy(openingHours = it)) },
-                        enabled = fieldsEnabled,
-                        label = { Text("Opening hours") },
-                        supportingText = { Text(hoursHint) },
-                        isError = validation.hoursTooLong,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = form.phone,
-                        onValueChange = { onFormChange(form.copy(phone = it)) },
-                        enabled = fieldsEnabled,
-                        label = { Text("Phone") },
-                        supportingText = validation.phoneError?.let { msg -> { Text(msg) } },
-                        isError = validation.phoneError != null,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = form.website,
-                        onValueChange = { onFormChange(form.copy(website = it)) },
-                        enabled = fieldsEnabled,
-                        label = { Text("Website") },
-                        supportingText = validation.websiteError?.let { msg -> { Text(msg) } },
-                        isError = validation.websiteError != null,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                WriteSection("Accessibility and diet") {
-                    Text("Wheelchair access", style = MaterialTheme.typography.labelLarge)
-                    unmappedChipOsmValue(baseTags, "wheelchair")?.let { raw ->
-                        Text(
-                            "On OpenStreetMap now: $raw",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                        listOf(Wheelchair.Yes to "Yes", Wheelchair.Limited to "Limited", Wheelchair.No to "No").forEach { (choice, label) ->
-                            FilterChip(
-                                selected = form.wheelchair == choice,
-                                onClick = {
-                                    onFormChange(form.copy(wheelchair = if (form.wheelchair == choice) null else choice))
-                                },
-                                enabled = fieldsEnabled,
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                    Text("Vegan", style = MaterialTheme.typography.labelLarge)
-                    unmappedChipOsmValue(baseTags, "diet:vegan")?.let { raw ->
-                        Text(
-                            "On OpenStreetMap now: $raw",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                        OsmDietChoice.entries.forEach { choice ->
-                            FilterChip(
-                                selected = form.vegan == choice,
-                                onClick = { onFormChange(form.copy(vegan = if (form.vegan == choice) null else choice)) },
-                                enabled = fieldsEnabled,
-                                label = { Text(choice.label) },
-                            )
-                        }
-                    }
-                    Text("Vegetarian", style = MaterialTheme.typography.labelLarge)
-                    unmappedChipOsmValue(baseTags, "diet:vegetarian")?.let { raw ->
-                        Text(
-                            "On OpenStreetMap now: $raw",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                        OsmDietChoice.entries.forEach { choice ->
-                            FilterChip(
-                                selected = form.vegetarian == choice,
-                                onClick = {
-                                    onFormChange(form.copy(vegetarian = if (form.vegetarian == choice) null else choice))
-                                },
-                                enabled = fieldsEnabled,
-                                label = { Text(choice.label) },
-                            )
-                        }
-                    }
-                }
-
-                WriteSection("Payment") {
-                    OsmPaymentKind.entries.forEach { kind ->
-                        val current = form.payments[kind]
-                        val unknownPayment = unmappedChipOsmValue(baseTags, kind.osmKey)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
-                        ) {
-                            Column(Modifier.weight(1f).padding(end = Space.sm)) {
-                                Text(kind.label, style = MaterialTheme.typography.bodyLarge)
-                                if (unknownPayment != null) {
-                                    Text(
-                                        "On OpenStreetMap: $unknownPayment",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                                FilterChip(
-                                    selected = current == true,
-                                    onClick = {
-                                        val next = if (current == true) null else true
-                                        onFormChange(form.copy(payments = form.payments + (kind to next)))
-                                    },
-                                    enabled = fieldsEnabled,
-                                    label = { Text("Yes") },
-                                )
-                                FilterChip(
-                                    selected = current == false,
-                                    onClick = {
-                                        val next = if (current == false) null else false
-                                        onFormChange(form.copy(payments = form.payments + (kind to next)))
-                                    },
-                                    enabled = fieldsEnabled,
-                                    label = { Text("No") },
-                                )
-                            }
-                        }
-                    }
-                }
-
                 val canMarkClosed = !alreadyDisused && (baseTags == null || primaryPoiTag(baseTags) != null)
-                if (canMarkClosed) {
-                    WriteSection("Place status") {
-                        SwitchOptionRow(
-                            title = "Closed for good",
-                            summary = "Mark this place permanently closed on OpenStreetMap",
-                            checked = form.closedForGood,
-                            enabled = !fetching,
-                            onCheckedChange = { onFormChange(form.copy(closedForGood = it)) },
-                        )
-                        if (form.closedForGood) {
-                            Text(
-                                "Other fields stay unchanged when marking a place closed for good.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-
-                WriteSection("Verification") {
-                    SwitchOptionRow(
-                        title = "I checked this in person",
-                        summary = "Adds source=survey to your OpenStreetMap edit",
-                        checked = form.surveyed,
-                        enabled = !fetching,
-                        onCheckedChange = { onFormChange(form.copy(surveyed = it)) },
-                    )
-                }
+                OsmPlaceDetailSections(
+                    form = form,
+                    onFormChange = onFormChange,
+                    baseTags = baseTags,
+                    validation = validation,
+                    fieldsEnabled = fieldsEnabled,
+                    verificationEnabled = !fetching,
+                    showClosedOption = canMarkClosed,
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EditAccountBanner(
+internal fun OsmPlaceDetailSections(
+    form: OsmPlaceFormState,
+    onFormChange: (OsmPlaceFormState) -> Unit,
+    baseTags: Map<String, String>?,
+    validation: OsmFormValidation,
+    fieldsEnabled: Boolean,
+    verificationEnabled: Boolean,
+    showClosedOption: Boolean,
+) {
+    WriteSection("Details") {
+        val hoursTrimmed = form.openingHours.trim()
+        val hoursHint =
+            when {
+                validation.hoursTooLong -> {
+                    "Too long for OpenStreetMap"
+                }
+
+                hoursTrimmed.isNotEmpty() && OpeningSchedule.parse(hoursTrimmed) == null -> {
+                    "Check format (e.g. Mo-Fr 09:00-18:00 or 24/7)"
+                }
+
+                else -> {
+                    "e.g. Mo-Fr 09:00-18:00; Sa 09:00-14:00"
+                }
+            }
+        OutlinedTextField(
+            value = form.openingHours,
+            onValueChange = { onFormChange(form.copy(openingHours = it)) },
+            enabled = fieldsEnabled,
+            label = { Text("Opening hours") },
+            supportingText = { Text(hoursHint) },
+            isError = validation.hoursTooLong,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = form.phone,
+            onValueChange = { onFormChange(form.copy(phone = it)) },
+            enabled = fieldsEnabled,
+            label = { Text("Phone") },
+            supportingText = validation.phoneError?.let { msg -> { Text(msg) } },
+            isError = validation.phoneError != null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = form.website,
+            onValueChange = { onFormChange(form.copy(website = it)) },
+            enabled = fieldsEnabled,
+            label = { Text("Website") },
+            supportingText = validation.websiteError?.let { msg -> { Text(msg) } },
+            isError = validation.websiteError != null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    WriteSection("Accessibility and diet") {
+        Text("Wheelchair access", style = MaterialTheme.typography.labelLarge)
+        unmappedChipOsmValue(baseTags, "wheelchair")?.let { raw ->
+            Text(
+                "On OpenStreetMap now: $raw",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            listOf(Wheelchair.Yes to "Yes", Wheelchair.Limited to "Limited", Wheelchair.No to "No").forEach { (choice, label) ->
+                FilterChip(
+                    selected = form.wheelchair == choice,
+                    onClick = {
+                        onFormChange(form.copy(wheelchair = if (form.wheelchair == choice) null else choice))
+                    },
+                    enabled = fieldsEnabled,
+                    label = { Text(label) },
+                )
+            }
+        }
+        Text("Vegan", style = MaterialTheme.typography.labelLarge)
+        unmappedChipOsmValue(baseTags, "diet:vegan")?.let { raw ->
+            Text(
+                "On OpenStreetMap now: $raw",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            OsmDietChoice.entries.forEach { choice ->
+                FilterChip(
+                    selected = form.vegan == choice,
+                    onClick = { onFormChange(form.copy(vegan = if (form.vegan == choice) null else choice)) },
+                    enabled = fieldsEnabled,
+                    label = { Text(choice.label) },
+                )
+            }
+        }
+        Text("Vegetarian", style = MaterialTheme.typography.labelLarge)
+        unmappedChipOsmValue(baseTags, "diet:vegetarian")?.let { raw ->
+            Text(
+                "On OpenStreetMap now: $raw",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            OsmDietChoice.entries.forEach { choice ->
+                FilterChip(
+                    selected = form.vegetarian == choice,
+                    onClick = {
+                        onFormChange(form.copy(vegetarian = if (form.vegetarian == choice) null else choice))
+                    },
+                    enabled = fieldsEnabled,
+                    label = { Text(choice.label) },
+                )
+            }
+        }
+    }
+
+    WriteSection("Payment") {
+        OsmPaymentKind.entries.forEach { kind ->
+            val current = form.payments[kind]
+            val unknownPayment = unmappedChipOsmValue(baseTags, kind.osmKey)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+            ) {
+                Column(Modifier.weight(1f).padding(end = Space.sm)) {
+                    Text(kind.label, style = MaterialTheme.typography.bodyLarge)
+                    if (unknownPayment != null) {
+                        Text(
+                            "On OpenStreetMap: $unknownPayment",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    FilterChip(
+                        selected = current == true,
+                        onClick = {
+                            val next = if (current == true) null else true
+                            onFormChange(form.copy(payments = form.payments + (kind to next)))
+                        },
+                        enabled = fieldsEnabled,
+                        label = { Text("Yes") },
+                    )
+                    FilterChip(
+                        selected = current == false,
+                        onClick = {
+                            val next = if (current == false) null else false
+                            onFormChange(form.copy(payments = form.payments + (kind to next)))
+                        },
+                        enabled = fieldsEnabled,
+                        label = { Text("No") },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showClosedOption) {
+        WriteSection("Place status") {
+            SwitchOptionRow(
+                title = "Closed for good",
+                summary = "Mark this place permanently closed on OpenStreetMap",
+                checked = form.closedForGood,
+                enabled = verificationEnabled,
+                onCheckedChange = { onFormChange(form.copy(closedForGood = it)) },
+            )
+            if (form.closedForGood) {
+                Text(
+                    "Other fields stay unchanged when marking a place closed for good.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
+    WriteSection("Verification") {
+        SwitchOptionRow(
+            title = "I checked this in person",
+            summary = "Adds source=survey to your OpenStreetMap edit",
+            checked = form.surveyed,
+            enabled = verificationEnabled,
+            onCheckedChange = { onFormChange(form.copy(surveyed = it)) },
+        )
+    }
+}
+
+@Composable
+internal fun EditAccountBanner(
     osmUser: OsmUser?,
     wrongServerNote: String?,
     onSignIn: (() -> Unit)?,
@@ -493,7 +519,7 @@ private fun EditAccountBanner(
 }
 
 @Composable
-private fun ReviewSection(
+internal fun ReviewSection(
     changes: List<OsmEditChange>,
     comment: String,
     onCommentChange: (String) -> Unit,
@@ -643,7 +669,7 @@ private fun ConflictDetails(
 }
 
 @Composable
-private fun SwitchOptionRow(
+internal fun SwitchOptionRow(
     title: String,
     summary: String,
     checked: Boolean,
@@ -673,7 +699,7 @@ private fun SwitchOptionRow(
 }
 
 @Composable
-private fun EditDone(
+internal fun EditDone(
     title: String,
     text: String,
     onDone: () -> Unit,
@@ -717,7 +743,7 @@ internal fun shownEditSend(
         null -> null
     }
 
-private val OsmPlaceFormSaver: Saver<OsmPlaceFormState, Any> =
+internal val OsmPlaceFormSaver: Saver<OsmPlaceFormState, Any> =
     listSaver(
         save = { form ->
             listOf(

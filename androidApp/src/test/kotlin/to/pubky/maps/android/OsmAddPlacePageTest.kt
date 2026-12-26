@@ -1,0 +1,617 @@
+package to.pubky.maps.android
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import to.pubky.maps.account.SecretStore
+import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.droppedPin
+import to.pubky.maps.osm.LocalCreatedOsmPlace
+import to.pubky.maps.osm.LocalOsmEdit
+import to.pubky.maps.osm.NotesWaiting
+import to.pubky.maps.osm.NotesWaitingScreen
+import to.pubky.maps.osm.OsmAccountController
+import to.pubky.maps.osm.OsmAccountUi
+import to.pubky.maps.osm.OsmAddPlaceRoute
+import to.pubky.maps.osm.OsmAuthClient
+import to.pubky.maps.osm.OsmCreateTarget
+import to.pubky.maps.osm.OsmEditAnswer
+import to.pubky.maps.osm.OsmEditBatchItem
+import to.pubky.maps.osm.OsmEditController
+import to.pubky.maps.osm.OsmEditFetchResult
+import to.pubky.maps.osm.OsmEditOutbox
+import to.pubky.maps.osm.OsmEditPatch
+import to.pubky.maps.osm.OsmEditTarget
+import to.pubky.maps.osm.OsmEdits
+import to.pubky.maps.osm.OsmEditsWaiting
+import to.pubky.maps.osm.OsmNearbyFetchResult
+import to.pubky.maps.osm.OsmNearbyPlace
+import to.pubky.maps.osm.OsmTokenResult
+import to.pubky.maps.osm.OsmUser
+import to.pubky.maps.osm.OsmUserResult
+import to.pubky.maps.osm.StoredOsmConflict
+import to.pubky.maps.osm.WaitingOsmEdit
+import to.pubky.maps.osm.WaitingOsmEditStatus
+import to.pubky.maps.place.PlacePageActions
+import to.pubky.maps.place.PlacePageContext
+import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlacePanel
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.ui.PubkyMapsTheme
+
+@RunWith(RobolectricTestRunner::class)
+class OsmAddPlacePageTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val pin = GeoPoint(47.3722, 8.5446)
+    private val mapper = OsmUser(id = 42, displayName = "mapper42")
+
+    private fun nameField() = compose.onNode(hasSetTextAction() and hasText("Name", substring = true))
+
+    private class FakeEdits(
+        var nearbyResult: OsmNearbyFetchResult,
+        var submitAnswer: OsmEditAnswer,
+    ) : OsmEdits {
+        val submitted = mutableListOf<OsmEditBatchItem>()
+
+        override suspend fun fetch(osm: OsmId): OsmEditFetchResult = OsmEditFetchResult.Unreachable
+
+        override suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult = nearbyResult
+
+        override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
+            submitted += items
+            return items.associate { it.id to submitAnswer }
+        }
+    }
+
+    private class MemoryEditOutbox : OsmEditOutbox {
+        val edits = mutableListOf<WaitingOsmEdit>()
+        val locals = mutableMapOf<OsmId, LocalOsmEdit>()
+        val created = mutableListOf<LocalCreatedOsmPlace>()
+
+        override fun waiting(): List<WaitingOsmEdit> = edits.toList()
+
+        override fun put(edit: WaitingOsmEdit) {
+            edits.removeAll { it.id == edit.id }
+            edits += edit
+        }
+
+        override fun delete(id: String) {
+            edits.removeAll { it.id == id }
+        }
+
+        override fun setOnItsWay(
+            id: String,
+            onItsWay: Boolean,
+        ) {}
+
+        override fun localEdits(): Map<OsmId, LocalOsmEdit> = locals.toMap()
+
+        override fun putLocalEdit(edit: LocalOsmEdit) {
+            locals[edit.osm] = edit
+        }
+
+        override fun localCreatedPlaces(): List<LocalCreatedOsmPlace> = created.toList()
+
+        override fun putLocalCreatedPlace(place: LocalCreatedOsmPlace) {
+            created.removeAll { it.id == place.id }
+            created += place
+        }
+
+        override fun deleteLocalCreatedPlace(id: String) {
+            created.removeAll { it.id == id }
+        }
+    }
+
+    private class MemorySecrets(
+        initial: Map<String, String> = emptyMap(),
+    ) : SecretStore {
+        private val map = initial.toMutableMap()
+
+        override suspend fun read(name: String): String? = map[name]
+
+        override suspend fun write(
+            name: String,
+            value: String,
+        ) {
+            map[name] = value
+        }
+
+        override suspend fun delete(name: String) {
+            map.remove(name)
+        }
+    }
+
+    private fun signedInOsmAccount(scope: CoroutineScope): OsmAccountUi {
+        val serverUrl = "https://master.apis.dev.openstreetmap.org"
+        val auth =
+            object : OsmAuthClient {
+                override suspend fun exchangeCode(
+                    serverUrl: String,
+                    clientId: String,
+                    code: String,
+                    codeVerifier: String,
+                ): OsmTokenResult = OsmTokenResult.Token("tok")
+
+                override suspend fun fetchUser(
+                    serverUrl: String,
+                    accessToken: String,
+                ): OsmUserResult = OsmUserResult.User(mapper)
+
+                override suspend fun revokeToken(
+                    serverUrl: String,
+                    clientId: String,
+                    accessToken: String,
+                ): Boolean = true
+            }
+        val secrets =
+            MemorySecrets(
+                mapOf(
+                    SecretStore.OSM_SESSION to
+                        """{"serverUrl":"$serverUrl","serverName":"OpenStreetMap dev","clientId":"cid","accessToken":"tok","user":{"id":42,"displayName":"mapper42"}}""",
+                ),
+            )
+        val ctrl =
+            OsmAccountController(
+                authClient = auth,
+                secrets = secrets,
+                scope = scope,
+                io = Dispatchers.Unconfined,
+            ).also { it.start() }
+        return OsmAccountUi(
+            controller = ctrl,
+            activeServer = { ServerEntry("OpenStreetMap dev", serverUrl, oauthClientId = "cid") },
+        )
+    }
+
+    @Test
+    fun nearbyMatchBlocksReviewUntilConfirmedAndAllowsUpdateInstead() {
+        val existing =
+            OsmNearbyPlace(
+                osm = OsmId(OsmType.Node, 555),
+                name = "Café Luna",
+                categoryLabel = "Café",
+                primaryKey = "amenity",
+                primaryValue = "cafe",
+                point = pin,
+                distanceMeters = 12.0,
+                tags = mapOf("amenity" to "cafe", "name" to "Café Luna"),
+            )
+        val edits = FakeEdits(OsmNearbyFetchResult.Loaded(listOf(existing)), OsmEditAnswer.Sent(1L, emptyMap(), OsmId(OsmType.Node, 9001)))
+        val controller =
+            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        val switched = mutableListOf<OsmEditTarget>()
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmAddPlaceRoute(
+                    osmEdits = controller,
+                    point = pin,
+                    onClose = {},
+                    onSwitchToEdit = { switched += it },
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    activeServerName = "OpenStreetMap dev",
+                    activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Café").performScrollTo().performClick()
+        nameField().performScrollTo().performTextReplacement("Café Luna")
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Already on OpenStreetMap nearby").assertExists()
+        compose.onAllNodesWithText("Café Luna").assertCountEquals(2)
+        compose.onNodeWithText("Café · 12 m away").assertExists()
+        compose.onNodeWithText("Review").assertIsNotEnabled()
+
+        // Tapping Update instead switches to editing Node/555.
+        compose.onNodeWithText("Update instead").performScrollTo().performClick()
+        assertEquals(OsmId(OsmType.Node, 555), switched.single().osm)
+    }
+
+    @Test
+    fun confirmDifferentPlaceAndCreateOnlineSubmitsNodeAndShowsThankYou() {
+        val existing =
+            OsmNearbyPlace(
+                osm = OsmId(OsmType.Node, 555),
+                name = "Café Luna",
+                categoryLabel = "Café",
+                primaryKey = "amenity",
+                primaryValue = "cafe",
+                point = pin,
+                distanceMeters = 12.0,
+                tags = mapOf("amenity" to "cafe", "name" to "Café Luna"),
+            )
+        val edits =
+            FakeEdits(
+                OsmNearbyFetchResult.Loaded(listOf(existing)),
+                OsmEditAnswer.Sent(1L, mapOf("amenity" to "cafe", "name" to "Café Luna"), OsmId(OsmType.Node, 9001)),
+            )
+        val controller =
+            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmAddPlaceRoute(
+                    osmEdits = controller,
+                    point = pin,
+                    onClose = {},
+                    onSwitchToEdit = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    activeServerName = "OpenStreetMap dev",
+                    activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Café").performScrollTo().performClick()
+        compose.onNodeWithText("Choose what kind of place this is.").assertDoesNotExist()
+        nameField().performScrollTo().performTextReplacement("Café Luna")
+        compose.onNodeWithText("Review").assertIsNotEnabled()
+
+        compose
+            .onNodeWithText("This is a different place")
+            .performScrollTo()
+            .assertIsOff()
+            .performClick()
+            .assertIsOn()
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Review changes").assertExists()
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Thank you, your place is on OpenStreetMap").assertExists()
+        val sentItem = edits.submitted.single()
+        assertEquals("cafe", sentItem.patch.setTags["amenity"])
+        assertEquals("Café Luna", sentItem.patch.setTags["name"])
+        assertEquals(true, sentItem.createTarget?.nearbyConfirmed)
+        assertTrue("Node/555" in sentItem.createTarget?.confirmedOsmIds.orEmpty())
+    }
+
+    @Test
+    fun offlineUnnamedCategoryQueuesAndDuplicateWaitingReopensWithCreateAnyway() {
+        val outbox = MemoryEditOutbox()
+        val edits = FakeEdits(OsmNearbyFetchResult.Unreachable, OsmEditAnswer.Unreachable)
+        val controller = OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = outbox, io = Dispatchers.Unconfined)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmAddPlaceRoute(
+                    osmEdits = controller,
+                    point = pin,
+                    onClose = {},
+                    onSwitchToEdit = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    activeServerName = "OpenStreetMap dev",
+                    activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose
+            .onNodeWithText(
+                "Could not check nearby OpenStreetMap places offline. The app checks OpenStreetMap before creating.",
+            ).assertExists()
+        compose.onNodeWithText("Toilets").performClick()
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Your new place waits on this phone").assertExists()
+        assertEquals(1, outbox.waiting().size)
+        assertEquals(
+            "toilets",
+            outbox
+                .waiting()
+                .single()
+                .createTarget
+                ?.primaryValue,
+        )
+    }
+
+    @Test
+    fun notesWaitingRowShowsDuplicateNearbyAndCallsOnOpenEdit() {
+        val dupPlace =
+            OsmNearbyPlace(
+                osm = OsmId(OsmType.Node, 321),
+                name = "Public Toilets",
+                categoryLabel = "Toilets",
+                primaryKey = "amenity",
+                primaryValue = "toilets",
+                point = pin,
+                distanceMeters = 8.0,
+                tags = mapOf("amenity" to "toilets", "name" to "Public Toilets"),
+            )
+        val heldWaiting =
+            WaitingOsmEdit(
+                id = "dup1",
+                target = null,
+                patch = OsmEditPatch(setTags = mapOf("amenity" to "toilets")),
+                comment = "Add Toilets",
+                surveyed = false,
+                writtenAt = 100L,
+                serverUrl = "https://master.apis.dev.openstreetmap.org",
+                userId = 42L,
+                status = WaitingOsmEditStatus.DuplicateNearby,
+                conflict = StoredOsmConflict.fromNearby(OsmEditAnswer.NearbyDuplicate(listOf(dupPlace))),
+                createTarget = OsmCreateTarget(pin, null, "Toilets", "amenity", "toilets"),
+            )
+        val waitingList = OsmEditsWaiting(listOf(heldWaiting))
+        val openedIds = mutableListOf<String>()
+        val notesModel = NotesWaiting(emptyList(), null)
+        compose.setContent {
+            PubkyMapsTheme {
+                NotesWaitingScreen(
+                    waiting = notesModel,
+                    onTryNow = {},
+                    onDelete = {},
+                    onBack = {},
+                    waitingEdits = waitingList,
+                    onOpenEdit = { openedIds += it.id },
+                )
+            }
+        }
+        compose.onNodeWithText("Possible match found on OpenStreetMap nearby. Tap to review.").performClick()
+        assertEquals(listOf("dup1"), openedIds)
+    }
+
+    @Test
+    fun duplicateWaitingReopensWithSendDisabledUntilCreateAnyway() {
+        val dupPlace =
+            OsmNearbyPlace(
+                osm = OsmId(OsmType.Node, 321),
+                name = "Public Toilets",
+                categoryLabel = "Toilets",
+                primaryKey = "amenity",
+                primaryValue = "toilets",
+                point = pin,
+                distanceMeters = 8.0,
+                tags = mapOf("amenity" to "toilets", "name" to "Public Toilets"),
+            )
+        val heldWaiting =
+            WaitingOsmEdit(
+                id = "dup1",
+                target = null,
+                patch = OsmEditPatch(setTags = mapOf("amenity" to "toilets")),
+                comment = "Add Toilets",
+                surveyed = false,
+                writtenAt = 100L,
+                serverUrl = "https://master.apis.dev.openstreetmap.org",
+                userId = 42L,
+                status = WaitingOsmEditStatus.DuplicateNearby,
+                conflict = StoredOsmConflict.fromNearby(OsmEditAnswer.NearbyDuplicate(listOf(dupPlace))),
+                createTarget = OsmCreateTarget(pin, null, "Toilets", "amenity", "toilets"),
+            )
+        val dupOutbox = MemoryEditOutbox().apply { put(heldWaiting) }
+        val dupEdits =
+            FakeEdits(
+                OsmNearbyFetchResult.Loaded(emptyList()),
+                OsmEditAnswer.Sent(1L, mapOf("amenity" to "toilets"), OsmId(OsmType.Node, 999)),
+            )
+        val dupController =
+            OsmEditController(dupEdits, CoroutineScope(Dispatchers.Unconfined), outbox = dupOutbox, io = Dispatchers.Unconfined)
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmAddPlaceRoute(
+                    osmEdits = dupController,
+                    point = pin,
+                    onClose = {},
+                    onSwitchToEdit = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    activeServerName = "OpenStreetMap dev",
+                    activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                    waitingEditId = "dup1",
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Nearby matches on OpenStreetMap").assertExists()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithText("Create new place anyway").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Thank you, your place is on OpenStreetMap").assertExists()
+        assertTrue(
+            dupEdits.submitted
+                .single()
+                .createTarget
+                ?.nearbyConfirmed == true,
+        )
+    }
+
+    @Test
+    fun liveDuplicateReviewEditChangesMergesNearbyMatchesOnForm() {
+        val lateMatch =
+            OsmNearbyPlace(
+                osm = OsmId(OsmType.Node, 777),
+                name = "Nord Bakery",
+                categoryLabel = "Bakery",
+                primaryKey = "shop",
+                primaryValue = "bakery",
+                point = pin,
+                distanceMeters = 9.0,
+                tags = mapOf("shop" to "bakery", "name" to "Nord Bakery"),
+            )
+        val edits =
+            FakeEdits(
+                OsmNearbyFetchResult.Loaded(emptyList()),
+                OsmEditAnswer.NearbyDuplicate(listOf(lateMatch)),
+            )
+        val controller =
+            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmAddPlaceRoute(
+                    osmEdits = controller,
+                    point = pin,
+                    onClose = {},
+                    onSwitchToEdit = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    activeServerName = "OpenStreetMap dev",
+                    activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Bakery").performClick()
+        nameField().performTextReplacement("Nord Bakery")
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Nearby matches on OpenStreetMap").assertExists()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithText("Edit changes").performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Already on OpenStreetMap nearby").assertExists()
+        compose.onNodeWithText("This is a different place").assertExists()
+        compose.onNodeWithText("Review").assertIsNotEnabled()
+    }
+
+    @Test
+    fun stateRestorationPreservesAddPlaceDraftAcrossRecreation() {
+        val restoration = StateRestorationTester(compose)
+        val edits = FakeEdits(OsmNearbyFetchResult.Loaded(emptyList()), OsmEditAnswer.Unreachable)
+        val controller =
+            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+
+        restoration.setContent {
+            PubkyMapsTheme {
+                OsmAddPlaceRoute(
+                    osmEdits = controller,
+                    point = pin,
+                    onClose = {},
+                    onSwitchToEdit = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    activeServerName = "OpenStreetMap dev",
+                    activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Bakery").performClick()
+        nameField().performTextReplacement("Nord Bakery")
+        compose.onNodeWithText("Opening hours").performScrollTo().performTextReplacement("Mo-Fr 07:00-18:00")
+        compose.waitForIdle()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Nord Bakery").assertExists()
+        compose.onNodeWithText("Mo-Fr 07:00-18:00").assertExists()
+        compose.onNodeWithText("Review").assertIsEnabled()
+    }
+
+    @Test
+    fun placePageShowsAddMissingPlaceOnPinAndLocalCreatedPlaceDetails() {
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate(2026, 12, 26), LocalTime(10, 0)),
+                nowMillis = 1_700_000_000_000L,
+                timeZone = TimeZone.of("Europe/Zurich"),
+                language = "en",
+                distance = "120 m",
+            )
+        var addClicked = 0
+        var editClicked = 0
+        val pinRef = droppedPin(pin.lat, pin.lon)
+
+        var currentRef by mutableStateOf(pinRef)
+        var showCreated by mutableStateOf(false)
+        val sentCreated =
+            LocalCreatedOsmPlace(
+                id = "c1",
+                point = pin,
+                osm = OsmId(OsmType.Node, 88001),
+                tags = mapOf("amenity" to "cafe", "name" to "Café Luna", "opening_hours" to "Mo-Fr 08:00-18:00"),
+                sent = true,
+                createdAt = 100L,
+            )
+
+        compose.setContent {
+            PubkyMapsTheme {
+                PlacePanel(
+                    page =
+                        PlacePageState(
+                            place = currentRef,
+                            loading = emptySet(),
+                            localCreatedOsmPlace = sentCreated.takeIf { showCreated },
+                        ),
+                    context = context,
+                    actions =
+                        PlacePageActions(
+                            onClose = {},
+                            onShare = {},
+                            openIn = emptyList(),
+                            onOpenIn = {},
+                            onOpenLink = {},
+                            onLoadMorePosts = {},
+                            onReportProblem = {},
+                            onAddPlace = { addClicked++ },
+                            onEditPlace = { editClicked++ },
+                        ),
+                )
+            }
+        }
+        compose.onNodeWithText("Add a missing place").performScrollTo().performClick()
+        assertEquals(1, addClicked)
+
+        // Overture never shows Add a missing place.
+        currentRef = PlaceRef("https://example.com", "Overture Café", pin, null, PlaceSource.Overture, overtureId = "ov-1")
+        compose.waitForIdle()
+        compose.onNodeWithText("Add a missing place").assertDoesNotExist()
+
+        // Sent created place shows name, category, details, "Added to OpenStreetMap", and Correct this place.
+        currentRef = pinRef
+        showCreated = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Café Luna").assertExists()
+        compose.onNodeWithText("Added to OpenStreetMap. The map updates later.").assertExists()
+        compose.onNodeWithText("Correct this place").performScrollTo().performClick()
+        assertEquals(1, editClicked)
+    }
+}

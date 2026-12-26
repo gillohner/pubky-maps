@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -19,6 +20,7 @@ import to.pubky.maps.map.DROPPED_PIN
 import to.pubky.maps.map.droppedPin
 import to.pubky.maps.map.savedPointPlace
 import to.pubky.maps.map.toPlaceRef
+import to.pubky.maps.osm.LocalCreatedOsmPlace
 import to.pubky.maps.osm.LocalOsmEdit
 import to.pubky.maps.osm.OsmEditPatch
 import to.pubky.maps.search.SourceAnswer
@@ -241,6 +243,8 @@ class PlacePageControllerTest {
         language: String = "en",
         io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         followed: FollowedPlaceSource? = null,
+        localOsmEdits: StateFlow<Map<OsmId, LocalOsmEdit>>? = null,
+        localCreatedOsmPlaces: StateFlow<List<LocalCreatedOsmPlace>>? = null,
     ) = PlacePageController(
         data = data,
         cache = cache,
@@ -256,6 +260,8 @@ class PlacePageControllerTest {
         mangrove = mangrove,
         language = { language },
         followed = followed,
+        localOsmEdits = localOsmEdits,
+        localCreatedOsmPlaces = localCreatedOsmPlaces,
     )
 
     /** The offline areas keep Café Rosa's details (or every element's), fetched at 5,000; records what was asked. */
@@ -2805,5 +2811,67 @@ class PlacePageControllerTest {
             assertEquals("Fastned", osm.operator)
             assertTrue(state.askedPlugs)
             assertEquals(false, state.localOsmEdit?.sent)
+        }
+
+    @Test
+    fun pinPlaceObservesLocalCreatedPlaceAndAppliesLaterEdit() =
+        runTest {
+            val pin = GeoPoint(47.3722, 8.5446)
+            val createdFlow = MutableStateFlow<List<LocalCreatedOsmPlace>>(emptyList())
+            val editsFlow = MutableStateFlow<Map<OsmId, LocalOsmEdit>>(emptyMap())
+            val pages = controller(FakePlaceData(), localOsmEdits = editsFlow, localCreatedOsmPlaces = createdFlow)
+            val pinRef = PlaceRef("geo:47.3722,8.5446", null, pin, null, PlaceSource.Coordinates)
+            pages.open(pinRef)
+            advanceUntilIdle()
+            assertNull(pages.state.value!!.localCreatedOsmPlace)
+
+            val pending =
+                LocalCreatedOsmPlace(
+                    id = "c1",
+                    point = pin,
+                    osm = null,
+                    tags = mapOf("amenity" to "cafe", "name" to "Café Luna"),
+                    sent = false,
+                    createdAt = 100L,
+                )
+            createdFlow.value = listOf(pending)
+            advanceUntilIdle()
+            assertEquals("Café Luna", pages.state.value!!.title)
+            assertEquals("Café", pages.state.value!!.categoryText())
+
+            val nodeId = OsmId(OsmType.Node, 88001)
+            createdFlow.value = listOf(pending.copy(osm = nodeId, sent = true))
+            editsFlow.value =
+                mapOf(
+                    nodeId to
+                        LocalOsmEdit(
+                            nodeId,
+                            OsmEditPatch(setTags = mapOf("opening_hours" to "Mo-Fr 08:00-18:00")),
+                            sent = true,
+                            editedAt = 200L,
+                        ),
+                )
+            advanceUntilIdle()
+            assertEquals(
+                "Mo-Fr 08:00-18:00",
+                pages.state.value!!
+                    .osm
+                    ?.openingHours,
+            )
+
+            // Unpinned (pointIsView) Coordinates links near the created place do not adopt the local created place.
+            val unpinned =
+                PlaceRef(
+                    uri = "https://maps.example/#16/47.3722/8.5446",
+                    name = null,
+                    point = pin,
+                    osm = null,
+                    source = PlaceSource.Coordinates,
+                    pointIsView = true,
+                )
+            pages.open(unpinned)
+            advanceUntilIdle()
+            assertEquals(null, pages.state.value!!.localCreatedOsmPlace)
+            pages.close()
         }
 }

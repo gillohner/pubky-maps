@@ -661,7 +661,7 @@ class OsmEditPageTest {
                 } else {
                     OsmEditRoute(
                         osmEdits = controller,
-                        target = opened!!.target,
+                        target = opened!!.target!!,
                         onClose = { opened = null },
                         onOpenOsmAccount = {},
                         osmAccount = signedInUi(),

@@ -16,8 +16,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.net.OfflineMode
+import to.pubky.maps.osm.LocalCreatedOsmPlace
 import to.pubky.maps.osm.LocalOsmEdit
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.distanceMeters
 import kotlin.time.Clock
 
 /** The OSM details a card brings; null when there is no card or it has none. */
@@ -94,6 +96,8 @@ data class PlacePageState(
     val followedFallback: Boolean = false,
     /** Optimistic OpenStreetMap edit applied or queued on this phone, shown until the map catches up. */
     val localOsmEdit: LocalOsmEdit? = null,
+    /** Optimistic newly created OpenStreetMap place at this pin, shown until the map catches up. */
+    val localCreatedOsmPlace: LocalCreatedOsmPlace? = null,
 ) {
     /** Some part could not be loaded: the page shows saved data, or less. */
     val offline: Boolean get() = failed.isNotEmpty()
@@ -129,12 +133,9 @@ data class PlacePageState(
         get() {
             val kept = keptDetails?.facts.orEmpty()
             val fromSearch = place.facts
-            return when {
-                kept.isEmpty() && fromSearch.isEmpty() -> null
-                kept.isEmpty() -> fromSearch
-                fromSearch.isEmpty() -> kept
-                else -> kept + fromSearch
-            }
+            val created = localCreatedOsmPlace?.tags.orEmpty()
+            if (kept.isEmpty() && fromSearch.isEmpty() && created.isEmpty()) return null
+            return kept + fromSearch + created
         }
 
     private val baseOsmFacts: Map<String, String>?
@@ -142,8 +143,8 @@ data class PlacePageState(
 
     /**
      * The OSM tags active for this page: the card's facts when the card carries OSM details, else
-     * kept offline area tags merged with search-carried tags ([PlaceRef.facts] winning per tag),
-     * with any optimistic [localOsmEdit] applied on top.
+     * kept offline area tags merged with search-carried tags ([PlaceRef.facts] winning per tag) and
+     * any optimistic [localCreatedOsmPlace] tags, with any optimistic [localOsmEdit] applied on top.
      */
     internal val osmFacts: Map<String, String>?
         get() {
@@ -157,10 +158,10 @@ data class PlacePageState(
         }
 
     /**
-     * The OSM details of the card, else those merged from offline kept details and search-carried
-     * tags, with any optimistic [localOsmEdit] applied on top; null when none has any. A card with
-     * details wins as a whole before any local edit, so the page never mixes a card's fields with
-     * older kept tags.
+     * The OSM details of the card, else those merged from offline kept details, search-carried
+     * tags, and any newly created local place, with any optimistic [localOsmEdit] applied on top;
+     * null when none has any. A card with details wins as a whole before any local edit, so the
+     * page never mixes a card's fields with older kept tags.
      */
     val osm: OsmDetails?
         get() = osmFacts?.let(OsmDetails::from)
@@ -228,6 +229,7 @@ class PlacePageController(
     private val offlineMode: () -> Boolean = { OfflineMode.on },
     private val localOsmEdits: StateFlow<Map<OsmId, LocalOsmEdit>>? = null,
     private val onLocalOsmEditCheck: ((OsmId, Map<String, String>?, KeptDetails?) -> Unit)? = null,
+    private val localCreatedOsmPlaces: StateFlow<List<LocalCreatedOsmPlace>>? = null,
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
 
@@ -239,6 +241,7 @@ class PlacePageController(
     private var localityJob: Job? = null
     private var websiteJob: Job? = null
     private var localEditsJob: Job? = null
+    private var localCreatedJob: Job? = null
 
     /** Per Nexus resource and stream (replies vs embeds): how many items it has and how many were loaded. */
     private val postPages = mutableMapOf<PostStream, PageProgress>()
@@ -277,8 +280,18 @@ class PlacePageController(
             if (current.place != place) {
                 val locality = current.locality ?: current.place.locality
                 val lookUp = locality == null && localityJob?.isActive != true && needsLocality(place)
+                val matchCreated = localCreatedOsmPlaces?.value?.let { findMatchingCreatedPlace(place, it) }
+                val targetOsm = place.osm ?: matchCreated?.osm
+                val matchEdit = targetOsm?.let { localOsmEdits?.value?.get(it) }
                 // Marked in the same update, as in [load]: a save meanwhile keeps no summary without the district and town.
-                _state.value = current.copy(place = place, locality = locality, localityLoading = current.localityLoading || lookUp)
+                _state.value =
+                    current.copy(
+                        place = place,
+                        locality = locality,
+                        localityLoading = current.localityLoading || lookUp,
+                        localCreatedOsmPlace = matchCreated,
+                        localOsmEdit = matchEdit,
+                    )
                 if (lookUp) localityJob = scope.launch { loadLocality(place) }
             }
             return
@@ -288,24 +301,62 @@ class PlacePageController(
         localityJob?.cancel()
         websiteJob?.cancel()
         localEditsJob?.cancel()
+        localCreatedJob?.cancel()
         localityJob = null
         websiteJob = null
         localEditsJob = null
+        localCreatedJob = null
         postPages.clear()
         beforeFollowed = null
-        _state.value = PlacePageState(place, viewer = viewer(), localOsmEdit = place.osm?.let { localOsmEdits?.value?.get(it) })
-        if (localOsmEdits != null && place.osm != null) {
+        val initialCreated = localCreatedOsmPlaces?.value?.let { findMatchingCreatedPlace(place, it) }
+        val initialEditOsm = place.osm ?: initialCreated?.osm
+        _state.value =
+            PlacePageState(
+                place,
+                viewer = viewer(),
+                localOsmEdit = initialEditOsm?.let { localOsmEdits?.value?.get(it) },
+                localCreatedOsmPlace = initialCreated,
+            )
+        if (localOsmEdits != null && (place.osm != null || localCreatedOsmPlaces != null)) {
             localEditsJob =
                 scope.launch {
                     localOsmEdits.collect { edits ->
-                        val match = edits[place.osm]
                         update(place) { state ->
+                            val targetOsm = state.place.osm ?: state.localCreatedOsmPlace?.osm
+                            val match = targetOsm?.let { edits[it] }
                             if (state.localOsmEdit == match) state else state.copy(localOsmEdit = match)
                         }
                     }
                 }
         }
+        if (localCreatedOsmPlaces != null) {
+            localCreatedJob =
+                scope.launch {
+                    localCreatedOsmPlaces.collect { created ->
+                        val match = findMatchingCreatedPlace(place, created)
+                        update(place) { state ->
+                            val targetOsm = state.place.osm ?: match?.osm
+                            val editMatch = targetOsm?.let { localOsmEdits?.value?.get(it) }
+                            if (state.localCreatedOsmPlace == match && state.localOsmEdit == editMatch) {
+                                state
+                            } else {
+                                state.copy(localCreatedOsmPlace = match, localOsmEdit = editMatch)
+                            }
+                        }
+                    }
+                }
+        }
         job = scope.launch { load(place) }
+    }
+
+    private fun findMatchingCreatedPlace(
+        place: PlaceRef,
+        created: List<LocalCreatedOsmPlace>,
+    ): LocalCreatedOsmPlace? {
+        val osm = place.osm
+        if (osm != null) return created.lastOrNull { it.osm == osm }
+        if (place.source != PlaceSource.Coordinates || !place.pinned || place.point == null) return null
+        return created.lastOrNull { distanceMeters(it.point, place.point) <= 2.0 }
     }
 
     /** Closes the page. */
@@ -315,10 +366,12 @@ class PlacePageController(
         localityJob?.cancel()
         websiteJob?.cancel()
         localEditsJob?.cancel()
+        localCreatedJob?.cancel()
         job = null
         localityJob = null
         websiteJob = null
         localEditsJob = null
+        localCreatedJob = null
         beforeFollowed = null
         _state.value = null
     }

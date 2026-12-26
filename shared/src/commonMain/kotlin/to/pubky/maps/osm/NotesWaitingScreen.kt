@@ -224,7 +224,7 @@ fun NotesWaitingScreen(
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     } else if (confirmingEdit != null) {
-        val editPlace = confirmingEdit.target.name ?: confirmingEdit.target.osm.routeText
+        val editPlace = confirmingEdit.placeLabel
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete this edit?") },
@@ -312,7 +312,7 @@ private fun WaitingOsmEditRow(
     onDelete: () -> Unit,
 ) {
     val written = savedText(Instant.fromEpochMilliseconds(edit.writtenAt).toLocalDateTime(zone))
-    val placeLabel = edit.target.name ?: edit.target.osm.routeText
+    val placeLabel = edit.placeLabel
     val statusLine =
         when {
             sending -> {
@@ -329,6 +329,10 @@ private fun WaitingOsmEditRow(
 
             edit.status == WaitingOsmEditStatus.Conflict -> {
                 "Conflict: someone updated this place on OpenStreetMap. Tap to review."
+            }
+
+            edit.status == WaitingOsmEditStatus.DuplicateNearby -> {
+                "Possible match found on OpenStreetMap nearby. Tap to review."
             }
 
             edit.status == WaitingOsmEditStatus.Refused -> {

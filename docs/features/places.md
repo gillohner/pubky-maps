@@ -214,9 +214,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     stored `place.uri` never ask. Reviews are cached in `place-cache.db` for offline reopening
     and off in Offline mode.
 13. [Street-level photos](street-level-photos.md), after "Also on", "Look it up on" and any Mangrove reviews.
-14. **Correct this place** (for OpenStreetMap places) and **Report a map problem**, as full-width rows at the end.
-    After sending or queuing a correction, the page shows the updated values immediately with
-    **"The map updates later."**
+14. **Correct this place** (for OpenStreetMap places), **Add a missing place** (for dropped pins
+    and typed coordinates, after checking nearby OpenStreetMap places), and **Report a map
+    problem**, as full-width rows at the end. After sending or queuing an edit or new place, the
+    page shows the updated values immediately with **"The map updates later."**
 
 Each part loads on its own. While it loads, static grey bars of its shape stand in its place (the
 card's photo, text and details; the Tags row; **Posts**), and they cross-fade to it when it comes;

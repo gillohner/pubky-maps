@@ -79,9 +79,9 @@ While notes or place corrections wait, Settings has **Notes waiting** (shown as 
 waiting** when place edits are queued). It lists each item with its place, its text or summary and
 when it was written, with **Try now** when items are waiting to retry. Any item whose try is not
 under way can be deleted (asked first), so it never goes; held signed-in notes (ended sign-in or
-wrong account) show why and open OpenStreetMap account settings when tapped, and held place
-corrections (conflicts, refusals, deleted places or ended sign-ins) show why and open for review
-when tapped.
+wrong account) show why and open OpenStreetMap account settings when tapped, and held place edits
+(conflicts, nearby duplicates, refusals, deleted places or ended sign-ins) show why and open for
+review when tapped.
 
 ### After Android stopped the app
 

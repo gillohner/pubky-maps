@@ -25,6 +25,9 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.Wheelchair
+import to.pubky.maps.search.OsmTag
+import to.pubky.maps.search.filterOsmPlaceCategories
+import to.pubky.maps.search.osmPlaceCategories
 import to.pubky.maps.search.searchUserAgent
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -1073,5 +1076,241 @@ class OsmEditsTest {
 
             assertTrue(caughtCancellation, "expected CancellationException, got answer=$returnedAnswer")
             assertNull(returnedAnswer)
+        }
+
+    @Test
+    fun parseOsmNearbyMapJsonResolvesNodesWaysRelationsAndSkipsRoads() {
+        val origin = GeoPoint(47.3722, 8.5446)
+        val mapJson =
+            """
+            {
+              "version": "0.6",
+              "elements": [
+                {"type":"node","id":1,"lat":47.3722,"lon":8.5446,"tags":{"name":"Café Luna","amenity":"cafe"}},
+                {"type":"node","id":10,"lat":47.3723,"lon":8.5447},
+                {"type":"node","id":11,"lat":47.3723,"lon":8.5448},
+                {"type":"way","id":20,"nodes":[10,11],"tags":{"name":"Boulangerie","shop":"bakery"}},
+                {"type":"way","id":21,"nodes":[10,11],"tags":{"name":"Bahnhofstrasse","highway":"residential"}},
+                {"type":"node","id":30,"lat":47.3800,"lon":8.5600,"tags":{"name":"Far Away","amenity":"restaurant"}}
+              ]
+            }
+            """.trimIndent()
+        val parsed = parseOsmNearbyMapJson(mapJson, origin)!!
+        assertEquals(listOf(OsmId(OsmType.Node, 1), OsmId(OsmType.Way, 20)), parsed.map { it.osm })
+        assertEquals("Café Luna", parsed[0].name)
+        assertEquals("Café", parsed[0].categoryLabel)
+        assertEquals("Bakery", parsed[1].categoryLabel)
+    }
+
+    @Test
+    fun findNearbyPlaceMatchesFlagsSameNameOrNearbySameCategory() {
+        val origin = GeoPoint(47.3722, 8.5446)
+        val cafeCat = osmPlaceCategories().first { it.tag == OsmTag("amenity", "cafe") }
+        val places =
+            listOf(
+                OsmNearbyPlace(
+                    OsmId(OsmType.Node, 1),
+                    "Café Luna",
+                    "Café",
+                    "amenity",
+                    "cafe",
+                    origin,
+                    12.0,
+                    mapOf(
+                        "amenity" to "cafe",
+                        "name" to "Café Luna",
+                    ),
+                ),
+                OsmNearbyPlace(
+                    OsmId(OsmType.Node, 2),
+                    "Other Bistro",
+                    "Café",
+                    "amenity",
+                    "cafe",
+                    origin,
+                    20.0,
+                    mapOf(
+                        "amenity" to "cafe",
+                        "name" to "Other Bistro",
+                    ),
+                ),
+                OsmNearbyPlace(
+                    OsmId(OsmType.Node, 3),
+                    "Park Bench",
+                    "Bench",
+                    "amenity",
+                    "bench",
+                    origin,
+                    10.0,
+                    mapOf("amenity" to "bench"),
+                ),
+            )
+        val byName = findNearbyPlaceMatches(places, cafeCat, "Cafe Luna")
+        assertTrue(byName.first { it.place.osm.id == 1L }.isLikelySame)
+        assertFalse(byName.first { it.place.osm.id == 2L }.isLikelySame)
+        assertFalse(byName.first { it.place.osm.id == 3L }.isLikelySame)
+
+        val unnamedSameCategory = findNearbyPlaceMatches(places, cafeCat, "")
+        assertTrue(unnamedSameCategory.first { it.place.osm.id == 1L }.isLikelySame)
+        assertTrue(unnamedSameCategory.first { it.place.osm.id == 2L }.isLikelySame)
+        assertFalse(unnamedSameCategory.first { it.place.osm.id == 3L }.isLikelySame)
+    }
+
+    @Test
+    fun submitCreateChecksNearbyLiveAndCreatesNodeOrCatchesUnconfirmedDuplicate() =
+        runTest {
+            val pin = GeoPoint(47.3722, 8.5446)
+            val createdXmls = mutableListOf<String>()
+            val csXmls = mutableListOf<String>()
+            val cleanEngine =
+                MockEngine { request ->
+                    val body = (request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                    when {
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/map" -> {
+                            assertTrue(request.url.parameters["bbox"]?.contains(",") == true)
+                            respond("""{"version":"0.6","elements":[]}""", HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            csXmls += body
+                            respond("9901", HttpStatusCode.OK)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/node/create" -> {
+                            createdXmls += body
+                            respond("777123", HttpStatusCode.OK)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/changeset/9901/close" -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(cleanEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val target = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe", nearbyConfirmed = true)
+            val tags = mapOf("amenity" to "cafe", "name" to "Café Luna", "opening_hours" to "Mo-Fr 08:00-18:00")
+            val sent = assertIs<OsmEditAnswer.Sent>(edits.submitCreate(target, tags, "Add Café Luna (Café)", surveyed = true))
+            assertEquals(OsmId(OsmType.Node, 777123), sent.createdOsm)
+            assertTrue(csXmls.single().contains("""<tag k="source" v="survey"/>"""))
+            assertTrue(createdXmls.single().contains("""<node changeset="9901" lat="47.3722000" lon="8.5446000">"""))
+            assertTrue(createdXmls.single().contains("""<tag k="amenity" v="cafe"/>"""))
+            assertTrue(createdXmls.single().contains("""<tag k="name" v="Café Luna"/>"""))
+
+            // When live OSM already has a matching café nearby not in confirmedOsmIds, submitCreate holds as NearbyDuplicate.
+            val dupEngine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/map" -> {
+                            respond(
+                                """{"version":"0.6","elements":[{"type":"node","id":555,"lat":47.37221,"lon":8.54461,"tags":{"name":"Café Luna","amenity":"cafe"}}]}""",
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        }
+
+                        else -> {
+                            error("Must not create changeset when duplicate found: ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val dupEdits =
+                HttpOsmEdits(
+                    HttpClient(dupEngine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val unconfirmedTarget = target.copy(nearbyConfirmed = false, confirmedOsmIds = emptySet())
+            val dup = assertIs<OsmEditAnswer.NearbyDuplicate>(dupEdits.submitCreate(unconfirmedTarget, tags, "Add", surveyed = false))
+            assertEquals(OsmId(OsmType.Node, 555), dup.matches.single().osm)
+
+            // Even if confirmed OsmIds held Node/10, a brand-new Node/555 still triggers NearbyDuplicate.
+            val staleConfirmed = target.copy(nearbyConfirmed = true, confirmedOsmIds = setOf("Node/10"))
+            val dup2 = assertIs<OsmEditAnswer.NearbyDuplicate>(dupEdits.submitCreate(staleConfirmed, tags, "Add", surveyed = false))
+            assertEquals(OsmId(OsmType.Node, 555), dup2.matches.single().osm)
+        }
+
+    @Test
+    fun submitBatchGroupsNearbyEditAndCreateIntoSingleChangesetAndFiltersCategories() =
+        runTest {
+            val csComments = mutableListOf<String>()
+            val engine =
+                MockEngine { request ->
+                    val body = (request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                    when {
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/node/270803095.json" -> {
+                            respond(nodeJson(), HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.method == HttpMethod.Get && request.url.encodedPath == "/api/0.6/map" -> {
+                            respond("""{"version":"0.6","elements":[]}""", HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            csComments += body
+                            respond("888", HttpStatusCode.OK)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/node/270803095" -> {
+                            respond("5", HttpStatusCode.OK)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath == "/api/0.6/node/create" -> {
+                            respond("777999", HttpStatusCode.OK)
+                        }
+
+                        request.method == HttpMethod.Put && request.url.encodedPath.endsWith("/close") -> {
+                            respond("", HttpStatusCode.OK)
+                        }
+
+                        else -> {
+                            error("Unexpected ${request.method} ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+            val batch =
+                listOf(
+                    OsmEditBatchItem(
+                        "e1",
+                        bakery,
+                        OsmEditPatch(setTags = mapOf("phone" to "+41 44 111 22 33")),
+                        "Update phone",
+                        surveyed = true,
+                    ),
+                    OsmEditBatchItem(
+                        id = "c1",
+                        target = null,
+                        patch = OsmEditPatch(setTags = mapOf("amenity" to "toilets")),
+                        comment = "Add Toilets",
+                        surveyed = true,
+                        createTarget = OsmCreateTarget(GeoPoint(47.3725, 8.5448), null, "Toilets", "amenity", "toilets"),
+                    ),
+                )
+            val ans = edits.submitBatch(batch)
+            assertEquals(1, csComments.size)
+            assertTrue(csComments.single().contains("Update and add 2 places near Conditorei Schober"))
+            assertIs<OsmEditAnswer.Sent>(ans["e1"])
+            val created = assertIs<OsmEditAnswer.Sent>(ans["c1"])
+            assertEquals(OsmId(OsmType.Node, 777999), created.createdOsm)
+
+            val filtered = filterOsmPlaceCategories("wc", languages = listOf("en"))
+            assertTrue(filtered.any { it.tag == OsmTag("amenity", "toilets") })
         }
 }

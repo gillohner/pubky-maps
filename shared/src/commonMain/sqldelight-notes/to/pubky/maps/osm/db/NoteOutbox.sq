@@ -51,10 +51,11 @@ DELETE FROM waiting_note WHERE id = ?;
 deleteSignedInWaitingNotes:
 DELETE FROM waiting_note WHERE signed_in = 1 AND id != :exceptId;
 
--- Signed-in OpenStreetMap place corrections waiting for a connection or user review.
+-- Signed-in OpenStreetMap place corrections and missing-place creations waiting for a connection or user review.
 CREATE TABLE waiting_osm_edit (
     id TEXT NOT NULL PRIMARY KEY,
-    osm TEXT NOT NULL,
+    action TEXT NOT NULL DEFAULT 'edit',
+    osm TEXT,
     name TEXT,
     lat REAL,
     lon REAL,
@@ -68,7 +69,12 @@ CREATE TABLE waiting_osm_edit (
     sign_in_id TEXT,
     status TEXT NOT NULL DEFAULT 'waiting',
     error_reason TEXT,
-    conflict_json TEXT
+    conflict_json TEXT,
+    create_category_key TEXT,
+    create_category_value TEXT,
+    create_category_label TEXT,
+    nearby_confirmed INTEGER NOT NULL DEFAULT 0,
+    confirmed_osm_ids TEXT
 );
 
 -- Optimistic local overrides shown on the place page right after sending or queuing an OSM edit.
@@ -79,15 +85,27 @@ CREATE TABLE local_osm_edit (
     edited_at INTEGER NOT NULL
 );
 
+-- Optimistic newly created OSM places shown on the pin's place page until the map catches up.
+CREATE TABLE local_created_osm_place (
+    id TEXT NOT NULL PRIMARY KEY,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    osm TEXT,
+    tags_json TEXT NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+
 waitingOsmEdits:
 SELECT * FROM waiting_osm_edit ORDER BY written_at, id;
 
 putWaitingOsmEdit:
 INSERT OR REPLACE INTO waiting_osm_edit(
-    id, osm, name, lat, lon, patch_json, comment, surveyed, written_at, on_its_way,
-    server_url, user_id, sign_in_id, status, error_reason, conflict_json
+    id, action, osm, name, lat, lon, patch_json, comment, surveyed, written_at, on_its_way,
+    server_url, user_id, sign_in_id, status, error_reason, conflict_json,
+    create_category_key, create_category_value, create_category_label, nearby_confirmed, confirmed_osm_ids
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 setOsmEditOnItsWay:
 UPDATE waiting_osm_edit SET on_its_way = ? WHERE id = ?;
@@ -117,3 +135,12 @@ DELETE FROM local_osm_edit WHERE osm = ?;
 
 deletePendingLocalOsmEdits:
 DELETE FROM local_osm_edit WHERE sent = 0 AND osm != :exceptOsm;
+
+localCreatedOsmPlaces:
+SELECT * FROM local_created_osm_place ORDER BY created_at, id;
+
+putLocalCreatedOsmPlace:
+INSERT OR REPLACE INTO local_created_osm_place(id, lat, lon, osm, tags_json, sent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deleteLocalCreatedOsmPlace:
+DELETE FROM local_created_osm_place WHERE id = ?;

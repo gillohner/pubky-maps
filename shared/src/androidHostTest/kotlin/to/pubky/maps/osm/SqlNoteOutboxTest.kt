@@ -230,6 +230,127 @@ class SqlNoteOutboxTest {
         assertEquals(listOf("e2"), outbox.waiting().map { it.id })
         outbox.deleteAllSignedIn()
         assertEquals(emptyList<WaitingOsmEdit>(), outbox.waiting())
+
+        // Create targets, DuplicateNearby snapshots, and LocalCreatedOsmPlace round-trip across restart.
+        val pin = GeoPoint(47.3722, 8.5446)
+        val createTarget =
+            OsmCreateTarget(
+                point = pin,
+                name = "Café Luna",
+                categoryLabel = "Café",
+                primaryKey = "amenity",
+                primaryValue = "cafe",
+                nearbyConfirmed = true,
+                confirmedOsmIds = setOf("Node/10", "Way/20"),
+            )
+        val nearby =
+            OsmNearbyPlace(
+                osm = OsmId(OsmType.Node, 555),
+                name = "Café Luna",
+                categoryLabel = "Café",
+                primaryKey = "amenity",
+                primaryValue = "cafe",
+                point = pin,
+                distanceMeters = 12.0,
+                tags = mapOf("amenity" to "cafe", "name" to "Café Luna"),
+            )
+        outbox.put(
+            WaitingOsmEdit(
+                id = "c1",
+                target = null,
+                patch = OsmEditPatch(setTags = mapOf("amenity" to "cafe", "name" to "Café Luna")),
+                comment = "Add Café Luna (Café)",
+                surveyed = true,
+                writtenAt = 500L,
+                serverUrl = "https://api.openstreetmap.org",
+                userId = 777L,
+                signInId = "signin-777",
+                createTarget = createTarget,
+            ),
+        )
+        outbox.setOutcome(
+            "c1",
+            WaitingOsmEditStatus.DuplicateNearby,
+            "Duplicate found",
+            StoredOsmConflict.fromNearby(OsmEditAnswer.NearbyDuplicate(listOf(nearby))),
+        )
+        outbox.putLocalCreatedPlace(
+            LocalCreatedOsmPlace(
+                id = "c-sent",
+                point = pin,
+                osm = OsmId(OsmType.Node, 88001),
+                tags = mapOf("amenity" to "cafe", "name" to "Café Luna"),
+                sent = true,
+                createdAt = 600L,
+            ),
+        )
         driver.close()
+
+        val reopenedDriver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        val reopened = SqlOsmEditOutbox(reopenedDriver)
+        val restoredCreate = reopened.waiting().single()
+        assertEquals(createTarget, restoredCreate.createTarget)
+        assertEquals(WaitingOsmEditStatus.DuplicateNearby, restoredCreate.status)
+        assertEquals(
+            OsmId(OsmType.Node, 555),
+            restoredCreate.conflict
+                ?.nearbyPlaces
+                ?.single()
+                ?.toNearbyPlace()
+                ?.osm,
+        )
+        val restoredCreatedLocal = reopened.localCreatedPlaces().single()
+        assertEquals(OsmId(OsmType.Node, 88001), restoredCreatedLocal.osm)
+        assertEquals("Café Luna", restoredCreatedLocal.tags["name"])
+        reopened.deleteLocalCreatedPlace("c-sent")
+        assertEquals(emptyList<LocalCreatedOsmPlace>(), reopened.localCreatedPlaces())
+        reopenedDriver.close()
+    }
+
+    @Test
+    fun v3DatabaseMigratesToV4KeepingExistingEditsAndAddingCreateAndLocalCreatedTables() {
+        val dbFile = File(dir, "v3-note-outbox.db")
+        val v3Driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        val stmts =
+            listOf(
+                """
+                CREATE TABLE waiting_note (
+                    id TEXT NOT NULL PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, name TEXT, osm TEXT,
+                    body TEXT NOT NULL, written_at INTEGER NOT NULL, on_its_way INTEGER NOT NULL DEFAULT 0,
+                    signed_in INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent(),
+                """
+                CREATE TABLE waiting_osm_edit (
+                    id TEXT NOT NULL PRIMARY KEY, osm TEXT NOT NULL, name TEXT, lat REAL, lon REAL,
+                    patch_json TEXT NOT NULL, comment TEXT NOT NULL, surveyed INTEGER NOT NULL DEFAULT 0,
+                    written_at INTEGER NOT NULL, on_its_way INTEGER NOT NULL DEFAULT 0, server_url TEXT,
+                    user_id INTEGER, sign_in_id TEXT, status TEXT NOT NULL DEFAULT 'waiting',
+                    error_reason TEXT, conflict_json TEXT
+                )
+                """.trimIndent(),
+                """
+                CREATE TABLE local_osm_edit (
+                    osm TEXT NOT NULL PRIMARY KEY, patch_json TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
+                    edited_at INTEGER NOT NULL
+                )
+                """.trimIndent(),
+                "INSERT INTO waiting_osm_edit(id, osm, name, lat, lon, patch_json, comment, surveyed, written_at, on_its_way, server_url, user_id, sign_in_id, status, error_reason, conflict_json) VALUES ('legacy', 'Node/42', 'Test', 47.37, 8.54, '{\"setTags\":{\"phone\":\"123\"}}', 'Fix phone', 1, 100, 0, NULL, NULL, NULL, 'waiting', NULL, NULL)",
+                "PRAGMA user_version = 3",
+            )
+        stmts.forEach { v3Driver.execute(null, it, 0) }
+        v3Driver.close()
+
+        val upgraded = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        NoteOutboxDatabase.Schema.migrate(upgraded, 3, NoteOutboxDatabase.Schema.version)
+        val outbox = SqlOsmEditOutbox(upgraded)
+        val existing = outbox.waiting().single()
+        assertEquals("legacy", existing.id)
+        assertEquals(OsmId(OsmType.Node, 42), existing.target?.osm)
+        outbox.putLocalCreatedPlace(
+            LocalCreatedOsmPlace("c1", GeoPoint(47.37, 8.54), OsmId(OsmType.Node, 99), mapOf("amenity" to "cafe"), true, 200L),
+        )
+        assertEquals(1, outbox.localCreatedPlaces().size)
+        upgraded.close()
     }
 }

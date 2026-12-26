@@ -262,6 +262,69 @@ internal fun SearchState.resolvedCategory(): SearchCategory? {
 val SearchState.categoryOnMap: SearchCategory?
     get() = if (filters.hasChargerFilter) null else resolvedCategory()
 
+/** One selectable OpenStreetMap place kind for adding a missing place. */
+data class OsmPlaceCategory(
+    val tag: OsmTag,
+    val label: String,
+    val allowsUnnamed: Boolean,
+)
+
+private val QUICK_OSM_PLACE_TAGS: List<OsmTag> =
+    listOf(
+        OsmTag("amenity", "restaurant"),
+        OsmTag("amenity", "cafe"),
+        OsmTag("shop", "bakery"),
+        OsmTag("shop", "supermarket"),
+        OsmTag("amenity", "pharmacy"),
+        OsmTag("amenity", "toilets"),
+        OsmTag("amenity", "atm"),
+        OsmTag("amenity", "drinking_water"),
+        OsmTag("amenity", "charging_station"),
+        OsmTag("amenity", "bench"),
+    )
+
+/** All selectable OpenStreetMap place kinds, built from [CATEGORY_TAGS] and [EXTRA_CATEGORY_TAGS]. */
+fun osmPlaceCategories(): List<OsmPlaceCategory> =
+    (CATEGORY_TAGS + EXTRA_CATEGORY_TAGS)
+        .distinct()
+        .mapNotNull { tag ->
+            val label = categoryOf(tag.key, tag.value, photonType = null) ?: return@mapNotNull null
+            OsmPlaceCategory(tag = tag, label = label, allowsUnnamed = tag in UNNAMED_TOLERANT_TAGS)
+        }
+
+/**
+ * Filters [categories] for [query]: quick-pick common categories first when [query] is blank,
+ * otherwise matching labels, OSM tag values, and OpenStreetMap iD preset translations in [languages].
+ */
+fun filterOsmPlaceCategories(
+    query: String,
+    categories: List<OsmPlaceCategory> = osmPlaceCategories(),
+    languages: List<String> = listOf("en"),
+): List<OsmPlaceCategory> {
+    val norm = normalizeForMatch(query)
+    if (norm.isEmpty()) {
+        val quickSet = QUICK_OSM_PLACE_TAGS.toSet()
+        val quick = QUICK_OSM_PLACE_TAGS.mapNotNull { tag -> categories.firstOrNull { it.tag == tag } }
+        return quick + categories.filterNot { it.tag in quickSet }
+    }
+    val presetTags = searchCategoryOf(query, languages)?.tags?.toSet().orEmpty()
+    return categories
+        .mapNotNull { cat ->
+            val labelNorm = normalizeForMatch(cat.label)
+            val valueNorm = normalizeForMatch(cat.tag.value)
+            val score =
+                when {
+                    labelNorm == norm || valueNorm == norm -> 0
+                    labelNorm.startsWith(norm) || valueNorm.startsWith(norm) -> 1
+                    cat.tag in presetTags -> 2
+                    labelNorm.contains(norm) || valueNorm.contains(norm) -> 3
+                    else -> return@mapNotNull null
+                }
+            score to cat
+        }.sortedBy { it.first }
+        .map { it.second }
+}
+
 /** Whether [selected] is a place picked on the map that is no row of [results] (a category's mark). */
 fun notListed(
     selected: SearchResult?,

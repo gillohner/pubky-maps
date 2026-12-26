@@ -47,8 +47,12 @@ class OsmEditControllerTest {
         val batches = mutableListOf<List<OsmEditBatchItem>>()
         var hold: CompletableDeferred<Unit>? = null
         var onFetch: ((OsmId) -> OsmEditFetchResult)? = null
+        var onFetchNearby: ((GeoPoint) -> OsmNearbyFetchResult)? = null
 
         override suspend fun fetch(osm: OsmId): OsmEditFetchResult = onFetch?.invoke(osm) ?: OsmEditFetchResult.Unreachable
+
+        override suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult =
+            onFetchNearby?.invoke(point) ?: OsmNearbyFetchResult.Unreachable
 
         override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
             batches += items
@@ -63,6 +67,7 @@ class OsmEditControllerTest {
     ) : OsmEditOutbox {
         val edits = initial.toMutableList()
         val locals = mutableMapOf<OsmId, LocalOsmEdit>()
+        val createdPlaces = mutableListOf<LocalCreatedOsmPlace>()
 
         override fun waiting(): List<WaitingOsmEdit> = edits.sortedWith(compareBy({ it.writtenAt }, { it.id }))
 
@@ -129,6 +134,17 @@ class OsmEditControllerTest {
 
         override fun deletePendingLocalEdits(exceptOsms: Set<OsmId>) {
             locals.entries.removeAll { (osm, edit) -> !edit.sent && osm !in exceptOsms }
+        }
+
+        override fun localCreatedPlaces(): List<LocalCreatedOsmPlace> = createdPlaces.toList()
+
+        override fun putLocalCreatedPlace(place: LocalCreatedOsmPlace) {
+            createdPlaces.removeAll { it.id == place.id }
+            createdPlaces += place
+        }
+
+        override fun deleteLocalCreatedPlace(id: String) {
+            createdPlaces.removeAll { it.id == id }
         }
     }
 
@@ -957,5 +973,93 @@ class OsmEditControllerTest {
             assertTrue(outbox.waiting().isEmpty())
             assertEquals(false, ctrl.waiting.value)
             assertTrue(ctrl.localEdits.value.isEmpty())
+        }
+
+    @Test
+    fun sendCreateQueuesOfflineShowsLocalPlaceAndFlushesWithCreatedOsmId() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val fake =
+                FakeEdits(
+                    OsmEditAnswer.Unreachable,
+                    OsmEditAnswer.Sent(1L, mapOf("amenity" to "cafe", "name" to "Café Luna"), OsmId(OsmType.Node, 88001)),
+                )
+            val auth = OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1")
+            val ctrl = controller(fake, outbox, currentAuth = { auth })
+            runCurrent()
+
+            val pin = GeoPoint(47.3722, 8.5446)
+            val create = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe")
+            val tags = mapOf("amenity" to "cafe", "name" to "Café Luna")
+            ctrl.sendCreate("c1", create, tags, "Add Café Luna (Café)", surveyed = true)
+            runCurrent()
+
+            assertEquals(OsmEditSend.Waiting, ctrl.sends.value["c1"])
+            assertEquals(true, ctrl.waiting.value)
+            val pendingLocal = ctrl.localCreatedPlaces.value.single()
+            assertEquals(false, pendingLocal.sent)
+            assertNull(pendingLocal.osm)
+            assertEquals("Café Luna", pendingLocal.tags["name"])
+
+            ctrl.flush()
+            runCurrent()
+
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["c1"])
+            assertEquals(false, ctrl.waiting.value)
+            val sentLocal = ctrl.localCreatedPlaces.value.single()
+            assertEquals(true, sentLocal.sent)
+            assertEquals(OsmId(OsmType.Node, 88001), sentLocal.osm)
+            assertTrue(outbox.waiting().isEmpty())
+
+            // Card catching up clears the local created place.
+            ctrl.reconcileWithCard(OsmId(OsmType.Node, 88001), mapOf("amenity" to "cafe", "name" to "Café Luna"), null)
+            runCurrent()
+            assertTrue(ctrl.localCreatedPlaces.value.isEmpty())
+        }
+
+    @Test
+    fun queuedCreateHeldAsDuplicateNearbyWhenLiveCheckFindsMatchAndClearsOnWithdraw() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val pin = GeoPoint(47.3722, 8.5446)
+            val existing =
+                OsmNearbyPlace(
+                    OsmId(OsmType.Node, 555),
+                    "Café Luna",
+                    "Café",
+                    "amenity",
+                    "cafe",
+                    pin,
+                    10.0,
+                    mapOf("amenity" to "cafe", "name" to "Café Luna"),
+                )
+            val fake = FakeEdits(OsmEditAnswer.Unreachable, OsmEditAnswer.NearbyDuplicate(listOf(existing)))
+            val auth = OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1")
+            val ctrl = controller(fake, outbox, currentAuth = { auth })
+            runCurrent()
+
+            val create = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe")
+            ctrl.sendCreate("c2", create, mapOf("amenity" to "cafe", "name" to "Café Luna"), "Add Café Luna", surveyed = false)
+            runCurrent()
+            assertEquals(1, ctrl.localCreatedPlaces.value.size)
+
+            ctrl.flush()
+            runCurrent()
+
+            val held =
+                ctrl.editsWaiting.value!!
+                    .edits
+                    .single()
+            assertEquals(WaitingOsmEditStatus.DuplicateNearby, held.status)
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localCreatedPlaces.value.isEmpty())
+
+            ctrl.withdraw("c2")
+            runCurrent()
+            assertTrue(
+                ctrl.editsWaiting.value!!
+                    .edits
+                    .isEmpty(),
+            )
         }
 }
