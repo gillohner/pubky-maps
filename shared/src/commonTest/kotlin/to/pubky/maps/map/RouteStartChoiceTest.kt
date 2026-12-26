@@ -9,6 +9,7 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.Routing
@@ -107,6 +108,22 @@ class RouteStartChoiceTest {
             MyLocationStep.RequestPermission,
             directionsLocationStep(fromChosenStart = false, off, trackingUnavailable = false, hasFix = false),
         )
+    }
+
+    @Test
+    fun aRouteRestoredAtStartNeverBringsUpThePermissionDialog() {
+        fun restored(
+            permission: LocationPermission,
+            hasFix: Boolean = false,
+        ) = directionsLocationStep(fromChosenStart = false, permission, trackingUnavailable = false, hasFix = hasFix, mayAsk = false)
+        for (permission in listOf(LocationPermission.NotDetermined, LocationPermission.NotGranted(canRequest = true))) {
+            assertEquals(MyLocationStep.ExplainPermissionOff, restored(permission))
+            // The route then says why, with a button that asks ("Allow location").
+            assertEquals(NoLocationReason.AccessNotAllowed, missingPositionReason(permission, trackingUnavailable = false))
+        }
+        val refusedForGood = LocationPermission.NotGranted(canRequest = false)
+        assertEquals(MyLocationStep.ExplainPermissionOff, restored(refusedForGood))
+        assertEquals(NoLocationReason.AccessOff, missingPositionReason(refusedForGood, trackingUnavailable = false))
     }
 
     @Test

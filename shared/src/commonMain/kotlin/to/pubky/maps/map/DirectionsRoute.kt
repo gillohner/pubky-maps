@@ -92,7 +92,7 @@ internal fun rememberStartDirections(
         missingPositionReason(locationState.permission, locationState.status is LocationTrackingStatus.Unavailable)
     }
     return remember(directions, locationState) {
-        StartDirections { uri, to, osm, reversed, stops, mode ->
+        StartDirections { uri, to, osm, reversed, stops, mode, mayAsk ->
             val chosenMode = mode ?: directions.directions.value?.mode
             val fix = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
             val step =
@@ -101,6 +101,7 @@ internal fun rememberStartDirections(
                     permission = locationState.permission,
                     trackingUnavailable = locationState.status is LocationTrackingStatus.Unavailable,
                     hasFix = fix != null,
+                    mayAsk = mayAsk,
                 )
             val startAt = { pos: GeoPoint? ->
                 if (chosenMode != null) {
@@ -133,7 +134,7 @@ internal fun rememberStartDirections(
 
                 MyLocationStep.ExplainPermissionOff -> {
                     startAt(null)
-                    directions.locationMissing(NoLocationReason.AccessOff)
+                    directions.locationMissing(missingPositionReason(locationState.permission, trackingUnavailable = false))
                 }
 
                 MyLocationStep.RequestPermission -> {
@@ -176,18 +177,26 @@ internal fun missingPositionReason(
 
 /**
  * What Directions do about the user's position: nothing from a chosen start (null: no permission
- * asked, no position awaited), else what the my-location button does ([myLocationStep]).
+ * asked, no position awaited), else what the my-location button does ([myLocationStep]). Without
+ * [mayAsk] (a route restored at start, which nobody tapped) the permission's dialog stays away: the
+ * directions say that location access is needed, with a button that asks.
  */
 internal fun directionsLocationStep(
     fromChosenStart: Boolean,
     permission: LocationPermission,
     trackingUnavailable: Boolean,
     hasFix: Boolean,
-): MyLocationStep? = if (fromChosenStart) null else myLocationStep(permission, trackingUnavailable, hasFix)
+    mayAsk: Boolean = true,
+): MyLocationStep? {
+    if (fromChosenStart) return null
+    val step = myLocationStep(permission, trackingUnavailable, hasFix)
+    return if (step == MyLocationStep.RequestPermission && !mayAsk) MyLocationStep.ExplainPermissionOff else step
+}
 
 /**
  * How a place page opens directions ([rememberStartDirections]): to the place's link at a point, with
  * its OpenStreetMap element, which tells it from a chosen start beside it ([RouteStart.isPlace]).
+ * `mayAsk` is false for a route nobody tapped (restored at start): no permission dialog then.
  */
 internal fun interface StartDirections {
     operator fun invoke(
@@ -197,6 +206,7 @@ internal fun interface StartDirections {
         reversed: Boolean,
         stops: List<RouteStop>,
         mode: TravelMode?,
+        mayAsk: Boolean,
     )
 }
 
@@ -206,7 +216,7 @@ internal operator fun StartDirections.invoke(
     osm: OsmId?,
     reversed: Boolean,
     stops: List<RouteStop>,
-) = invoke(uri, to, osm, reversed, stops, null)
+) = invoke(uri, to, osm, reversed, stops, null, true)
 
 /** Directions on the page of [place] at [to], from [start]: to the place, none without a point. */
 internal fun directionsAction(

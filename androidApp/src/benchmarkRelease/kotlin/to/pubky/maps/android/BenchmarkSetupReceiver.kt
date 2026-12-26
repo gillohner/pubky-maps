@@ -49,8 +49,9 @@ class BenchmarkSetupReceiver : BroadcastReceiver() {
         }
         write(File(context.filesDir, "datastore/settings.json"), settings)
         write(File(context.noBackupFilesDir, "map-view.json"), mapView)
-        // What an earlier run looked up: every run starts with the same empty lists.
+        // What an earlier run looked up, and the route it left open: every run starts with the same empty map.
         File(context.noBackupFilesDir, "recent-searches.json").delete()
+        File(context.noBackupFilesDir, "last-route.json").delete()
         val statsFlag = File(context.noBackupFilesDir, BENCHMARK_STATS_FILE)
         statsFlag.parentFile?.mkdirs()
         statsFlag.writeText("1")

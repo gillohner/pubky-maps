@@ -55,7 +55,7 @@ class TrackStartTest {
     @Test
     fun aFileOfWaypointsOnlyHasNoStart() {
         assertNull(trackStartPlace(waypointsOnly))
-        assertNull(trackStartDirections(waypointsOnly, start = { _, _, _, _, _, _ -> }, open = {}))
+        assertNull(trackStartDirections(waypointsOnly, start = { _, _, _, _, _, _, _ -> }, open = {}))
     }
 
     @Test
@@ -72,7 +72,7 @@ class TrackStartTest {
             assertNotNull(
                 trackStartDirections(
                     uetliberg,
-                    start = { uri: String, to: GeoPoint, osm: OsmId?, reversed: Boolean, _, _ ->
+                    start = { uri: String, to: GeoPoint, osm: OsmId?, reversed: Boolean, _, _, _ ->
                         calls += "start"
                         asked = listOf(uri, to, osm, reversed)
                     },

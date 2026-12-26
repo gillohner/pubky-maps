@@ -1167,7 +1167,7 @@ private fun MapRouteSessionAndOverlays(
         onResolved = { destRef, destPoint, stops, mode ->
             tapped = destRef
             routeHostPlace = destRef
-            startDirections?.invoke(destRef.uri, destPoint, destRef.osm, false, stops, mode)
+            startDirections?.invoke(destRef.uri, destPoint, destRef.osm, false, stops, mode, true)
         },
         showMessage = { snackbarHostState.showOnly(it) },
     )
@@ -1265,6 +1265,7 @@ private fun KeepLastRouteEffect(
 ) {
     // Keep the last route with its stops across app restarts, and restore it once on cold start
     // when nothing else (a shared link, a GPX file, an open place or search) took the screen first.
+    // Nobody tapped anything yet: a route from the user's position never brings up the permission dialog.
     val keptRouteState = lastRoute?.state?.collectAsStateWithLifecycle()?.value ?: KeptRouteState.Read(null)
     var restoredLastRoute by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(keptRouteState, directions, startDirections, linkedPlace.opening, tracksOpening) {
@@ -1291,7 +1292,7 @@ private fun KeepLastRouteEffect(
         if (kept.from != null) directions.chooseStart(kept.from) else directions.clearStart()
         tappedState.value = kept.place
         routeHostPlaceState.value = kept.place
-        startDirections(kept.place.uri, point, kept.place.osm, kept.reversed, kept.stops, kept.mode)
+        startDirections(kept.place.uri, point, kept.place.osm, kept.reversed, kept.stops, kept.mode, false)
     }
     val routeHostPlace = routeHostPlaceState.value
     LaunchedEffect(restoredLastRoute, directionsState, routeHostPlace) {

@@ -22,7 +22,9 @@ A place page routes you to the place by car, bike, on foot or by public transpor
   to a watch, a bike computer, another map app or a message, or **Open in** to hand the route to
   another map app.
 - Your open route and its stops are kept in `no_backup/last-route.json` and restored when the app
-  reopens (unless another place link or GPX track opened on start).
+  reopens (unless another place link or GPX track opened on start). A restored route from your
+  position never opens Android's location dialog by itself: without access it says so, with
+  **Allow location**.
 
 ## Route planning
 

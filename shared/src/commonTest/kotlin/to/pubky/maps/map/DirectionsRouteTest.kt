@@ -532,7 +532,7 @@ class DirectionsRouteTest {
     @Test
     fun aPagesDirectionsAndTheirAskingAgainTellThePlacesElement() {
         val asked = mutableListOf<List<Any?>>()
-        val start: StartDirections = { uri, to, osm, reversed, _, _ -> asked += listOf(uri, to, osm, reversed) }
+        val start: StartDirections = { uri, to, osm, reversed, _, _, _ -> asked += listOf(uri, to, osm, reversed) }
         val florist = GeoPoint(47.37002, 8.54002)
         val place = PlaceRef("osm:node/22", "Florist", florist, osm = OsmId(OsmType.Node, 22), source = PlaceSource.Map)
         assertNull(directionsAction(start, place, null))
