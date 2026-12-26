@@ -168,10 +168,12 @@ class SearchControllerTest {
     /** The opening hours the offline areas keep, by element; the elements each look-up asked for. */
     private var keptHours: Map<OsmId, String> = emptyMap()
     private var keptHoursFail = false
+    private var keptHoursDelay = 0L
     private val hoursAsked = ArrayList<Set<OsmId>>()
     private val hours =
         KeptOpeningHours { elements ->
             hoursAsked += elements.toSet()
+            if (keptHoursDelay > 0L) delay(keptHoursDelay)
             if (keptHoursFail) error("the offline places db cannot be read")
             keptHours.filterKeys { it in elements }
         }
@@ -1373,6 +1375,66 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aRecentPlaceReopenedLooksUpKeptOpeningHours() =
+        runTest {
+            val c = controller()
+            c.onQueryChange("kunsthaus", area)
+            advanceUntilIdle()
+            val museum =
+                c.state.value.results
+                    .first()
+            val osm = assertNotNull(museum.place.osm)
+            c.close()
+            hoursAsked.clear()
+            keptHours = mapOf(osm to "Tu-Su 10:00-18:00")
+
+            c.selectRecent(RecentSearch("kunsthaus", museum.place), area)
+            advanceUntilIdle()
+            assertTrue(hoursAsked.any { osm in it })
+            assertEquals(
+                "Tu-Su 10:00-18:00",
+                c.state.value.selected
+                    ?.openingHours,
+            )
+            assertEquals(
+                "Tu-Su 10:00-18:00",
+                c.state.value.results
+                    .single()
+                    .openingHours,
+            )
+
+            // A suspended recent-place hours lookup cancels cleanly on closeCard() and does not
+            // masquerade as an in-flight search for the previous query on submit().
+            keptHoursDelay = 500L
+            c.closeCard()
+            assertEquals(SearchMode.Idle, c.state.value.mode)
+            c.selectRecent(RecentSearch("kunsthaus", museum.place), area)
+            runCurrent()
+            c.closeCard()
+            advanceUntilIdle()
+            assertEquals(SearchMode.Idle, c.state.value.mode)
+
+            search.photonQueries.clear()
+            c.selectRecent(RecentSearch("kunsthaus", museum.place), area)
+            runCurrent()
+            c.startEditing()
+            c.submit(area)
+            advanceUntilIdle()
+            assertTrue(search.photonQueries.isNotEmpty(), "submit() must search the sources instead of joining keptHours")
+            keptHoursDelay = 0L
+
+            keptHoursFail = true
+            c.close()
+            c.selectRecent(RecentSearch("kunsthaus", museum.place), area)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            assertNull(
+                c.state.value.selected
+                    ?.openingHours,
+            )
+        }
+
+    @Test
     fun aPlacePickedOnTheMapGoesBackToTheResultsHoweverFewTheyAre() =
         runTest {
             // A category search the sources list nothing for; the map marks the cafés of its tiles.
@@ -1971,6 +2033,138 @@ class SearchControllerTest {
             c.submit(Fixtures.oldTownArea)
             advanceUntilIdle()
             assertEquals(SearchMode.Results, c.state.value.mode)
+            assertNotNull(c.state.value.resultsToFit)
+        }
+
+    @Test
+    fun aChipTappedBeforeAnyPointArrivedStillFitsSlowerResults() =
+        runTest {
+            search.photonDelay = 50L
+            search.viewDelay = 200L
+            search.pinakesDelay = 500L
+            search.photonEmpty = true
+            search.viewDown = true
+            search.pinakesResponder = { _, within, _ ->
+                PinakesAnswer(items = if (within != null) emptyList() else Fixtures.pinakes("grossmuenster"))
+            }
+            val c = controller()
+            c.setScope(SearchScope.ThisArea)
+            c.startEditing()
+            c.onQueryChange("grossmuenster", bern)
+            c.submit(bern)
+            advanceTimeBy(400)
+            runCurrent()
+            assertTrue(c.state.value.searching)
+            assertTrue(
+                c.state.value.results
+                    .none { it.place.point != null },
+            )
+            assertTrue(c.state.value.offersScope)
+
+            c.setScope(SearchScope.Everywhere)
+            assertNull(c.state.value.fittedQuery)
+
+            advanceUntilIdle()
+            assertFalse(c.state.value.searching)
+            assertTrue(
+                c.state.value.results
+                    .any { it.place.point != null },
+            )
+            assertNotNull(c.state.value.resultsToFit)
+        }
+
+    @Test
+    fun setScopeStillListsElsewhereResultsWhenEmptyInViewAnswersCoalesce() =
+        runTest {
+            search.photonDelay = 50L
+            search.pinakesDelay = 50L
+            search.viewDelay = 200L
+            search.photonEmpty = false
+            search.fixture = "cafe-oldtown"
+            search.pinakesEmpty = true
+            search.viewDown = true
+            val c = controller()
+            c.setScope(SearchScope.ThisArea)
+            c.startEditing()
+            c.onQueryChange("cafe", bern)
+            c.submit(bern)
+            advanceTimeBy(400)
+            runCurrent()
+            assertEquals(emptyList(), c.state.value.results)
+
+            c.setScope(SearchScope.Everywhere)
+            assertTrue(
+                c.state.value.results
+                    .isNotEmpty(),
+                "Everywhere should list Photon near results even when StateFlow coalesced empty This area lists",
+            )
+            advanceUntilIdle()
+            assertNotNull(c.state.value.resultsToFit)
+
+            // Once a result with a point is already shown, tapping a scope chip keeps the map there.
+            c.close()
+            search.photonDelay = 50L
+            search.viewDelay = 50L
+            search.pinakesDelay = 500L
+            search.photonEmpty = false
+            search.viewDown = false
+            search.pinakesResponder = null
+            search.pinakesEmpty = true
+            search.fixture = "cafe-oldtown"
+            search.viewFixture = "cafe-oldtown"
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceTimeBy(400)
+            runCurrent()
+            assertTrue(c.state.value.searching)
+            assertTrue(
+                c.state.value.results
+                    .any { it.place.point != null },
+            )
+            c.setScope(SearchScope.Everywhere)
+            assertEquals("cafe", c.state.value.fittedQuery)
+            advanceUntilIdle()
+            assertNull(c.state.value.resultsToFit)
+        }
+
+    @Test
+    fun aChipTappedWhileCategoryOverpassWaitsWithOffScreenResultsStillFitsLater() =
+        runTest {
+            val delayedOverpass =
+                object : PlaceSearch by search {
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        delay(500L)
+                        return SourceAnswer.Answered(emptyList(), "o")
+                    }
+                }
+            search.photonDelay = 50L
+            search.viewDelay = 50L
+            search.pinakesDelay = 50L
+            search.photonEmpty = false
+            search.viewDown = true
+            search.pinakesEmpty = true
+            search.fixture = "cafe-oldtown"
+            val c = SearchController(delayedOverpass, recents, this, hours = hours, io = UnconfinedTestDispatcher(testScheduler))
+            c.startEditing()
+            c.onQueryChange("cafe", bern)
+            c.submit(bern)
+            advanceTimeBy(400)
+            runCurrent()
+            assertEquals(SourceState.Loading, c.state.value.overpass)
+            assertTrue(
+                c.state.value.results
+                    .any { it.place.point != null },
+            )
+            assertNull(c.state.value.resultsToFit)
+
+            c.setScope(SearchScope.Everywhere)
+            assertNull(c.state.value.fittedQuery)
+
+            advanceUntilIdle()
             assertNotNull(c.state.value.resultsToFit)
         }
 
