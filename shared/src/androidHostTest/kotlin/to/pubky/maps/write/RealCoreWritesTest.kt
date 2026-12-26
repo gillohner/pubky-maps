@@ -410,6 +410,9 @@ class RealCoreWritesTest {
             assertFailsWith<CoreFailure.Auth> {
                 writes.deleteFile("pubky://$AUTHOR/priv/pubky.maps/covers/a.jpg")
             }
+            assertFailsWith<CoreFailure.Other> {
+                writes.deleteFile("pubky://$AUTHOR/pub/social/v1/files/a.jpg")
+            }
             assertEquals(PLACE, writes.normalize("https://osm.org/node/270803095"))
             assertEquals("not a place", writes.normalize("not a place"), "kept as it is when the core cannot read it")
         }

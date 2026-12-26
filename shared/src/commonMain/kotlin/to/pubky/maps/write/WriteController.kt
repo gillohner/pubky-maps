@@ -241,7 +241,8 @@ class WriteController(
     private var coverFetchJob: Job? = null
     private var coverFiles: Map<String, String> = emptyMap()
     private var coversFailed: Set<String> = emptySet()
-    private var coverDeleteJob: Job? = null
+    private var coverDeleteInFlight: String? = null
+    private var coverDeletesTriedThisPass: Set<String> = emptySet()
     private var pendingCoverDeletes: Set<String> = emptySet()
 
     /**
@@ -563,7 +564,10 @@ class WriteController(
                     json = built.post.json,
                 ),
             )
-        if (added) markPublicWritesExplainedNow()
+        if (added) {
+            clearPendingCoverDeletesForPaths(listOf(built.filePath))
+            markPublicWritesExplainedNow()
+        }
         send()
     }
 
@@ -679,6 +683,7 @@ class WriteController(
                 }
             }
             if (!enqueued) return@enqueue
+            clearPendingCoverDeletesForPaths(uploads.map { it.filePath })
             markPublicWritesExplainedNow()
             queued = true
             send()
@@ -1283,10 +1288,7 @@ class WriteController(
                 return@enqueue
             }
             if (newCover != null && clean.coverImage != null) {
-                if (clean.coverImage in pendingCoverDeletes) {
-                    pendingCoverDeletes = pendingCoverDeletes - clean.coverImage
-                    ioOrNull { store.deletePendingCoverDelete(clean.coverImage) }
-                }
+                clearPendingCoverDeletesForUris(listOf(clean.coverImage))
                 ioOrNull { covers.writeAccountCover(clean.coverImage, newCover.bytes) }?.let { localUri ->
                     coverFiles = coverFiles + (clean.coverImage to localUri)
                     publish()
@@ -1422,6 +1424,7 @@ class WriteController(
             retries = 0
             retryJob?.cancel()
             retryJob = null
+            coverDeletesTriedThisPass = emptySet()
             send()
         }
 
@@ -1541,8 +1544,8 @@ class WriteController(
             coverFetchJob = null
             coverFiles = emptyMap()
             coversFailed = emptySet()
-            coverDeleteJob?.cancel()
-            coverDeleteJob = null
+            coverDeleteInFlight = null
+            coverDeletesTriedThisPass = emptySet()
             pendingCoverDeletes = emptySet()
             pagesJob?.cancel()
             pagesJob = null
@@ -1595,7 +1598,10 @@ class WriteController(
                 // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
                 val keepFiles = queuedPhotoFiles(queue)
                 io { files.deleteAllBut(keepFiles) }
-                pendingCoverDeletes = ioOrNull { store.pendingCoverDeletes() }.orEmpty()
+                val persistedDeletes = ioOrNull { store.pendingCoverDeletes() }.orEmpty()
+                val validDeletes = persistedDeletes.filter { isOwnCoverFileUri(it, user) }.toSet()
+                (persistedDeletes - validDeletes).forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
+                pendingCoverDeletes = validDeletes
                 syncAccountCovers(prune = false)
             } else {
                 queue = emptyList()
@@ -1620,7 +1626,8 @@ class WriteController(
             if (!listsTried) loadLists()
             nameMissing()
             syncAccountCovers(prune = false)
-            pruneUnusedRemoteCovers()
+        } else {
+            coverDeletesTriedThisPass = emptySet()
         }
     }
 
@@ -1628,19 +1635,23 @@ class WriteController(
 
     // --- Sending ----------------------------------------------------------------------------
 
-    /** Sends the first write of the outbox, then the next; one at a time. */
-    private fun send() {
+    /** Sends the first write of the outbox (or one unused cover delete when idle), one at a time. */
+    private suspend fun send() {
         // A finished send hands its result to the queue, which may run other actions first: until
         // that result is applied the write is still in flight and must not be sent again.
-        if (inFlight != null || !canSend()) return
-        val head = queue.firstOrNull() ?: return
-        val made = generation
-        inFlight = head.seq
-        sendJob =
-            scope.launch {
-                val result = attempt { execute(head.op) }
-                enqueue { sent(head, result, made) }
-            }
+        if (inFlight != null || coverDeleteInFlight != null || !canSend()) return
+        val head = queue.firstOrNull()
+        if (head != null) {
+            val made = generation
+            inFlight = head.seq
+            sendJob =
+                scope.launch {
+                    val result = attempt { execute(head.op) }
+                    enqueue { sent(head, result, made) }
+                }
+            return
+        }
+        pruneUnusedRemoteCoverStep()
     }
 
     private suspend fun execute(op: WriteOp): Any? {
@@ -2054,8 +2065,9 @@ class WriteController(
         // A root that could not be read, a scan stopped at the cap, or unread folders keep their
         // lists as last read; the page says they may be out of date.
         listsLoaded = scans.all { (_, scan) -> scan != null && scan.complete && scan.unreadPostIds.isEmpty() }
+        if (listsLoaded && postsLoaded) coverDeletesTriedThisPass = emptySet()
         syncAccountCovers(prune = listsLoaded)
-        pruneUnusedRemoteCovers()
+        send()
         publish()
         nameMissing()
     }
@@ -2075,9 +2087,20 @@ class WriteController(
     ): Boolean {
         if (owner == null || !uri.startsWith("pubky://$owner/")) return false
         val path = uri.substring("pubky://$owner".length)
-        return path.startsWith("/pub/social/v1/files/") ||
-            path.startsWith("/priv/pubky.maps/covers/") ||
-            path.startsWith("/priv/social/v1/files/")
+        return path.startsWith("/priv/pubky.maps/covers/") || path.startsWith("/pub/pubky.maps/covers/")
+    }
+
+    private suspend fun clearPendingCoverDeletesForPaths(paths: Iterable<String>) {
+        val owner = viewer ?: return
+        clearPendingCoverDeletesForUris(paths.map { path -> "pubky://$owner$path" })
+    }
+
+    private suspend fun clearPendingCoverDeletesForUris(uris: Iterable<String>) {
+        val clear = uris.filter { it in pendingCoverDeletes }.toSet()
+        if (clear.isEmpty()) return
+        pendingCoverDeletes = pendingCoverDeletes - clear
+        coverDeletesTriedThisPass = coverDeletesTriedThisPass - clear
+        clear.forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
     }
 
     private fun referencedCoverUris(): Set<String> =
@@ -2105,48 +2128,53 @@ class WriteController(
     private suspend fun scheduleCoverDeleteIfUnused(uri: String) {
         if (!isOwnCoverFileUri(uri, viewer)) return
         if (uri in referencedCoverUris()) return
+        coverDeletesTriedThisPass = coverDeletesTriedThisPass - uri
         if (uri !in pendingCoverDeletes) {
             pendingCoverDeletes = pendingCoverDeletes + uri
             ioOrNull { store.putPendingCoverDelete(uri) }
         }
-        pruneUnusedRemoteCovers()
     }
 
-    private suspend fun pruneUnusedRemoteCovers() {
+    private suspend fun pruneUnusedRemoteCoverStep() {
         if (pendingCoverDeletes.isEmpty()) return
         val referenced = referencedCoverUris()
-        val stillUsed = pendingCoverDeletes.filter { it in referenced }
-        if (stillUsed.isNotEmpty()) {
-            pendingCoverDeletes = pendingCoverDeletes - stillUsed.toSet()
-            stillUsed.forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
+        val drop =
+            pendingCoverDeletes.filter { uri ->
+                uri in referenced || !isOwnCoverFileUri(uri, viewer)
+            }
+        if (drop.isNotEmpty()) {
+            pendingCoverDeletes = pendingCoverDeletes - drop.toSet()
+            drop.forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
         }
         val writer = core
-        if (!canSend() || writer == null || !listsLoaded || !postsLoaded || listsLoading || coverDeleteJob?.isActive == true) return
-        val toDelete = pendingCoverDeletes.filterNot { it in referenced }
-        if (toDelete.isEmpty()) return
+        if (!canSend() || writer == null || !listsLoaded || !postsLoaded || listsLoading) return
+        val next =
+            pendingCoverDeletes.firstOrNull { uri ->
+                uri !in referenced && uri !in coverDeletesTriedThisPass && isOwnCoverFileUri(uri, viewer)
+            } ?: return
         val made = generation
-        coverDeleteJob =
+        coverDeleteInFlight = next
+        coverDeletesTriedThisPass = coverDeletesTriedThisPass + next
+        sendJob =
             scope.launch {
-                val deleted = mutableListOf<String>()
-                for (uri in toDelete) {
-                    if (attempt { writer.deleteFile(uri) }.isSuccess) {
-                        deleted += uri
-                    }
-                }
-                enqueue {
-                    if (made != generation) return@enqueue
-                    coverDeleteJob = null
-                    if (deleted.isNotEmpty()) {
-                        val currentRef = referencedCoverUris()
-                        val removed = deleted.filterNot { it in currentRef }.toSet()
-                        pendingCoverDeletes = pendingCoverDeletes - removed
-                        removed.forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
-                    }
-                    if (pendingCoverDeletes.any { it !in toDelete }) {
-                        pruneUnusedRemoteCovers()
-                    }
-                }
+                val result = attempt { writer.deleteFile(next) }
+                enqueue { coverDeleted(next, result, made) }
             }
+    }
+
+    private suspend fun coverDeleted(
+        uri: String,
+        result: Result<Unit>,
+        made: Int,
+    ) {
+        if (made != generation) return
+        sendJob = null
+        coverDeleteInFlight = null
+        if (result.isSuccess && uri !in referencedCoverUris()) {
+            pendingCoverDeletes = pendingCoverDeletes - uri
+            ioOrNull { store.deletePendingCoverDelete(uri) }
+        }
+        send()
     }
 
     private fun neededAccountCoverUris(): Set<String> =

@@ -280,9 +280,12 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   add, edit or clear a note (`1–1000` characters). Closing with unsaved changes asks to discard
   first; **Save** writes one revision (at most one new post version on your homeserver, keeping
   places added on another device and other Pubky apps' objects). Once a complete scan confirms no
-  other own collection, own place post or waiting write uses an old homeserver cover photo, a
-  replaced, removed or deleted collection's cover file is deleted from the homeserver (keeping it
-  until the next complete scan when not yet known; a failed delete never undoes the edit).
+  other own collection or waiting write uses an old private cover photo under
+  `/priv/pubky.maps/covers/`, a replaced, removed or deleted private collection's cover file is
+  deleted from the homeserver (keeping it until the next complete scan when not yet known; a failed
+  delete never undoes the edit). Public cover files under `/pub/social/v1/files/` are never deleted
+  from the homeserver because `/pub/pubky.maps/` is not in the requested sign-in scopes and
+  another post or Pubky app may share the same content-addressed file.
   **Delete collection** in the top bar asks for confirmation first (noting any other Pubky apps'
   objects in it) before deleting the collection from this phone or your homeserver; bookmarked
   places stay bookmarked. Back returns to Bookmarks (or **You** when opened from **You**).

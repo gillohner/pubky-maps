@@ -621,8 +621,10 @@ mod tests {
         let typed = crate::maps::build_typed_post(
             author.into(),
             place.into(),
-            crate::maps::TypedPostDraft::Paid {
-                method: crate::maps::PaidMethod::Lightning,
+            crate::maps::TypedPostDraft::Payment {
+                accepted: true,
+                methods: vec![crate::maps::PaymentMethod::Lightning],
+                note: None,
             },
         )
         .unwrap();

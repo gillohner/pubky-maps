@@ -419,6 +419,7 @@ internal fun EditCollectionPage(
                             launchers != null
                         ) {
                             CollectionCoverField(
+                                kept = list.kept,
                                 pickedCover = pickedCover,
                                 existingCover = shownExistingCover,
                                 coverFiles = state.coverFiles,
@@ -617,6 +618,7 @@ private fun EditPlaceNotePage(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CollectionCoverField(
+    kept: Kept,
     pickedCover: PreparedPhoto?,
     existingCover: String?,
     coverFiles: Map<String, String>,
@@ -674,6 +676,13 @@ private fun CollectionCoverField(
                         Text("Remove cover")
                     }
                 }
+            }
+            if (kept == Kept.Public && hasCover) {
+                Text(
+                    "Stays on your homeserver when removed",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         error?.let {

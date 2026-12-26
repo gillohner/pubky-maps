@@ -242,6 +242,83 @@ class CollectionCoverAndShareTest {
         assertTrue("expected cached cover file URL, got $requestedUrls", "file:///cover1.img" in requestedUrls)
     }
 
+    @Test
+    fun editCollectionShowsPublicCoverRetentionHelpOnlyForPublicCollectionsWithCover() {
+        val publicNoCover =
+            publicWithCover.copy(
+                uri = "pubky://$me/pub/social/v1/posts/0034A0000002",
+                name = "Public without cover",
+                coverImage = null,
+            )
+        val privateWithCover =
+            phoneNoCover.copy(
+                uri = "pubky://$me/priv/social/v1/posts/L2",
+                kept = Kept.Private,
+                name = "Private walk",
+                coverImage = "pubky://$me/priv/pubky.maps/covers/cover2.jpg",
+            )
+        val phoneWithCover =
+            phoneNoCover.copy(
+                name = "Sunday walk",
+                coverImage = "file:///phone-cover.jpg",
+            )
+        val note = "Stays on your homeserver when removed"
+        val photos =
+            PhotoInput { onResult ->
+                PhotoLaunchers(
+                    choose = { _, _ -> onResult(PhotoResult.Ready(samplePhoto)) },
+                    take = { _ -> onResult(PhotoResult.Ready(samplePhoto)) },
+                )
+            }
+        compose.setContent {
+            PubkyMapsTheme {
+                CompositionLocalProvider(
+                    LocalRemoteImage provides StandInImage,
+                    LocalBytesImage provides { _, _, modifier, _, _ ->
+                        Box(modifier.background(Brush.verticalGradient(listOf(Color(0xFF8DB6D9), Color(0xFF7A6A5A)))))
+                    },
+                ) {
+                    SavedScreen(
+                        state = screenState(listOf(publicWithCover, publicNoCover, privateWithCover, phoneWithCover)),
+                        onOpen = { _, _ -> },
+                        onBack = {},
+                        onUpdateListWithCover = { _, _, _ -> },
+                        photos = photos,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Coffee in Zürich").performClick()
+        compose.onNodeWithContentDescription("Edit collection").performClick()
+        compose.onNodeWithText(note).assertExists()
+
+        compose.onNodeWithText("Remove cover").performClick()
+        compose.onNodeWithText(note).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.onNodeWithText("Discard").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+
+        compose.onNodeWithText("Public without cover").performClick()
+        compose.onNodeWithContentDescription("Edit collection").performClick()
+        compose.onNodeWithText(note).assertDoesNotExist()
+        compose.onNodeWithText("Add cover photo").performClick()
+        compose.onNodeWithText("Choose photo").performClick()
+        compose.onNodeWithText(note).assertExists()
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.onNodeWithText("Discard").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+
+        compose.onNodeWithText("Private walk").performClick()
+        compose.onNodeWithContentDescription("Edit collection").performClick()
+        compose.onNodeWithText(note).assertDoesNotExist()
+
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Sunday walk").performClick()
+        compose.onNodeWithContentDescription("Edit collection").performClick()
+        compose.onNodeWithText(note).assertDoesNotExist()
+    }
+
     @OptIn(ExperimentalRoborazziApi::class)
     private fun captureEditCover(
         file: String,

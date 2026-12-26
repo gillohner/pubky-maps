@@ -96,10 +96,14 @@ class UniffiPubkyWrites(
         val supported =
             path.startsWith("/pub/social/v1/files/") ||
                 path.startsWith("/priv/pubky.maps/covers/") ||
+                path.startsWith("/pub/pubky.maps/covers/") ||
                 path.startsWith("/priv/social/v1/files/")
         if (!supported) return null
         return owner to path
     }
+
+    private fun isAppCoverPath(path: String): Boolean =
+        path.startsWith("/priv/pubky.maps/covers/") || path.startsWith("/pub/pubky.maps/covers/")
 
     override suspend fun readFile(uri: String): ByteArray? {
         val (owner, path) = coverFileAddress(uri) ?: return null
@@ -128,6 +132,9 @@ class UniffiPubkyWrites(
 
     override suspend fun deleteFile(uri: String) {
         val (owner, path) = coverFileAddress(uri) ?: return
+        if (!isAppCoverPath(path)) {
+            throw CoreFailure.Other("refusing to delete shared file outside app covers")
+        }
         mapped {
             val c = core()
             if (c.currentSession()?.publicKey != owner) {
