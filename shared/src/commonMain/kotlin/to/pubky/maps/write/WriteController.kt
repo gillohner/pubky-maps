@@ -190,18 +190,24 @@ class WriteController(
     private var queue: List<QueuedOp> = emptyList()
     private var confirmed: List<Confirmed> = emptyList()
     private var lists: List<OwnList> = emptyList()
+    private var cachedPosts: List<CachedOwnPost> = emptyList()
     private var phoneData = PhoneData()
     private var labels: Map<String, String> = emptyMap()
     private var points: Map<String, GeoPoint> = emptyMap()
     private var summaries: Map<String, KeptSummary> = emptyMap()
     private var viewer: String? = null
     private var listsLoaded = false
+    private var postsLoaded = false
+    private var postsTried = false
 
     /** The lists were read once since the account came online (a failed read is retried only when asked). */
     private var listsTried = false
 
     /** Lists written while a scan runs, kept over its result. */
     private var listsSinceScan: Map<String, OwnList> = emptyMap()
+
+    /** Place posts written while a scan runs, kept over its result. */
+    private var postsSinceScan: Map<String, CachedOwnPost> = emptyMap()
 
     /** The outbox entry being sent, until its result is applied. */
     private var inFlight: Long? = null
@@ -1470,6 +1476,9 @@ class WriteController(
             listsLoaded = false
             listsTried = false
             listsSinceScan = emptyMap()
+            postsLoaded = false
+            postsTried = false
+            postsSinceScan = emptyMap()
             listsLoading = false
             offline = false
             toldOffline = false
@@ -1477,6 +1486,7 @@ class WriteController(
             if (user != null) {
                 queue = io { store.queue() }
                 lists = io { store.lists() }
+                cachedPosts = io { store.posts() }
                 labels = io { store.labels() }
                 points = io { store.points() }
                 summaries = io { store.summaries() }
@@ -1491,6 +1501,7 @@ class WriteController(
             } else {
                 queue = emptyList()
                 lists = emptyList()
+                cachedPosts = emptyList()
                 labels = emptyMap()
                 points = emptyMap()
                 summaries = emptyMap()
@@ -1730,7 +1741,30 @@ class WriteController(
                 if (listsJob?.isActive == true) listsSinceScan = listsSinceScan - op.list
             }
 
-            is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
+            is WriteOp.Post -> {
+                val uri = (result as? String) ?: op.uri
+                val saved = CachedOwnPost(uri, normalize(op.place), "note", op.text, op.at)
+                io { store.putPost(saved) }
+                cachedPosts = listOf(saved) + cachedPosts.filterNot { it.uri == uri }
+                if (listsJob?.isActive == true) postsSinceScan = postsSinceScan + (uri to saved)
+            }
+
+            is WriteOp.Photo -> {
+                val uri = (result as? String) ?: op.uri
+                val author = signedIn?.user?.publicKey
+                val attachments =
+                    if (author != null) {
+                        op.uploads.map { "pubky://$author${it.filePath}" }
+                    } else {
+                        emptyList()
+                    }
+                val saved = CachedOwnPost(uri, normalize(op.place), "image", op.caption.orEmpty(), op.at, attachments)
+                io { store.putPost(saved) }
+                cachedPosts = listOf(saved) + cachedPosts.filterNot { it.uri == uri }
+                if (listsJob?.isActive == true) postsSinceScan = postsSinceScan + (uri to saved)
+            }
+
+            is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
         }
         confirmed = confirmed + Confirmed(op, at, uri = result as? String)
     }
@@ -1757,6 +1791,7 @@ class WriteController(
         listsTried = true
         listsLoading = true
         listsSinceScan = emptyMap()
+        postsSinceScan = emptyMap()
         publish()
         listsJob =
             scope.launch {
@@ -1804,6 +1839,16 @@ class WriteController(
             }
             lists = lists.filterNot { (it.kept == Kept.Private) == isPrivate } + merged
         }
+        public?.getOrNull()?.let { scan ->
+            val written = postsSinceScan.values
+            val unread = cachedPosts.filter { known -> known.uri.substringAfterLast('/') in scan.unreadPostIds }
+            val found = scan.posts + unread.filterNot { kept -> scan.posts.any { it.uri == kept.uri } }
+            val merged = found.filterNot { post -> written.any { it.uri == post.uri } } + written
+            io { store.replacePosts(merged) }
+            cachedPosts = merged
+            postsTried = true
+            postsLoaded = scan.unreadPostIds.isEmpty()
+        }
         if (scans.any { (_, scan) -> scan != null }) {
             // A root that could not be read keeps its edited lists shown.
             val unread = scans.filter { (_, scan) -> scan == null }.map { (isPrivate, _) -> isPrivate }
@@ -1832,7 +1877,8 @@ class WriteController(
         // Also an Error: a core library that did not load must not stop the queue. Off the main
         // thread: the rule is a call into the core per item.
         val current = lists
-        val known = attempt { withContext(io) { knownListPages(current, webPages) } }.getOrNull() ?: return
+        val currentPosts = cachedPosts
+        val known = attempt { withContext(io) { knownListPages(current, webPages, currentPosts) } }.getOrNull() ?: return
         // A page shown as no place stays so while it is asked again (its answer is an hour old, or
         // this process could not keep it), so a collection does not show and go again under the
         // user's finger; it shows again when its card is a place now.
@@ -1987,6 +2033,7 @@ class WriteController(
                 labels = labels,
                 points = points,
                 summaries = summaries.mapValues { it.value.text },
+                cachedPosts = cachedPosts.filterNot { it.place in notPlacePages },
                 normalize = ::normalize,
             ).copy(
                 listsLoaded = listsLoaded,
@@ -1995,6 +2042,8 @@ class WriteController(
                 // that could not read every root (an alpha homeserver refuses /priv): what it could read
                 // is all this phone will know until the next one.
                 listsKnown = accountKnown && (viewer == null || (listsTried && !listsLoading)),
+                postsLoaded = postsLoaded,
+                postsKnown = accountKnown && (viewer == null || postsTried),
                 take = if (accountKnown) AccountTake(run, generation) else null,
                 offline = offline && queue.isNotEmpty(),
                 busy =

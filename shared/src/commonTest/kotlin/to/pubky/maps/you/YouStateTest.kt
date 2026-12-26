@@ -6,6 +6,9 @@ import to.pubky.maps.account.Connection
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedTag
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.SavedRouteKind
@@ -18,9 +21,9 @@ import to.pubky.maps.write.OwnTag
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.TypedDraft
-import to.pubky.maps.write.TypedKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class YouStateTest {
@@ -151,5 +154,41 @@ class YouStateTest {
         assertEquals(listOf("Phone list"), state.collections.map { it.name })
         assertTrue(state.posts.isEmpty())
         assertTrue(state.tags.isEmpty())
+        assertFalse(state.postsKnown)
+    }
+
+    @Test
+    fun postsKnownCountsHomeserverPostsAndMapsAttachments() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                offline = false,
+                posts =
+                    listOf(
+                        OwnPost(
+                            cafe,
+                            "",
+                            at = 500L,
+                            uri = "pubky://$pk/pub/social/v1/posts/p3",
+                            attachments = listOf("pubky://$pk/pub/social/v1/files/a.jpg", "pubky://$pk/pub/social/v1/files/b.jpg"),
+                            kind = "image",
+                        ),
+                    ),
+                names = mapOf(cafe to "Cafe"),
+            )
+        val cached = CachedAccount(pk, user.name, 1L, emptyList(), emptyList())
+        val settings = AppSettings()
+        val state = youUiState(AccountState.SignedIn(user, cached, Connection.Offline), own, { own.names[it] ?: it }, settings = settings)
+
+        assertTrue(state.postsKnown)
+        assertTrue(state.offline)
+        assertEquals(ServerDefaults.lists[Service.Nexus].map { it.url }, state.nexusServers)
+        val item = state.posts.single()
+        assertEquals("2 photos", item.text)
+        assertFalse(item.hasText)
+        assertTrue(item.photo)
+        assertEquals(2, item.photoAttachments.size)
     }
 }

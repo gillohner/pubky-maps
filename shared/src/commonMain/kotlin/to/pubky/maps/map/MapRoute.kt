@@ -1645,6 +1645,7 @@ internal fun rememberPlacePage(
     typedPostsGrant: TypedPostsGrant,
     opening: Boolean,
     offlineMode: Boolean,
+    nexusServers: List<String> = emptyList(),
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     val currentPlaceUri by rememberUpdatedState(shown?.place?.uri)
@@ -1822,6 +1823,7 @@ internal fun rememberPlacePage(
             onWebsitePreviewVisible = places.pages::loadWebsitePreview,
             offlineMode = offlineMode,
             lookUpSites = openIn?.lookUpSites ?: LookUpSite.entries.toSet(),
+            nexusServers = nexusServers,
         )
     val activeDraft = composer.activeDraft()
     return placePageSlot(

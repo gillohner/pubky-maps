@@ -125,6 +125,7 @@ class SqlAccountCache(
     private fun deleteWrites() {
         queries.deleteOutbox()
         queries.deleteOwnLists()
+        queries.deleteOwnPosts()
         queries.deleteOtherPosts()
         queries.deletePlaceLabels()
         queries.deletePlacePoints()

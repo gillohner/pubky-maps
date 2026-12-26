@@ -189,6 +189,8 @@ data class PlacePageActions(
     val offlineMode: Boolean = false,
     /** Which sites "Look it up on" is enabled to offer on hotels, food and sights. */
     val lookUpSites: Set<LookUpSite> = LookUpSite.entries.toSet(),
+    /** Ordered Nexus server base URLs for resolving and failing over cached own photo attachments when Nexus has not answered yet. */
+    val nexusServers: List<String> = emptyList(),
 )
 
 /** "Start here" on a place page: the place as the start of directions to the places opened next. */
@@ -612,7 +614,7 @@ fun PlaceSections(
             if (writes != null &&
                 viewer != null
             ) {
-                ownPostRows(writes.own.posts + writes.own.photos, page.posts, viewer)
+                ownPostRows(writes.own.posts + writes.own.photos, page.posts, viewer, actions.nexusServers)
             } else {
                 emptyList()
             }
@@ -1007,24 +1009,14 @@ private fun PhotoStrip(
             }
         }
         items(shownPhotos, key = { it.url }) { photo ->
-            RemoteImage(
-                photo.thumbnailUrl,
-                contentDescription = "Photo",
+            PlacePhotoImage(
+                photo = photo,
+                nexusServers = actions.nexusServers,
                 modifier =
                     Modifier
                         .size(140.dp)
-                        .clip(MaterialTheme.shapes.medium)
-                        // A photo not sent yet is a file on this phone: nothing to open.
-                        .then(
-                            if (!photo.url.startsWith("file://")) {
-                                Modifier.clickable(
-                                    onClickLabel = "Open the photo",
-                                    role = Role.Button,
-                                ) { actions.onOpenLink(photo.url) }
-                            } else {
-                                Modifier
-                            },
-                        ),
+                        .clip(MaterialTheme.shapes.medium),
+                onOpenLink = actions.onOpenLink,
                 onFailed = { failedPhotos += photo.url },
             )
         }
@@ -2203,28 +2195,64 @@ private fun PostCardPhotos(
     if (shown.isEmpty()) return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
         items(shown, key = { it.url }) { photo ->
-            RemoteImage(
-                photo.thumbnailUrl,
-                contentDescription = "Photo",
+            PlacePhotoImage(
+                photo = photo,
+                nexusServers = actions.nexusServers,
                 modifier =
                     Modifier
                         .size(96.dp)
-                        .clip(MaterialTheme.shapes.small)
-                        // A photo not sent yet is a file on this phone: nothing to open.
-                        .then(
-                            if (!photo.url.startsWith("file://")) {
-                                Modifier.clickable(
-                                    onClickLabel = "Open the photo",
-                                    role = Role.Button,
-                                ) { actions.onOpenLink(photo.url) }
-                            } else {
-                                Modifier
-                            },
-                        ),
+                        .clip(MaterialTheme.shapes.small),
+                onOpenLink = actions.onOpenLink,
                 onFailed = { failed += photo.url },
             )
         }
     }
+}
+
+private fun placePhotoCandidates(
+    photo: PlacePhoto,
+    nexusServers: List<String>,
+): List<PlacePhoto> {
+    val attachment = photo.attachment ?: return listOf(photo)
+    val alternates = nexusServers.mapNotNull { nexusImage(attachment, it) }.filter { it.url != photo.url }
+    return (listOf(photo) + alternates).distinctBy { it.url }
+}
+
+@Composable
+private fun PlacePhotoImage(
+    photo: PlacePhoto,
+    nexusServers: List<String>,
+    modifier: Modifier,
+    onOpenLink: (String) -> Unit,
+    onFailed: () -> Unit,
+) {
+    val candidates = remember(photo, nexusServers) { placePhotoCandidates(photo, nexusServers) }
+    var attempt by remember(candidates) { mutableIntStateOf(0) }
+    val current = candidates.getOrNull(attempt) ?: return
+    RemoteImage(
+        current.thumbnailUrl,
+        contentDescription = "Photo",
+        modifier =
+            modifier
+                // A photo not sent yet is a file on this phone: nothing to open.
+                .then(
+                    if (!current.url.startsWith("file://")) {
+                        Modifier.clickable(
+                            onClickLabel = "Open the photo",
+                            role = Role.Button,
+                        ) { onOpenLink(current.url) }
+                    } else {
+                        Modifier
+                    },
+                ),
+        onFailed = {
+            if (attempt + 1 < candidates.size) {
+                attempt++
+            } else {
+                onFailed()
+            }
+        },
+    )
 }
 
 /** "More posts" as a full-width row at the section's margin. */

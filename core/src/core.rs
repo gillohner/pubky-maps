@@ -141,13 +141,36 @@ pub struct OwnCollection {
     pub other_items: u32,
 }
 
-/// The lists found among the user's posts in one root.
+/// One of the signed-in user's `note` or `image` posts about a place, as its newest version holds it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ScannedPost {
+    /// The post id (a timestamp id).
+    pub id: String,
+    /// The newest version's id.
+    pub edit_id: String,
+    /// The versionless reference, `pubky://<me>/pub/social/v1/posts/{id}`.
+    pub uri: String,
+    /// Normalized place URI (`parent` or `embed`).
+    pub place: String,
+    /// `"note"` or `"image"`.
+    pub kind: String,
+    /// Post text or photo caption.
+    pub content: String,
+    /// Creation time decoded from the post's `TimestampId` (epoch ms), 0 when unreadable.
+    pub at: i64,
+    /// Attached file URIs (`pubky://...`), empty for `note` posts.
+    pub attachments: Vec<String>,
+}
+
+/// The lists and place posts found among the user's posts in one root.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CollectionScan {
     /// Newest first.
     pub collections: Vec<OwnCollection>,
-    /// Posts that were read and are not lists. A post never changes its kind, so passing
-    /// these back as `skip` saves reading them again.
+    /// Public `note` and `image` posts about places, newest first.
+    pub posts: Vec<ScannedPost>,
+    /// Posts that were read and are neither lists nor place posts. A post never changes its kind,
+    /// so passing these back as `skip` saves reading them again.
     pub other_post_ids: Vec<String>,
     /// Posts whose folder could not be read now (a timeout, a busy homeserver): the app keeps
     /// what it knew of them, and the next scan reads them again.
@@ -668,6 +691,7 @@ fn collection_scan(
     reads: Vec<(String, PostRead)>,
 ) -> Result<CollectionScan, CoreError> {
     let mut collections = Vec::new();
+    let mut posts = Vec::new();
     let mut other_post_ids = Vec::new();
     let mut unread_post_ids = Vec::new();
     for (id, read) in reads {
@@ -682,22 +706,51 @@ fn collection_scan(
         let Some((edit_id, json)) = found else {
             continue;
         };
-        match own_collection(root, author, id.clone(), edit_id, private, &json) {
+        match own_collection(root, author, id.clone(), edit_id.clone(), private, &json) {
             // Only another app's objects: not a list of places. Not a known non-list either,
             // as places can be added to it later.
             Some(list) if list.items.is_empty() && list.other_items > 0 => {}
             Some(list) => collections.push(list),
-            None if objects::post_kind_of(&json).is_some() => other_post_ids.push(id),
-            None => {}
+            None => {
+                if root == Root::Pub
+                    && let Some(post) = own_place_post(root, author, &id, edit_id, &json)
+                {
+                    posts.push(post);
+                } else if objects::post_kind_of(&json).is_some() {
+                    other_post_ids.push(id);
+                }
+            }
         }
     }
     collections.sort_by(|a, b| b.id.cmp(&a.id));
+    posts.sort_by(|a, b| b.id.cmp(&a.id));
     other_post_ids.sort();
     unread_post_ids.sort();
     Ok(CollectionScan {
         collections,
+        posts,
         other_post_ids,
         unread_post_ids,
+    })
+}
+
+fn own_place_post(
+    root: Root,
+    author: &str,
+    id: &str,
+    edit_id: String,
+    json: &str,
+) -> Option<ScannedPost> {
+    let parsed = objects::place_post_of(id, json)?;
+    Some(ScannedPost {
+        uri: objects::post_uri_in(root, author, id),
+        id: id.to_string(),
+        edit_id,
+        place: parsed.place,
+        kind: parsed.kind,
+        content: parsed.content,
+        at: parsed.at,
+        attachments: parsed.attachments,
     })
 }
 
@@ -1513,6 +1566,14 @@ mod tests {
             "Nice".into(),
         )
         .unwrap();
+        let non_place_post = pubky_social_specs::PubkySocialPost::new(
+            "Hello world".into(),
+            pubky_social_specs::PubkySocialPostKind::Note,
+            None,
+            None,
+            vec![],
+        );
+        let non_place_id = "0034A0000000".to_string();
         let reads = vec![
             (
                 list.id.clone(),
@@ -1521,6 +1582,13 @@ mod tests {
             (
                 review.id.clone(),
                 Ok(Some((review.edit_id.clone().unwrap(), review.json.clone()))),
+            ),
+            (
+                non_place_id.clone(),
+                Ok(Some((
+                    non_place_id.clone(),
+                    serde_json::to_string(&non_place_post).unwrap(),
+                ))),
             ),
             (
                 "0034A0000001".to_string(),
@@ -1535,7 +1603,10 @@ mod tests {
 
         assert_eq!(scan.collections.len(), 1);
         assert_eq!(scan.collections[0].name, "Coffee");
-        assert_eq!(scan.other_post_ids, vec![review.id]);
+        assert_eq!(scan.posts.len(), 1);
+        assert_eq!(scan.posts[0].id, review.id);
+        assert_eq!(scan.posts[0].place, "https://www.openstreetmap.org/node/1");
+        assert_eq!(scan.other_post_ids, vec![non_place_id]);
         assert_eq!(scan.unread_post_ids, vec!["0034A0000001".to_string()]);
     }
 

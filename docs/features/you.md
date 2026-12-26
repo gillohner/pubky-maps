@@ -38,10 +38,14 @@ Sections appear in this order:
    empty collection on your phone or homeserver (Title, optional Description, and where it is kept
    with a plain sentence); tapping a collection opens its page directly (Back returns to **You**).
    Past 3 collections, **See all `N` collections** opens the collections overview.
-4. **Posts:** posts, photos and typed posts about places written in this session or waiting in the
-   outbox, newest first. Past 3 posts, **Show all** expands inline. Notes state that posts and
-   photos sent earlier are on their places' pages, and that only things about places show here
-   (other Pubky posts are left out).
+4. **Posts (`N`):** your public posts and photos about places read from your homeserver (newest
+   first, cached on the phone in `account-cache.db` so they show offline and at start, and merged
+   by post address with waiting and just-sent writes plus typed posts written in this session). The
+   count appears once the homeserver scan finishes; each preview row shows the place name, date,
+   text and a photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens **Posts**,
+   which shows each post in full with its photo grid, opens its place or remote photos on tap,
+   and offers **Retry** when waiting offline or busy. A note states that only things about places
+   show here (other Pubky posts stay out).
 5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone (newest first, up to
    3 previews with a small offline map, length, duration and climb); tapping opens the route on the
    map. **All routes** (or **See all `N` routes** past 3) opens **Routes** to open, rename, share as
@@ -58,7 +62,7 @@ On screens wider than 720 dp (tablets and phones in landscape), **You** uses the
 
 ## Code
 
-- `shared/src/commonMain/kotlin/to/pubky/maps/you/`: `YouScreen.kt`, `YouRoute.kt`
+- `shared/src/commonMain/kotlin/to/pubky/maps/you/`: `YouScreen.kt`, `YouRoute.kt`, `MyPostsScreen.kt`
 - `shared/src/commonMain/kotlin/to/pubky/maps/routes/`: `SavedRoutes.kt`, `SavedRoutesStore.kt`,
   `SavedRoutesController.kt`, `RouteMiniMap.kt`, `SavedRoutesScreen.kt`;
   `shared/src/androidMain/kotlin/to/pubky/maps/routes/AndroidSavedRoutes.kt`

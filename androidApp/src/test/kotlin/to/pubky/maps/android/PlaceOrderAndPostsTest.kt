@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -370,5 +371,59 @@ class PlaceOrderAndPostsTest {
         val ownTextTop = compose.onNodeWithText("Older own text").getUnclippedBoundsInRoot().top
         assertTrue("Anna ($annaTop) above newer own photo ($ownPhotoTop)", annaTop < ownPhotoTop)
         assertTrue("Newer own photo ($ownPhotoTop) above older own text ($ownTextTop)", ownPhotoTop < ownTextTop)
+    }
+
+    @Test
+    fun ownCachedPhotoFallsBackAcrossNexusServersOnPlacePage() {
+        val requestedUrls = mutableListOf<String>()
+        val openedLinks = mutableListOf<String>()
+        val cachedOwn =
+            OwnPlace(
+                tags = emptyList(),
+                saved = emptyList(),
+                lists = emptyList(),
+                posts = emptyList(),
+                photos =
+                    listOf(
+                        OwnPost(
+                            osm,
+                            "Cached photo caption",
+                            1_795_560_000_000,
+                            uri = "pubky://$me/pub/social/v1/posts/C1",
+                            attachments = listOf("pubky://$me/pub/social/v1/files/0035B1.jpg"),
+                            kind = "image",
+                        ),
+                    ),
+                allLists = emptySet(),
+            )
+        val noRemotePage = page.copy(card = card.copy(image = null), posts = emptyList(), photos = emptyList())
+        val fallbackActions =
+            actions(waiting = false).let { act ->
+                act.copy(
+                    onOpenLink = { openedLinks += it },
+                    writes = act.writes?.copy(own = cachedOwn),
+                    nexusServers = listOf("https://nexus-1.example.org", "https://nexus-2.example.org"),
+                )
+            }
+        val fallbackImages: RemoteImageContent = { url, description, modifier, _, _, onError ->
+            requestedUrls += url
+            LaunchedEffect(url) {
+                if (url.startsWith("https://nexus-1.example.org")) onError()
+            }
+            Box(modifier.semantics { description?.let { contentDescription = it } })
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalRemoteImage provides fallbackImages) {
+                PubkyMapsTheme {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        PlaceSections(noRemotePage, context, fallbackActions)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertTrue(requestedUrls.any { it.startsWith("https://nexus-2.example.org/v1/static/files/$me/0035B1.jpg") })
+        compose.onAllNodesWithContentDescription("Photo")[0].performClick()
+        assertEquals(listOf("https://nexus-2.example.org/v1/static/files/$me/0035B1.jpg/main"), openedLinks)
     }
 }

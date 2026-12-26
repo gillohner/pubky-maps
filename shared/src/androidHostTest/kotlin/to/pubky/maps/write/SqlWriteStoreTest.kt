@@ -258,7 +258,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
             "INSERT INTO account VALUES ('$USER', 'Ada', 7)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(8L, CacheDatabase.Schema.version)
+        assertEquals(9L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 1, CacheDatabase.Schema.version)
 
@@ -499,5 +499,74 @@ class SqlWriteStoreTest {
         phoneStore.putList(otherPhoneList)
         phoneStore.deleteList(phoneList.uri)
         assertEquals(listOf(otherPhoneList), phoneStore.read().lists)
+    }
+
+    @Test
+    fun ownPostsAreCachedReplacedAndClearedOnSignOut() {
+        val driver = accountDb()
+        val store = SqlWriteStore(driver)
+        val cache = SqlAccountCache(driver)
+        cache.begin(USER)
+
+        val note =
+            CachedOwnPost(
+                uri = "pubky://$USER/pub/social/v1/posts/0034B",
+                place = "https://www.openstreetmap.org/node/1",
+                kind = "note",
+                text = "Sunny terrace",
+                at = 200L,
+            )
+        val photo =
+            CachedOwnPost(
+                uri = "pubky://$USER/pub/social/v1/posts/0034A",
+                place = "geo:47.37,8.54",
+                kind = "image",
+                text = "",
+                at = 100L,
+                attachments = listOf("pubky://$USER/pub/social/v1/files/F1.jpg"),
+            )
+        store.replacePosts(listOf(photo, note))
+        assertEquals(listOf(note, photo), store.posts())
+
+        val added = note.copy(uri = "pubky://$USER/pub/social/v1/posts/0034C", text = "Added later", at = 300L)
+        store.putPost(added)
+        assertEquals(listOf(added, note, photo), store.posts())
+
+        cache.replace(CachedAccount(USER, "Ada", 1, emptyList(), emptyList()))
+        assertEquals(3, store.posts().size, "an account refresh keeps cached posts")
+
+        cache.clear()
+        assertEquals(emptyList(), store.posts(), "sign-out deletes cached posts")
+    }
+
+    @Test
+    fun aVersionEightAccountCacheMigratesToOwnPostsAndRescansPublicOtherPosts() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v8-account.db").path}", Properties())
+        listOf(
+            "CREATE TABLE account (public_key TEXT NOT NULL PRIMARY KEY, name TEXT, refreshed_at INTEGER)",
+            "CREATE TABLE tag (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL)",
+            "CREATE TABLE other_tag (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
+            "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, saved_at INTEGER NOT NULL DEFAULT 0)",
+            "CREATE TABLE not_place_page (uri TEXT NOT NULL PRIMARY KEY, answered_at INTEGER NOT NULL)",
+            "CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, op TEXT NOT NULL)",
+            "CREATE TABLE own_list (uri TEXT NOT NULL PRIMARY KEY, private INTEGER NOT NULL, list TEXT NOT NULL)",
+            "CREATE TABLE other_post (private INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY (private, id))",
+            "CREATE TABLE place_label (place TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL)",
+            "CREATE TABLE nameless_place (place TEXT NOT NULL PRIMARY KEY, answered_at INTEGER NOT NULL)",
+            "CREATE TABLE place_point (place TEXT NOT NULL PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL)",
+            "CREATE TABLE place_summary (place TEXT NOT NULL PRIMARY KEY, summary TEXT NOT NULL, partial INTEGER NOT NULL DEFAULT 0)",
+            "INSERT INTO other_post VALUES (0, 'pub-old-post')",
+            "INSERT INTO other_post VALUES (1, 'priv-old-post')",
+        ).forEach { driver.execute(null, it, 0) }
+        assertEquals(9L, CacheDatabase.Schema.version)
+
+        CacheDatabase.Schema.migrate(driver, 8, CacheDatabase.Schema.version)
+
+        val store = SqlWriteStore(driver)
+        assertEquals(emptyList(), store.otherPosts(false), "public other_post rows clear once so earlier place posts get scanned")
+        assertEquals(listOf("priv-old-post"), store.otherPosts(true))
+        val post = CachedOwnPost("pubky://$USER/pub/social/v1/posts/0034B", "geo:1,2", "note", "Migrated", 50L)
+        store.putPost(post)
+        assertEquals(listOf(post), store.posts())
     }
 }

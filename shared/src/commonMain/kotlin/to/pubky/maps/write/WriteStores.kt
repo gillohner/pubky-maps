@@ -1,6 +1,8 @@
 package to.pubky.maps.write
 
 import app.cash.sqldelight.db.SqlDriver
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import to.pubky.maps.cache.db.CacheDatabase
 import to.pubky.maps.links.GeoPoint
@@ -53,6 +55,15 @@ interface WriteStore {
     fun putList(list: OwnList)
 
     fun deleteList(uri: String)
+
+    /** The user's public `note` and `image` posts about places as last read or written. */
+    fun posts(): List<CachedOwnPost> = emptyList()
+
+    /** Replaces all cached own place posts with [posts]. */
+    fun replacePosts(posts: List<CachedOwnPost>) {}
+
+    /** Inserts or updates one cached own place post. */
+    fun putPost(post: CachedOwnPost) {}
 
     fun otherPosts(private: Boolean): List<String>
 
@@ -166,6 +177,45 @@ class SqlWriteStore(
 
     override fun deleteList(uri: String) {
         queries.deleteOwnList(uri)
+    }
+
+    override fun posts(): List<CachedOwnPost> =
+        queries
+            .ownPosts()
+            .executeAsList()
+            .map { row ->
+                val attachments =
+                    runCatching {
+                        storeJson.decodeFromString(
+                            ListSerializer(String.serializer()),
+                            row.attachments,
+                        )
+                    }.getOrDefault(emptyList())
+                CachedOwnPost(
+                    uri = row.uri,
+                    place = row.place,
+                    kind = row.kind,
+                    text = row.text,
+                    at = row.at,
+                    attachments = attachments,
+                )
+            }
+
+    override fun replacePosts(posts: List<CachedOwnPost>) =
+        queries.transaction {
+            queries.deleteOwnPosts()
+            posts.forEach { putPost(it) }
+        }
+
+    override fun putPost(post: CachedOwnPost) {
+        queries.putOwnPost(
+            uri = post.uri,
+            place = post.place,
+            kind = post.kind,
+            text = post.text,
+            at = post.at,
+            attachments = storeJson.encodeToString(ListSerializer(String.serializer()), post.attachments),
+        )
     }
 
     override fun otherPosts(private: Boolean): List<String> = queries.otherPosts(if (private) 1L else 0L).executeAsList()

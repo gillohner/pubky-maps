@@ -179,6 +179,17 @@ class UniffiPubkyWrites(
                 lists = scan.collections.map { it.toOwnList() },
                 otherPostIds = scan.otherPostIds,
                 unreadPostIds = scan.unreadPostIds,
+                posts =
+                    scan.posts.map { post ->
+                        CachedOwnPost(
+                            uri = post.uri,
+                            place = post.place,
+                            kind = post.kind,
+                            text = post.content,
+                            at = post.at,
+                            attachments = post.attachments,
+                        )
+                    },
             )
         }
 

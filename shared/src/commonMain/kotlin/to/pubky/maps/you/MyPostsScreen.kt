@@ -1,0 +1,463 @@
+package to.pubky.maps.you
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.AccountUi
+import to.pubky.maps.account.Connection
+import to.pubky.maps.account.accountPlaceLabel
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.place.LocalRemoteImage
+import to.pubky.maps.place.PlacePhoto
+import to.pubky.maps.place.ageText
+import to.pubky.maps.place.nexusImage
+import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.NoteWithAction
+import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageBarTitle
+import to.pubky.maps.ui.PageColumnBox
+import to.pubky.maps.ui.PageIntro
+import to.pubky.maps.ui.PageWidth
+import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.WriteMessage
+import to.pubky.maps.write.WriteUi
+import to.pubky.maps.write.rowFactsText
+import to.pubky.maps.write.showWriteMessage
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+private val POST_GRID_PHOTO_SIZE = 96.dp
+private val POST_PENDING_ICON_SIZE = 16.sp
+
+/** Full Posts page wired to live [account] and [writes] state. */
+@Composable
+fun MyPostsRoute(
+    account: AccountUi?,
+    writes: WriteUi?,
+    onBack: () -> Unit,
+    onOpenPlace: ((place: String) -> Unit)? = null,
+    onOpenLink: ((String) -> Unit)? = null,
+    settings: AppSettings? = null,
+) {
+    val accountState =
+        account
+            ?.controller
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value ?: AccountState.SignedOut()
+    val own =
+        writes
+            ?.controller
+            ?.own
+            ?.collectAsStateWithLifecycle()
+            ?.value ?: OwnData()
+    LaunchedEffect(account, writes) {
+        account?.controller?.refresh()
+        writes?.controller?.refreshLists()
+    }
+    val controller = writes?.controller
+    val names = own.names
+    val normalize: (String) -> String = remember(controller) { { controller?.normalize(it) ?: it } }
+    val placeLabel: (String) -> String = remember(names, normalize) { { place -> accountPlaceLabel(place, names, normalize) } }
+    val accountController = account?.controller
+    val retryWrites: (() -> Unit)? =
+        if (controller != null || accountController != null) {
+            {
+                if (accountState is AccountState.SignedIn && accountState.connection != Connection.Online) {
+                    account?.health?.tryAgain()
+                    accountController?.onNetworkAvailable()
+                }
+                controller?.flush()
+            }
+        } else {
+            null
+        }
+    MyPostsScreen(
+        state =
+            youUiState(
+                account = accountState,
+                own = own,
+                placeLabel = placeLabel,
+                refreshing = own.listsLoading,
+                settings = settings,
+            ),
+        onBack = onBack,
+        onOpenPlace = onOpenPlace,
+        onRetryWrites = retryWrites,
+        onOpenLink = onOpenLink,
+        writeMessages = controller?.messages ?: emptyFlow(),
+    )
+}
+
+/**
+ * All posts, photos and typed posts the signed-in user wrote about places: newest first, with the
+ * place (tap opens it on the map), date, photo grid, and Retry for waiting or failed writes.
+ */
+@Composable
+fun MyPostsScreen(
+    state: YouUiState,
+    onBack: () -> Unit,
+    onOpenPlace: ((place: String) -> Unit)? = null,
+    onRetryWrites: (() -> Unit)? = null,
+    onOpenLink: ((String) -> Unit)? = null,
+    writeMessages: Flow<WriteMessage> = emptyFlow(),
+    nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
+) {
+    val account = state.account
+    val signedIn = account as? AccountState.SignedIn
+    val isSignedInActive = signedIn != null && !signedIn.signingOut
+    val openPlace = onOpenPlace.takeUnless { signedIn?.signingOut == true }
+    val showSpinner = state.refreshing || signedIn?.refreshing == true || signedIn?.signingOut == true
+    val snackbars = remember { SnackbarHostState() }
+    LaunchedEffect(writeMessages) {
+        writeMessages.collect { message -> launch { snackbars.showWriteMessage(message) } }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbars) },
+        topBar = {
+            PageBar(
+                maxWidth = PageWidth,
+                title = {
+                    PageBarTitle(
+                        if (isSignedInActive && state.postsKnown) "Posts (${state.posts.size})" else "Posts",
+                        modifier = Modifier.semantics { heading() },
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(AppIcons.ArrowBack, contentDescription = "Back")
+                    }
+                },
+            )
+        },
+    ) { barsPadding ->
+        PageColumnBox(barsPadding) { columnPadding ->
+            LazyColumn(
+                contentPadding = columnPadding,
+                modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth(),
+            ) {
+                if (showSpinner) {
+                    item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                }
+                if (isSignedInActive && state.posts.any { it.pending } && (state.offline || state.busy)) {
+                    item(key = "waiting-banner") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),
+                        ) {
+                            NoteWithAction(
+                                note = {
+                                    Text(
+                                        if (state.busy) {
+                                            "Your homeserver is busy. Some posts are waiting to send."
+                                        } else {
+                                            "Your homeserver can't be reached. Some posts are waiting to send."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                },
+                                action = {
+                                    if (onRetryWrites != null) {
+                                        TextButton(onClick = onRetryWrites) { Text("Retry") }
+                                    }
+                                },
+                                modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs),
+                            )
+                        }
+                    }
+                }
+                if (state.posts.isEmpty()) {
+                    item(key = "empty") {
+                        val hint =
+                            when {
+                                !isSignedInActive -> "Sign in to write posts and share photos about places. $PLACE_POSTS_ONLY_LINE"
+                                state.postsKnown -> "No posts about places yet. $PLACE_POSTS_ONLY_LINE"
+                                else -> "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
+                            }
+                        PageIntro(hint)
+                    }
+                } else {
+                    itemsIndexed(state.posts, key = { idx, item -> "post:$idx:${item.uri ?: item.at}" }) { _, item ->
+                        MyPostCard(
+                            item = item,
+                            nexusServers = state.nexusServers,
+                            showRetry = item.pending && (state.offline || state.busy),
+                            onOpenPlace = openPlace?.let { open -> { open(item.place) } },
+                            onRetryWrites = onRetryWrites,
+                            onOpenLink = onOpenLink,
+                            nowMillis = nowMillis,
+                            timeZone = timeZone,
+                        )
+                    }
+                    item(key = "note") {
+                        val note =
+                            if (state.postsKnown) {
+                                PLACE_POSTS_ONLY_LINE
+                            } else {
+                                "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
+                            }
+                        PageIntro(note)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MyPostCard(
+    item: YouPostItem,
+    nexusServers: List<String>,
+    showRetry: Boolean,
+    onOpenPlace: (() -> Unit)?,
+    onRetryWrites: (() -> Unit)?,
+    onOpenLink: ((String) -> Unit)?,
+    nowMillis: Long,
+    timeZone: TimeZone,
+) {
+    val dateLine = postAgeText(item.at, nowMillis, timeZone)
+    val bodyLine = item.typedKindTitle?.takeUnless { it == item.text }?.let { "$it · ${item.text}" } ?: item.text
+    val hasPhotoSources = item.photo && (item.photoFiles.isNotEmpty() || item.photoAttachments.isNotEmpty())
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),
+    ) {
+        Column(modifier = Modifier.padding(bottom = Space.md)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = TouchTarget)
+                        .then(
+                            if (onOpenPlace != null) {
+                                Modifier.clickable(onClickLabel = "Open ${item.placeName}", onClick = onOpenPlace)
+                            } else {
+                                Modifier
+                            },
+                        ).padding(horizontal = Space.md, vertical = Space.sm),
+            ) {
+                Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(Space.sm))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        item.placeName,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (dateLine != null) {
+                        Text(
+                            dateLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (onOpenPlace != null) {
+                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(Space.sm),
+                modifier = Modifier.padding(horizontal = Space.md),
+            ) {
+                if (item.hasText || !hasPhotoSources || item.typedKindTitle != null) {
+                    Text(bodyLine, style = MaterialTheme.typography.bodyLarge)
+                }
+                if (hasPhotoSources) {
+                    PostPhotoGrid(item = item, nexusServers = nexusServers, onOpenLink = onOpenLink)
+                }
+                if (item.pending) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextIcon(AppIcons.Schedule, contentDescription = null, size = POST_PENDING_ICON_SIZE)
+                        Spacer(Modifier.width(Space.xs))
+                        Text(
+                            rowFactsText(facts = null, pending = true),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (showRetry && onRetryWrites != null) {
+                            Spacer(Modifier.width(Space.sm))
+                            TextButton(onClick = onRetryWrites) { Text("Retry") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PostPhotoGrid(
+    item: YouPostItem,
+    nexusServers: List<String>,
+    onOpenLink: ((String) -> Unit)?,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        verticalArrangement = Arrangement.spacedBy(Space.sm),
+    ) {
+        if (item.photoFiles.isNotEmpty()) {
+            item.photoFiles.forEach { filePath ->
+                PostPhotoTile(
+                    localUrl = "file://$filePath",
+                    attachment = null,
+                    nexusServers = emptyList(),
+                    size = POST_GRID_PHOTO_SIZE,
+                    onOpenLink = null,
+                )
+            }
+        } else {
+            item.photoAttachments.forEach { attachment ->
+                PostPhotoTile(
+                    localUrl = null,
+                    attachment = attachment,
+                    nexusServers = nexusServers,
+                    size = POST_GRID_PHOTO_SIZE,
+                    onOpenLink = onOpenLink,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PostPhotoTile(
+    localUrl: String?,
+    attachment: String?,
+    nexusServers: List<String>,
+    size: Dp,
+    onOpenLink: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = "Photo",
+) {
+    var serverIndex by remember(attachment, nexusServers) { mutableIntStateOf(0) }
+    var failed by remember(localUrl, attachment, nexusServers) { mutableStateOf(false) }
+    val photo: PlacePhoto? =
+        when {
+            localUrl != null -> {
+                PlacePhoto(author = "", url = localUrl, thumbnailUrl = localUrl)
+            }
+
+            attachment != null -> {
+                nexusServers.getOrNull(serverIndex)?.let { server -> nexusImage(attachment, server) }
+            }
+
+            else -> {
+                null
+            }
+        }
+    val semanticsModifier =
+        if (contentDescription != null) {
+            Modifier.semantics { this.contentDescription = contentDescription }
+        } else {
+            Modifier
+        }
+    val clickModifier =
+        if (!failed && photo != null && !photo.url.startsWith("file://") && onOpenLink != null) {
+            Modifier.clickable(onClickLabel = "Open photo", role = Role.Button) { onOpenLink(photo.url) }
+        } else {
+            Modifier
+        }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+            modifier
+                .size(size)
+                .clip(MaterialTheme.shapes.small)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .then(semanticsModifier)
+                .then(clickModifier),
+    ) {
+        Icon(
+            AppIcons.AddPhoto,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!failed && photo != null) {
+            LocalRemoteImage.current(
+                photo.thumbnailUrl,
+                null,
+                Modifier.matchParentSize(),
+                true,
+                ContentScale.Crop,
+            ) {
+                if (localUrl == null && serverIndex + 1 < nexusServers.size) {
+                    serverIndex++
+                } else {
+                    failed = true
+                }
+            }
+        }
+    }
+}
+
+/** Formats [atMillis] relative to [nowMillis] in [timeZone], or null when [atMillis] is unknown. */
+internal fun postAgeText(
+    atMillis: Long,
+    nowMillis: Long,
+    timeZone: TimeZone,
+): String? {
+    if (atMillis <= 0L || nowMillis <= 0L) return null
+    val then = Instant.fromEpochMilliseconds(atMillis).toLocalDateTime(timeZone)
+    return ageText(nowMillis, atMillis, then.date)
+}

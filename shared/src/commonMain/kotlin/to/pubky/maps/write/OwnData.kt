@@ -5,6 +5,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlacePhoto
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceTag
+import to.pubky.maps.place.nexusImage
 import to.pubky.maps.search.GeoInput
 import to.pubky.maps.search.parseGeoInput
 
@@ -32,7 +33,7 @@ data class SavedEntry(
     val savedAt: Long = 0L,
 )
 
-/** A post or photo written on this phone, until the place page's next load from Nexus has it. */
+/** A post or photo written by the user about a place (from the homeserver cache, outbox or this run). */
 data class OwnPost(
     val place: String,
     val text: String,
@@ -41,6 +42,10 @@ data class OwnPost(
     val uri: String?,
     /** The photo files on this phone, for a photo post. */
     val photoFiles: List<String> = emptyList(),
+    /** Attached `pubky://` file URIs from the homeserver, when not kept locally. */
+    val attachments: List<String> = emptyList(),
+    /** Post kind (`"note"` or `"image"`). */
+    val kind: String = if (photoFiles.isNotEmpty() || attachments.isNotEmpty()) "image" else "note",
 ) {
     /** Single-photo convenience constructor kept compatible with existing callers and tests. */
     constructor(
@@ -58,6 +63,8 @@ data class OwnPost(
     )
 
     val photoFile: String? get() = photoFiles.firstOrNull()
+
+    val isPhoto: Boolean get() = kind == "image" || photoFiles.isNotEmpty() || attachments.isNotEmpty()
 }
 
 /** A write that went through, kept so the user sees it until the account cache reflects it. */
@@ -101,6 +108,10 @@ data class OwnData(
     /** The take of the account this is for; null while the account is not known yet (at start). */
     val take: AccountTake? = null,
     val posts: List<OwnPost> = emptyList(),
+    /** True once the user's public posts about places were read without unread folders in this run. */
+    val postsLoaded: Boolean = false,
+    /** True once [posts] holds what the homeserver has (or signed out, where homeserver posts are absent). */
+    val postsKnown: Boolean = false,
     /** Typed posts (experimental) written on this phone: waiting, or sent in this run. */
     val typedPosts: List<OwnTypedPost> = emptyList(),
     /** The user's typed posts being deleted or deleted in this run, by address: no source shows them. */
@@ -138,8 +149,8 @@ data class OwnData(
             tags = if (known) tags.filter { it.place in links } else null,
             saved = saved.filter { it.place in links },
             lists = lists.filter { list -> list.items.any { it in links } },
-            posts = posts.filter { it.photoFiles.isEmpty() },
-            photos = posts.filter { it.photoFiles.isNotEmpty() },
+            posts = posts.filter { !it.isPhoto },
+            photos = posts.filter { it.isPhoto },
             allLists = lists.map { it.uri }.toSet(),
             typedPosts = typedPosts.filter { it.place in links }.sortedByDescending { it.at },
         )
@@ -212,13 +223,15 @@ internal fun ownData(
     labels: Map<String, String>,
     points: Map<String, GeoPoint> = emptyMap(),
     summaries: Map<String, String> = emptyMap(),
+    cachedPosts: List<CachedOwnPost> = emptyList(),
     normalize: (String) -> String,
 ): OwnData {
     val signedIn = viewer != null && cached?.publicKey == viewer
     val tags = LinkedHashMap<Pair<String, String>, OwnTag>()
     val saved = LinkedHashMap<String, SavedEntry>()
     val ownLists = LinkedHashMap<String, OwnList>()
-    val posts = mutableListOf<OwnPost>()
+    val postsByUri = LinkedHashMap<String, OwnPost>()
+    val unkeyedPosts = mutableListOf<OwnPost>()
     val typedPosts = mutableListOf<OwnTypedPost>()
     val deletedTypedPosts = mutableSetOf<String>()
     val sentTypedPostDeletes = mutableSetOf<String>()
@@ -268,25 +281,55 @@ internal fun ownData(
                     notes = it.notes.mapKeys { (place, _) -> normalize(place) },
                 )
         }
+        cachedPosts.forEach { post ->
+            postsByUri[post.uri] =
+                OwnPost(
+                    place = normalize(post.place),
+                    text = post.text,
+                    at = post.at,
+                    uri = post.uri,
+                    attachments = post.attachments,
+                    kind = post.kind,
+                )
+        }
         val readAt = cached.refreshedAt ?: 0
         confirmed.forEach { done ->
-            // A refresh read after the write already has it; posts are never in the cache.
+            // A refresh read after the write already has it; posts merge by URI with [cachedPosts].
             val reflected = done.at <= readAt
             val op = done.op
             when {
                 op is WriteOp.Post -> {
-                    posts += OwnPost(normalize(op.place), op.text, op.at, done.uri)
+                    val uri = done.uri
+                    if (uri != null) {
+                        if (uri !in postsByUri) postsByUri[uri] = OwnPost(normalize(op.place), op.text, op.at, uri)
+                    } else {
+                        unkeyedPosts += OwnPost(normalize(op.place), op.text, op.at, uri = null)
+                    }
                 }
 
                 op is WriteOp.Photo -> {
-                    posts +=
-                        OwnPost(
-                            normalize(op.place),
-                            op.caption.orEmpty(),
-                            op.at,
-                            done.uri,
-                            photoFiles = op.uploads.map { it.file },
-                        )
+                    val files = op.uploads.map { it.file }
+                    val uri = done.uri
+                    if (uri != null) {
+                        val existing = postsByUri[uri]
+                        postsByUri[uri] =
+                            existing?.copy(photoFiles = files) ?: OwnPost(
+                                normalize(op.place),
+                                op.caption.orEmpty(),
+                                op.at,
+                                uri,
+                                photoFiles = files,
+                            )
+                    } else {
+                        unkeyedPosts +=
+                            OwnPost(
+                                normalize(op.place),
+                                op.caption.orEmpty(),
+                                op.at,
+                                uri = null,
+                                photoFiles = files,
+                            )
+                    }
                 }
 
                 op is WriteOp.TypedPost -> {
@@ -313,11 +356,11 @@ internal fun ownData(
         queue.forEach { (_, op) ->
             when (op) {
                 is WriteOp.Post -> {
-                    posts += OwnPost(normalize(op.place), op.text, op.at, uri = null)
+                    unkeyedPosts += OwnPost(normalize(op.place), op.text, op.at, uri = null)
                 }
 
                 is WriteOp.Photo -> {
-                    posts +=
+                    unkeyedPosts +=
                         OwnPost(
                             normalize(op.place),
                             op.caption.orEmpty(),
@@ -356,7 +399,7 @@ internal fun ownData(
                 .map { if (it.place in pointPlaces) it.copy(pointPage = true) else it }
                 .sortedBy { (it.name ?: it.place).lowercase() },
         lists = ownLists.values.filterNot { it.uri in deletedLists },
-        posts = posts.sortedByDescending { it.at },
+        posts = (postsByUri.values + unkeyedPosts).sortedByDescending { it.at },
         typedPosts = typedPosts.filterNot { it.uri in deletedTypedPosts }.sortedByDescending { it.at },
         deletedTypedPosts = deletedTypedPosts,
         sentTypedPostDeletes = sentTypedPostDeletes,
@@ -497,19 +540,29 @@ fun ownPostRows(
     own: List<OwnPost>,
     shown: List<PlacePost>,
     viewer: String,
+    nexusServers: List<String> = emptyList(),
 ): List<PlacePost> {
     val shownUris = shown.map { it.uri }.toSet()
+    val firstNexus = nexusServers.firstOrNull()
     return own
         .filter { it.uri == null || it.uri !in shownUris }
         .sortedByDescending { it.at }
         .map { post ->
+            val images =
+                if (post.photoFiles.isNotEmpty()) {
+                    post.photoFiles.map { PlacePhoto(viewer, url = "file://$it", thumbnailUrl = "file://$it") }
+                } else if (firstNexus != null) {
+                    post.attachments.mapNotNull { nexusImage(it, firstNexus) }
+                } else {
+                    emptyList()
+                }
             PlacePost(
                 uri = post.uri ?: "pending:${post.at}",
                 author = viewer,
-                kind = if (post.photoFiles.isNotEmpty()) "image" else "note",
+                kind = if (post.isPhoto) "image" else "note",
                 content = post.text,
                 indexedAt = post.at,
-                images = post.photoFiles.map { PlacePhoto(viewer, url = "file://$it", thumbnailUrl = "file://$it") },
+                images = images,
                 pending = post.uri == null,
             )
         }

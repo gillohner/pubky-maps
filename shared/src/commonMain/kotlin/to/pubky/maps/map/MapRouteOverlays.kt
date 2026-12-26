@@ -710,6 +710,7 @@ internal fun MapRouteOverlaysAndScreen(
                 typedPostsGrant = writes.typedPostsGrant,
                 opening = session.linkOpening,
                 offlineMode = regions.offlineMode,
+                nexusServers = servers[Service.Nexus].map { it.url },
             ) {
                 ui.sheetMovedState.value = true
             }

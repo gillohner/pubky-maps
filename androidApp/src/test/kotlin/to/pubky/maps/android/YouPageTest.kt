@@ -502,4 +502,61 @@ class YouPageTest {
         compose.onNodeWithText("New collection").assertIsDisplayed()
         compose.onAllNodesWithText("Ada Lovelace").assertCountEquals(0)
     }
+
+    @Test
+    fun postsKnownShowsCountRemovesEarlierHintAndOpensMyPosts() {
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        val now = 1_795_600_000_000L
+        var allPostsClicks = 0
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                posts =
+                    listOf(
+                        OwnPost(cafe, "Morning flat white", at = now - 2 * 3_600_000L, uri = "pubky://$pk/pub/social/v1/posts/p1"),
+                        OwnPost(
+                            bench,
+                            "",
+                            at = now - 10 * 86_400_000L,
+                            uri = "pubky://$pk/pub/social/v1/posts/p2",
+                            attachments = listOf("pubky://$pk/pub/social/v1/files/f1.jpg"),
+                            kind = "image",
+                        ),
+                    ),
+                names = mapOf(cafe to "Café Henrici", bench to "Lindenhof bench"),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedIn(user, cached, Connection.Online),
+                            own = own,
+                            placeLabel = { accountPlaceLabel(it, own.names) { s -> s } },
+                            settings =
+                                to.pubky.maps.config
+                                    .AppSettings(),
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onOpenPlace = { openedPlaces += it },
+                    onOpenAllPosts = { allPostsClicks++ },
+                    nowMillis = now,
+                    timeZone = kotlinx.datetime.TimeZone.UTC,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        scrollTo("All posts")
+        compose.onNodeWithText("Posts (2)").assertIsDisplayed()
+        compose.onNodeWithText("2 h ago").assertIsDisplayed()
+        compose.onNodeWithText("15 Nov 2026").assertIsDisplayed()
+        compose.onAllNodesWithText(EARLIER_POSTS_ON_PLACES_LINE, substring = true).assertCountEquals(0)
+        compose.onNodeWithText(PLACE_POSTS_ONLY_LINE, substring = true).assertIsDisplayed()
+        compose.onNodeWithText("All posts").performClick()
+        assertEquals(1, allPostsClicks)
+    }
 }

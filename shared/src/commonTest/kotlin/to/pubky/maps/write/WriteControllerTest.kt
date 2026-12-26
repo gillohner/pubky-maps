@@ -3596,4 +3596,89 @@ class WriteControllerTest {
                     .isEmpty(),
             )
         }
+
+    @Test
+    fun homeserverPostsAreLoadedCachedRefreshedAndClearedOnSignOut() =
+        runTest {
+            val remotePost =
+                CachedOwnPost(
+                    uri = "pubky://$ME/pub/social/v1/posts/P0",
+                    place = OSM,
+                    kind = "note",
+                    text = "Written on another phone",
+                    at = 1_795_500_000_000L,
+                )
+            val nonPlacePost =
+                CachedOwnPost(
+                    uri = "pubky://$ME/pub/social/v1/posts/P_NEWS",
+                    place = ARTICLE,
+                    kind = "note",
+                    text = "An article reply",
+                    at = 1_795_400_000_000L,
+                )
+            val places = FakeWebPagePlaces()
+            webPages = places
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), posts = listOf(remotePost, nonPlacePost)),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            assertTrue(writer.own.value.postsKnown)
+            assertTrue(writer.own.value.postsLoaded)
+            assertEquals(
+                listOf("Written on another phone"),
+                writer.own.value.posts
+                    .map { it.text },
+            )
+            assertEquals(
+                listOf(OSM),
+                writer.own.value.posts
+                    .map { it.place },
+            )
+            assertEquals(2, store.posts().size, "raw scan kept in store while non-place web pages stay filtered from UI")
+
+            // Refreshing lists later keeps postsKnown true instead of flashing the count off.
+            writer.refreshLists()
+            assertTrue(writer.own.value.postsKnown)
+            runCurrent()
+            assertTrue(writer.own.value.postsKnown)
+
+            // Signing out clears posts from OwnData (AccountCache.clear wipes the disk table).
+            account.value = AccountState.SignedOut()
+            runCurrent()
+            assertTrue(
+                writer.own.value.posts
+                    .isEmpty(),
+            )
+            assertFalse(writer.own.value.postsLoaded)
+            assertTrue(writer.own.value.postsKnown, "signed out, this phone's posts are all")
+        }
+
+    @Test
+    fun unreadPostFoldersPreserveCachedPostUntilNextScan() =
+        runTest {
+            val kept = CachedOwnPost("pubky://$ME/pub/social/v1/posts/P_UNREAD", OSM, "note", "Cached note", 100L)
+            store.replacePosts(listOf(kept))
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), unreadPostIds = listOf("P_UNREAD"), posts = emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            assertEquals(listOf(kept), store.posts())
+            assertEquals(
+                listOf("Cached note"),
+                writer.own.value.posts
+                    .map { it.text },
+            )
+            assertTrue(writer.own.value.postsKnown)
+            assertFalse(writer.own.value.postsLoaded)
+        }
 }

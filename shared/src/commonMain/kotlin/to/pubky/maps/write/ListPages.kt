@@ -17,19 +17,19 @@ internal class KnownListPages(
 )
 
 /**
- * Sorts the web pages among the items of [lists] (those [WebPagePlaces.needsCard] takes; map links
- * name a place by themselves) by the answers [places] already holds.
+ * Sorts the web pages among the items of [lists] and [posts] (those [WebPagePlaces.needsCard] takes;
+ * map links name a place by themselves) by the answers [places] already holds.
  */
 internal suspend fun knownListPages(
     lists: List<OwnList>,
     places: WebPagePlaces,
+    posts: List<CachedOwnPost> = emptyList(),
 ): KnownListPages {
     val notPlaces = HashSet<String>()
     val unchecked = ArrayList<String>()
     val askedAgain = HashSet<String>()
     val pages =
-        lists
-            .flatMap { it.items }
+        (lists.flatMap { it.items } + posts.map { it.place })
             .filter(places::needsCard)
             .distinct()
     for (page in pages) {

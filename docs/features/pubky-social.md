@@ -359,10 +359,10 @@ or summary for (Bookmarked on another device, before the last sign-out, or befor
 kept) takes those its page shows when you open it. From then on it has its name on the Bookmarks and
 [You](you.md) pages and, when Bookmarked, its badge on the map.
 
-Until then, online, the app asks your Pinakes servers for the card of each homeserver Bookmark, Tag
-and collection item it knows no name for, and of each homeserver Bookmark and collection item it knows
-no point for. So a Bookmark made on another device reads "Zürich", not "OpenStreetMap relation
-1682248", has its badge on the map, and is in the GPX files.
+Until then, online, the app asks your Pinakes servers for the card of each homeserver Bookmark, Tag,
+collection item and place post it knows no name for, and of each homeserver Bookmark and collection
+item it knows no point for. So a Bookmark made on another device reads "Zürich", not "OpenStreetMap
+relation 1682248", has its badge on the map, and is in the GPX files.
 
 - Not asked: a `geo:` point, or anything kept on the phone only.
 - Once per start, 50 at a time. The places that are no web page go in one request (Pinakes'
@@ -412,8 +412,9 @@ The same job sends waiting [map notes](map-notes.md#waiting-notes).
 
 ## Where the data is kept
 
-- Your own data (Profile name, Tags, Bookmarks, collections) and the outbox of writes are cached in
-  SQLite (SQLDelight, `account-cache.db`) and deleted at sign-out.
+- Your own data (Profile name, Tags, Bookmarks, collections, and public place posts and photos)
+  and the outbox of writes are cached in SQLite (SQLDelight, `account-cache.db`) and deleted at
+  sign-out.
 - What is kept on the phone only has its own database (`phone-data.db`), which sign-out keeps.
 
 See [Architecture](../architecture.md#data-on-the-phone).

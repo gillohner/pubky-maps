@@ -137,6 +137,7 @@ import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
 import to.pubky.maps.write.signInReason
 import to.pubky.maps.write.writesWaiting
+import to.pubky.maps.you.MyPostsRoute
 import to.pubky.maps.you.YouRoute
 
 @Serializable
@@ -197,6 +198,9 @@ internal data class SavedDestination(
 
 @Serializable
 internal data object SavedRoutesDestination
+
+@Serializable
+internal data object MyPostsDestination
 
 @Serializable
 internal data object NotesWaitingDestination
@@ -896,8 +900,28 @@ fun AppNavigation(
                 savedRoutes = savedController,
                 onOpenRoute = savedController?.let { { id -> openSavedRoute(id) } },
                 onOpenAllRoutes = savedController?.let { { navController.open(SavedRoutesDestination) } },
+                onOpenAllPosts = writes?.let { { navController.open(MyPostsDestination) } },
                 settings = settings,
                 updateReady = updatesState?.readyToInstall != null,
+            )
+        }
+        composable<MyPostsDestination> {
+            val controller = writes?.controller
+            val normalize: (String) -> String = { controller?.normalize(it) ?: it }
+            val openLink = rememberSafeLinkOpener()
+            MyPostsRoute(
+                account = account,
+                writes = writes,
+                onBack = back,
+                onOpenPlace =
+                    links?.let {
+                        { place ->
+                            val (key, point) = accountRowTarget(place, controller?.own?.value ?: OwnData(), normalize)
+                            openOwnPlace(key, point)
+                        }
+                    },
+                onOpenLink = openLink,
+                settings = settings,
             )
         }
         composable<SavedRoutesDestination> {

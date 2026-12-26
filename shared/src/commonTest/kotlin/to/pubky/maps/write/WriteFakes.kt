@@ -247,6 +247,7 @@ open class MemoryWriteStore : WriteStore {
     val outbox = mutableListOf<QueuedOp>()
     private var seq = 0L
     var stored = listOf<OwnList>()
+    var storedPosts = listOf<CachedOwnPost>()
     val others = mutableMapOf<Boolean, MutableSet<String>>()
     val names = mutableMapOf<String, String>()
     val placePoints = mutableMapOf<String, GeoPoint>()
@@ -275,6 +276,16 @@ open class MemoryWriteStore : WriteStore {
 
     override fun deleteList(uri: String) {
         stored = stored.filterNot { it.uri == uri }
+    }
+
+    override fun posts(): List<CachedOwnPost> = storedPosts
+
+    override fun replacePosts(posts: List<CachedOwnPost>) {
+        storedPosts = posts
+    }
+
+    override fun putPost(post: CachedOwnPost) {
+        storedPosts = listOf(post) + storedPosts.filterNot { it.uri == post.uri }
     }
 
     override fun otherPosts(private: Boolean): List<String> = others[private].orEmpty().toList()

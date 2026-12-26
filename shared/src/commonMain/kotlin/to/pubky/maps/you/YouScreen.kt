@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.Connection
 import to.pubky.maps.account.ProfileAvatar
@@ -55,6 +56,7 @@ import to.pubky.maps.account.Signer
 import to.pubky.maps.account.shortPubkyId
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.Service
 import to.pubky.maps.map.UpdateDot
 import to.pubky.maps.map.settingsLabel
 import to.pubky.maps.routes.RouteMiniMap
@@ -92,6 +94,7 @@ import to.pubky.maps.write.savedLine
 import to.pubky.maps.write.showWriteMessage
 import to.pubky.maps.write.title
 import to.pubky.maps.write.whereText
+import kotlin.time.Clock
 
 /** How many items each section of the You page shows before a "See all" / "Show all" control. */
 internal const val YOU_PREVIEW_ITEMS = 3
@@ -110,6 +113,7 @@ const val EARLIER_POSTS_ON_PLACES_LINE =
 
 private val ACCOUNT_AVATAR_SIZE = 48.dp
 private val ROUTE_PREVIEW_SIZE = 48.dp
+private val POST_PREVIEW_THUMB_SIZE = 48.dp
 private val PENDING_ICON_SIZE = 16.sp
 private const val SUPPORTING_MAX_LINES = 3
 
@@ -131,6 +135,10 @@ data class YouPostItem(
     val photo: Boolean = false,
     val pending: Boolean = false,
     val typedKindTitle: String? = null,
+    val uri: String? = null,
+    val photoFiles: List<String> = emptyList(),
+    val photoAttachments: List<String> = emptyList(),
+    val hasText: Boolean = true,
 )
 
 /** One tag put on a place. */
@@ -147,6 +155,10 @@ data class YouUiState(
     val bookmarks: List<YouBookmarkItem> = emptyList(),
     val collections: List<OwnList> = emptyList(),
     val posts: List<YouPostItem> = emptyList(),
+    val postsKnown: Boolean = false,
+    val nexusServers: List<String> = emptyList(),
+    val offline: Boolean = false,
+    val busy: Boolean = false,
     val routes: List<SavedRoute> = emptyList(),
     val tags: List<YouTagItem> = emptyList(),
     val pendingWrites: Int = 0,
@@ -212,11 +224,11 @@ fun youUiState(
             (
                 own.posts.map { post ->
                     val trimmed = post.text.trim()
+                    val count = maxOf(post.photoFiles.size, post.attachments.size)
                     val body =
                         trimmed.ifEmpty {
-                            val n = post.photoFiles.size
-                            if (n > 0) {
-                                if (n == 1) "1 photo" else "$n photos"
+                            if (count > 0) {
+                                if (count == 1) "1 photo" else "$count photos"
                             } else {
                                 "Post"
                             }
@@ -226,8 +238,12 @@ fun youUiState(
                         placeName = placeLabel(post.place),
                         text = body,
                         at = post.at,
-                        photo = post.photoFiles.isNotEmpty(),
+                        photo = post.isPhoto,
                         pending = post.uri == null,
+                        uri = post.uri,
+                        photoFiles = post.photoFiles,
+                        photoAttachments = post.attachments,
+                        hasText = trimmed.isNotEmpty(),
                     )
                 } +
                     own.typedPosts.map { typed ->
@@ -266,6 +282,15 @@ fun youUiState(
         bookmarks = bookmarks,
         collections = collections,
         posts = posts,
+        postsKnown = !signedOutOrEnding && own.postsKnown,
+        nexusServers =
+            settings
+                ?.servers
+                ?.get(Service.Nexus)
+                ?.map { it.url }
+                .orEmpty(),
+        offline = !signedOutOrEnding && (own.offline || account.connection == Connection.Offline),
+        busy = !signedOutOrEnding && own.busy,
         routes = savedRoutes,
         tags = tags,
         pendingWrites = if (signedOutOrEnding) 0 else own.pending,
@@ -295,9 +320,12 @@ fun YouScreen(
     onCreateCollection: ((name: String, description: String, kept: Kept) -> Unit)? = null,
     onOpenRoute: ((id: String) -> Unit)? = null,
     onOpenAllRoutes: (() -> Unit)? = null,
+    onOpenAllPosts: (() -> Unit)? = null,
     writeMessages: Flow<WriteMessage> = emptyFlow(),
     routeMessages: Flow<SavedRouteMessage> = emptyFlow(),
     updateReady: Boolean = false,
+    nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
 ) {
     val account = state.account
     val signedIn = account as? AccountState.SignedIn
@@ -467,26 +495,53 @@ fun YouScreen(
                     }
                 }
 
-                item(key = "posts-header") { SectionHeader("Posts") }
+                item(key = "posts-header") {
+                    SectionHeader(if (isSignedInActive && state.postsKnown) "Posts (${state.posts.size})" else "Posts")
+                }
                 if (state.posts.isEmpty()) {
                     item(key = "posts-empty") {
                         PageIntro(
-                            if (isSignedInActive) {
-                                "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
-                            } else {
-                                "Sign in to write posts and share photos about places. $PLACE_POSTS_ONLY_LINE"
+                            when {
+                                !isSignedInActive -> "Sign in to write posts and share photos about places. $PLACE_POSTS_ONLY_LINE"
+                                state.postsKnown -> "No posts about places yet. $PLACE_POSTS_ONLY_LINE"
+                                else -> "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
                             },
                         )
                     }
                 } else {
-                    val shownPosts = if (showAllPosts) state.posts else state.posts.take(YOU_PREVIEW_ITEMS)
+                    val shownPosts =
+                        if (onOpenAllPosts == null && showAllPosts) {
+                            state.posts
+                        } else {
+                            state.posts.take(YOU_PREVIEW_ITEMS)
+                        }
                     itemsIndexed(shownPosts, key = { idx, item -> "post:$idx:${item.place}:${item.at}" }) { _, item ->
                         PostPreviewRow(
                             item = item,
+                            nexusServers = state.nexusServers,
+                            nowMillis = nowMillis,
+                            timeZone = timeZone,
                             onClick = openPlace?.let { open -> { open(item.place) } },
                         )
                     }
-                    if (state.posts.size > YOU_PREVIEW_ITEMS) {
+                    if (onOpenAllPosts != null) {
+                        item(key = "posts-all") {
+                            ListRow(
+                                title =
+                                    if (state.posts.size > YOU_PREVIEW_ITEMS) {
+                                        "See all ${state.posts.size} posts"
+                                    } else {
+                                        "All posts"
+                                    },
+                                summary = null,
+                                end = RowEnd.Page,
+                                icon = AppIcons.Post,
+                                onClick = onOpenAllPosts,
+                                onClickLabel = "Open posts",
+                                titleMaxLines = 1,
+                            )
+                        }
+                    } else if (state.posts.size > YOU_PREVIEW_ITEMS) {
                         item(key = "posts-more") {
                             TextButton(
                                 onClick = { showAllPosts = !showAllPosts },
@@ -496,7 +551,15 @@ fun YouScreen(
                             }
                         }
                     }
-                    item(key = "posts-note") { PageIntro("$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE") }
+                    item(key = "posts-note") {
+                        PageIntro(
+                            if (state.postsKnown) {
+                                PLACE_POSTS_ONLY_LINE
+                            } else {
+                                "$EARLIER_POSTS_ON_PLACES_LINE $PLACE_POSTS_ONLY_LINE"
+                            },
+                        )
+                    }
                 }
 
                 item(key = "routes-header") { SectionHeader("Routes (${state.routes.size})") }
@@ -724,23 +787,49 @@ private fun CollectionPreviewRow(
 @Composable
 private fun PostPreviewRow(
     item: YouPostItem,
+    nexusServers: List<String>,
+    nowMillis: Long,
+    timeZone: TimeZone,
     onClick: (() -> Unit)?,
 ) {
     val line = item.typedKindTitle?.takeUnless { it == item.text }?.let { "$it · ${item.text}" } ?: item.text
+    val dateLine = postAgeText(item.at, nowMillis, timeZone)
+    val localThumb = item.photoFiles.firstOrNull()?.let { "file://$it" }
+    val remoteThumb = if (localThumb == null) item.photoAttachments.firstOrNull() else null
     ListItem(
         headlineContent = { Text(item.placeName, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
+                if (dateLine != null) {
+                    Text(
+                        dateLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(line, maxLines = SUPPORTING_MAX_LINES, overflow = TextOverflow.Ellipsis)
                 if (item.pending) KeptAndPendingRow(facts = null, kept = null, pending = true)
             }
         },
         leadingContent = {
-            Icon(
-                if (item.photo) AppIcons.AddPhoto else AppIcons.Post,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (item.photo && (localThumb != null || (remoteThumb != null && nexusServers.isNotEmpty()))) {
+                PostPhotoTile(
+                    localUrl = localThumb,
+                    attachment = remoteThumb,
+                    nexusServers = nexusServers,
+                    size = POST_PREVIEW_THUMB_SIZE,
+                    onOpenLink = null,
+                    contentDescription = null,
+                )
+            } else {
+                Icon(
+                    if (item.photo) AppIcons.AddPhoto else AppIcons.Post,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         },
         modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
     )

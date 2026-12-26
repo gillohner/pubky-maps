@@ -180,10 +180,12 @@ data class BuiltPhoto(
     val post: BuiltWrite,
 )
 
-/** The lists found in one root, and the posts read that are not lists (pass them as `skip` next time). */
+/** The lists and place posts found in one root, and the posts read that are neither (pass them as `skip` next time). */
 data class ListScan(
     val lists: List<OwnList>,
     val otherPostIds: List<String>,
     /** Posts whose folder could not be read now: what was known of them stays, the next scan tries again. */
     val unreadPostIds: List<String> = emptyList(),
+    /** Public `note` and `image` posts about places, newest first. */
+    val posts: List<CachedOwnPost> = emptyList(),
 )

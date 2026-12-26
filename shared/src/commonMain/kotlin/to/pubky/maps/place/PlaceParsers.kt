@@ -228,7 +228,7 @@ internal fun nexusImage(
     val match = IMAGE_FILE.matchEntire(attachment) ?: return null
     val (owner, file) = match.destructured
     val base = "${server.trimEnd('/')}/v1/static/files/$owner/$file"
-    return PlacePhoto(author = owner, url = "$base/main", thumbnailUrl = "$base/feed")
+    return PlacePhoto(author = owner, url = "$base/main", thumbnailUrl = "$base/feed", attachment = attachment)
 }
 
 /** Reads Nexus' profiles (`POST /v1/stream/users/by_ids`) from [server]; unknown users are skipped. */

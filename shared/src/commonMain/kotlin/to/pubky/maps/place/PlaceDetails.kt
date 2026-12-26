@@ -168,6 +168,8 @@ data class PlacePhoto(
     val url: String,
     /** A small variant for thumbnails. */
     val thumbnailUrl: String,
+    /** Original Pubky attachment URI when known, so another Nexus server can be tried if one fails. */
+    val attachment: String? = null,
 )
 
 /** An attached photo on a [MangroveReview]. */
