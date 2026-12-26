@@ -5,6 +5,7 @@ import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.effectiveTileSpec
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.BitcoinLayer
 import to.pubky.maps.place.BitcoinLayerState
@@ -195,7 +196,7 @@ private fun pubkyPlacesStatus(
     state: MapPlacesState?,
     held: Boolean = false,
 ): MapDetailStatus? {
-    if (zoom < MapPlacesLayer.MIN_ZOOM) return MapDetailStatus.TooFarOut(MapPlacesLayer.MIN_ZOOM)
+    if (!(zoom reaches MapPlacesLayer.MIN_ZOOM)) return MapDetailStatus.TooFarOut(MapPlacesLayer.MIN_ZOOM)
     val places = state?.takeIf { !it.hidden }?.places.orEmpty()
     val inView = if (view == null) places else places.filter { view.contains(it.lat, it.lon) }
     if (inView.isNotEmpty()) return MapDetailStatus.Drawn
@@ -222,7 +223,7 @@ private fun streetPhotosStatus(
     state: StreetPhotoLayerState,
     drawn: Boolean?,
 ): MapDetailStatus {
-    if (zoom < STREET_PHOTO_GRID_ZOOM) return MapDetailStatus.TooFarOut(STREET_PHOTO_GRID_ZOOM.toDouble())
+    if (!(zoom reaches STREET_PHOTO_GRID_ZOOM)) return MapDetailStatus.TooFarOut(STREET_PHOTO_GRID_ZOOM.toDouble())
     return when (state) {
         StreetPhotoLayerState.Off, StreetPhotoLayerState.Finding -> {
             MapDetailStatus.Loading
@@ -255,7 +256,7 @@ private fun tileOverlayStatus(
                     ?.firstOrNull()
                     ?.let { effectiveTileSpec(service, it).minZoom }
                     ?: 0
-            if (minConfigured > 0 && zoom < minConfigured) {
+            if (minConfigured > 0 && !(zoom reaches minConfigured)) {
                 MapDetailStatus.TooFarOut(minConfigured.toDouble())
             } else {
                 MapDetailStatus.Loading
@@ -268,7 +269,7 @@ private fun tileOverlayStatus(
 
         is TileLayerState.Shown -> {
             val spec = effectiveTileSpec(service, state.server)
-            if (zoom < spec.minZoom) MapDetailStatus.TooFarOut(spec.minZoom.toDouble()) else MapDetailStatus.Drawn
+            if (!(zoom reaches spec.minZoom)) MapDetailStatus.TooFarOut(spec.minZoom.toDouble()) else MapDetailStatus.Drawn
         }
     }
 }
@@ -280,7 +281,7 @@ private fun hikingStatus(
     val tileStatus = tileOverlayStatus(Service.Hiking, zoom, signals)
     if (tileStatus == MapDetailStatus.Drawn) return MapDetailStatus.Drawn
     val trails = signals.trailConditions
-    if (zoom >= TrailConditionsLayer.MIN_ZOOM && trails != null && !trails.zoomedOut) {
+    if (zoom reaches TrailConditionsLayer.MIN_ZOOM && trails != null && !trails.zoomedOut) {
         val view = signals.view
         val inView = if (view == null) trails.places else trails.places.filter { trailOverlaps(it, view) }
         if (inView.isNotEmpty()) return MapDetailStatus.Drawn
@@ -332,7 +333,7 @@ private fun outdoorStatus(
     poiBaseReady: Boolean,
     drawn: Boolean?,
 ): MapDetailStatus {
-    if (zoom < OUTDOOR_MIN_ZOOM) return MapDetailStatus.TooFarOut(OUTDOOR_MIN_ZOOM)
+    if (!(zoom reaches OUTDOOR_MIN_ZOOM)) return MapDetailStatus.TooFarOut(OUTDOOR_MIN_ZOOM)
     if (!poiBaseReady) return MapDetailStatus.Loading
     return when (drawn) {
         true -> MapDetailStatus.Drawn
@@ -350,7 +351,7 @@ private inline fun <P> cellLayerStatus(
     held: Boolean = false,
     pointOf: (P) -> GeoPoint,
 ): MapDetailStatus? {
-    if (zoom < minZoom) return MapDetailStatus.TooFarOut(minZoom)
+    if (!(zoom reaches minZoom)) return MapDetailStatus.TooFarOut(minZoom)
     val places = state?.takeIf { !it.zoomedOut }?.places.orEmpty()
     val inView = if (view == null) places else places.filter { view.contains(pointOf(it)) }
     if (inView.isNotEmpty()) return MapDetailStatus.Drawn
@@ -369,7 +370,7 @@ private fun foragingStatus(
     foragingUnreachable: Boolean,
     held: Boolean = false,
 ): MapDetailStatus? {
-    if (zoom < ForagingLayer.MIN_ZOOM) return MapDetailStatus.TooFarOut(ForagingLayer.MIN_ZOOM)
+    if (!(zoom reaches ForagingLayer.MIN_ZOOM)) return MapDetailStatus.TooFarOut(ForagingLayer.MIN_ZOOM)
     val hasCells = foraging?.takeIf { !it.zoomedOut }?.cells?.isNotEmpty() == true
     val hasForests = forests?.takeIf { !it.zoomedOut }?.places?.isNotEmpty() == true
     val hasFinds = finds?.takeIf { !it.zoomedOut }?.cells?.isNotEmpty() == true

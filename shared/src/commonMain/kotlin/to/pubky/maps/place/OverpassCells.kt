@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.submitFormLimited
@@ -316,7 +317,7 @@ internal class OverpassCellLayer<P : Any>(
             failedAt.clear()
             consecutiveFailures = 0
         }
-        if (zoom < minZoom) {
+        if (!(zoom reaches minZoom)) {
             inView = emptyList()
             offlineInView = emptyMap()
             offlineToken++

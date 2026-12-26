@@ -234,7 +234,7 @@ fun nextSatelliteLayerWindow(
     bounds: SatelliteViewBounds?,
     center: GeoPoint,
 ): SatelliteLayerWindow {
-    val nowRegional = zoom >= SATELLITE_REGIONAL_DECLARE_MIN_ZOOM
+    val nowRegional = zoom reaches SATELLITE_REGIONAL_DECLARE_MIN_ZOOM
     val nextRegional =
         if (current == null || (nowRegional != current.includeRegional && (!moving || nowRegional))) {
             nowRegional
@@ -345,7 +345,7 @@ internal fun isRegionalSatelliteDrawnAt(
     zoom: Double,
     density: Float = 1f,
 ): Boolean {
-    if (!spec.isRegional || zoom < SATELLITE_REGIONAL_DECLARE_MIN_ZOOM) return false
+    if (!spec.isRegional || !(zoom reaches SATELLITE_REGIONAL_DECLARE_MIN_ZOOM)) return false
     val tileZoom = round(zoom + tileZoomOffsetFor(spec.declaredTileSize(density))).toInt()
     return tileZoom >= spec.minZoom
 }

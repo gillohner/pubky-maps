@@ -20,6 +20,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import to.pubky.maps.config.reaches
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
@@ -508,7 +509,7 @@ class ForagingLayer(
             failedAt.clear()
         }
         this.online = online
-        if (!online || zoom < minZoom) {
+        if (!online || !(zoom reaches minZoom)) {
             askToken++
             job?.cancel()
             job = null

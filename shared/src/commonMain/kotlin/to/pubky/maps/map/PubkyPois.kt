@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.MapPlace
@@ -33,8 +34,8 @@ enum class PoiZoom { None, UnderPlaceNames, OverPlaceNames }
 /** The [PoiZoom] of [zoom]. */
 fun poiZoomOf(zoom: Double): PoiZoom =
     when {
-        zoom < POI_HIGHLIGHT_MIN_ZOOM -> PoiZoom.None
-        zoom < POI_HIGHLIGHT_OVER_PLACE_NAMES_ZOOM -> PoiZoom.UnderPlaceNames
+        !(zoom reaches POI_HIGHLIGHT_MIN_ZOOM) -> PoiZoom.None
+        !(zoom reaches POI_HIGHLIGHT_OVER_PLACE_NAMES_ZOOM) -> PoiZoom.UnderPlaceNames
         else -> PoiZoom.OverPlaceNames
     }
 

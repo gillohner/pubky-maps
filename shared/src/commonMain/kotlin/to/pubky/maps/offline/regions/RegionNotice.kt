@@ -1,5 +1,6 @@
 package to.pubky.maps.offline.regions
 
+import to.pubky.maps.config.reaches
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.holds
 
@@ -87,7 +88,7 @@ fun regionNotice(
     // Only the packs the regions' style draws make a map (a pack in another schema waits for its update).
     val drawn = phone.installed.filter(RegionMapFiles::drawn)
     // Further out the world map draws; with none, nothing does.
-    if (zoom < RegionNotice.MIN_ZOOM) return if (hasWorld || drawn.isNotEmpty()) null else RegionNotice.NoMap
+    if (!(zoom reaches RegionNotice.MIN_ZOOM)) return if (hasWorld || drawn.isNotEmpty()) null else RegionNotice.NoMap
     // A region on the phone that holds the centre draws the map, whatever the list says now.
     if (drawn.any { pack -> boundaries?.smallestAt(lon, lat, listOf(pack.id)) != null }) return null
     if (tree == null || boundaries == null) {

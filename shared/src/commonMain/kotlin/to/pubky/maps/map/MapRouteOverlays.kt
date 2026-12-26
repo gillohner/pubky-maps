@@ -63,6 +63,7 @@ import to.pubky.maps.config.SatelliteLayerWindow
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.offline.AreaBounds
@@ -1673,7 +1674,7 @@ private suspend fun observeRenderedLayerDrawn(
         cameraState = {
             val z = mapState.cameraPosition.zoom
             when {
-                z < minZoom -> {
+                !(z reaches minZoom) -> {
                     RenderedWatchCamera.TooFarOut
                 }
 

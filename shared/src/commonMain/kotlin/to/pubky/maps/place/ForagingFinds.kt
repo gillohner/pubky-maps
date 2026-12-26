@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.PinakesLimits
@@ -312,7 +313,7 @@ class ForagingFindLayer(
         this.typedPoints = typedPoints
         this.normalize = normalize
 
-        if (zoom < minZoom) {
+        if (!(zoom reaches minZoom)) {
             job?.cancel()
             job = null
             unreachable = false
@@ -374,7 +375,7 @@ class ForagingFindLayer(
         this.typedPoints = typedPoints
         this.normalize = normalize
         val view = lastView ?: return
-        if (shown && lastZoom >= minZoom) emitState(view)
+        if (shown && lastZoom reaches minZoom) emitState(view)
     }
 
     /** Stops drawing and asking; keeps cached cells for when the layer turns back on. */
@@ -388,7 +389,7 @@ class ForagingFindLayer(
 
     fun tryAgain(): Boolean {
         val view = lastView ?: return false
-        if (!shown || !online || lastZoom < minZoom) return false
+        if (!shown || !online || !(lastZoom reaches minZoom)) return false
         asked = null
         onCameraIdle(view, lastZoom, online = true)
         return true
@@ -460,7 +461,7 @@ class ForagingFindLayer(
     }
 
     private fun emitState(view: GeoBox) {
-        if (!shown || lastZoom < minZoom) {
+        if (!shown || !(lastZoom reaches minZoom)) {
             mutableState.value = ForagingFindsState(zoomedOut = true)
             return
         }

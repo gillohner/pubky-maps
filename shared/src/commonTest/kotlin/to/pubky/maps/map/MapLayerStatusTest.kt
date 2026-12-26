@@ -160,6 +160,9 @@ class MapLayerStatusTest {
                             "${detail.name} too far out in $cityView",
                         )
                     assertEquals(minZoom, status.minZoom)
+                    // A flight to a layer's zoom can rest a rounding error under it; the map draws the layer there.
+                    val afterFlight = detailStatus(detail, tooFarSignals.copy(zoom = minZoom - 2e-9))
+                    assertFalse(afterFlight is MapDetailStatus.TooFarOut, "${detail.name} a hair under its zoom in $cityView")
                 }
             }
         }

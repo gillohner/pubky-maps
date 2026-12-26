@@ -99,6 +99,7 @@ import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.fallbackSatelliteViewBox
 import to.pubky.maps.config.nextSatelliteLayerWindow
+import to.pubky.maps.config.reaches
 import to.pubky.maps.config.satelliteCreditsOf
 import to.pubky.maps.config.showNoSharperImageryNote
 import to.pubky.maps.links.GeoPoint
@@ -659,7 +660,7 @@ fun MapRoute(
                 if (detailLayers.satelliteActive) {
                     SatelliteLayerWindow(
                         boxes = listOf(fallbackSatelliteViewBox(initialCam.center.latitude, initialCam.center.longitude)),
-                        includeRegional = initialCam.zoom >= SATELLITE_REGIONAL_DECLARE_MIN_ZOOM,
+                        includeRegional = initialCam.zoom reaches SATELLITE_REGIONAL_DECLARE_MIN_ZOOM,
                     )
                 } else {
                     null
@@ -2555,7 +2556,7 @@ internal fun customAreaInView(
 ): Boolean {
     if (rest == null || areas.isEmpty()) return false
     if (areas.any { it.holds(rest.lon, rest.lat) }) return true
-    return !hasRegions && rest.zoom >= RegionNotice.MIN_ZOOM && rest.view != null && areas.any { it.overlaps(rest.view) }
+    return !hasRegions && rest.zoom reaches RegionNotice.MIN_ZOOM && rest.view != null && areas.any { it.overlaps(rest.view) }
 }
 
 /**
