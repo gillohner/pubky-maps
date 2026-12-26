@@ -878,6 +878,13 @@ class PlaceTextsTest {
                 keptDetails = KeptDetails(mapOf("tram" to "yes", "bus" to "yes"), fetchedAt = 1_000L),
             )
         assertEquals("Tram and bus stop", damOfflinePage.categoryText())
+        // Also works from search-carried facts when the Pinakes card carries partial OSM details.
+        val damPartialCardPage =
+            PlacePageState(
+                place = damCombinedRef.copy(facts = mapOf("tram" to "yes", "bus" to "yes")),
+                card = card(damCombinedRef.uri, "Dam", "highway/bus_stop", damCombinedPoint, mapOf("wheelchair" to "yes")),
+            )
+        assertEquals("Tram and bus stop", damPartialCardPage.categoryText())
 
         // 2. OSM node 6841654483 (highway=bus_stop + bus=yes): says "Bus stop" until Dam's tram departures arrive.
         val damBusNodePoint = GeoPoint(52.3735426, 4.8936043)

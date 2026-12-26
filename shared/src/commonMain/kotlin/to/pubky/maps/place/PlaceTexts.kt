@@ -42,12 +42,21 @@ fun PlacePageState.categoryText(departures: DeparturesState? = null): String? {
     return stopCategoryText(base, departures) ?: base
 }
 
-/** OpenStreetMap tags known for this page: kept offline details overridden by the Pinakes card's own facts. */
-internal fun PlacePageState.transitFacts(): Map<String, String> =
-    buildMap {
+/**
+ * OpenStreetMap tags known for this page: when the Pinakes card carries its own vehicle tags they
+ * win; otherwise kept offline vehicle tags, kept details, and search-carried tags are merged with
+ * the card's own facts winning per key.
+ */
+internal fun PlacePageState.transitFacts(): Map<String, String> {
+    val cardFacts = card?.facts
+    if (stopVehiclesFromFacts(cardFacts).isNotEmpty()) return cardFacts.orEmpty()
+    return buildMap {
+        putAll(keptTransitFacts)
         keptDetails?.facts?.let(::putAll)
-        card?.facts?.let(::putAll)
+        putAll(place.facts)
+        cardFacts?.let(::putAll)
     }
+}
 
 private val STOP_CATEGORY_BASES = setOf("Bus stop", "Tram stop", "Stop", "Platform", "Stop position", "Pole")
 

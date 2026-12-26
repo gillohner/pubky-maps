@@ -25,6 +25,18 @@ import kotlin.time.Clock
 /** The OSM details a card brings; null when there is no card or it has none. */
 private fun PlaceCardInfo?.osmDetails(): OsmDetails? = this?.facts?.let(OsmDetails::from)
 
+private fun PlaceCardInfo?.types(): List<String> = this?.typePath.orEmpty().ifEmpty { listOfNotNull(this?.type) }
+
+private val TRANSIT_VEHICLE_KEYS: Set<String> = StopVehicle.entries.mapTo(HashSet()) { it.osmKey }
+
+private fun transitVehicleFacts(facts: Map<String, String>?): Map<String, String> =
+    facts?.filterKeys { it in TRANSIT_VEHICLE_KEYS }.orEmpty()
+
+private fun needsKeptTransitFacts(
+    place: PlaceRef,
+    card: PlaceCardInfo?,
+): Boolean = card != null && isTransitStop(card.category, card.types(), place.category) && stopVehiclesFromFacts(card.facts).isEmpty()
+
 /** A part of the place page that loads on its own. */
 enum class PlacePart { Card, Social, Posts }
 
@@ -67,6 +79,11 @@ data class PlacePageState(
      * loaded, Pinakes has none, or it brings no OSM details); null when no area keeps any for the place.
      */
     val keptDetails: KeptDetails? = null,
+    /**
+     * Kept offline transit vehicle tags (`tram`, `bus`, `trolleybus`, `subway`, `train`, `ferry`)
+     * preserved when a Pinakes card carries partial OSM details without vehicle tags.
+     */
+    internal val keptTransitFacts: Map<String, String> = emptyMap(),
     /**
      * Wikipedia introduction in the phone's language (else English), fetched on open or loaded from
      * the place cache; null when absent or not yet loaded.
@@ -488,17 +505,26 @@ class PlacePageController(
         // After the cache, so a saved street address is not replaced by the district and town for a moment;
         // marked in the same update, so the page never looks settled without them (a save keeps its summary).
         val lookUpLocality = cached?.card?.address == null && needsLocality(place)
-        // A cached card without OSM details shows with the ones the offline areas keep before Pinakes is
-        // asked again: the page is then laid out as it stays, instead of the kept rows arriving above
-        // the coordinates when Pinakes answers.
-        val keptFirst = cached?.card != null && cached.card.osmDetails() == null
-        val keptEarly = if (keptFirst) keptDetailsOf(place) else null
+        // A cached card without OSM details (or a transit stop card lacking vehicle tags) reads kept
+        // details before Pinakes is asked again so the page lays out as it stays.
+        val cachedCard = cached?.card
+        val needKeptEarly =
+            cachedCard != null &&
+                (cachedCard.osmDetails() == null || needsKeptTransitFacts(place, cachedCard))
+        val keptEarly = if (needKeptEarly) keptDetailsOf(place) else null
         if (cached != null) {
+            val cachedKeptTransit =
+                if (cachedCard.osmDetails() != null && needsKeptTransitFacts(place, cachedCard)) {
+                    transitVehicleFacts(keptEarly?.facts)
+                } else {
+                    emptyMap()
+                }
             update(place) {
                 it.copy(
                     localityLoading = lookUpLocality,
                     card = cached.card,
-                    keptDetails = keptEarly ?: it.keptDetails,
+                    keptDetails = keptEarly?.takeIf { cachedCard.osmDetails() == null } ?: it.keptDetails,
+                    keptTransitFacts = cachedKeptTransit,
                     social = cached.social,
                     people = cached.people.associateBy { p -> p.id },
                     posts = cached.posts,
@@ -524,7 +550,16 @@ class PlacePageController(
         // Only an OpenStreetMap element is read on demand: it is public, says nothing of the user, and
         // Pinakes makes a place card of it. A link the user had (a web page, a map link) is not given to Pinakes to fetch.
         val resolveLink = place.osm?.url?.takeIf { answer is SourceAnswer.Answered && answer.value == null }
-        val kept = if (card.osmDetails() == null && !keptFirst) keptDetailsOf(place) else null
+        val activeCard = if (resolveLink != null) cachedCard else card
+        val needKept = card.osmDetails() == null || needsKeptTransitFacts(place, card)
+        val kept = if (needKept && !needKeptEarly) keptDetailsOf(place) else null
+        val activeKept = keptEarly ?: kept
+        val keptTransit =
+            if (activeCard.osmDetails() != null && needsKeptTransitFacts(place, activeCard)) {
+                transitVehicleFacts(activeKept?.facts)
+            } else {
+                emptyMap()
+            }
         update(place) {
             when (answer) {
                 // While Pinakes reads the place, a card from the cache stays, else the card's grey lines do.
@@ -533,13 +568,18 @@ class PlacePageController(
                 is SourceAnswer.Answered -> it.copy(card = answer.value, loading = it.loading - PlacePart.Card)
 
                 SourceAnswer.Unreachable -> it.copy(loading = it.loading - PlacePart.Card, failed = it.failed + PlacePart.Card)
-            }.copy(keptDetails = if (card.osmDetails() != null) null else kept ?: it.keptDetails)
+            }.copy(
+                keptDetails = if (activeCard.osmDetails() != null) null else activeKept ?: it.keptDetails,
+                keptTransitFacts = keptTransit,
+            )
         }
-        val keptFacts = (keptEarly ?: kept)?.facts
-        val checkedKept = keptFirst || card.osmDetails() == null
-        place.osm?.let { osm ->
-            val freshCardFacts = if (answer is SourceAnswer.Answered) card?.facts else null
-            onLocalOsmEditCheck?.invoke(osm, freshCardFacts, keptEarly ?: kept)
+        val keptFacts = activeKept?.facts
+        val checkedKept = needKeptEarly || needKept
+        if (resolveLink == null) {
+            place.osm?.let { osm ->
+                val freshCardFacts = if (answer is SourceAnswer.Answered) card?.facts else null
+                onLocalOsmEditCheck?.invoke(osm, freshCardFacts, activeKept.takeIf { card.osmDetails() == null })
+            }
         }
         coroutineScope {
             // Its tags and posts need no card: a link nobody referenced has none, and the place's own links are asked.
@@ -565,7 +605,21 @@ class PlacePageController(
     ) {
         val resolved = data.resolve(link)
         val card = (resolved as? SourceAnswer.Answered)?.value
-        update(place) { it.copy(card = card, loading = it.loading - PlacePart.Card) }
+        val resolvedHasOsm = card.osmDetails() != null
+        update(place) { state ->
+            val keptTransit =
+                if (resolvedHasOsm && needsKeptTransitFacts(place, card)) {
+                    transitVehicleFacts(keptFacts ?: state.keptDetails?.facts ?: state.keptTransitFacts)
+                } else {
+                    emptyMap()
+                }
+            state.copy(
+                card = card,
+                loading = state.loading - PlacePart.Card,
+                keptDetails = if (resolvedHasOsm) null else state.keptDetails,
+                keptTransitFacts = keptTransit,
+            )
+        }
         place.osm?.let { osm ->
             if (resolved is SourceAnswer.Answered) {
                 onLocalOsmEditCheck?.invoke(osm, card?.facts, null)

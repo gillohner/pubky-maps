@@ -35,7 +35,9 @@ with its next departures, as Google Maps lists them on a stop's page.
   rows with `pickupType: NOT_ALLOWED` that only set down) is skipped for the next candidate.
 - On street-level stops and platforms (`Bus stop`, `Tram stop`, `Stop`, `Platform`, `Stop position`,
   `Pole`), the kind line under the stop name reads `tram`, `bus`, `trolleybus`, `subway`, `train`
-  and `ferry` = `yes` tags from the card or kept offline details (`"Tram and bus stop"`). When
+  and `ferry` = `yes` tags from the card, or from kept offline details and search-carried tags when
+  the card brings no vehicle tags (`"Tram and bus stop"`, even when the card carries partial
+  OpenStreetMap details such as `wheelchair`). When
   those tags are absent or list only a single mismatched mode (such as a `highway=bus_stop`
   platform serving trams), the modes of the loaded departures update the kind on the page once
   they arrive, and vehicles seen while the stop stays open keep their place in it. Rail, bus and
