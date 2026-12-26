@@ -231,7 +231,10 @@ When Nexus cannot be reached either and you are signed in, `FollowedPlaceIndex` 
 place Tags, Posts (newest 30 per person) and profile names directly from the homeservers of up to
 30 people you follow (rotating across refreshes, up to 4 seconds per person in the core with a
 4.5-second safety limit within a 12-second total budget, cached for 15 minutes). Partial or cut-off
-scans keep what already arrived and resume from the last complete Tag round on the next refresh. Because
+scans keep what already arrived and resume from the last complete Tag round on the next refresh;
+a Tag, Post or profile file that fails with a server, validation or auth error rather than a
+connection, timeout or rate-limit failure is skipped so later items still load and the Tag cursor
+moves past it. Because
 Tag files are keyed by content hash rather than time, each scan reads up to 100 Tag files per
 person continuing from the previous cursor on the next refresh. It shows them with a note and the
 credit "Tags and posts: Pubky (people you follow)".
