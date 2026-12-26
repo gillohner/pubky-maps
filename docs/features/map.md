@@ -624,7 +624,7 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `map/MapScreen.kt`, `map/MapRoute.kt`: the map screen and its live map.
+- `map/MapScreen.kt`, `map/MapRoute.kt`, `map/MapRouteOverlays.kt`: the map screen, its live map, and its split style-layer and overlay hosts.
 - `map/MapNotices.kt`: which notice shows, the chip, and the list of missing parts.
 - `map/MapChrome.kt`: whether the map is turned or tilted, and when the zoom buttons show.
 - `map/CameraMoves.kt`: every camera move with its animation, and following your location.
