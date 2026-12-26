@@ -347,7 +347,7 @@ private fun EventPlaceLine(
     context: PlacePageContext,
     modifier: Modifier = Modifier,
 ) {
-    val zone = event.zoneOf(placePagePoint(page.place, page.card), context.timeZone)
+    val zone = event.zoneOf(placeActionPoint(page.place, page.card), context.timeZone)
     val line = eventLine(event, Instant.fromEpochMilliseconds(context.nowMillis), zone)
     val color =
         when (line.tone) {

@@ -158,6 +158,7 @@ import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.place.isTransitStop
+import to.pubky.maps.place.placeActionPoint
 import to.pubky.maps.place.placePageNow
 import to.pubky.maps.place.placePagePoint
 import to.pubky.maps.place.stopKindOf
@@ -1547,7 +1548,7 @@ private const val CAMERA_REST_MS = 400L
 private val TAP_SLOP = 12.dp
 
 /** The place page open on the map, the stop its sheet opens at, and how it closes. */
-internal class ShownPlace(
+class ShownPlace(
     val place: PlaceRef,
     val initialStop: SheetStop,
     val onClose: () -> Unit,
@@ -1627,7 +1628,7 @@ internal fun JsonObject?.strings(): Map<String, String> =
  * place; [onSheetMoved] when the user moves the sheet), the clock, and its actions. Null when no place is open.
  */
 @Composable
-internal fun rememberPlacePage(
+fun rememberPlacePage(
     places: PlaceServices,
     shown: ShownPlace?,
     userLocation: GeoPoint?,
@@ -1769,9 +1770,9 @@ internal fun rememberPlacePage(
     // Only from a card: a page opened offline later, named by its link, does not undo the name.
     val cardName = page.card?.name
     LaunchedEffect(chosenStart, cardName) { if (cardName != null) places.directions?.renameStart(page.place.uri, cardName) }
-    val point = placePagePoint(shown.place, page.card)
+    val actionPoint = placeActionPoint(shown.place, page.card)
     // Built once per place and point (it asks the core and the package manager), not per recomposition.
-    val openInPlace = page.place.copy(point = point)
+    val openInPlace = page.place.copy(point = actionPoint)
     val openInActions =
         remember(openIn, openInPlace.uri, openInPlace.point, openInPlace.name) { openIn?.actions?.invoke(openInPlace).orEmpty() }
     val zone = TimeZone.currentSystemDefault()
@@ -1782,7 +1783,7 @@ internal fun rememberPlacePage(
             nowMillis = now.toEpochMilliseconds(),
             timeZone = zone,
             language = Locale.current.language,
-            distance = distanceText(userLocation, point, currentDistanceUnit),
+            distance = distanceText(userLocation, actionPoint, currentDistanceUnit),
             provider = shown.provider,
             zonesVersion = tzVersion,
         )
@@ -1807,10 +1808,10 @@ internal fun rememberPlacePage(
                     null
                 },
             onDirections =
-                startDirections?.let { start -> directionsAction(start, shown.place, point) },
+                startDirections?.let { start -> directionsAction(start, shown.place, actionPoint) },
             onAddStop =
                 if (route == null) {
-                    point?.let { pt ->
+                    actionPoint?.let { pt ->
                         onAddToRoute?.let { add -> { add(shown.place, page.title, pt) } }
                     }
                 } else {

@@ -39,7 +39,7 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.RouteStartChoice
 import to.pubky.maps.place.geoUri
-import to.pubky.maps.place.placePagePoint
+import to.pubky.maps.place.placeActionPoint
 import to.pubky.maps.place.title
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
@@ -240,7 +240,7 @@ internal fun routeStartChoice(
     page: PlacePageState,
 ): RouteStartChoice? {
     if (directions == null) return null
-    val point = placePagePoint(page.place, page.card) ?: return null
+    val point = placeActionPoint(page.place, page.card) ?: return null
     val isStart = chosen?.isPlace(page.place.uri, point, page.place.osm) == true
     return RouteStartChoice(
         chosen = isStart,

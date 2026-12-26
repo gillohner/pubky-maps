@@ -289,11 +289,22 @@ class PlaceClockTest {
             assertEquals(nyPoint, placePagePoint(nyPlace, null))
             assertEquals(tokyoPoint, placePagePoint(noPointPlace, tokyoCard))
             assertEquals(londonPoint, placePagePoint(londonPlace, tokyoCard))
-            // A map view or search centre is not the place's point; a loaded card's point takes precedence.
+            // A map view or search centre is not a strict place point; a loaded card's point takes precedence.
             assertNull(placePagePoint(viewPlace, null))
             assertEquals(tokyoPoint, placePagePoint(viewPlace, tokyoCard))
             assertNull(placePagePoint(searchPlace, null))
             assertEquals(tokyoPoint, placePagePoint(searchPlace, tokyoCard))
+
+            // Actions, distance and the clock use the view/search point first, then the card's once loaded.
+            assertNull(placeActionPoint(null, null))
+            assertEquals(tokyoPoint, placeActionPoint(null, tokyoCard))
+            assertEquals(nyPoint, placeActionPoint(nyPlace, null))
+            assertEquals(tokyoPoint, placeActionPoint(noPointPlace, tokyoCard))
+            assertEquals(londonPoint, placeActionPoint(londonPlace, tokyoCard))
+            assertEquals(nyPoint, placeActionPoint(viewPlace, null))
+            assertEquals(tokyoPoint, placeActionPoint(viewPlace, tokyoCard))
+            assertEquals(nyPoint, placeActionPoint(searchPlace, null))
+            assertEquals(tokyoPoint, placeActionPoint(searchPlace, tokyoCard))
 
             assertEquals(LocalDateTime(2026, 11, 25, 15, 0), placePageNow(clock, null))
             assertEquals(LocalDateTime(2026, 11, 25, 15, 0), placePageNow(clock, noPointPlace, null))
@@ -302,10 +313,10 @@ class PlaceClockTest {
             assertEquals(LocalDateTime(2026, 11, 25, 14, 0), placePageNow(clock, londonPlace, tokyoCard))
             // An opened place over open ocean stays in the phone's zone rather than borrowing the card's.
             assertEquals(LocalDateTime(2026, 11, 25, 15, 0), placePageNow(clock, oceanPlace, tokyoCard))
-            // A map-view or search-centre link uses the card's clock once loaded, else falls back to the phone's zone.
-            assertEquals(LocalDateTime(2026, 11, 25, 15, 0), placePageNow(clock, viewPlace, null))
+            // A map-view or search-centre link uses its own point first, then the card's once loaded.
+            assertEquals(LocalDateTime(2026, 11, 25, 9, 0), placePageNow(clock, viewPlace, null))
             assertEquals(LocalDateTime(2026, 11, 25, 23, 0), placePageNow(clock, viewPlace, tokyoCard))
-            assertEquals(LocalDateTime(2026, 11, 25, 15, 0), placePageNow(clock, searchPlace, null))
+            assertEquals(LocalDateTime(2026, 11, 25, 9, 0), placePageNow(clock, searchPlace, null))
             assertEquals(LocalDateTime(2026, 11, 25, 23, 0), placePageNow(clock, searchPlace, tokyoCard))
         }
 }

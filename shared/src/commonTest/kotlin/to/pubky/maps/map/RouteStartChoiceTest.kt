@@ -140,7 +140,7 @@ class RouteStartChoiceTest {
     }
 
     @Test
-    fun startHereIgnoresMapViewPointsUntilCardProvidesPlacePoint() =
+    fun startHereUsesMapViewOrSearchPointFirstThenCardPoint() =
         runTest {
             val directions = DirectionsController(noRouting, this)
             val viewPlace =
@@ -152,8 +152,25 @@ class RouteStartChoiceTest {
                     source = PlaceSource.LinkText,
                     pointIsView = true,
                 )
-            assertNull(routeStartChoice(directions, null, PlacePageState(viewPlace)))
+            val viewChoice = assertNotNull(routeStartChoice(directions, null, PlacePageState(viewPlace)))
+            viewChoice.onToggle()
+            assertEquals(GeoPoint(47.37, 8.54), directions.chosenStart.value?.point)
 
+            directions.clearStart()
+            val searchPlace =
+                PlaceRef(
+                    uri = "geo:47.37,8.54?q=Test",
+                    name = null,
+                    point = GeoPoint(47.37, 8.54),
+                    osm = null,
+                    source = PlaceSource.LinkText,
+                    query = "Test",
+                )
+            val searchChoice = assertNotNull(routeStartChoice(directions, null, PlacePageState(searchPlace)))
+            searchChoice.onToggle()
+            assertEquals(GeoPoint(47.37, 8.54), directions.chosenStart.value?.point)
+
+            directions.clearStart()
             val card =
                 PlaceCardInfo(
                     id = "c1",

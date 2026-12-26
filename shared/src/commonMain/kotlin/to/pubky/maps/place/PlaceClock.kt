@@ -43,9 +43,9 @@ internal fun eventTimeZone(
 ): TimeZone = validTimeZoneId(zone)?.let(TimeZone::of) ?: point?.let(::placeTimeZone) ?: phoneZone
 
 /**
- * The coordinates a place page uses for its pin, local clock, distance, directions, start-here,
- * street-level photos, departures, notes and external links: [place]'s own point when pinned
- * ([PlaceRef.pinned], never a map view or search centre), else its loaded [card]'s point.
+ * The strict coordinates a place page keeps or draws as the place itself (pin, saved point, notes,
+ * street-level photos, departures): [place]'s own point when pinned ([PlaceRef.pinned], never a map
+ * view or search centre), else its loaded [card]'s point.
  */
 fun placePagePoint(
     place: PlaceRef?,
@@ -53,11 +53,21 @@ fun placePagePoint(
 ): GeoPoint? = place?.point?.takeIf { place.pinned } ?: card?.point
 
 /**
- * The local date and time at a place page ([placePagePoint]), or [clock]'s phone time when neither
+ * The coordinates a place page uses for its actions (Directions, Add stop, Start here, Open in),
+ * distance and local clock: [placePagePoint] first (pinned point, else loaded [card]'s point),
+ * falling back to [place]'s own point when it is a map view or search centre.
+ */
+fun placeActionPoint(
+    place: PlaceRef?,
+    card: PlaceCardInfo? = null,
+): GeoPoint? = placePagePoint(place, card) ?: place?.point
+
+/**
+ * The local date and time at a place page ([placeActionPoint]), or [clock]'s phone time when neither
  * [place] nor [card] has a point (or its time zone is unknown).
  */
 fun placePageNow(
     clock: PlaceClock,
     place: PlaceRef?,
     card: PlaceCardInfo? = null,
-): LocalDateTime = clock.at(placePagePoint(place, card))
+): LocalDateTime = clock.at(placeActionPoint(place, card))
