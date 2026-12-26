@@ -12,35 +12,129 @@ class TypedPostsTest {
 
     @Test
     fun aDraftCanBePostedOnlyWithWhatTheSpecRequires() {
-        assertTrue(TypedDraft.Paid(PaidHow.Both).canPost())
-        assertFalse(TypedDraft.Review(0, null).canPost(), "no stars yet")
-        assertTrue(TypedDraft.Review(5, null).canPost())
-        assertFalse(TypedDraft.Review(3, "x".repeat(1001)).canPost())
-        assertFalse(TypedDraft.Access(null, null, "  ").canPost(), "an access post says something")
-        assertTrue(TypedDraft.Access(null, false, null).canPost())
-        assertFalse(TypedDraft.Condition(ConditionAbout.Bench, ConditionIs.Broken, "é".repeat(281)).canPost())
-        assertTrue(TypedDraft.Condition(ConditionAbout.Bench, ConditionIs.Broken, "é".repeat(280)).canPost())
-        assertFalse(TypedDraft.Found(" ", null, null, FoundWhere.Place).canPost(), "a find needs its scientific name")
-        assertFalse(TypedDraft.Found("Bufo bufo", null, 0, FoundWhere.Place).canPost())
-        assertFalse(TypedDraft.Found("Bufo bufo", null, 10_001, FoundWhere.Place).canPost())
-        assertTrue(TypedDraft.Found("Bufo bufo", "Common toad", 10_000, FoundWhere.Place).canPost())
+        assertTrue(TypedDraft.Paid(accepted = true, methods = listOf(PaidHow.Lightning, PaidHow.Onchain)).canPost())
+        assertTrue(TypedDraft.Paid(accepted = false, methods = listOf(PaidHow.LightningContactless)).canPost())
+        assertFalse(TypedDraft.Paid(accepted = true, methods = emptyList()).canPost(), "needs at least one method")
+        assertFalse(
+            TypedDraft.Paid(accepted = true, methods = listOf(PaidHow.Lightning, PaidHow.Lightning)).canPost(),
+            "methods must not repeat",
+        )
+        assertFalse(TypedDraft.Rating(0, null).canPost(), "no stars yet")
+        assertFalse(TypedDraft.Rating(11, null).canPost(), "max 10 half stars")
+        assertTrue(TypedDraft.Rating(7, null).canPost(), "3.5 stars")
+        assertFalse(TypedDraft.Rating(6, "x".repeat(2001)).canPost())
+        assertFalse(TypedDraft.Facts(emptyMap(), "  ").canPost(), "facts need at least one tag")
+        assertTrue(TypedDraft.Facts(mapOf("wheelchair" to "yes"), null).canPost())
+        assertFalse(TypedDraft.Facts(mapOf("bad key" to "yes"), null).canPost())
+        assertFalse(TypedDraft.Condition("bad", ConditionIs.Broken, null).canPost())
+        assertFalse(TypedDraft.Condition("amenity=bench", ConditionIs.Broken, "é".repeat(281)).canPost())
+        assertTrue(TypedDraft.Condition("amenity=bench", ConditionIs.Broken, "é".repeat(280)).canPost())
+        assertFalse(TypedDraft.Found(" ", where = FoundWhere.Place).canPost(), "a find needs its scientific name")
+        assertFalse(TypedDraft.Found("Bufo bufo", count = 0, where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", count = 10_001, where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", eventDate = "2026-13-40", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", eventDate = "2026-02-31", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", eventDate = "2025-02-29", where = FoundWhere.Place).canPost())
+        assertTrue(TypedDraft.Found("Bufo bufo", eventDate = "2024-02-29", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", embed = "https://", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", embed = "https://example.org/with space", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", embed = "https://[::1", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Found("Bufo bufo", embed = "HTTPS://example.org/", where = FoundWhere.Place).canPost())
+        assertFalse(
+            TypedDraft.Found("Bufo bufo", embed = "https://example.org/" + "a".repeat(1005), where = FoundWhere.Place).canPost(),
+        )
+        assertFalse(TypedDraft.Paid(true, listOf(PaidHow.Lightning), note = "bad\u0000note").canPost())
+        assertFalse(TypedDraft.Rating(6, "bad\u0007text").canPost())
+        assertFalse(TypedDraft.Facts(mapOf("wheelchair" to "yes\u0000")).canPost())
+        assertFalse(TypedDraft.Found("Bufo\u0000bufo", where = FoundWhere.Place).canPost())
+        assertFalse(TypedDraft.Condition("amenity=bench\u0000", ConditionIs.Broken, null).canPost())
+        assertTrue(
+            TypedDraft
+                .Found(
+                    scientificName = "Bufo bufo",
+                    vernacularName = "Common toad",
+                    count = 10_000,
+                    eventDate = "2026-09-12",
+                    embed = "https://www.wikidata.org/wiki/Q14056",
+                    where = FoundWhere.Place,
+                ).canPost(),
+        )
     }
 
     @Test
     fun aDraftIsSentTrimmedWithBlankTextsAsNone() {
-        assertEquals(TypedDraft.Access(EntranceIs.Ramp, null, null), TypedDraft.Access(EntranceIs.Ramp, null, " 　").trimmed())
         assertEquals(
-            TypedDraft.Found("Bufo bufo", null, 2, FoundWhere.Place),
-            TypedDraft.Found("  Bufo bufo ", "  ", 2, FoundWhere.Place).trimmed(),
+            TypedDraft.Facts(mapOf("wheelchair" to "yes"), null),
+            TypedDraft.Facts(mapOf("wheelchair" to " yes "), " 　").trimmed(),
+        )
+        assertEquals(
+            TypedDraft.Found(
+                scientificName = "Cantharellus cibarius",
+                vernacularName = null,
+                count = 2,
+                embed = "https://www.wikidata.org/wiki/Q188749",
+                where = FoundWhere.Place,
+            ),
+            TypedDraft
+                .Found(
+                    scientificName = "  Cantharellus cibarius ",
+                    vernacularName = "  ",
+                    count = 2,
+                    embed = " http://wikidata.org/wiki/q188749/ ",
+                    where = FoundWhere.Place,
+                ).trimmed(),
         )
     }
 
     @Test
-    fun conditionsLastAsTheSpecSaysForTheirSubject() {
+    fun conditionsLastAsTheSpecSaysAndPrefillFromPlaceTags() {
+        assertEquals(7, conditionLifetimeDays("amenity=drinking_water"))
+        assertEquals(3, conditionLifetimeDays("amenity=toilets"))
+        assertEquals(14, conditionLifetimeDays("highway=path"))
+        assertEquals(30, conditionLifetimeDays("amenity=bench"))
+        assertEquals(14, conditionLifetimeDays("amenity=shelter"))
+        assertEquals(7, conditionLifetimeDays("amenity=waste_basket"))
+
+        assertEquals("amenity=toilets", prefillConditionAbout("amenity/toilets", emptyMap()))
+        assertEquals("amenity=shelter", prefillConditionAbout(null, mapOf("amenity" to "shelter")))
+        assertEquals("highway=footway", prefillConditionAbout("highway/footway", emptyMap()))
+        assertEquals("tourism=museum", prefillConditionAbout("tourism/museum", emptyMap()))
+        assertNull(prefillConditionAbout(null, emptyMap()), "unknown place must not prefill Drinking water")
+        assertNull(prefillConditionAbout(null, mapOf("outdoor_seating" to "yes")))
+    }
+
+    @Test
+    fun builtInSpeciesKeepTheEightVerifiedWikidataPairs() {
         assertEquals(
-            listOf(7, 3, 14, 30, 14, 7),
-            ConditionAbout.entries.map { conditionLifetimeDays(it) },
+            listOf(
+                Triple("Cantharellus cibarius", "Chanterelle", "https://www.wikidata.org/wiki/Q188749"),
+                Triple("Boletus edulis", "Porcini", "https://www.wikidata.org/wiki/Q19740"),
+                Triple("Morchella esculenta", "Morel", "https://www.wikidata.org/wiki/Q1129282"),
+                Triple("Craterellus cornucopioides", "Black trumpet", "https://www.wikidata.org/wiki/Q857903"),
+                Triple("Macrolepiota procera", "Parasol mushroom", "https://www.wikidata.org/wiki/Q243381"),
+                Triple("Amanita muscaria", "Fly agaric", "https://www.wikidata.org/wiki/Q131227"),
+                Triple("Allium ursinum", "Wild garlic", "https://www.wikidata.org/wiki/Q130882"),
+                Triple("Sambucus nigra", "Elder", "https://www.wikidata.org/wiki/Q22701"),
+            ),
+            BuiltInSpecies.map { Triple(it.scientificName, it.commonName, it.wikidataUrl) },
         )
+    }
+
+    @Test
+    fun factQuestionsAdaptToPlaceTypeWithoutRawTagKeysInLabels() {
+        val cafe = factQuestionsFor("amenity/cafe")
+        assertTrue(cafe.any { it.key == "outdoor_seating" })
+        assertTrue(cafe.none { it.key == "shelter" })
+        val wifi = cafe.first { it.key == "internet_access" }
+        assertEquals("Wi-Fi", wifi.options.first { it.value == "wlan" }.label)
+
+        val trail = factQuestionsFor("highway/path")
+        assertTrue(trail.any { it.key == "drinking_water" })
+        assertTrue(trail.any { it.key == "shelter" })
+        assertTrue(trail.none { it.key == "outdoor_seating" })
+
+        assertEquals("Step-free entrance", formatFactTag("wheelchair", "yes"))
+        assertEquals("No accessible toilet", formatFactTag("toilets:wheelchair", "no"))
     }
 
     @Test
@@ -69,7 +163,7 @@ class TypedPostsTest {
         assertEquals(FoundChoice.Coarse, withPoint.chosen(FoundChoice.Place), "a choice not offered falls back to the default")
         val noPoint = FoundChoices.of(google, null)
         assertTrue(noPoint.offered.isEmpty())
-        assertNull(TypedForm(kind = TypedKind.Found, taxon = "Bufo bufo").draft(noPoint), "nowhere to place it")
+        assertNull(TypedForm(kind = TypedKind.Found, scientificName = "Bufo bufo").draft(noPoint), "nowhere to place it")
     }
 
     @Test
@@ -86,12 +180,12 @@ class TypedPostsTest {
     @Test
     fun theFormKeepsEveryKindAndMakesTheChosenOnesDraft() {
         val choices = FoundChoices.of("geo:47.37689,8.54169", null)
-        val form = TypedForm(kind = TypedKind.Found, taxon = "Morchella", count = "3", reviewText = "kept")
-        assertEquals(TypedDraft.Found("Morchella", null, 3, choices.where(FoundChoice.Coarse)), form.draft(choices))
-        assertEquals(TypedDraft.Review(0, "kept"), form.copy(kind = TypedKind.Review).draft(choices))
+        val form = TypedForm(kind = TypedKind.Found, scientificName = "Morchella", count = "3", ratingText = "kept")
+        assertEquals(TypedDraft.Found("Morchella", count = 3, where = choices.where(FoundChoice.Coarse)), form.draft(choices))
+        assertEquals(TypedDraft.Rating(0, "kept"), form.copy(kind = TypedKind.Rating).draft(choices))
         assertNull(form.copy(count = "1e3").draft(choices), "a count that is no whole number")
         assertEquals(
-            TypedDraft.Found("Morchella", null, 3, FoundWhere.Exact(choices.point!!)),
+            TypedDraft.Found("Morchella", count = 3, where = FoundWhere.Exact(choices.point!!)),
             form.copy(found = FoundChoice.Exact).draft(choices),
         )
     }
@@ -102,23 +196,32 @@ class TypedPostsTest {
         assertEquals("8.50", twoDecimals(8.4999))
         assertEquals("-0.01", twoDecimals(-0.0051))
         assertEquals("0.00", twoDecimals(-0.0049))
-        // Halves away from zero, as the core rounds the point it publishes.
-        assertEquals("-8.55", twoDecimals(-8.545))
+        assertEquals("-8.54", twoDecimals(-8.545))
         assertEquals("47.01", twoDecimals(47.005))
     }
 
     @Test
     fun summariesSayWhatThePostSays() {
-        assertEquals("Paid with Lightning and on-chain", TypedDraft.Paid(PaidHow.Both).summary())
+        assertEquals(
+            "Paid with Lightning, On-chain",
+            TypedDraft.Paid(true, listOf(PaidHow.Lightning, PaidHow.Onchain)).summary(),
+        )
+        assertEquals(
+            "Bitcoin refused (Lightning)",
+            TypedDraft.Paid(false, listOf(PaidHow.Lightning)).summary(),
+        )
         assertEquals(
             "Toilet: closed · Locked at night",
-            TypedDraft.Condition(ConditionAbout.Toilet, ConditionIs.Closed, "Locked at night").summary(),
+            TypedDraft.Condition("amenity=toilets", ConditionIs.Closed, "Locked at night").summary(),
         )
-        assertEquals("★★☆☆☆", TypedDraft.Review(2, null).summary())
-        assertEquals("Step-free entrance · Accessible toilet", TypedDraft.Access(EntranceIs.StepFree, true, null).summary())
+        assertEquals("★ 3.5", TypedDraft.Rating(7, null).summary())
+        assertEquals(
+            "Step-free entrance · Accessible toilet",
+            TypedDraft.Facts(mapOf("wheelchair" to "yes", "toilets:wheelchair" to "yes")).summary(),
+        )
         assertEquals(
             "Chanterelle (Cantharellus cibarius) · 12",
-            TypedDraft.Found("Cantharellus cibarius", "Chanterelle", 12, FoundWhere.Place).summary(),
+            TypedDraft.Found("Cantharellus cibarius", "Chanterelle", 12, where = FoundWhere.Place).summary(),
         )
     }
 }

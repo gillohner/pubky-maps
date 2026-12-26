@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.Service
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.BookmarksMapRequest
@@ -155,6 +156,8 @@ fun SavedRoute(
     onShowCollectionOnMap: ((OwnList) -> Unit)? = null,
     onShowBookmarksOnMap: ((BookmarksMapRequest) -> Unit)? = null,
     referencePoint: GeoPoint? = null,
+    photos: PhotoInput? = null,
+    onShareText: ((String) -> Unit)? = null,
 ) {
     val own by writes.own.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -191,10 +194,19 @@ fun SavedRoute(
                 keptChoices = keptChoices,
                 defaultKept = defaultKept,
                 referencePoint = referencePoint,
+                coverFiles = own.collectionCovers,
+                nexusServers =
+                    settings
+                        ?.servers
+                        ?.get(Service.Nexus)
+                        ?.map { it.url }
+                        .orEmpty(),
             ),
         onOpen = { place, name -> onOpen(place, savedPagePoint(place, name, own)) },
         onBack = onBack,
         onShareFile = onShareFile,
+        onShareText = onShareText,
+        photos = photos,
         messages = messages,
         writeMessages = if (allowCollectionEdits) writes.messages else emptyFlow(),
         onCreateList = if (allowCollectionEdits) { name, desc, kept -> writes.createList(null, name, kept, desc) } else null,
@@ -219,7 +231,7 @@ fun SavedRoute(
         onDeleteList = if (allowCollectionEdits) writes::deleteList else null,
         onShowOnMap = if (allowCollectionEdits) onShowCollectionOnMap else null,
         onShowBookmarksOnMap = if (allowCollectionEdits) onShowBookmarksOnMap else null,
-        onUpdateList = if (allowCollectionEdits) writes::updateList else null,
+        onUpdateListWithCover = if (allowCollectionEdits) writes::updateList else null,
         onRemoveMany =
             if (allowCollectionEdits) {
                 { items, onDone -> writes.unsaveMany(items, onDone) }

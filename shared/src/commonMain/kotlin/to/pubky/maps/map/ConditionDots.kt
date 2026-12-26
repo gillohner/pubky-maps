@@ -27,7 +27,7 @@ import to.pubky.maps.write.WriteController
 import kotlin.time.Clock
 
 /** The key a dot's feature carries: its place and subject (a place can have a dot per subject). */
-private fun ConditionDot.key(): String = "$place|${about.name}"
+private fun ConditionDot.key(): String = "$place|$about"
 
 internal fun conditionDotFeatures(dots: List<ConditionDot>): FeatureCollection<Point, JsonObject> =
     FeatureCollection(

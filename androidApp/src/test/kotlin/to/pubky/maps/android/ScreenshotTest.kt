@@ -1,15 +1,7 @@
 package to.pubky.maps.android
 
 import android.content.res.Configuration
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziComposeOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -34,11 +26,9 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.OpenInApp
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.map.MapLayersUi
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.UpdateNotice
 import to.pubky.maps.osm.OsmAccountState
@@ -115,40 +105,21 @@ class ScreenshotTest {
     }
 
     @Composable
-    private fun MapPlaceholder() {
-        val dark = isSystemInDarkTheme()
-        Box(
-            modifier = Modifier.fillMaxSize().background(placeholderMapColor(dark)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-        }
-    }
-
-    @Composable
     private fun Map(
         mapUnavailable: Boolean = false,
         missing: Set<ServicePart> = emptySet(),
         updateReady: Boolean = false,
         you: AccountUser? = null,
     ) {
-        MapScreen(
-            attribution =
-                ServerDefaults.lists
-                    .mapStyles(darkTheme = false)
-                    .first()
-                    .attribution,
+        PlaceholderMap(
             mapUnavailable = mapUnavailable,
-            onRetryMap = {},
-            onMyLocation = {},
-            onOpenYou = {},
             you = you,
             updateReady = updateReady,
             missing = missing,
             update = if (updateReady) UpdateNotice(onInstall = {}, onDismiss = {}) else null,
             search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
             layers = MapLayersUi(MapLayerChoice.atStart()),
-        ) { MapPlaceholder() }
+        )
     }
 
     /** Settings as a user might have them: an own light map style first, Waze off, lists public. */
@@ -278,7 +249,7 @@ class ScreenshotTest {
                     listOf(
                         OwnTypedPost(
                             cafeUri,
-                            TypedDraft.Review(rating = 5, text = "Friendly staff"),
+                            TypedDraft.Rating(rating = 9, text = "Friendly staff"),
                             at = now - 5 * 86_400_000L,
                             uri = "u",
                         ),
@@ -308,6 +279,7 @@ class ScreenshotTest {
             onOpenAllCollections = {},
             onCreateCollection = { _, _, _ -> },
             onOpenAllPosts = if (isSignedIn) ({}) else null,
+            onDeletePost = {},
             updateReady = updateReady,
             nowMillis = now,
             timeZone = TimeZone.UTC,

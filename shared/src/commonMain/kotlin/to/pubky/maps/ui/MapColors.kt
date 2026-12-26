@@ -51,6 +51,9 @@ object MapColors {
     val TransitCasingDark = Color(0xFF263238)
     val TransitStopStroke = Color(0xFF202124)
 
+    /** Dark sheet and side panel surface (`surfaceContainerLow` dark), used to keep transit lines >= 3:1 in dark mode. */
+    val TransitDarkSurface = Color(0xFF191C1B)
+
     /** A track from a GPX file, its line's edge and its waypoints. */
     val Track = Color(0xFF8E24AA)
     val TrackCasing = Color(0xFF4A148C)

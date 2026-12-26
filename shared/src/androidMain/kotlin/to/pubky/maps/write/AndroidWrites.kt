@@ -8,12 +8,14 @@ import kotlinx.coroutines.Dispatchers
 import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.WebPagePlaces
+import to.pubky.maps.account.isSupportedImageBytes
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.search.PinakesCardShapes
 import to.pubky.maps.write.db.PhoneDataDatabase
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -47,6 +49,7 @@ fun androidWriteController(
         store = SqlWriteStore(accountDriver),
         phone = SqlPhoneStore(phoneDriver),
         files = DirectoryOutboxFiles(File(context.noBackupFilesDir, "outbox-photos")),
+        covers = DirectoryCollectionCoverStore(File(context.noBackupFilesDir, "collection-covers")),
         account = account.state,
         updateAccount = account::updateCached,
         refreshAccount = account::refreshAfterChange,
@@ -87,3 +90,91 @@ class DirectoryOutboxFiles(
 
 /** A place [UniffiPubkyWrites.normalize] spells, which loads the core's native library. */
 private const val LIBRARY_PROBE = "geo:0,0"
+
+/**
+ * Keeps phone-only collection covers (`phone/`) and cached homeserver collection covers
+ * (`account/`) inside the no-backup directory. Calls touch disk; invoke off the main thread.
+ */
+class DirectoryCollectionCoverStore(
+    private val dir: File,
+) : CollectionCoverStore {
+    private val phoneDir = File(dir, "phone")
+    private val accountDir = File(dir, "account")
+
+    override fun uri(coverUri: String): String? {
+        val file = accountFileFor(coverUri)
+        return file
+            .takeIf { it.isFile && it.length() in 1..MAX_COLLECTION_COVER_BYTES.toLong() }
+            ?.let(::fileUri)
+    }
+
+    override fun writePhoneCover(bytes: ByteArray): String? = writeImage(phoneDir, "${sha256Hex(bytes)}$IMAGE_EXT", bytes)
+
+    override fun writeAccountCover(
+        coverUri: String,
+        bytes: ByteArray,
+    ): String? = writeImage(accountDir, accountFileName(coverUri), bytes)
+
+    override fun pruneAccountCovers(keepCoverUris: Set<String>) {
+        val keepNames = keepCoverUris.map(::accountFileName).toSet()
+        runCatching {
+            accountDir.listFiles()?.forEach { entry ->
+                if (entry.name !in keepNames) entry.deleteRecursively()
+            }
+        }
+    }
+
+    override fun prunePhoneCovers(keepFileUris: Set<String>) {
+        runCatching {
+            phoneDir.listFiles()?.forEach { entry ->
+                // Accept both file:// + absolutePath and legacy single-slash file:/... URIs in already-saved rows.
+                if (fileUri(entry) !in keepFileUris && entry.toURI().toString() !in keepFileUris) {
+                    entry.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    override fun clearAccountCovers() {
+        runCatching { accountDir.deleteRecursively() }
+    }
+
+    private fun writeImage(
+        folder: File,
+        name: String,
+        bytes: ByteArray,
+    ): String? {
+        if (bytes.isEmpty() || bytes.size > MAX_COLLECTION_COVER_BYTES || !isSupportedImageBytes(bytes)) return null
+        val file = File(folder, name)
+        return runCatching {
+            if (!folder.mkdirs() && !folder.isDirectory) return null
+            val tmp = File(folder, "$name.part")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(file)) {
+                file.writeBytes(bytes)
+                tmp.delete()
+            }
+            fileUri(file)
+        }.getOrNull()
+    }
+
+    private fun fileUri(file: File): String = "file://${file.absolutePath}"
+
+    private fun accountFileFor(coverUri: String): File = File(accountDir, accountFileName(coverUri))
+
+    private fun accountFileName(coverUri: String): String = "${sha256Hex(coverUri.encodeToByteArray())}$IMAGE_EXT"
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return buildString(digest.size * 2) {
+            for (b in digest) {
+                append(((b.toInt() ushr 4) and 0xF).toString(16))
+                append((b.toInt() and 0xF).toString(16))
+            }
+        }
+    }
+
+    private companion object {
+        const val IMAGE_EXT = ".img"
+    }
+}

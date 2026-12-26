@@ -1,6 +1,5 @@
 package to.pubky.maps.android
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -10,7 +9,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -28,9 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -94,20 +90,10 @@ class SheetFlingTest {
             )
         compose.setContent {
             PubkyMapsTheme {
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = false)
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     search = MapSearch(state, recents = emptyList(), userLocation = null, actions = SearchActions()),
-                ) {
-                    Box(Modifier.fillMaxSize().background(Color(0xFFF2EFE9)))
-                }
+                    showMapLabel = false,
+                )
             }
         }
         compose.waitForIdle()

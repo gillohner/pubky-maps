@@ -58,8 +58,9 @@ private const val GLYPH_SCALE = 0.55f
  *
  * A waypoint whose link names an OpenStreetMap place ([Waypoint.osm], as a Collection Pubky Maps
  * shared writes each place) is that place instead, as a tap on it on the map opens it: its details,
- * Tags and Posts are asked for, a Bookmark is of the place, and the file's name, point and
- * description show until its card answers.
+ * Tags and Posts are asked for, a Bookmark is of the place, and the file's name and point show
+ * until its card answers; the file's description shows under From the file when the card has no
+ * text of its own and does not repeat what the header already shows.
  */
 fun waypointPlace(waypoint: Waypoint): PlaceRef {
     val osm = waypoint.osm

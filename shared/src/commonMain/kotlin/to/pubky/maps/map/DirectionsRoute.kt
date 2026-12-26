@@ -3,6 +3,7 @@ package to.pubky.maps.map
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +40,7 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.RouteStartChoice
 import to.pubky.maps.place.geoUri
+import to.pubky.maps.place.placeActionPoint
 import to.pubky.maps.place.title
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
@@ -239,7 +241,7 @@ internal fun routeStartChoice(
     page: PlacePageState,
 ): RouteStartChoice? {
     if (directions == null) return null
-    val point = page.place.point ?: page.card?.point ?: return null
+    val point = placeActionPoint(page.place, page.card) ?: return null
     val isStart = chosen?.isPlace(page.place.uri, point, page.place.osm) == true
     return RouteStartChoice(
         chosen = isStart,
@@ -290,7 +292,7 @@ private val ROUTE_MIN_ROOM = 24.dp
 private val ROUTE_ROOM_AT_TOP = ROUTE_MARGIN * 2 + 96.dp
 
 /** The map a place page leaves in view ([room]), and whether the phone sheet is at its top stop ([sheetAtTop]). */
-internal data class PageRoom(
+data class PageRoom(
     val room: DpRect,
     val sheetAtTop: Boolean,
 ) {
@@ -616,12 +618,19 @@ fun HandleLinkedPlaceEffect(
     fromCollection: Boolean,
     directions: DirectionsController?,
     onClearTapped: () -> Unit,
+    onNewLink: () -> Unit = {},
 ) {
     var handledLinkAt by rememberSaveable { mutableLongStateOf(0L) }
+    var clearedOpeningGeneration by remember { mutableIntStateOf(0) }
     LaunchedEffect(linkedPlace.placedAt, linkOpening, linkedPlace.place, linkedPlace.generation, fromCollection) {
         if (!linkOpening && linkedPlace.place == null) return@LaunchedEffect
         onClearTapped()
         val isNewPlace = linkedPlace.placedAt != 0L && linkedPlace.placedAt != handledLinkAt
+        val isNewOpening = linkOpening && linkedPlace.generation != clearedOpeningGeneration
+        if (isNewOpening || isNewPlace) {
+            if (isNewOpening) clearedOpeningGeneration = linkedPlace.generation
+            onNewLink()
+        }
         if (isNewPlace && !fromCollection && directions?.directions?.value?.guiding != true) {
             directions?.close()
         }

@@ -40,6 +40,7 @@ import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.typed.summarize
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.OwnPlace
+import to.pubky.maps.write.PaidHow
 
 /** Typed posts are behind their switch: off, the place page is as before. */
 @RunWith(RobolectricTestRunner::class)
@@ -127,7 +128,7 @@ class TypedPostsSwitchTest {
                 "me",
                 1_795_600_000_000,
                 "https://www.openstreetmap.org/node/1",
-                content = TypedContent.Review(4, null),
+                content = TypedContent.Paid(true, listOf(PaidHow.Lightning), at = 1_795_600_000_000),
             )
         return TypedPlaceUi(
             summarize(

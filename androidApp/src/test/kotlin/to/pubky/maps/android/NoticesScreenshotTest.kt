@@ -1,15 +1,6 @@
 package to.pubky.maps.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -23,14 +14,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.MapLayerChoice
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapControlsUi
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapRegionsUi
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -63,14 +52,6 @@ class NoticesScreenshotTest {
 
     private val synonymBlocked = setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.StreetPhotos)
 
-    @Composable
-    private fun Placeholder() {
-        val dark = isSystemInDarkTheme()
-        Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-            Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-        }
-    }
-
     private fun show(
         fontScale: Float = 1f,
         missing: Set<ServicePart> = emptySet(),
@@ -83,22 +64,14 @@ class NoticesScreenshotTest {
             PubkyMapsTheme {
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-                    MapScreen(
-                        attribution =
-                            ServerDefaults.lists
-                                .mapStyles(darkTheme = false)
-                                .first()
-                                .attribution,
+                    PlaceholderMap(
                         mapUnavailable = mapUnavailable,
-                        onRetryMap = {},
-                        onMyLocation = {},
-                        onOpenYou = {},
                         missing = missing,
                         search = MapSearch(search, recents = emptyList(), userLocation = null, actions = SearchActions()),
                         layers = MapLayersUi(MapLayerChoice.atStart()),
                         controls = MapControlsUi(connected = connected),
                         regions = regions,
-                    ) { Placeholder() }
+                    )
                 }
             }
         }

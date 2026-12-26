@@ -1,7 +1,6 @@
 package to.pubky.maps.typed
 
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.write.ConditionAbout
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.PaidHow
@@ -22,7 +21,7 @@ class TypedPlaceTest {
         parent: String,
         at: Long,
         expiresAt: Long = now + 1,
-        about: ConditionAbout = ConditionAbout.Water,
+        about: String = "amenity=drinking_water",
     ) = post(author, id, TypedContent.Condition(about, state, null, expiresAt), parent, at)
 
     @Test
@@ -40,7 +39,7 @@ class TypedPlaceTest {
                     pin,
                     at = 6,
                     expiresAt = now - 1,
-                    about = ConditionAbout.Toilet,
+                    about = "amenity=toilets",
                 ).copy(point = GeoPoint(47.1, 8.5)),
                 condition(FRIEND, "5", ConditionIs.Dirty, "https://www.openstreetmap.org/node/2", at = 7),
             )
@@ -48,8 +47,8 @@ class TypedPlaceTest {
 
         assertEquals(
             listOf(
-                ConditionDot(NODE, GeoPoint(47.0, 8.0), ConditionAbout.Water, ConditionIs.Ok),
-                ConditionDot(pin, GeoPoint(47.1, 8.5), ConditionAbout.Water, ConditionIs.Broken),
+                ConditionDot(NODE, GeoPoint(47.0, 8.0), "amenity=drinking_water", ConditionIs.Ok),
+                ConditionDot(pin, GeoPoint(47.1, 8.5), "amenity=drinking_water", ConditionIs.Broken),
             ),
             dots,
             "the newest per place and subject; an expired one and a place with no known point get none",
@@ -58,11 +57,11 @@ class TypedPlaceTest {
 
     @Test
     fun aPlacesTypedPostsComeFromEverySourceOnceAndNexusOnlyForItsLinks() {
-        val mine = post(ME, "M", TypedContent.Review(2, null), at = 50)
-        val friends = post(FRIEND, "F", TypedContent.Review(4, null), at = 40)
-        val nexusOnly = post(OTHER, "N", TypedContent.Paid(PaidHow.Both, 30), at = 30)
-        val sent = OwnTypedPost(NODE, TypedDraft.Paid(PaidHow.Lightning), 60, uri = "pubky://$ME/pub/maps/v1/posts/S")
-        val waiting = OwnTypedPost(NODE, TypedDraft.Paid(PaidHow.Lightning), 70, uri = null)
+        val mine = post(ME, "M", TypedContent.Rating(5, null), at = 50)
+        val friends = post(FRIEND, "F", TypedContent.Rating(9, null), at = 40)
+        val nexusOnly = post(OTHER, "N", TypedContent.Paid(false, listOf(PaidHow.Onchain), at = 30), at = 30)
+        val sent = OwnTypedPost(NODE, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), 60, uri = "pubky://$ME/pub/maps/v1/posts/S")
+        val waiting = OwnTypedPost(NODE, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), 70, uri = null)
 
         val ui =
             typedPlaceUi(
@@ -83,9 +82,10 @@ class TypedPlaceTest {
                 onDelete = {},
             )
 
-        assertEquals(3.0, ui.summary.rating!!.average, "each person's newest rating once")
-        assertEquals(PaidHow.Lightning, ui.summary.paid!!.how, "the sent one is the newest payment")
-        assertEquals(7, ui.summary.paid!!.count)
+        assertEquals(3.5, ui.summary.rating?.average, "each person's newest half-star rating once (2.5 + 4.5) / 2")
+        assertTrue(ui.summary.paid!!.accepted)
+        assertEquals(listOf(PaidHow.Lightning), ui.summary.paid.methods)
+        assertEquals(7, ui.summary.paid.count)
         assertEquals(listOf(sent.uri, mine.uri), ui.mine.map { it.uri }, "the user's own, newest first; the waiting one is not sent yet")
         assertFalse(ui.loading)
 
@@ -97,8 +97,20 @@ class TypedPlaceTest {
     }
 
     @Test
+    fun twoFindsSharingAWikidataEmbedMergeIntoOneSpeciesRow() {
+        val q = "https://www.wikidata.org/wiki/Q188749"
+        val first = post(FRIEND, "F1", TypedContent.Found("Cantharellus cibarius", "Chanterelle", 4, embed = q), at = 10).copy(embed = q)
+        val second = post(ME, "F2", TypedContent.Found("Cantharellus cibarius", "Pfifferling", 2, embed = q), at = 20).copy(embed = q)
+        val summary = summarize(listOf(first, second), now)
+        val row = summary.found.single()
+        assertEquals(2, row.finds)
+        assertEquals(q, row.embed)
+        assertEquals("Pfifferling", row.vernacularName)
+    }
+
+    @Test
     fun aDeletedPostIsShownByNoSource() {
-        val mine = post(ME, "M", TypedContent.Review(2, null))
+        val mine = post(ME, "M", TypedContent.Rating(4, null))
         val ui =
             typedPlaceUi(setOf(NODE), {
                 it

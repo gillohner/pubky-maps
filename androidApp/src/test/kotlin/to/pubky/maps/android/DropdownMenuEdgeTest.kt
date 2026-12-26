@@ -1,15 +1,10 @@
 package to.pubky.maps.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.luminance
@@ -38,12 +33,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.OpenInApp
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.PlacePageActions
@@ -125,16 +118,7 @@ class DropdownMenuEdgeTest {
         compose.setContent {
             PubkyMapsTheme {
                 scheme = MaterialTheme.colorScheme
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = isSystemInDarkTheme())
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     search =
                         MapSearch(
                             SearchState(mode = SearchMode.Editing),
@@ -142,9 +126,8 @@ class DropdownMenuEdgeTest {
                             userLocation = null,
                             actions = SearchActions(onRemoveRecent = {}),
                         ),
-                ) {
-                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
-                }
+                    showMapLabel = false,
+                )
             }
         }
         compose.onNodeWithText("zoo").performTouchInput { longClick() }
@@ -157,16 +140,7 @@ class DropdownMenuEdgeTest {
         compose.setContent {
             PubkyMapsTheme {
                 scheme = MaterialTheme.colorScheme
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = isSystemInDarkTheme())
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     placePage =
                         PlacePageSlot(
                             full = false,
@@ -175,9 +149,8 @@ class DropdownMenuEdgeTest {
                             },
                             panel = { modifier -> PlacePanel(page, context, actions, modifier) },
                         ),
-                ) {
-                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
-                }
+                    showMapLabel = false,
+                )
             }
         }
         if (phone) {

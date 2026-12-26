@@ -1,5 +1,6 @@
 package to.pubky.maps.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,7 @@ fun sidePanelWidth(screenWidth: Dp): Dp = if (screenWidth >= TabletMinWidth) 400
 fun SidePanel(
     title: String,
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
     header: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -59,7 +61,7 @@ fun SidePanel(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     // The page's last line keeps the margin a sheet's has over the navigation bar.
                     .padding(bottom = Space.lg),
             ) {

@@ -15,15 +15,14 @@ import io.ktor.http.contentLength
 import io.ktor.util.AttributeKey
 import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.charsets.Charsets
 import io.ktor.utils.io.charsets.decode
 import io.ktor.utils.io.readAvailable
-import io.ktor.utils.io.writeFully
-import io.ktor.utils.io.writer
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import okio.Buffer
 import okio.IOException
+import kotlin.concurrent.Volatile
 
 /**
  * Size caps for HTTP response bodies across the Kotlin clients. Streaming calls enforce the exact
@@ -124,40 +123,91 @@ val ResponseSizeLimit =
                 !response.call.attributes.contains(StreamCheckedKey)
             ) {
                 val maxBytes = response.call.attributes.getOrNull(ResponseMaxBytesKey) ?: defaultMaxBytes
-                limitedChannel(response, content, maxBytes)
+                LimitedByteReadChannel(response, content, maxBytes)
             } else {
                 null
             }
         }
     }
 
-private fun limitedChannel(
-    scope: CoroutineScope,
-    source: ByteReadChannel,
-    maxBytes: Long,
-): ByteReadChannel =
-    scope
-        .writer {
-            val buffer = ByteArray(READ_CHUNK_BYTES)
-            var total = 0L
-            try {
-                while (true) {
-                    val read = source.readAvailable(buffer, 0, buffer.size)
-                    if (read < 0) break
-                    if (read == 0) continue
-                    total += read
-                    if (total > maxBytes) {
-                        val error = ResponseTooLargeException(total, maxBytes)
-                        source.cancel(error)
-                        throw error
-                    }
-                    channel.writeFully(buffer, 0, read)
-                }
-            } catch (t: Throwable) {
-                source.cancel(t)
-                throw t
+/**
+ * Pull-driven [ByteReadChannel] wrapper that enforces [maxBytes] as bytes are read by the
+ * consumer, avoiding a background `writer` read-ahead buffer and surfacing [ResponseTooLargeException]
+ * even if the consumer pauses between reads (Ktor's `ByteChannel.readAvailable` returns `-1` once
+ * a background `writer` cancels the channel with a cause).
+ */
+@OptIn(InternalAPI::class)
+private class LimitedByteReadChannel(
+    private val response: HttpResponse,
+    private val source: ByteReadChannel,
+    private val maxBytes: Long,
+) : ByteReadChannel {
+    private val buffer = kotlinx.io.Buffer()
+    private var totalRead = 0L
+
+    @Volatile
+    private var limitError: ResponseTooLargeException? = null
+
+    override val closedCause: Throwable?
+        get() = limitError ?: source.closedCause
+
+    // Intentionally stays false when closedCause != null so Ktor's readAvailable/copyTo enter
+    // readBuffer/awaitContent and throw closedCause instead of returning silent EOF (-1).
+    override val isClosedForRead: Boolean
+        get() = closedCause == null && buffer.exhausted() && source.isClosedForRead
+
+    override val readBuffer: kotlinx.io.Source
+        get() {
+            drainSourceBuffer()
+            return buffer
+        }
+
+    override suspend fun awaitContent(min: Int): Boolean {
+        drainSourceBuffer()
+        while (buffer.size < min) {
+            if (!source.awaitContent(1)) {
+                drainSourceBuffer()
+                return buffer.size >= min
             }
-        }.channel
+            drainSourceBuffer()
+        }
+        return true
+    }
+
+    // buffer stays single-consumer owned (readBuffer is unsynchronized); drainSourceBuffer clears it
+    // whenever closedCause is observed on the consumer path.
+    override fun cancel(cause: Throwable?) {
+        source.cancel(cause)
+        if (cause != null) {
+            response.coroutineContext[Job]?.cancel()
+        }
+    }
+
+    private fun drainSourceBuffer() {
+        limitError?.let {
+            buffer.clear()
+            throw it
+        }
+        source.closedCause?.let {
+            buffer.clear()
+            throw it
+        }
+        val src = source.readBuffer
+        val remaining = (maxBytes - totalRead).coerceAtLeast(0L)
+        val maxToRead = if (remaining == Long.MAX_VALUE) Long.MAX_VALUE else remaining + 1L
+        val moved = src.readAtMostTo(buffer, maxToRead)
+        if (moved <= 0L) return
+        totalRead += moved
+        if (totalRead > maxBytes) {
+            val error = ResponseTooLargeException(totalRead, maxBytes)
+            limitError = error
+            buffer.clear()
+            source.cancel(error)
+            response.coroutineContext[Job]?.cancel()
+            throw error
+        }
+    }
+}
 
 /**
  * Executes a streaming GET with [maxResponseBytes] set to [maxBytes], bypassing Ktor's automatic
@@ -236,7 +286,10 @@ private suspend fun HttpResponse.readLimitedBuffer(maxBytes: Long): Buffer {
     val buffer = ByteArray(READ_CHUNK_BYTES)
     while (true) {
         val read = channel.readAvailable(buffer, 0, buffer.size)
-        if (read < 0) break
+        if (read < 0) {
+            channel.closedCause?.let { throw it }
+            break
+        }
         if (read == 0) continue
         if (out.size + read > maxBytes) {
             val error = ResponseTooLargeException(out.size + read, maxBytes)

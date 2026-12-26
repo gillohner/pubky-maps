@@ -52,10 +52,12 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   `way/…` or `relation/…`, as Pubky Maps writes each place of a shared Collection) opens as that place,
   as a tap on it on the map would: its details, Tags and Posts are asked for, and Bookmark and Tag are
   of the place. The file's name shows until the place's card answers (also offline), the pin stays at
-  the file's point, and the file's description shows when the card has no text of its own. Other links are not opened.
+  the file's point, and when the card has no text of its own the file's description shows under
+  **From the file** unless the loaded card already gives what it says (so a shared Collection's
+  repeated `"Café · Napfgasse 4"` summary is hidden once the card answers). Other links are not opened.
 - Its description shows under the buttons, where a place's text goes: the waypoint's `desc`, else
   its `cmt`. A Collection shared from Pubky Maps puts each place's summary there, so a Collection
-  file opened in the app shows it again. HTML in it reads as text: its tags are dropped; a line
+  file opened in the app shows it again when offline or when the card lacks those details. HTML in it reads as text: its tags are dropped; a line
   break, paragraph, list item, heading, quote, table row or rule starts a new line (also when it is
   left open), an empty paragraph adds no blank line, and table cells are apart by a space. HTML's
   common entities read as their characters (`&eacute;` "é", `&#252;` "ü", `&ndash;` "–", `&#146;` "’"),

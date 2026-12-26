@@ -4,22 +4,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import to.pubky.maps.account.mapped
 import to.pubky.maps.config.Service
-import to.pubky.maps.core.AccessEntrance
 import to.pubky.maps.core.ConditionState
-import to.pubky.maps.core.ConditionSubject
 import to.pubky.maps.core.CoreException
-import to.pubky.maps.core.PaidMethod
+import to.pubky.maps.core.PaymentMethod
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.TypedPlace
 import to.pubky.maps.core.TypedPost
 import to.pubky.maps.core.TypedPostContent
 import to.pubky.maps.core.normalizePlaceUri
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.write.ConditionAbout
 import to.pubky.maps.write.ConditionIs
-import to.pubky.maps.write.EntranceIs
 import to.pubky.maps.write.PaidHow
 import java.io.File
 
@@ -54,57 +54,50 @@ internal fun TypedPost.toView(): TypedPostView {
         author = author,
         createdAt = createdAtMs,
         parent = parent,
+        embed = embed,
         point = geo?.let { GeoPoint(it.lat, it.lon) },
         content =
             when (val c = content) {
-                is TypedPostContent.Paid -> {
+                is TypedPostContent.Payment -> {
                     TypedContent.Paid(
-                        when (c.method) {
-                            PaidMethod.LIGHTNING -> PaidHow.Lightning
-                            PaidMethod.ONCHAIN -> PaidHow.Onchain
-                            PaidMethod.BOTH -> PaidHow.Both
-                        },
-                        c.atMs,
+                        accepted = c.accepted,
+                        methods = c.methods.map { it.toApp() },
+                        note = c.note,
+                        at = c.atMs,
                     )
                 }
 
                 is TypedPostContent.Condition -> {
-                    TypedContent.Condition(c.subject.toApp(), c.state.toApp(), c.note, c.expiresAtMs)
+                    TypedContent.Condition(c.about, c.state.toApp(), c.note, c.expiresAtMs)
                 }
 
-                is TypedPostContent.Review -> {
-                    TypedContent.Review(c.rating.toInt(), c.text)
+                is TypedPostContent.Rating -> {
+                    TypedContent.Rating(c.rating.toInt(), c.text)
                 }
 
-                is TypedPostContent.Access -> {
-                    TypedContent.Access(
-                        c.entrance?.let {
-                            when (it) {
-                                AccessEntrance.STEP_FREE -> EntranceIs.StepFree
-                                AccessEntrance.STEPS -> EntranceIs.Steps
-                                AccessEntrance.RAMP -> EntranceIs.Ramp
-                            }
-                        },
-                        c.toilet,
-                        c.note,
-                    )
+                is TypedPostContent.Facts -> {
+                    TypedContent.Facts(c.tags, c.note)
                 }
 
                 is TypedPostContent.Found -> {
-                    TypedContent.Found(c.taxon, c.common, c.count?.toInt())
+                    TypedContent.Found(
+                        scientificName = c.scientificName,
+                        vernacularName = c.vernacularName,
+                        count = c.individualCount?.toInt(),
+                        eventDate = c.eventDate,
+                        embed = c.embed,
+                        note = c.note,
+                    )
                 }
             },
     )
 }
 
-private fun ConditionSubject.toApp(): ConditionAbout =
+private fun PaymentMethod.toApp(): PaidHow =
     when (this) {
-        ConditionSubject.WATER -> ConditionAbout.Water
-        ConditionSubject.TOILET -> ConditionAbout.Toilet
-        ConditionSubject.TRAIL -> ConditionAbout.Trail
-        ConditionSubject.BENCH -> ConditionAbout.Bench
-        ConditionSubject.SHELTER -> ConditionAbout.Shelter
-        ConditionSubject.OTHER -> ConditionAbout.Other
+        PaymentMethod.LIGHTNING -> PaidHow.Lightning
+        PaymentMethod.LIGHTNING_CONTACTLESS -> PaidHow.LightningContactless
+        PaymentMethod.ONCHAIN -> PaidHow.Onchain
     }
 
 private fun ConditionState.toApp(): ConditionIs =
@@ -114,12 +107,16 @@ private fun ConditionState.toApp(): ConditionIs =
         ConditionState.DIRTY -> ConditionIs.Dirty
         ConditionState.BROKEN -> ConditionIs.Broken
         ConditionState.DRY -> ConditionIs.Dry
+        ConditionState.BLOCKED -> ConditionIs.Blocked
+        ConditionState.MUDDY -> ConditionIs.Muddy
+        ConditionState.ICY -> ConditionIs.Icy
+        ConditionState.SNOW -> ConditionIs.Snow
     }
 
 /**
  * The app index in [file] (`typed-posts.json` in the no-backup folder): written to a temporary file
- * first and moved over the old one, so a crash mid-write leaves the last index. A file that cannot be
- * read counts as none.
+ * first and moved over the old one, so a crash mid-write leaves the last index. Old-format posts
+ * kept from an earlier schema are skipped per entry; a corrupt file counts as none.
  */
 class FileTypedIndexStore(
     private val file: File,
@@ -130,8 +127,35 @@ class FileTypedIndexStore(
         if (!file.exists()) {
             null
         } else {
-            runCatching { json.decodeFromString(StoredTypedIndex.serializer(), file.readText()) }.getOrNull()
+            val raw = runCatching { file.readText() }.getOrNull() ?: return null
+            val decoded =
+                runCatching { json.decodeFromString(StoredTypedIndex.serializer(), raw) }
+                    .getOrNull()
+            if (decoded != null && decoded.posts.all(::isCurrentSchema)) {
+                decoded
+            } else {
+                decodeTolerant(raw)
+            }
         }
+
+    private fun isCurrentSchema(post: TypedPostView): Boolean =
+        post.content !is TypedContent.Condition ||
+            to.pubky.maps.write
+                .isValidConditionAbout(post.content.about)
+
+    private fun decodeTolerant(raw: String): StoredTypedIndex? =
+        runCatching {
+            val obj = json.parseToJsonElement(raw).jsonObject
+            val viewer = obj["viewer"]?.jsonPrimitive?.content ?: return null
+            val readAt = obj["readAt"]?.jsonPrimitive?.longOrNull ?: return null
+            val posts =
+                obj["posts"]?.jsonArray?.mapNotNull { el ->
+                    runCatching { json.decodeFromJsonElement(TypedPostView.serializer(), el) }
+                        .getOrNull()
+                        ?.takeIf(::isCurrentSchema)
+                } ?: emptyList()
+            StoredTypedIndex(viewer, readAt, posts)
+        }.getOrNull()
 
     override fun write(index: StoredTypedIndex) {
         val next = File(file.parentFile, file.name + ".new")

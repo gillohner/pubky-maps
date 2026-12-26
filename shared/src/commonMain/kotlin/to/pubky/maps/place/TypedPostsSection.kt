@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.typed.ConditionLine
+import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPlaceUi
 import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.typed.TypedSummary
@@ -32,6 +33,8 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.conditionAboutTitle
+import to.pubky.maps.write.formatFactTag
 import to.pubky.maps.write.pendingText
 import to.pubky.maps.write.title
 import kotlin.math.roundToInt
@@ -80,9 +83,13 @@ internal fun TypedPostsSection(
     if (waiting.isNotEmpty() || mine.isNotEmpty()) {
         Group("Yours")
         waiting.forEach { post -> WaitingRow(post, writes?.waiting == true, writes?.busy == true) }
-        val canDelete = typed?.canDelete == true
-        mine.forEach { post -> SentRow(post, context, onDelete = if (canDelete) ({ deleting = post.uri }) else null) }
-        if (mine.isNotEmpty() && !canDelete) {
+        val hasUndeletableMapsPost =
+            typed?.canDelete != true && mine.any { it.content !is TypedContent.Rating }
+        mine.forEach { post ->
+            val canDeleteThis = typed?.canDelete == true || post.content is TypedContent.Rating
+            SentRow(post, context, onDelete = if (canDeleteThis) ({ deleting = post.uri }) else null)
+        }
+        if (hasUndeletableMapsPost) {
             Line("Your sign-in does not allow typed posts: sign in again in Settings → Experimental to delete them.")
         }
     }
@@ -104,7 +111,7 @@ internal fun TypedPostsSection(
 }
 
 private const val EMPTY =
-    "Experimental: Bitcoin accepted, conditions, ratings, access and species found, as facts others can use."
+    "Experimental: Bitcoin accepted, conditions, ratings, place facts and species found, as facts others can use."
 
 @Composable
 private fun SummaryBlocks(
@@ -117,8 +124,10 @@ private fun SummaryBlocks(
     }
     summary.paid?.let { paid ->
         Group("Paid with Bitcoin here")
+        val status = if (paid.accepted) "Worked" else "Refused"
+        val methods = paid.methods.joinToString(", ") { it.title }
         val times = if (paid.count == 1) "once" else "${paid.count} times"
-        Fact("Last on ${dateOf(paid.at, context)} · ${paid.how.title}", times)
+        Fact("Last on ${dateOf(paid.at, context)} · $status · $methods", listOfNotNull(times, paid.note).joinToString(" · "))
     }
     summary.rating?.let { rating ->
         Group("Rating")
@@ -126,25 +135,22 @@ private fun SummaryBlocks(
         val count = if (rating.count == 1) "1 rating" else "${rating.count} ratings"
         Fact("★ $average", count)
     }
-    summary.access?.let { access ->
-        Group("Access")
-        val facts =
-            listOfNotNull(
-                access.entrance?.title,
-                access.toilet?.let { if (it) "Accessible toilet" else "No accessible toilet" },
-            )
-        if (facts.isNotEmpty()) Fact(facts.joinToString(" · "), null)
-        access.notes.forEach { Fact(it, null) }
+    summary.facts?.let { facts ->
+        Group("Facts")
+        val formatted = facts.tags.entries.map { (k, v) -> formatFactTag(k, v) }
+        if (formatted.isNotEmpty()) Fact(formatted.joinToString(" · "), null)
+        facts.notes.forEach { Fact(it, null) }
     }
     if (summary.found.isNotEmpty()) {
         Group("Found here")
         summary.found.forEach { found ->
-            val name = found.common?.let { "$it (${found.taxon})" } ?: found.taxon
+            val name = found.vernacularName?.let { "$it (${found.scientificName})" } ?: found.scientificName
             val details =
                 listOfNotNull(
                     found.count?.let { "$it seen" },
                     dateOf(found.at, context),
                     if (found.finds > 1) "${found.finds} finds" else null,
+                    if (found.embed != null) "Wikidata" else null,
                 ).joinToString(" · ")
             Fact(name, details)
         }
@@ -166,7 +172,7 @@ private fun ConditionRow(
         }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Text(
-            "${line.about.title}: $state",
+            "${conditionAboutTitle(line.about)}: $state",
             style = MaterialTheme.typography.bodyLarge,
             color = if (line.current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )

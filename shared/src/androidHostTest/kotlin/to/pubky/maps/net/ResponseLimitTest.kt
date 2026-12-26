@@ -2,6 +2,7 @@ package to.pubky.maps.net
 
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.runBlocking
 import to.pubky.maps.links.GeoPoint
@@ -29,6 +30,7 @@ import to.pubky.maps.typed.HttpTypedNexus
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.channels.Channels
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -59,8 +61,9 @@ class ResponseLimitTest {
 
     /**
      * Starts a local HTTP server that answers every request with [totalBytes] (either declared via
-     * Content-Length or chunked HTTP when [chunked] is true), pacing writes lightly so Linux
-     * loopback kernel buffers cannot absorb the whole stream before the client closes the socket.
+     * Content-Length or chunked HTTP when [chunked] is true), pacing writes with a bounded
+     * token bucket (4 MiB/s, 32 KiB max burst) so Linux loopback kernel buffers cannot absorb
+     * megabytes ahead of the client during parallel test load or brief GC pauses.
      */
     private fun oversizedServer(
         totalBytes: Long,
@@ -101,10 +104,21 @@ class ResponseLimitTest {
                                 }
                             out.write(headers.toByteArray(Charsets.US_ASCII))
                             out.flush()
-                            val chunk = ByteArray(32 * 1024) { ' '.code.toByte() }
+                            val chunk = ByteArray(16 * 1024) { ' '.code.toByte() }
+                            val chunkIntervalNs = (chunk.size.toLong() * 1_000_000_000L) / STREAM_BYTES_PER_SEC
+                            val maxLagNs = chunkIntervalNs
+                            var nextSendNs = System.nanoTime() + if (chunked) 0L else chunkIntervalNs
                             var remaining = totalBytes
-                            var sincePause = 0
                             while (remaining > 0) {
+                                val now = System.nanoTime()
+                                val waitNs = nextSendNs - now
+                                if (waitNs >= 1_000_000L) {
+                                    Thread.sleep(waitNs / 1_000_000L, (waitNs % 1_000_000L).toInt())
+                                }
+                                val afterWait = System.nanoTime()
+                                if (afterWait - nextSendNs > maxLagNs) {
+                                    nextSendNs = afterWait - maxLagNs
+                                }
                                 val n = minOf(chunk.size.toLong(), remaining).toInt()
                                 if (chunked) {
                                     writeChunk(out, chunk, n)
@@ -114,11 +128,7 @@ class ResponseLimitTest {
                                 out.flush()
                                 bytesSent.addAndGet(n.toLong())
                                 remaining -= n
-                                sincePause += n
-                                if (sincePause >= 128 * 1024) {
-                                    sincePause = 0
-                                    Thread.sleep(2)
-                                }
+                                nextSendNs += (n.toLong() * 1_000_000_000L) / STREAM_BYTES_PER_SEC
                             }
                             if (chunked) {
                                 out.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))
@@ -214,8 +224,57 @@ class ResponseLimitTest {
             assertTrue(closedLatch.await(5, TimeUnit.SECONDS))
             assertTrue(disconnected.get(), "Expected oversized server socket to be closed by client")
             assertTrue(
+                sent.get() >= ResponseLimits.SEARCH_AND_PLACE_BYTES,
+                "Expected client to read up to the 4 MiB cap before failing over, but server wrote only ${sent.get()} bytes",
+            )
+            assertTrue(
                 sent.get() < 10L * 1024 * 1024,
                 "Expected client to stop reading near 4 MiB cap, but server wrote ${sent.get()} bytes",
+            )
+        }
+
+    @Test
+    fun stalledChunkedReaderStillStopsNearCapWithoutOverrunningLoopbackBuffer() =
+        runBlocking {
+            val sent = AtomicLong(0)
+            val disconnected = AtomicBoolean(false)
+            val closedLatch = CountDownLatch(1)
+            val hugePort =
+                oversizedServer(
+                    totalBytes = 32L * 1024 * 1024,
+                    chunked = true,
+                    bytesSent = sent,
+                    disconnected = disconnected,
+                    closedLatch = closedLatch,
+                )
+            val client = searchHttpClient("test").also(closeAfter::add)
+            var totalRead = 0L
+            var stalled = false
+            val thrown =
+                assertFails {
+                    client
+                        .prepareGet(url(hugePort)) {
+                            maxResponseBytes(ResponseLimits.SEARCH_AND_PLACE_BYTES)
+                        }.execute { response ->
+                            val channel = response.bodyAsChannel()
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = channel.readAvailable(buf, 0, buf.size)
+                                if (read < 0) break
+                                totalRead += read
+                                if (!stalled && totalRead >= 3_900_000L) {
+                                    stalled = true
+                                    kotlinx.coroutines.delay(1_000)
+                                }
+                            }
+                        }
+                }
+            assertTrue(thrown.isResponseTooLarge(), "Expected ResponseTooLargeException in cause chain, got $thrown")
+            assertTrue(closedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(disconnected.get(), "Expected oversized server socket to be closed by client")
+            assertTrue(
+                sent.get() < 10L * 1024 * 1024,
+                "Expected server to stop well under 10 MiB during a 1000 ms reader stall, but wrote ${sent.get()} bytes",
             )
         }
 
@@ -327,6 +386,36 @@ class ResponseLimitTest {
                 "Expected plugin channel cap to stop near 256 KiB, server wrote ${sent.get()} bytes",
             )
 
+            // Verify JVM WritableByteChannel copyTo (Coil's KtorNetworkResponseBody path) is also capped.
+            val copySent = AtomicLong(0)
+            val copyClosedLatch = CountDownLatch(1)
+            val copyHugePort =
+                oversizedServer(
+                    totalBytes = 32L * 1024 * 1024,
+                    chunked = true,
+                    bytesSent = copySent,
+                    closedLatch = copyClosedLatch,
+                    contentType = "image/jpeg",
+                )
+            val copyThrown =
+                assertFails {
+                    client
+                        .prepareGet(url(copyHugePort)) {
+                            maxResponseBytes(256 * 1024L)
+                        }.execute { response ->
+                            response.bodyAsChannel().copyTo(Channels.newChannel(OutputStream.nullOutputStream()))
+                        }
+                }
+            assertTrue(
+                copyThrown.isResponseTooLarge(),
+                "Expected copyTo(WritableByteChannel) to throw ResponseTooLargeException, got $copyThrown",
+            )
+            assertTrue(copyClosedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                copySent.get() < 4L * 1024 * 1024,
+                "Expected copyTo(WritableByteChannel) to stop near 256 KiB, server wrote ${copySent.get()} bytes",
+            )
+
             // Also verify the client's default ResponseSizeLimit ceiling without a per-request override.
             val defaultSent = AtomicLong(0)
             val defaultClosedLatch = CountDownLatch(1)
@@ -411,4 +500,8 @@ class ResponseLimitTest {
                 }
             assertTrue(ceilingThrown.isResponseTooLarge(), "Expected overpassHttpClient ceiling to reject 34 MiB, got $ceilingThrown")
         }
+
+    private companion object {
+        const val STREAM_BYTES_PER_SEC = 4L * 1024 * 1024
+    }
 }

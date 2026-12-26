@@ -10,6 +10,7 @@ import to.pubky.maps.search.registerTestSearchAssets
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -242,5 +243,80 @@ class PlaceClockTest {
             val clock = PlaceClock(LocalDateTime(2026, 11, 25, 6, 0).toInstant(newYork), newYork)
             assertEquals(LocalDateTime(2026, 11, 25, 6, 0), clock.at(GeoPoint(30.0, -40.0)))
             assertEquals(LocalDateTime(2026, 11, 25, 6, 0), clock.at(null))
+        }
+
+    @Test
+    fun placePageNowUsesShownPointThenCardPointElsePhoneZone() =
+        runTest {
+            PlaceTimeZones.ensureLoaded()
+            val nyPoint = GeoPoint(40.7128, -74.0060)
+            val tokyoPoint = GeoPoint(35.6762, 139.6503)
+            val londonPoint = GeoPoint(51.5072, -0.1276)
+            val oceanPoint = GeoPoint(30.0, -40.0)
+            // 15:00 in Zürich on 2026-11-25 is 09:00 in New York, 14:00 in London, 23:00 in Tokyo.
+            val instant = LocalDateTime(2026, 11, 25, 15, 0).toInstant(zurich)
+            val clock = PlaceClock(instant, zurich, zonesVersion = 1)
+            val noPointPlace = PlaceRef("https://www.openstreetmap.org/node/1", "Place", null, null, PlaceSource.Map)
+            val nyPlace = noPointPlace.copy(point = nyPoint)
+            val londonPlace = noPointPlace.copy(point = londonPoint)
+            val oceanPlace = noPointPlace.copy(point = oceanPoint)
+            val viewPlace = nyPlace.copy(pointIsView = true)
+            val searchPlace = nyPlace.copy(query = "coffee")
+            val tokyoCard =
+                PlaceCardInfo(
+                    id = "c1",
+                    uri = noPointPlace.uri,
+                    name = "Tokyo Café",
+                    type = "CafeOrCoffeeShop",
+                    category = "amenity/cafe",
+                    address = null,
+                    lat = tokyoPoint.lat,
+                    lon = tokyoPoint.lon,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = emptyMap(),
+                )
+
+            assertNotEquals(PlaceClock(instant, zurich, zonesVersion = 0), clock)
+
+            assertNull(placePagePoint(null, null))
+            assertEquals(tokyoPoint, placePagePoint(null, tokyoCard))
+            assertEquals(nyPoint, placePagePoint(nyPlace, null))
+            assertEquals(tokyoPoint, placePagePoint(noPointPlace, tokyoCard))
+            assertEquals(londonPoint, placePagePoint(londonPlace, tokyoCard))
+            // A map view or search centre is not a strict place point; a loaded card's point takes precedence.
+            assertNull(placePagePoint(viewPlace, null))
+            assertEquals(tokyoPoint, placePagePoint(viewPlace, tokyoCard))
+            assertNull(placePagePoint(searchPlace, null))
+            assertEquals(tokyoPoint, placePagePoint(searchPlace, tokyoCard))
+
+            // Actions, distance and the clock use the view/search point first, then the card's once loaded.
+            assertNull(placeActionPoint(null, null))
+            assertEquals(tokyoPoint, placeActionPoint(null, tokyoCard))
+            assertEquals(nyPoint, placeActionPoint(nyPlace, null))
+            assertEquals(tokyoPoint, placeActionPoint(noPointPlace, tokyoCard))
+            assertEquals(londonPoint, placeActionPoint(londonPlace, tokyoCard))
+            assertEquals(nyPoint, placeActionPoint(viewPlace, null))
+            assertEquals(tokyoPoint, placeActionPoint(viewPlace, tokyoCard))
+            assertEquals(nyPoint, placeActionPoint(searchPlace, null))
+            assertEquals(tokyoPoint, placeActionPoint(searchPlace, tokyoCard))
+
+            assertEquals(LocalDateTime(2026, 11, 25, 15, 0), placePageNow(clock, null))
+            assertEquals(LocalDateTime(2026, 11, 25, 15, 0), placePageNow(clock, noPointPlace, null))
+            assertEquals(LocalDateTime(2026, 11, 25, 9, 0), placePageNow(clock, nyPlace, null))
+            assertEquals(LocalDateTime(2026, 11, 25, 23, 0), placePageNow(clock, noPointPlace, tokyoCard))
+            assertEquals(LocalDateTime(2026, 11, 25, 14, 0), placePageNow(clock, londonPlace, tokyoCard))
+            // An opened place over open ocean stays in the phone's zone rather than borrowing the card's.
+            assertEquals(LocalDateTime(2026, 11, 25, 15, 0), placePageNow(clock, oceanPlace, tokyoCard))
+            // A map-view or search-centre link uses its own point first, then the card's once loaded.
+            assertEquals(LocalDateTime(2026, 11, 25, 9, 0), placePageNow(clock, viewPlace, null))
+            assertEquals(LocalDateTime(2026, 11, 25, 23, 0), placePageNow(clock, viewPlace, tokyoCard))
+            assertEquals(LocalDateTime(2026, 11, 25, 9, 0), placePageNow(clock, searchPlace, null))
+            assertEquals(LocalDateTime(2026, 11, 25, 23, 0), placePageNow(clock, searchPlace, tokyoCard))
         }
 }

@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pubky_maps_core::{
-    AccessEntrance, CollectionEdit, CollectionItem, ConditionState, ConditionSubject, CoreError,
-    FoundSpot, ListOptions, PaidMethod, PubkyMapsCore, SignInEvent, SignedIn, TypedPostContent,
-    TypedPostDraft, build_typed_post, default_core_config, grants_typed_posts,
-    requested_capabilities, requested_capabilities_for,
+    CollectionEdit, CollectionItem, ConditionState, CoreError, FoundSpot, ListOptions,
+    PaymentMethod, PubkyMapsCore, SignInEvent, SignedIn, TypedPostContent, TypedPostDraft,
+    build_typed_post, default_core_config, grants_typed_posts, requested_capabilities,
+    requested_capabilities_for,
 };
 use pubky_testnet::EphemeralTestnet;
 use pubky_testnet::pubky::{Keypair, PubkySigner};
@@ -781,16 +781,17 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
     let ring = ring_user(&testnet).await;
     let author = ring.public_key().z32();
     let place = "https://www.openstreetmap.org/node/123".to_string();
-    let review = TypedPostDraft::Review {
-        rating: 4,
-        text: Some("Good coffee".into()),
+    let payment = TypedPostDraft::Payment {
+        accepted: true,
+        methods: vec![PaymentMethod::Lightning],
+        note: None,
     };
 
-    // A sign-in with the switch off asks for exactly the social set and cannot write them.
+    // A sign-in with the switch off asks for the social set and cannot write maps posts.
     let core = core_for(&testnet).await;
     let signed_off = sign_in(&core, &ring).await;
     assert!(!grants_typed_posts(signed_off.info.capabilities.clone()));
-    let built = build_typed_post(author.clone(), place.clone(), review.clone()).unwrap();
+    let built = build_typed_post(author.clone(), place.clone(), payment.clone()).unwrap();
     let refused = core
         .put_typed_post(built.path.clone(), built.json.clone())
         .await
@@ -811,31 +812,36 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
     assert_eq!(granted, requested);
     assert!(grants_typed_posts(signed_on.info.capabilities.clone()));
 
+    let mut facts_tags = std::collections::HashMap::new();
+    facts_tags.insert("wheelchair".into(), "yes".into());
     let drafts = vec![
-        TypedPostDraft::Paid {
-            method: PaidMethod::Lightning,
-        },
+        payment,
         TypedPostDraft::Condition {
-            subject: ConditionSubject::Water,
+            about: "amenity=drinking_water".into(),
             state: ConditionState::Dry,
             note: None,
             expires_at_ms: None,
         },
         TypedPostDraft::Found {
-            taxon: "Cantharellus cibarius".into(),
-            common: None,
-            count: Some(3),
+            scientific_name: "Cantharellus cibarius".into(),
+            vernacular_name: None,
+            individual_count: Some(3),
+            event_date: Some("2026-09-12".into()),
+            embed: Some("https://www.wikidata.org/wiki/Q188749".into()),
+            note: None,
             spot: FoundSpot::Coarse {
                 lat: 47.376887,
                 lon: 8.541694,
             },
         },
-        TypedPostDraft::Access {
-            entrance: Some(AccessEntrance::StepFree),
-            toilet: None,
+        TypedPostDraft::Facts {
+            tags: facts_tags,
             note: None,
         },
-        review,
+        TypedPostDraft::Rating {
+            rating: 8,
+            text: Some("Good coffee".into()),
+        },
     ];
     let mut written = Vec::new();
     for draft in drafts {
@@ -870,7 +876,7 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
         .iter()
         .find(|post| matches!(post.content, TypedPostContent::Found { .. }))
         .unwrap();
-    assert_eq!(found.parent, "geo:47.38,8.54;u=1000");
+    assert_eq!(found.parent, "geo:47.38,8.54");
 
     // A typed post is deleted with every version; deleting it again is no error.
     core.delete_typed_post(written[4].uri.clone())
@@ -889,6 +895,84 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
         .map(|post| post.uri)
         .collect();
     assert_eq!(after, expected);
+
+    // Own ratings are listed via list_collections and can be deleted (removing every version)
+    // even by a session signed in without /pub/maps/v1/posts/:rw.
+    let rating_v1 = build_typed_post(
+        author.clone(),
+        place.clone(),
+        TypedPostDraft::Rating {
+            rating: 6,
+            text: Some("Good".into()),
+        },
+    )
+    .unwrap();
+    core.put_typed_post(rating_v1.path.clone(), rating_v1.json.clone())
+        .await
+        .unwrap();
+    let owner_id = pubky_social_specs::PubkyId::try_from(author.as_str()).unwrap();
+    let v2_content = serde_json::to_string(&pubky_social_specs::PubkySocialRatingContent {
+        rating: 10,
+        text: Some("Great".into()),
+        extra: Default::default(),
+    })
+    .unwrap();
+    let rating_v2_post = pubky_social_specs::PubkySocialPost::new(
+        v2_content,
+        pubky_social_specs::PubkySocialPostKind::Rating,
+        Some(place.clone()),
+        None,
+        vec![],
+    );
+    let rating_v2 = rating_v2_post
+        .edit_version(
+            &rating_v1.id,
+            rating_v1.edit_id.as_deref().unwrap(),
+            pubky_social_specs::Root::Pub,
+            &owner_id,
+            None,
+        )
+        .unwrap();
+    core.put_typed_post(
+        rating_v2.path.clone(),
+        serde_json::to_string(&rating_v2_post).unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let social_only_core = core_for(&testnet).await;
+    sign_in(&social_only_core, &ring).await;
+    let scan = social_only_core
+        .list_collections(false, vec![])
+        .await
+        .unwrap();
+    assert_eq!(scan.ratings.len(), 1);
+    assert_eq!(scan.ratings[0].uri, rating_v1.uri);
+    assert_eq!(scan.ratings[0].rating, 10);
+    assert!(!scan.other_post_ids.contains(&rating_v1.id));
+    social_only_core
+        .delete_typed_post(rating_v1.uri.clone())
+        .await
+        .unwrap();
+    assert!(
+        social_only_core
+            .list_collections(false, vec![])
+            .await
+            .unwrap()
+            .ratings
+            .is_empty()
+    );
+    assert!(
+        core.public_get(format!("pubky://{author}{}", rating_v1.path))
+            .await
+            .is_err()
+    );
+    assert!(
+        core.public_get(format!("pubky://{author}{}", rating_v2.path))
+            .await
+            .is_err()
+    );
+
     // Another user's post is not this user's to delete.
     let other = format!(
         "pubky://{}/pub/maps/v1/posts/{}",
@@ -914,21 +998,23 @@ async fn followed_peoples_typed_posts_are_read_from_their_homeservers() {
     let paid = build_typed_post(
         friend_key.clone(),
         place.clone(),
-        TypedPostDraft::Paid {
-            method: PaidMethod::Onchain,
+        TypedPostDraft::Payment {
+            accepted: true,
+            methods: vec![PaymentMethod::Onchain],
+            note: None,
         },
     )
     .unwrap();
-    let review = build_typed_post(
+    let rating = build_typed_post(
         friend_key.clone(),
         place.clone(),
-        TypedPostDraft::Review {
-            rating: 5,
+        TypedPostDraft::Rating {
+            rating: 10,
             text: None,
         },
     )
     .unwrap();
-    for built in [&paid, &review] {
+    for built in [&paid, &rating] {
         friend_core
             .put_typed_post(built.path.clone(), built.json.clone())
             .await
@@ -977,7 +1063,7 @@ async fn followed_peoples_typed_posts_are_read_from_their_homeservers() {
         .await
         .unwrap();
     let uris: Vec<&str> = scan.posts.iter().map(|post| post.uri.as_str()).collect();
-    assert_eq!(uris, vec![review.uri.as_str(), paid.uri.as_str()]);
+    assert_eq!(uris, vec![rating.uri.as_str(), paid.uri.as_str()]);
     assert!(scan.posts.iter().all(|post| post.author == friend_key));
     // Someone with no homeserver cannot be read (the app skips them); someone with no typed
     // posts has none; a capped read stops at its cap.
@@ -1008,10 +1094,7 @@ async fn followed_peoples_typed_posts_are_read_from_their_homeservers() {
     assert_eq!(read.uri, paid.uri);
     assert!(matches!(
         read.content,
-        TypedPostContent::Paid {
-            method: PaidMethod::Onchain,
-            ..
-        }
+        TypedPostContent::Payment { accepted: true, .. }
     ));
     let gone = core
         .read_public_typed_post(format!(

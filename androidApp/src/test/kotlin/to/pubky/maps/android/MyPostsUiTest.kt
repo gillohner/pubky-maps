@@ -64,6 +64,7 @@ import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.PhoneData
 import to.pubky.maps.write.PhoneSaved
 import to.pubky.maps.write.PhoneStore
@@ -79,6 +80,7 @@ import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
 import to.pubky.maps.you.MyPostsRoute
 import to.pubky.maps.you.MyPostsScreen
 import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
+import to.pubky.maps.you.YouPostItem
 import to.pubky.maps.you.youUiState
 
 /**
@@ -133,7 +135,7 @@ class MyPostsUiTest {
                     ),
                 typedPosts =
                     listOf(
-                        OwnTypedPost(cafe, TypedDraft.Review(rating = 4, text = "Good filter"), at = now - 2 * 86_400_000L, uri = "t1"),
+                        OwnTypedPost(cafe, TypedDraft.Rating(rating = 8, text = "Good filter"), at = now - 2 * 86_400_000L, uri = "t1"),
                     ),
                 names = mapOf(cafe to "Café Henrici", park to "Lindenhof"),
             )
@@ -568,4 +570,45 @@ class MyPostsUiTest {
             runCurrent()
             assertEquals(6, listsCalls)
         }
+
+    @Test
+    fun ownRatingShownAndDeletableOnMyPostsWithTypedPostsOff() {
+        val ratingUri = "pubky://${user.publicKey}/pub/social/v1/posts/r1"
+        val deleted = mutableListOf<YouPostItem>()
+        val own =
+            OwnData(
+                viewer = user.publicKey,
+                known = true,
+                postsKnown = true,
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(cafe, TypedDraft.Rating(9, "Great coffee"), at = 200L, uri = ratingUri),
+                        OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = 100L, uri = "u1"),
+                    ),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(user.publicKey, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        val state =
+            youUiState(
+                account = AccountState.SignedIn(user, cached, Connection.Online),
+                own = own,
+                placeLabel = { own.names[it] ?: it },
+                settings = AppSettings(typedPosts = false),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MyPostsScreen(
+                    state = state,
+                    onBack = {},
+                    onDeletePost = { deleted += it },
+                )
+            }
+        }
+        compose.onNodeWithText("Rating · ★ 4.5 · Great coffee").assertIsDisplayed()
+        compose.onAllNodesWithText("Paid here · Paid with Lightning", substring = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Delete rating").performClick()
+        compose.onNodeWithText("Delete this rating?").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf(ratingUri), deleted.map { it.uri })
+    }
 }

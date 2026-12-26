@@ -78,7 +78,8 @@ internal fun placesToRead(own: OwnData): List<String> {
         own.saved.filter { it.kept != Kept.Phone }.map { it.place } +
             own.tags.map { it.place } +
             own.lists.filter { it.kept != Kept.Phone }.flatMap { it.items } +
-            own.posts.map { it.place }
+            own.posts.map { it.place } +
+            own.typedPosts.filter { it.draft is TypedDraft.Rating }.map { it.place }
     return places.distinct().filter { (it !in own.names || it in unplaced) && !it.startsWith("geo:", ignoreCase = true) }
 }
 

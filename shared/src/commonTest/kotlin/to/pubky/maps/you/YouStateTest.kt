@@ -19,6 +19,7 @@ import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.OwnTag
 import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.TypedDraft
 import kotlin.test.Test
@@ -96,7 +97,7 @@ class YouStateTest {
                     ),
                 typedPosts =
                     listOf(
-                        OwnTypedPost(cafe, TypedDraft.Review(rating = 5, text = "Best"), at = 200L, uri = "u"),
+                        OwnTypedPost(cafe, TypedDraft.Rating(rating = 10, text = "Best"), at = 200L, uri = "u"),
                     ),
                 tags =
                     listOf(
@@ -127,7 +128,7 @@ class YouStateTest {
         assertEquals("47.3822, 8.5522", state.bookmarks[1].supporting)
         assertEquals("47.3711, 8.5411", state.bookmarks[2].supporting)
         assertEquals(listOf("Draft", "Newer", "Older"), state.collections.map { it.name })
-        assertEquals(listOf("1 photo", "★★★★★ · Best", "Quiet corner"), state.posts.map { it.text })
+        assertEquals(listOf("1 photo", "★ 5 · Best", "Quiet corner"), state.posts.map { it.text })
         assertEquals(listOf("newest", "older"), state.tags.map { it.label })
         assertEquals(2, state.pendingWrites)
     }
@@ -268,5 +269,44 @@ class YouStateTest {
         assertTrue(state.tagsKnown)
         assertEquals(listOf("pending-two", "synced-two"), state.tagCloud.map { it.label })
         assertEquals(listOf(true, false), state.tagCloud.map { it.hasPending })
+    }
+
+    @Test
+    fun withTypedPostsOffYouListsOwnRatingsWithDeleteAndHidesOtherTypedPosts() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(
+                            cafe,
+                            TypedDraft.Rating(rating = 9, text = "Great"),
+                            at = 300L,
+                            uri = "pubky://$pk/pub/social/v1/posts/r1",
+                        ),
+                        OwnTypedPost(cafe, TypedDraft.Rating(rating = 6, text = "Pending"), at = 200L, uri = null),
+                        OwnTypedPost(
+                            cafe,
+                            TypedDraft.Paid(true, listOf(PaidHow.Lightning)),
+                            at = 100L,
+                            uri = "pubky://$pk/pub/maps/v1/posts/p1",
+                        ),
+                    ),
+                names = mapOf(cafe to "Cafe"),
+            )
+        val cached = CachedAccount(pk, user.name, 1L, emptyList(), emptyList())
+        val account = AccountState.SignedIn(user, cached, Connection.Online)
+
+        val offState = youUiState(account, own, placeLabel = { own.names[it] ?: it }, settings = AppSettings(typedPosts = false))
+        assertEquals(listOf("★ 4.5 · Great", "★ 3 · Pending"), offState.posts.map { it.text })
+        assertTrue(offState.posts[0].canDelete)
+        assertFalse(offState.posts[1].canDelete)
+
+        val onState = youUiState(account, own, placeLabel = { own.names[it] ?: it }, settings = AppSettings(typedPosts = true))
+        assertEquals(listOf("★ 4.5 · Great", "★ 3 · Pending", "Paid with Lightning"), onState.posts.map { it.text })
+        assertTrue(onState.posts[0].canDelete)
+        assertFalse(onState.posts[1].canDelete)
+        assertFalse(onState.posts[2].canDelete)
     }
 }

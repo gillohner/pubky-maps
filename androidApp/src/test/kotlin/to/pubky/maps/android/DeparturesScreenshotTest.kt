@@ -15,6 +15,9 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.Departure
+import to.pubky.maps.place.DepartureRunState
+import to.pubky.maps.place.DepartureRunUi
+import to.pubky.maps.place.DepartureTapKey
 import to.pubky.maps.place.DeparturesState
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageState
@@ -22,8 +25,12 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StopBoard
 import to.pubky.maps.place.TransitStop
+import to.pubky.maps.routing.TransitItinerary
+import to.pubky.maps.routing.TransitLeg
 import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.ui.SheetStop
+import kotlin.time.Instant
 
 /**
  * Screenshots of a public transport stop's page with its next departures (the page's clock is
@@ -229,5 +236,127 @@ class DeparturesScreenshotTest {
     fun internationalLargeFontPhoneLight() =
         capture("place-departures-berlin-large-font-phone", 412, 915, dark = false, largeFont = true) {
             pages.Page(berlin, SheetStop.Full, berlinActions)
+        }
+
+    private fun departureRunActions(cancelled: Boolean = false): PlacePageActions {
+        val stops =
+            listOf(
+                TransitStopPoint(
+                    "Osdorp",
+                    GeoPoint(52.356, 4.789),
+                    time = Instant.fromEpochSeconds(now - 600),
+                    scheduledTime =
+                        Instant.fromEpochSeconds(now - 600),
+                ),
+                TransitStopPoint(
+                    "Amsterdam, Dam",
+                    GeoPoint(52.3731, 4.8926),
+                    time = Instant.fromEpochSeconds(now + 60),
+                    scheduledTime =
+                        Instant.fromEpochSeconds(now + 60),
+                    track = "A",
+                ),
+                TransitStopPoint(
+                    "Nieuwezijds Kolk",
+                    GeoPoint(52.376, 4.894),
+                    time = Instant.fromEpochSeconds(now + 180),
+                    scheduledTime =
+                        Instant.fromEpochSeconds(now + 180),
+                ),
+                TransitStopPoint(
+                    "Centraal Station",
+                    GeoPoint(52.3791, 4.9003),
+                    arrivalTime = Instant.fromEpochSeconds(now + 420),
+                    scheduledArrivalTime =
+                        Instant.fromEpochSeconds(now + 420),
+                    cancelled = cancelled,
+                ),
+            )
+        val dep = Departure("17", "Centraal Station", now + 60, mode = TransitLegMode.Tram, tripId = "nl-17")
+        val leg =
+            TransitLeg(
+                mode = TransitLegMode.Tram,
+                routeShortName = "17",
+                routeLongName = "Tram 17",
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = "Centraal Station",
+                agencyName = "GVB",
+                from = stops.first(),
+                to = stops.last(),
+                durationSeconds = 1020L,
+                distanceMeters = null,
+                points = stops.mapNotNull { it.point },
+                intermediateStops = stops.subList(1, stops.lastIndex),
+                realTime = true,
+                cancelled = cancelled,
+                tripId = "nl-17",
+            )
+        val board = StopBoard("Amsterdam, Dam", listOf(dep), timeZoneId = "Europe/Amsterdam", credit = ServerDefaults.transitous)
+        val runState =
+            DepartureRunState(
+                hostStop = TransitStop("Dam", GeoPoint(52.3731, 4.8926)),
+                hostBoard = board,
+                departure = dep,
+                key = DepartureTapKey.of(dep),
+                itinerary =
+                    TransitItinerary(
+                        "nl-17",
+                        stops.first().plannedTime!!,
+                        stops.last().plannedArrivalTime!!,
+                        1020L,
+                        0,
+                        listOf(leg),
+                    ),
+                leg = leg,
+                boardStopIndex = 1,
+                hasShape = true,
+                tripId = "nl-17",
+                server = "https://api.transitous.org",
+            )
+        return actions(DeparturesState(runState.hostStop, board, loading = false)).copy(
+            departureRun = DepartureRunUi(run = runState, onBack = {}, onFocusStop = {}, onOpenStopPlace = { _, _ -> }, onOpenLink = {}),
+        )
+    }
+
+    private val damPlace =
+        stopPage("Dam", "Tram stop", GeoPoint(52.3731, 4.8926)).let {
+            it.copy(place = it.place.copy(locality = "Centrum, Amsterdam"))
+        }
+
+    @Test
+    fun departureRunPhoneLight() =
+        capture("place-departure-run-phone", 412, 915, dark = false) {
+            pages.Page(damPlace, SheetStop.Half, departureRunActions())
+        }
+
+    @Test
+    fun departureRunPhoneDark() =
+        capture("place-departure-run-phone", 412, 915, dark = true) {
+            pages.Page(damPlace, SheetStop.Half, departureRunActions())
+        }
+
+    @Test
+    fun departureRunTabletLight() =
+        capture("place-departure-run-tablet", 1280, 800, dark = false) {
+            pages.Page(damPlace, SheetStop.Full, departureRunActions())
+        }
+
+    @Test
+    fun departureRunTabletDark() =
+        capture("place-departure-run-tablet", 1280, 800, dark = true) {
+            pages.Page(damPlace, SheetStop.Full, departureRunActions())
+        }
+
+    @Test
+    fun departureRunLargeFontPhoneLight() =
+        capture("place-departure-run-large-font-phone", 412, 915, dark = false, largeFont = true) {
+            pages.Page(damPlace, SheetStop.Full, departureRunActions())
+        }
+
+    @Test
+    fun departureRunCancelledPhoneLight() =
+        capture("place-departure-run-cancelled-phone", 412, 915, dark = false) {
+            pages.Page(damPlace, SheetStop.Half, departureRunActions(cancelled = true))
         }
 }

@@ -39,9 +39,7 @@ import to.pubky.maps.typed.NexusTypedState
 import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.typed.typedPlaceUi
-import to.pubky.maps.write.ConditionAbout
 import to.pubky.maps.write.ConditionIs
-import to.pubky.maps.write.EntranceIs
 import to.pubky.maps.write.FoundChoice
 import to.pubky.maps.write.FoundChoices
 import to.pubky.maps.write.OwnPlace
@@ -136,13 +134,25 @@ class TypedPostsScreenshotTest {
     private val condition =
         TypedForm(
             kind = TypedKind.Condition,
-            about = ConditionAbout.Toilet,
+            about = "amenity=toilets",
             state = ConditionIs.Closed,
             conditionNote = "Locked after 22:00",
         )
-    private val review = TypedForm(kind = TypedKind.Review, rating = 4, reviewText = "Good coffee, they take Lightning.")
-    private val access = TypedForm(kind = TypedKind.Access, entrance = EntranceIs.Ramp, toilet = true)
-    private val found = TypedForm(kind = TypedKind.Found, taxon = "Cantharellus cibarius", common = "Chanterelle", count = "12")
+    private val rating = TypedForm(kind = TypedKind.Rating, rating = 9, ratingText = "Good coffee, they take Lightning.")
+    private val facts =
+        TypedForm(
+            kind = TypedKind.Facts,
+            factTags = mapOf("wheelchair" to "yes", "toilets:wheelchair" to "yes"),
+        )
+    private val found =
+        TypedForm(
+            kind = TypedKind.Found,
+            scientificName = "Cantharellus cibarius",
+            vernacularName = "Chanterelle",
+            speciesEmbed = "https://www.wikidata.org/wiki/Q188749",
+            count = "12",
+            eventDate = "2026-09-12",
+        )
 
     @Composable
     private fun Section(withReads: Boolean = true) {
@@ -159,8 +169,13 @@ class TypedPostsScreenshotTest {
                 tags = emptyList(),
                 typedPosts =
                     listOf(
-                        OwnTypedPost(osm, TypedDraft.Paid(PaidHow.Lightning), 1_795_607_000_000, uri = null),
-                        OwnTypedPost(osm, TypedDraft.Review(4, "Good coffee"), 1_795_600_000_000, uri = "pubky://$me/pub/maps/v1/posts/A"),
+                        OwnTypedPost(osm, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), 1_795_607_000_000, uri = null),
+                        OwnTypedPost(
+                            osm,
+                            TypedDraft.Rating(9, "Good coffee"),
+                            1_795_600_000_000,
+                            uri = "pubky://$me/pub/social/v1/posts/A",
+                        ),
                     ),
             )
         val now = 1_795_608_000_000
@@ -181,7 +196,7 @@ class TypedPostsScreenshotTest {
                                 osm,
                                 content =
                                     TypedContent.Condition(
-                                        ConditionAbout.Water,
+                                        "amenity=drinking_water",
                                         ConditionIs.Dry,
                                         "Tap is off",
                                         now + 5 * 24 * hour,
@@ -194,7 +209,7 @@ class TypedPostsScreenshotTest {
                                 osm,
                                 content =
                                     TypedContent.Condition(
-                                        ConditionAbout.Toilet,
+                                        "amenity=toilets",
                                         ConditionIs.Closed,
                                         null,
                                         now - 8 * hour,
@@ -207,30 +222,39 @@ class TypedPostsScreenshotTest {
                                 osm,
                                 content =
                                     TypedContent.Paid(
-                                        PaidHow.Lightning,
-                                        now - 30 * hour,
+                                        accepted = true,
+                                        methods = listOf(PaidHow.Lightning),
+                                        at = now - 30 * hour,
                                     ),
                             ),
                             TypedPostView(
-                                "pubky://$anna/pub/maps/v1/posts/4",
+                                "pubky://$anna/pub/social/v1/posts/4",
                                 anna,
                                 now - 40 * hour,
                                 osm,
-                                content = TypedContent.Review(5, null),
+                                content = TypedContent.Rating(10, null),
                             ),
                             TypedPostView(
                                 "pubky://$anna/pub/maps/v1/posts/5",
                                 anna,
                                 now - 50 * hour,
                                 osm,
-                                content = TypedContent.Access(EntranceIs.Ramp, true, null),
+                                content = TypedContent.Facts(mapOf("wheelchair" to "yes", "toilets:wheelchair" to "yes"), null),
                             ),
                             TypedPostView(
                                 "pubky://$anna/pub/maps/v1/posts/6",
                                 anna,
                                 now - 60 * hour,
                                 osm,
-                                content = TypedContent.Found("Cantharellus cibarius", "Chanterelle", 12),
+                                embed = "https://www.wikidata.org/wiki/Q188749",
+                                content =
+                                    TypedContent.Found(
+                                        scientificName = "Cantharellus cibarius",
+                                        vernacularName = "Chanterelle",
+                                        count = 12,
+                                        eventDate = "2026-09-12",
+                                        embed = "https://www.wikidata.org/wiki/Q188749",
+                                    ),
                             ),
                         ),
                     own = own.typedPosts,
@@ -330,13 +354,13 @@ class TypedPostsScreenshotTest {
     @Test
     fun conditionLargeFontPhoneLight() = capture("typed-post-condition", Device.Phone, dark = false, largeFont = true) { Page(condition) }
 
-    @Test fun reviewPhoneLight() = capture("typed-post-review", Device.Phone, dark = false) { Page(review) }
+    @Test fun ratingPhoneLight() = capture("typed-post-rating", Device.Phone, dark = false) { Page(rating) }
 
-    @Test fun reviewPhoneDark() = capture("typed-post-review", Device.Phone, dark = true) { Page(review) }
+    @Test fun ratingPhoneDark() = capture("typed-post-rating", Device.Phone, dark = true) { Page(rating) }
 
-    @Test fun accessPhoneLight() = capture("typed-post-access", Device.Phone, dark = false) { Page(access) }
+    @Test fun factsPhoneLight() = capture("typed-post-facts", Device.Phone, dark = false) { Page(facts) }
 
-    @Test fun accessPhoneDark() = capture("typed-post-access", Device.Phone, dark = true) { Page(access) }
+    @Test fun factsPhoneDark() = capture("typed-post-facts", Device.Phone, dark = true) { Page(facts) }
 
     @Test fun foundPhoneLight() = capture("typed-post-found", Device.Phone, dark = false) { Page(found) }
 

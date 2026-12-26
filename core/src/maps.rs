@@ -1,26 +1,39 @@
-//! Typed posts (experimental): small structured facts about places, written as `maps`
-//! posts under `/pub/maps/v1/posts/{postId}/{editId}.json`.
+//! Typed posts (experimental): small structured facts about places, written as `maps` posts
+//! under `/pub/maps/v1/posts/{postId}/{editId}.json` (`payment`, `condition`, `facts`, `found`)
+//! and social `rating` posts under `/pub/social/v1/posts/{postId}/{editId}.json`.
 //!
-//! The app uses them only behind its Settings switch "Typed posts (experimental)". They are
-//! built and validated by the namespaced-posts fork of the specs (`pubky-social-specs-maps`);
-//! every other object stays on the released specs crate. The format may change.
+//! Built and validated by `pubky-maps-specs` and `pubky-social-specs`.
 
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::Arc;
 
 use pubky::SessionStorage;
-use pubky_social_specs_maps::{
-    self as specs, MAPS_NAMESPACE, MapsDocument, MapsPlaceLink, MapsPost, NamespacedPost,
-    NamespacedPostBody, PubkyId, Root,
+use pubky_maps_specs::places::{OsmObject, is_geo_uri, parse_osm_url};
+use pubky_maps_specs::{
+    ConditionState as SpecConditionState, MapsPost, MapsPostExt, MapsPostKind,
+    PaymentMethod as SpecPaymentMethod, coarse_geo_uri, default_condition_lifetime_days,
+    exact_geo_uri, read_version as read_maps_version,
+};
+use pubky_social_specs::traits::Validatable;
+use pubky_social_specs::{
+    PUB_CTX, PubkyId, PubkySocialPost, PubkySocialPostKind, PubkySocialRatingContent, Root,
+    canonicalize_universal, frozen_trim, mint_timestamp_micros, validate_timestamp_id_format,
 };
 
 use crate::core::{ListOptions, PubkyMapsCore};
 use crate::error::CoreError;
 use crate::objects::BuiltObject;
-use crate::place::{OsmElement, geo_place_uri, normalize_place_uri};
+use crate::place::{OsmElement, may_be_map_place, normalize_place_uri};
 
-/// The folder of the user's typed posts.
+/// The folder of the user's `maps` typed posts.
 pub const TYPED_POSTS_DIR: &str = "/pub/maps/v1/posts/";
+
+/// The folder of the user's social posts (including `rating` posts).
+pub const SOCIAL_POSTS_DIR: &str = "/pub/social/v1/posts/";
+
+/// Most social post folders scanned when looking for `rating` posts per user.
+const MAX_SOCIAL_SCAN_FOLDERS: usize = 200;
 
 /// The capability the sign-in asks for when typed posts are switched on.
 pub(crate) fn typed_posts_scope() -> String {
@@ -28,44 +41,41 @@ pub(crate) fn typed_posts_scope() -> String {
 }
 
 /// Whether granted capabilities (`scope:actions`, as `SessionInfo.capabilities`) let the app
-/// write typed posts: a write capability on `/pub/maps/v1/posts/` or a folder above it.
+/// write `maps` typed posts: a write capability on `/pub/maps/v1/posts/` or a folder above it.
 #[uniffi::export]
 pub fn grants_typed_posts(capabilities: Vec<String>) -> bool {
+    grants_dir_write(&capabilities, TYPED_POSTS_DIR)
+}
+
+fn grants_social_posts(capabilities: &[String]) -> bool {
+    grants_dir_write(capabilities, SOCIAL_POSTS_DIR)
+}
+
+fn grants_dir_write(capabilities: &[String], dir: &str) -> bool {
     capabilities.iter().any(|capability| {
         let Some((scope, actions)) = capability.rsplit_once(':') else {
             return false;
         };
-        scope.ends_with('/') && TYPED_POSTS_DIR.starts_with(scope) && actions.contains('w')
+        scope.ends_with('/') && dir.starts_with(scope) && actions.contains('w')
     })
 }
 
 /// The kinds of typed posts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum TypedPostKind {
-    Paid,
+    Payment,
     Condition,
     Found,
-    Access,
-    Review,
+    Facts,
+    Rating,
 }
 
-/// How someone paid with Bitcoin.
+/// How someone paid (or tried to pay) with Bitcoin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum PaidMethod {
+pub enum PaymentMethod {
     Lightning,
+    LightningContactless,
     Onchain,
-    Both,
-}
-
-/// What a condition is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum ConditionSubject {
-    Water,
-    Toilet,
-    Trail,
-    Bench,
-    Shelter,
-    Other,
 }
 
 /// The state a condition reports.
@@ -76,14 +86,10 @@ pub enum ConditionState {
     Dirty,
     Broken,
     Dry,
-}
-
-/// How a place's entrance is reached.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum AccessEntrance {
-    StepFree,
-    Steps,
-    Ramp,
+    Blocked,
+    Muddy,
+    Icy,
+    Snow,
 }
 
 /// Where a `found` post says the species was.
@@ -93,51 +99,49 @@ pub enum FoundSpot {
     /// forest): a link that names a point (`geo:`, a map app's link, an OSM node) would publish that
     /// point exactly.
     Place,
-    /// The point rounded to about 1 km, written with `;u=1000`.
+    /// The point rounded to 2 fraction digits (~1 km), `geo:<lat>,<lon>` with no `;u=`.
     Coarse { lat: f64, lon: f64 },
-    /// The point itself (5 fraction digits), only when the user chooses it.
+    /// The point itself (5 fraction digits), `geo:<lat>,<lon>` with no `;u=`.
     Exact { lat: f64, lon: f64 },
 }
 
 /// What the user entered for one typed post.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum TypedPostDraft {
-    Paid {
-        method: PaidMethod,
+    Payment {
+        accepted: bool,
+        methods: Vec<PaymentMethod>,
+        note: Option<String>,
     },
-    /// `expires_at_ms`: `None` = the subject's default lifetime from now.
+    /// `about`: OpenStreetMap `key=value` tag. `expires_at_ms`: `None` = `about`'s default lifetime from now.
     Condition {
-        subject: ConditionSubject,
+        about: String,
         state: ConditionState,
         note: Option<String>,
         expires_at_ms: Option<i64>,
     },
     Found {
-        taxon: String,
-        common: Option<String>,
-        count: Option<u32>,
+        scientific_name: String,
+        vernacular_name: Option<String>,
+        individual_count: Option<u32>,
+        event_date: Option<String>,
+        embed: Option<String>,
+        note: Option<String>,
         spot: FoundSpot,
     },
-    Access {
-        entrance: Option<AccessEntrance>,
-        toilet: Option<bool>,
+    Facts {
+        tags: HashMap<String, String>,
         note: Option<String>,
     },
-    Review {
-        rating: u8,
-        text: Option<String>,
-    },
+    /// Social `rating` in half stars (`1..=10`).
+    Rating { rating: u8, text: Option<String> },
 }
 
 /// Where a typed post's place link points, as far as a map can use it.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum TypedPlace {
-    /// A `geo:` point; `uncertainty_m` is its `u` (`None`: unknown precision).
-    Geo {
-        lat: f64,
-        lon: f64,
-        uncertainty_m: Option<f64>,
-    },
+    /// A canonical `geo:<lat>,<lon>` point.
+    Geo { lat: f64, lon: f64 },
     /// An OpenStreetMap element.
     Osm { element: OsmElement, id: u64 },
     /// Another link (a pasted map link, a web page).
@@ -147,28 +151,32 @@ pub enum TypedPlace {
 /// What a typed post says.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum TypedPostContent {
-    /// `at_ms`: when the payment was, the post's own time when the post does not say.
-    Paid {
-        method: PaidMethod,
+    /// `at_ms`: `observed_at` when set, otherwise the post's own creation time.
+    Payment {
+        accepted: bool,
+        methods: Vec<PaymentMethod>,
+        note: Option<String>,
         at_ms: i64,
     },
     Condition {
-        subject: ConditionSubject,
+        about: String,
         state: ConditionState,
         note: Option<String>,
         expires_at_ms: i64,
     },
     Found {
-        taxon: String,
-        common: Option<String>,
-        count: Option<u32>,
-    },
-    Access {
-        entrance: Option<AccessEntrance>,
-        toilet: Option<bool>,
+        scientific_name: String,
+        vernacular_name: Option<String>,
+        individual_count: Option<u32>,
+        event_date: Option<String>,
+        embed: Option<String>,
         note: Option<String>,
     },
-    Review {
+    Facts {
+        tags: HashMap<String, String>,
+        note: Option<String>,
+    },
+    Rating {
         rating: u8,
         text: Option<String>,
     },
@@ -177,10 +185,9 @@ pub enum TypedPostContent {
 /// One typed post read back (its newest version).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct TypedPost {
-    /// The versionless reference, `pubky://<author>/pub/maps/v1/posts/<postId>`: the post's
-    /// address, by which every source of it is merged.
+    /// The versionless reference, `pubky://<author>/pub/{maps|social}/v1/posts/<postId>`.
     pub uri: String,
-    /// The version's storage path, `/pub/maps/v1/posts/<postId>/<editId>.json`.
+    /// The version's storage path, `/pub/{maps|social}/v1/posts/<postId>/<editId>.json`.
     pub path: String,
     pub author: String,
     pub id: String,
@@ -189,53 +196,50 @@ pub struct TypedPost {
     pub created_at_ms: i64,
     /// The place link the post is about (or, for `found`, where it was found).
     pub parent: String,
+    /// Optional embedded species URI on `found` (for example a Wikidata page).
+    pub embed: Option<String>,
     pub place: TypedPlace,
     pub content: TypedPostContent,
 }
 
-/// The user's typed posts, newest first, and how many folders held no readable one.
+/// The user's typed posts, newest first, and how many `maps` folders held no readable one.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct TypedPostScan {
     pub posts: Vec<TypedPost>,
     pub unreadable: u32,
 }
 
-/// How long a condition of `subject` stays current when the user does not choose, in ms.
+/// How long a condition about `about` (`key=value`) stays current when the user does not choose, in ms.
 #[uniffi::export]
-pub fn condition_default_lifetime_ms(subject: ConditionSubject) -> i64 {
-    spec_subject(subject)
-        .default_lifetime_micros()
-        .map_or(7 * 24 * 3_600_000, |micros| micros / 1000)
+pub fn condition_default_lifetime_ms(about: String) -> i64 {
+    let trimmed = frozen_trim(&about);
+    default_condition_lifetime_days(trimmed) * 86_400_000
 }
 
 /// The place link a `found` post at `spot` gets, for the place `place`: the place's own link,
-/// or a `geo:` point. Shown before posting, so the user sees what is published.
+/// or a `geo:` point without `;u=`. Shown before posting, so the user sees what is published.
 #[uniffi::export]
 pub fn found_spot_uri(place: String, spot: FoundSpot) -> Result<String, CoreError> {
     match spot {
         FoundSpot::Place => {
             let link = normalize_place_uri(place)?;
             // A way or relation is an area; a node is a point, and its link names it exactly.
-            match MapsPlaceLink::parse(&link) {
-                Ok(MapsPlaceLink::OsmElement { element, .. })
-                    if element != specs::MapsOsmElement::Node =>
-                {
-                    Ok(link)
-                }
+            match parse_osm_url(&link) {
+                Some((OsmObject::Way | OsmObject::Relation, _)) => Ok(link),
                 _ => Err(CoreError::validation(
                     "a find is placed at a mapped area or a rounded point, not at a link that names a point",
                 )),
             }
         }
-        FoundSpot::Coarse { lat, lon } => specs::coarse_geo_uri(lat, lon)
-            .ok_or_else(|| CoreError::validation("not a point on the map")),
-        FoundSpot::Exact { lat, lon } => geo_place_uri(lat, lon, 5),
+        FoundSpot::Coarse { lat, lon } => coarse_geo_uri(lat, lon).map_err(CoreError::validation),
+        FoundSpot::Exact { lat, lon } => exact_geo_uri(lat, lon).map_err(CoreError::validation),
     }
 }
 
 /// Builds a typed post about `place` (the app's normalised place link) by `author`, its id
-/// minted now: the path under `/pub/maps/v1/posts/`, the reference and the JSON to PUT. Pure:
-/// the app queues it and `put_typed_post`s it later, to the same path.
+/// minted now: the path under `/pub/maps/v1/posts/` (or `/pub/social/v1/posts/` for `Rating`),
+/// the reference and the JSON to PUT. Pure: the app queues it and `put_typed_post`s it later,
+/// to the same path.
 #[uniffi::export]
 pub fn build_typed_post(
     author: String,
@@ -244,77 +248,170 @@ pub fn build_typed_post(
 ) -> Result<BuiltObject, CoreError> {
     let owner = PubkyId::try_from(author.as_str())
         .map_err(|e| CoreError::validation(format!("author: {e}")))?;
-    let post = typed_post_of(place, draft)?;
-    let minted = post
-        .create_version(&owner, None)
-        .map_err(CoreError::validation)?;
-    let json =
-        serde_json::to_string(&post).map_err(|e| CoreError::internal(format!("JSON: {e}")))?;
-    Ok(BuiltObject {
-        uri: typed_post_uri(&author, &minted.id),
-        id: minted.id,
-        edit_id: Some(minted.edit_id),
-        path: minted.path,
-        json,
-    })
+    match draft {
+        TypedPostDraft::Rating { rating, text } => {
+            let post = PubkySocialPost::new_rating(
+                normalize_place_uri(place)?,
+                i64::from(rating),
+                text,
+                Vec::new(),
+            );
+            post.validate(None, &PUB_CTX)
+                .map_err(CoreError::validation)?;
+            post.check_references(&PUB_CTX, Some(&owner))
+                .map_err(CoreError::validation)?;
+            let minted = post
+                .create_version(Root::Pub, &owner, None)
+                .map_err(CoreError::validation)?;
+            let json = serde_json::to_string(&post)
+                .map_err(|e| CoreError::internal(format!("JSON: {e}")))?;
+            Ok(BuiltObject {
+                uri: social_post_uri(&author, &minted.id),
+                id: minted.id,
+                edit_id: Some(minted.edit_id),
+                path: minted.path,
+                json,
+            })
+        }
+        other => {
+            let post = maps_post_of(place, other)?;
+            let minted = pubky_maps_specs::create_version(&post, Root::Pub, &owner, None)
+                .map_err(CoreError::validation)?;
+            let json = serde_json::to_string(&post)
+                .map_err(|e| CoreError::internal(format!("JSON: {e}")))?;
+            Ok(BuiltObject {
+                uri: pubky_maps_specs::post_uri(&owner, Root::Pub, &minted.id),
+                id: minted.id,
+                edit_id: Some(minted.edit_id),
+                path: minted.path,
+                json,
+            })
+        }
+    }
 }
 
 /// Reads one stored typed post version: `version_uri` is
-/// `pubky://<author>/pub/maps/v1/posts/<postId>/<editId>.json`, `bytes` what is stored there.
-/// Every rule of the `maps` kinds is checked; a post that breaks one is refused.
+/// `pubky://<author>/pub/maps/v1/posts/<postId>/<editId>.json` or a social `rating` under
+/// `/pub/social/v1/posts/<postId>/<editId>.json`, `bytes` what is stored there. Every rule of the
+/// specs is checked; old-format posts and unsupported kinds are refused.
 #[uniffi::export]
 pub fn read_typed_post(version_uri: String, bytes: Vec<u8>) -> Result<TypedPost, CoreError> {
-    let read =
-        NamespacedPost::from_path_and_bytes(&version_uri, &bytes).map_err(CoreError::validation)?;
-    let author = read
-        .owner
-        .as_ref()
-        .map(ToString::to_string)
-        .ok_or_else(|| CoreError::validation("a typed post is read by its pubky:// address"))?;
-    if read.namespace != MAPS_NAMESPACE || read.root != Root::Pub {
-        return Err(CoreError::validation("not a typed post"));
+    let parsed = parse_version_uri(&version_uri)
+        .ok_or_else(|| CoreError::validation("not a typed post version address"))?;
+    let created_micros = validate_timestamp_id_format(&parsed.id).map_err(CoreError::validation)?;
+    match parsed.folder {
+        PostFolder::Maps => {
+            let post = read_maps_version(&bytes, &parsed.id, Root::Pub, &parsed.owner)
+                .map_err(CoreError::validation)?;
+            let parent = post
+                .parent
+                .clone()
+                .ok_or_else(|| CoreError::validation("a typed post names its place"))?;
+            let place = parse_typed_place(&parent);
+            let embed = post.embed.clone();
+            let content = maps_content_of(&post, created_micros)?;
+            Ok(TypedPost {
+                uri: typed_post_uri(&parsed.author, &parsed.id),
+                path: parsed.path,
+                author: parsed.author,
+                id: parsed.id,
+                edit_id: parsed.edit_id,
+                created_at_ms: created_micros / 1000,
+                parent,
+                embed,
+                place,
+                content,
+            })
+        }
+        PostFolder::Social => {
+            let decoded = decode_social_rating(&parsed.owner, &parsed.author, &parsed.id, &bytes)?;
+            let place = parse_typed_place(&decoded.raw_parent);
+            Ok(TypedPost {
+                uri: decoded.uri,
+                path: parsed.path,
+                author: parsed.author,
+                id: parsed.id,
+                edit_id: parsed.edit_id,
+                created_at_ms: decoded.created_at_ms,
+                parent: decoded.raw_parent,
+                embed: None,
+                place,
+                content: TypedPostContent::Rating {
+                    rating: decoded.rating,
+                    text: decoded.text,
+                },
+            })
+        }
     }
-    let NamespacedPostBody::Maps(post) = &read.body else {
-        return Err(CoreError::validation("not a typed post"));
-    };
-    let created_micros =
-        specs::validate_timestamp_id_format(&read.id).map_err(CoreError::validation)?;
-    let parent = post
+}
+
+struct DecodedSocialRating {
+    uri: String,
+    place: String,
+    raw_parent: String,
+    rating: u8,
+    text: Option<String>,
+    created_at_ms: i64,
+}
+
+fn decode_social_rating(
+    owner: &PubkyId,
+    author: &str,
+    id: &str,
+    bytes: &[u8],
+) -> Result<DecodedSocialRating, CoreError> {
+    let created_micros = validate_timestamp_id_format(id).map_err(CoreError::validation)?;
+    let post: PubkySocialPost =
+        serde_json::from_slice(bytes).map_err(|e| CoreError::validation(format!("JSON: {e}")))?;
+    post.validate(Some(id), &PUB_CTX)
+        .map_err(CoreError::validation)?;
+    post.check_references(&PUB_CTX, Some(owner))
+        .map_err(CoreError::validation)?;
+    if post.kind != PubkySocialPostKind::Rating {
+        return Err(CoreError::validation("not a rating post"));
+    }
+    let raw_parent = post
         .parent
         .clone()
-        .ok_or_else(|| CoreError::validation("a typed post names its place"))?;
-    let place = match MapsPlaceLink::parse(&parent).map_err(CoreError::validation)? {
-        MapsPlaceLink::Geo {
-            lat,
-            lon,
-            uncertainty_m,
-        } => TypedPlace::Geo {
-            lat,
-            lon,
-            uncertainty_m,
-        },
-        MapsPlaceLink::OsmElement { element, id } => TypedPlace::Osm {
-            element: match element {
-                specs::MapsOsmElement::Node => OsmElement::Node,
-                specs::MapsOsmElement::Way => OsmElement::Way,
-                specs::MapsOsmElement::Relation => OsmElement::Relation,
-            },
-            id,
-        },
-        _ => TypedPlace::Other,
-    };
-    let content = content_of(post, created_micros)?;
-    let path = specs::MapsPost::create_path_in(&read.id, &read.edit_id, read.label.as_deref());
-    Ok(TypedPost {
-        uri: typed_post_uri(&author, &read.id),
-        path,
-        author,
-        id: read.id,
-        edit_id: read.edit_id,
-        created_at_ms: created_micros / 1000,
-        parent,
+        .ok_or_else(|| CoreError::validation("rating posts must name a place"))?;
+    if !may_be_map_place(&raw_parent) {
+        return Err(CoreError::validation("rating parent is not a map place"));
+    }
+    let place = normalize_place_uri(raw_parent.clone())?;
+    let rating_doc: PubkySocialRatingContent = serde_json::from_str(&post.content)
+        .map_err(|e| CoreError::validation(format!("rating content: {e}")))?;
+    let rating = u8::try_from(rating_doc.rating)
+        .ok()
+        .filter(|r| (1..=10).contains(r))
+        .ok_or_else(|| CoreError::validation("rating out of range"))?;
+    Ok(DecodedSocialRating {
+        uri: social_post_uri(author, id),
         place,
-        content,
+        raw_parent,
+        rating,
+        text: rating_doc.text,
+        created_at_ms: created_micros / 1000,
+    })
+}
+
+/// Reads a stored social `rating` post about a map place for [`crate::core::CollectionScan`],
+/// returning `None` for other post kinds, non-place ratings, or invalid posts.
+pub(crate) fn rating_post_of(
+    author: &str,
+    id: &str,
+    edit_id: &str,
+    json: &str,
+) -> Option<crate::core::ScannedRating> {
+    let owner = PubkyId::try_from(author).ok()?;
+    let decoded = decode_social_rating(&owner, author, id, json.as_bytes()).ok()?;
+    Some(crate::core::ScannedRating {
+        id: id.to_string(),
+        edit_id: edit_id.to_string(),
+        uri: decoded.uri,
+        place: decoded.place,
+        rating: decoded.rating,
+        text: decoded.text,
+        at: decoded.created_at_ms,
     })
 }
 
@@ -322,155 +419,308 @@ fn typed_post_uri(author: &str, id: &str) -> String {
     format!("pubky://{author}{TYPED_POSTS_DIR}{id}")
 }
 
-fn spec_subject(subject: ConditionSubject) -> specs::MapsConditionSubject {
-    use specs::MapsConditionSubject as S;
-    match subject {
-        ConditionSubject::Water => S::Water,
-        ConditionSubject::Toilet => S::Toilet,
-        ConditionSubject::Trail => S::Trail,
-        ConditionSubject::Bench => S::Bench,
-        ConditionSubject::Shelter => S::Shelter,
-        ConditionSubject::Other => S::Other,
-    }
+fn social_post_uri(author: &str, id: &str) -> String {
+    format!("pubky://{author}{SOCIAL_POSTS_DIR}{id}")
 }
 
-fn typed_post_of(place: String, draft: TypedPostDraft) -> Result<MapsPost, CoreError> {
-    use specs::{MapsConditionState as St, MapsEntrance as E, MapsPaymentMethod as M};
+fn parse_typed_place(parent: &str) -> TypedPlace {
+    if let Some((element, id)) = parse_osm_url(parent) {
+        let element = match element {
+            OsmObject::Node => OsmElement::Node,
+            OsmObject::Way => OsmElement::Way,
+            OsmObject::Relation => OsmElement::Relation,
+            _ => return TypedPlace::Other,
+        };
+        return TypedPlace::Osm { element, id };
+    }
+    if let Some((lat, lon)) = parse_geo_coords(parent) {
+        return TypedPlace::Geo { lat, lon };
+    }
+    TypedPlace::Other
+}
+
+fn parse_geo_coords(uri: &str) -> Option<(f64, f64)> {
+    if !is_geo_uri(uri) {
+        return None;
+    }
+    let coords = uri.strip_prefix("geo:")?;
+    let (lat, lon) = coords.split_once(',')?;
+    let lat: f64 = lat.parse().ok()?;
+    let lon: f64 = lon.parse().ok()?;
+    Some((lat, lon))
+}
+
+fn normalize_species_embed(embed: Option<String>) -> Result<Option<String>, CoreError> {
+    let Some(raw) = embed else {
+        return Ok(None);
+    };
+    let trimmed = frozen_trim(&raw);
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let candidate = canonical_wikidata_url(trimmed).unwrap_or_else(|| trimmed.to_string());
+    canonicalize_universal(&candidate)
+        .map(Some)
+        .map_err(|()| CoreError::validation(format!("not a usable species link: {trimmed}")))
+}
+
+fn canonical_wikidata_url(input: &str) -> Option<String> {
+    let rest = input
+        .strip_prefix("https://")
+        .or_else(|| input.strip_prefix("http://"))?;
+    let rest = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    let (host, path) = rest.split_once('/')?;
+    if !matches!(
+        host.to_ascii_lowercase().as_str(),
+        "wikidata.org" | "www.wikidata.org" | "m.wikidata.org"
+    ) {
+        return None;
+    }
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let qid = path.strip_prefix("wiki/")?;
+    let digits = qid.strip_prefix('Q').or_else(|| qid.strip_prefix('q'))?;
+    if digits.is_empty() || digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(format!("https://www.wikidata.org/wiki/Q{digits}"))
+}
+
+fn maps_post_of(place: String, draft: TypedPostDraft) -> Result<MapsPost, CoreError> {
     Ok(match draft {
-        TypedPostDraft::Paid { method } => {
-            let method = match method {
-                PaidMethod::Lightning => M::Lightning,
-                PaidMethod::Onchain => M::Onchain,
-                PaidMethod::Both => M::Both,
-            };
-            MapsPost::new_paid(method, None, normalize_place_uri(place)?)
+        TypedPostDraft::Payment {
+            accepted,
+            methods,
+            note,
+        } => {
+            let methods = methods
+                .into_iter()
+                .map(|method| match method {
+                    PaymentMethod::Lightning => SpecPaymentMethod::Lightning,
+                    PaymentMethod::LightningContactless => SpecPaymentMethod::LightningContactless,
+                    PaymentMethod::Onchain => SpecPaymentMethod::Onchain,
+                })
+                .collect();
+            MapsPost::new_payment(
+                normalize_place_uri(place)?,
+                accepted,
+                methods,
+                note,
+                None,
+                Vec::new(),
+            )
         }
         TypedPostDraft::Condition {
-            subject,
+            about,
             state,
             note,
             expires_at_ms,
         } => {
-            let state = match state {
-                ConditionState::Ok => St::Ok,
-                ConditionState::Closed => St::Closed,
-                ConditionState::Dirty => St::Dirty,
-                ConditionState::Broken => St::Broken,
-                ConditionState::Dry => St::Dry,
+            let about = frozen_trim(&about).to_string();
+            let expires_at = match expires_at_ms {
+                Some(ms) => ms.saturating_mul(1000),
+                None => {
+                    let days = default_condition_lifetime_days(&about);
+                    mint_timestamp_micros().saturating_add(days * 86_400_000_000)
+                }
             };
             MapsPost::new_condition(
-                spec_subject(subject),
-                state,
-                note,
-                expires_at_ms.map(|ms| ms.saturating_mul(1000)),
                 normalize_place_uri(place)?,
+                about,
+                spec_condition_state(state),
+                expires_at,
+                note,
+                None,
+                Vec::new(),
             )
         }
         TypedPostDraft::Found {
-            taxon,
-            common,
-            count,
+            scientific_name,
+            vernacular_name,
+            individual_count,
+            event_date,
+            embed,
+            note,
             spot,
         } => MapsPost::new_found(
-            taxon,
-            common,
-            count.map(i64::from),
             found_spot_uri(place, spot)?,
-        ),
-        TypedPostDraft::Access {
-            entrance,
-            toilet,
+            normalize_species_embed(embed)?,
+            scientific_name,
+            vernacular_name,
+            individual_count.map(i64::from),
+            event_date,
             note,
-        } => {
-            let entrance = entrance.map(|entrance| match entrance {
-                AccessEntrance::StepFree => E::StepFree,
-                AccessEntrance::Steps => E::Steps,
-                AccessEntrance::Ramp => E::Ramp,
-            });
-            MapsPost::new_access(entrance, toilet, note, normalize_place_uri(place)?)
+            Vec::new(),
+        ),
+        TypedPostDraft::Facts { tags, note } => {
+            let tags: BTreeMap<String, String> = tags.into_iter().collect();
+            MapsPost::new_facts(normalize_place_uri(place)?, tags, note, None, Vec::new())
         }
-        TypedPostDraft::Review { rating, text } => {
-            MapsPost::new_review(i64::from(rating), text, normalize_place_uri(place)?)
+        TypedPostDraft::Rating { .. } => {
+            return Err(CoreError::internal("rating uses social post builder"));
         }
     })
 }
 
-fn content_of(post: &MapsPost, created_micros: i64) -> Result<TypedPostContent, CoreError> {
-    use specs::MapsPaymentMethod as M;
-    use specs::{MapsConditionState as St, MapsConditionSubject as S, MapsEntrance as E};
+fn spec_condition_state(state: ConditionState) -> SpecConditionState {
+    match state {
+        ConditionState::Ok => SpecConditionState::Ok,
+        ConditionState::Closed => SpecConditionState::Closed,
+        ConditionState::Dirty => SpecConditionState::Dirty,
+        ConditionState::Broken => SpecConditionState::Broken,
+        ConditionState::Dry => SpecConditionState::Dry,
+        ConditionState::Blocked => SpecConditionState::Blocked,
+        ConditionState::Muddy => SpecConditionState::Muddy,
+        ConditionState::Icy => SpecConditionState::Icy,
+        ConditionState::Snow => SpecConditionState::Snow,
+    }
+}
+
+fn maps_content_of(post: &MapsPost, created_micros: i64) -> Result<TypedPostContent, CoreError> {
     let unknown = || CoreError::validation("a typed post with a value this version does not know");
-    Ok(match post.document().map_err(CoreError::validation)? {
-        MapsDocument::Paid(doc) => TypedPostContent::Paid {
-            method: match doc.method {
-                M::Lightning => PaidMethod::Lightning,
-                M::Onchain => PaidMethod::Onchain,
-                M::Both => PaidMethod::Both,
-                _ => return Err(unknown()),
-            },
-            at_ms: doc.at.unwrap_or(created_micros) / 1000,
-        },
-        MapsDocument::Condition(doc) => TypedPostContent::Condition {
-            subject: match doc.subject {
-                S::Water => ConditionSubject::Water,
-                S::Toilet => ConditionSubject::Toilet,
-                S::Trail => ConditionSubject::Trail,
-                S::Bench => ConditionSubject::Bench,
-                S::Shelter => ConditionSubject::Shelter,
-                S::Other => ConditionSubject::Other,
-                _ => return Err(unknown()),
-            },
-            state: match doc.state {
-                St::Ok => ConditionState::Ok,
-                St::Closed => ConditionState::Closed,
-                St::Dirty => ConditionState::Dirty,
-                St::Broken => ConditionState::Broken,
-                St::Dry => ConditionState::Dry,
-                _ => return Err(unknown()),
-            },
-            note: doc.note,
-            expires_at_ms: doc.expires_at / 1000,
-        },
-        MapsDocument::Found(doc) => TypedPostContent::Found {
-            taxon: doc.taxon,
-            common: doc.common,
-            count: doc.count.and_then(|count| u32::try_from(count).ok()),
-        },
-        MapsDocument::Access(doc) => TypedPostContent::Access {
-            entrance: match doc.entrance {
-                None => None,
-                Some(E::StepFree) => Some(AccessEntrance::StepFree),
-                Some(E::Steps) => Some(AccessEntrance::Steps),
-                Some(E::Ramp) => Some(AccessEntrance::Ramp),
-                Some(_) => return Err(unknown()),
-            },
-            toilet: doc.toilet,
-            note: doc.note,
-        },
-        MapsDocument::Review(doc) => TypedPostContent::Review {
-            rating: u8::try_from(doc.rating).map_err(|_| unknown())?,
-            text: doc.text,
-        },
-        _ => return Err(unknown()),
+    match post.kind {
+        MapsPostKind::Payment => {
+            let doc = post.as_payment().ok_or_else(unknown)?;
+            let mut methods = Vec::with_capacity(doc.methods.len());
+            for method in doc.methods {
+                methods.push(match method {
+                    SpecPaymentMethod::Lightning => PaymentMethod::Lightning,
+                    SpecPaymentMethod::LightningContactless => PaymentMethod::LightningContactless,
+                    SpecPaymentMethod::Onchain => PaymentMethod::Onchain,
+                    SpecPaymentMethod::Unknown(_) => return Err(unknown()),
+                });
+            }
+            Ok(TypedPostContent::Payment {
+                accepted: doc.accepted,
+                methods,
+                note: doc.note,
+                at_ms: doc.observed_at.unwrap_or(created_micros) / 1000,
+            })
+        }
+        MapsPostKind::Condition => {
+            let doc = post.as_condition().ok_or_else(unknown)?;
+            let state = match doc.state {
+                SpecConditionState::Ok => ConditionState::Ok,
+                SpecConditionState::Closed => ConditionState::Closed,
+                SpecConditionState::Dirty => ConditionState::Dirty,
+                SpecConditionState::Broken => ConditionState::Broken,
+                SpecConditionState::Dry => ConditionState::Dry,
+                SpecConditionState::Blocked => ConditionState::Blocked,
+                SpecConditionState::Muddy => ConditionState::Muddy,
+                SpecConditionState::Icy => ConditionState::Icy,
+                SpecConditionState::Snow => ConditionState::Snow,
+                SpecConditionState::Unknown(_) => return Err(unknown()),
+            };
+            Ok(TypedPostContent::Condition {
+                about: doc.about,
+                state,
+                note: doc.note,
+                expires_at_ms: doc.expires_at / 1000,
+            })
+        }
+        MapsPostKind::Found => {
+            let doc = post.as_found().ok_or_else(unknown)?;
+            Ok(TypedPostContent::Found {
+                scientific_name: doc.scientific_name,
+                vernacular_name: doc.vernacular_name,
+                individual_count: doc.individual_count.and_then(|c| u32::try_from(c).ok()),
+                event_date: doc.event_date,
+                embed: post.embed.clone(),
+                note: doc.note,
+            })
+        }
+        MapsPostKind::Facts => {
+            let doc = post.as_facts().ok_or_else(unknown)?;
+            Ok(TypedPostContent::Facts {
+                tags: doc.tags.into_iter().collect(),
+                note: doc.note,
+            })
+        }
+        MapsPostKind::Hazard | MapsPostKind::Route | MapsPostKind::Unknown(_) => Err(unknown()),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PostFolder {
+    Maps,
+    Social,
+}
+
+impl PostFolder {
+    fn dir(self) -> &'static str {
+        match self {
+            Self::Maps => TYPED_POSTS_DIR,
+            Self::Social => SOCIAL_POSTS_DIR,
+        }
+    }
+}
+
+struct ParsedVersionUri {
+    author: String,
+    owner: PubkyId,
+    folder: PostFolder,
+    id: String,
+    edit_id: String,
+    path: String,
+}
+
+fn parse_version_uri(uri: &str) -> Option<ParsedVersionUri> {
+    let rest = uri.strip_prefix("pubky://")?;
+    let (key, raw_path) = rest.split_once('/')?;
+    let owner = PubkyId::try_from(key).ok()?;
+    if owner.to_string() != key {
+        return None;
+    }
+    let path = format!("/{raw_path}");
+    let (folder, tail) = if let Some(tail) = path.strip_prefix(TYPED_POSTS_DIR) {
+        (PostFolder::Maps, tail)
+    } else {
+        (PostFolder::Social, path.strip_prefix(SOCIAL_POSTS_DIR)?)
+    };
+    let (id, file) = tail.split_once('/')?;
+    let stem = file.strip_suffix(".json")?;
+    let edit_id = stem.split_once('-').map_or(stem, |(edit, _)| edit);
+    if file.contains('/')
+        || stem.contains(['?', '#', '%'])
+        || validate_timestamp_id_format(id).is_err()
+        || validate_timestamp_id_format(edit_id).is_err()
+    {
+        return None;
+    }
+    Some(ParsedVersionUri {
+        author: key.to_string(),
+        owner,
+        folder,
+        id: id.to_string(),
+        edit_id: edit_id.to_string(),
+        path,
     })
 }
 
-/// The post id of a post folder path (`/pub/maps/v1/posts/<id>/`), if it is one.
-fn folder_id(path: &str) -> Option<String> {
-    let id = path.strip_prefix(TYPED_POSTS_DIR)?.strip_suffix('/')?;
-    specs::validate_timestamp_id_format(id).ok()?;
+/// The folder, author and post id of an exact typed post version address.
+fn typed_version_post(uri: &str) -> Option<(PostFolder, String, String)> {
+    let parsed = parse_version_uri(uri)?;
+    Some((parsed.folder, parsed.author, parsed.id))
+}
+
+/// The post id of a post folder path under `dir` (`<dir><id>/`).
+fn folder_id(dir: &str, path: &str) -> Option<String> {
+    let id = path.strip_prefix(dir)?.strip_suffix('/')?;
+    validate_timestamp_id_format(id).ok()?;
     Some(id.to_string())
 }
 
-/// The post id of a typed post reference or version path of `author`.
-fn own_post_id(author: &str, uri: &str) -> Result<String, CoreError> {
-    let prefix = format!("pubky://{author}{TYPED_POSTS_DIR}");
-    let rest = uri
-        .strip_prefix(&prefix)
-        .or_else(|| uri.strip_prefix(TYPED_POSTS_DIR))
-        .ok_or_else(|| CoreError::validation("not one of your typed posts"))?;
-    let id = rest.split('/').next().unwrap_or_default();
-    specs::validate_timestamp_id_format(id).map_err(CoreError::validation)?;
-    Ok(id.to_string())
+/// The folder and post id of a typed post reference or version path of `author`.
+fn own_post_target(author: &str, uri: &str) -> Result<(PostFolder, String), CoreError> {
+    for folder in [PostFolder::Maps, PostFolder::Social] {
+        let dir = folder.dir();
+        let prefix = format!("pubky://{author}{dir}");
+        if let Some(rest) = uri.strip_prefix(&prefix).or_else(|| uri.strip_prefix(dir)) {
+            let id = rest.split('/').next().unwrap_or_default();
+            validate_timestamp_id_format(id).map_err(CoreError::validation)?;
+            return Ok((folder, id.to_string()));
+        }
+    }
+    Err(CoreError::validation("not one of your typed posts"))
 }
 
 /// Most typed posts a scan reads.
@@ -535,61 +785,8 @@ impl TypedPostFolder for PublicTypedPosts {
     }
 }
 
-/// The largest typed post version read from another user's homeserver: its document is at most
-/// 2000 code points (up to 8000 bytes, escaped at most 6 per byte in JSON), its envelope small.
+/// The largest typed post version read from another user's homeserver.
 const MAX_TYPED_POST_BYTES: usize = 64 * 1024;
-
-/// Whether `uri` is exactly the address of a typed post version:
-/// `pubky://<pubky>/pub/maps/v1/posts/<postId>/<editId>[-<label>].json`, nothing before, between
-/// or after. Checked before any request, so an indexer cannot send the app to another file.
-fn is_typed_version_address(uri: &str) -> bool {
-    let Some(rest) = uri.strip_prefix("pubky://") else {
-        return false;
-    };
-    let Some((key, path)) = rest.split_once('/') else {
-        return false;
-    };
-    if pubky::PublicKey::try_from(key)
-        .map(|k| k.z32())
-        .ok()
-        .as_deref()
-        != Some(key)
-    {
-        return false;
-    }
-    let Some(tail) = format!("/{path}")
-        .strip_prefix(TYPED_POSTS_DIR)
-        .map(str::to_string)
-    else {
-        return false;
-    };
-    let Some((id, file)) = tail.split_once('/') else {
-        return false;
-    };
-    let Some(stem) = file.strip_suffix(".json") else {
-        return false;
-    };
-    let edit = stem.split_once('-').map_or(stem, |(edit, _)| edit);
-    !file.contains('/')
-        && !stem.contains(['?', '#', '%'])
-        && specs::validate_timestamp_id_format(id).is_ok()
-        && specs::validate_timestamp_id_format(edit).is_ok()
-}
-
-/// The author and post id of an exact typed post version address ([`is_typed_version_address`]).
-fn typed_version_post(uri: &str) -> Option<(String, String)> {
-    if !is_typed_version_address(uri) {
-        return None;
-    }
-    let rest = uri.strip_prefix("pubky://")?;
-    let (author, path) = rest.split_once('/')?;
-    let id = format!("/{path}")
-        .strip_prefix(TYPED_POSTS_DIR)?
-        .split('/')
-        .next()?
-        .to_string();
-    Some((author.to_string(), id))
-}
 
 /// The folders a user's follows are in: the specs' `social/v1` one and pubky.app's older one.
 const FOLLOW_DIRS: [&str; 2] = ["/pub/social/v1/follows/", "/pub/pubky.app/follows/"];
@@ -604,15 +801,35 @@ fn followed_of(path: &str) -> Option<String> {
     pubky::PublicKey::try_from(key).ok().map(|key| key.z32())
 }
 
-/// The newest `limit` typed posts of `author` in `folder`, newest first: the newest version of
-/// each post folder, read and checked. A version that is not a valid typed post is counted in
-/// `unreadable` and left out.
+/// The newest `limit` typed posts of `author` in `folder` (`maps` posts plus social `rating`
+/// posts), newest first. Invalid or old-format `maps` folders are counted in `unreadable` and
+/// skipped; non-rating posts in `/pub/social/v1/posts/` are simply skipped.
 pub(crate) async fn scan_typed_posts<F: TypedPostFolder>(
     folder: F,
     author: &str,
     limit: u32,
 ) -> Result<TypedPostScan, CoreError> {
     let limit = limit.clamp(1, MAX_TYPED_POSTS) as usize;
+    let maps_ids = list_post_ids(&folder, TYPED_POSTS_DIR, limit).await?;
+    let (mut posts, unreadable) =
+        read_folder_posts(&folder, PostFolder::Maps, author, &maps_ids, limit).await?;
+
+    let social_limit = MAX_SOCIAL_SCAN_FOLDERS.max(limit);
+    let social_ids = list_post_ids(&folder, SOCIAL_POSTS_DIR, social_limit).await?;
+    let (ratings, _) =
+        read_folder_posts(&folder, PostFolder::Social, author, &social_ids, limit).await?;
+    posts.extend(ratings);
+    // By id, not by `created_at_ms`: the id counts microseconds, so two posts of one millisecond keep their order.
+    posts.sort_by(|a, b| b.id.cmp(&a.id));
+    posts.truncate(limit);
+    Ok(TypedPostScan { posts, unreadable })
+}
+
+async fn list_post_ids<F: TypedPostFolder>(
+    folder: &F,
+    dir: &str,
+    limit: usize,
+) -> Result<Vec<String>, CoreError> {
     let mut ids = Vec::new();
     let mut options = ListOptions {
         cursor: None,
@@ -621,7 +838,7 @@ pub(crate) async fn scan_typed_posts<F: TypedPostFolder>(
         shallow: true,
     };
     loop {
-        let page = match folder.list(TYPED_POSTS_DIR, &options).await {
+        let page = match folder.list(dir, &options).await {
             Ok(page) => page,
             Err(CoreError::NotFound { .. }) => break,
             Err(other) => return Err(other),
@@ -629,14 +846,24 @@ pub(crate) async fn scan_typed_posts<F: TypedPostFolder>(
         if page.entries.is_empty() {
             break;
         }
-        ids.extend(page.entries.iter().filter_map(|e| folder_id(&e.path)));
+        ids.extend(page.entries.iter().filter_map(|e| folder_id(dir, &e.path)));
         if ids.len() >= limit || page.next_cursor.is_none() {
             break;
         }
         options.cursor = page.next_cursor;
     }
     ids.truncate(limit);
-    let mut posts = Vec::with_capacity(ids.len());
+    Ok(ids)
+}
+
+async fn read_folder_posts<F: TypedPostFolder>(
+    folder: &F,
+    kind: PostFolder,
+    author: &str,
+    ids: &[String],
+    limit: usize,
+) -> Result<(Vec<TypedPost>, u32), CoreError> {
+    let mut posts = Vec::new();
     let mut unreadable = 0;
     for chunk in ids.chunks(PARALLEL_READS) {
         let mut reads = tokio::task::JoinSet::new();
@@ -644,7 +871,7 @@ pub(crate) async fn scan_typed_posts<F: TypedPostFolder>(
             let folder = folder.clone();
             let id = id.clone();
             let author = author.to_string();
-            reads.spawn(async move { (index, newest_version(&folder, &author, &id).await) });
+            reads.spawn(async move { (index, newest_version(&folder, kind, &author, &id).await) });
         }
         let mut done = Vec::with_capacity(chunk.len());
         while let Some(joined) = reads.join_next().await {
@@ -653,21 +880,28 @@ pub(crate) async fn scan_typed_posts<F: TypedPostFolder>(
         done.sort_by_key(|(index, _)| *index);
         for (_, read) in done {
             match read? {
-                Some(post) => posts.push(post),
-                None => unreadable += 1,
+                Some(post) => {
+                    posts.push(post);
+                    if posts.len() >= limit {
+                        return Ok((posts, unreadable));
+                    }
+                }
+                None if kind == PostFolder::Maps => unreadable += 1,
+                None => {}
             }
         }
     }
-    Ok(TypedPostScan { posts, unreadable })
+    Ok((posts, unreadable))
 }
 
-/// The newest version of post `id`, `None` when its folder holds no valid typed post.
+/// The newest version of post `id` under `kind.dir()`, `None` when its folder holds no valid typed post.
 async fn newest_version<F: TypedPostFolder>(
     folder: &F,
+    kind: PostFolder,
     author: &str,
     id: &str,
 ) -> Result<Option<TypedPost>, CoreError> {
-    let dir = format!("{TYPED_POSTS_DIR}{id}/");
+    let dir = format!("{}{id}/", kind.dir());
     let options = ListOptions {
         cursor: None,
         limit: 10,
@@ -686,8 +920,6 @@ async fn newest_version<F: TypedPostFolder>(
         let bytes = match folder.read(&entry.path).await {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
-            // An oversized newest version is counted as unreadable without falling back to an older
-            // version or failing the rest of the scan.
             Err(CoreError::Validation { .. }) => return Ok(None),
             Err(other) => return Err(other),
         };
@@ -700,18 +932,16 @@ async fn newest_version<F: TypedPostFolder>(
 #[uniffi::export]
 impl PubkyMapsCore {
     /// Writes a typed post built by `build_typed_post` to the signed-in user's homeserver.
-    /// Refused (`Validation`) when the path is not a typed post's or this sign-in does not
-    /// allow typed posts (the user signs in again with typed posts switched on).
+    /// Refused (`Validation`) when the path/body is invalid or the session lacks the folder's
+    /// write capability (`/pub/maps/v1/posts/` for maps posts, `/pub/social/v1/posts/` for ratings).
     pub async fn put_typed_post(&self, path: String, json: String) -> Result<(), CoreError> {
         let inner = Arc::clone(&self.inner);
         self.run(async move {
             let session = inner.session()?;
             let author = session.public_key().z32();
-            own_post_id(&author, &path)?;
-            // The path and the body read back as one valid typed post of this user, so nothing
-            // else is ever written through here.
+            let (folder, _) = own_post_target(&author, &path)?;
             read_typed_post(format!("pubky://{author}{path}"), json.clone().into_bytes())?;
-            check_grant(&session).await?;
+            check_grant(&session, folder).await?;
             session
                 .storage()
                 .put(path.as_str(), json.into_bytes())
@@ -721,18 +951,45 @@ impl PubkyMapsCore {
         .await
     }
 
-    /// Deletes one of the user's typed posts (`pubky://<me>/pub/maps/v1/posts/<id>`, or a
-    /// version path): every version in its folder. A post that is gone is no error.
+    /// Deletes one of the user's typed posts (`pubky://<me>/pub/{maps|social}/v1/posts/<id>`, or
+    /// a version path): every version in its folder. Social posts are deleted here only when the
+    /// newest version is a `rating` (or the folder is already empty). A post that is gone is no error.
     pub async fn delete_typed_post(&self, uri: String) -> Result<(), CoreError> {
         let inner = Arc::clone(&self.inner);
         self.run(async move {
             let session = inner.session()?;
             let author = session.public_key().z32();
-            let id = own_post_id(&author, &uri)?;
-            check_grant(&session).await?;
+            let (folder, id) = own_post_target(&author, &uri)?;
+            check_grant(&session, folder).await?;
             let storage = session.storage();
-            let dir = format!("{TYPED_POSTS_DIR}{id}/");
-            // Listed again after each page is deleted: the deleted ones are gone from the listing.
+            if folder == PostFolder::Social {
+                let own_folder = OwnTypedPosts(storage.clone());
+                let dir = format!("{}{id}/", folder.dir());
+                let has_entries = match own_folder
+                    .list(
+                        &dir,
+                        &ListOptions {
+                            cursor: None,
+                            limit: 1,
+                            reverse: false,
+                            shallow: false,
+                        },
+                    )
+                    .await
+                {
+                    Ok(page) => !page.entries.is_empty(),
+                    Err(CoreError::NotFound { .. }) => false,
+                    Err(other) => return Err(other),
+                };
+                if has_entries
+                    && newest_version(&own_folder, PostFolder::Social, &author, &id)
+                        .await?
+                        .is_none()
+                {
+                    return Err(CoreError::validation("not a rating post"));
+                }
+            }
+            let dir = format!("{}{id}/", folder.dir());
             let options = ListOptions {
                 cursor: None,
                 limit: 100,
@@ -780,16 +1037,14 @@ impl PubkyMapsCore {
         .await
     }
 
-    /// The newest version of the typed post that `version_uri` names
-    /// (`pubky://<author>/pub/maps/v1/posts/<postId>/<editId>.json`, as an indexer names it), read
-    /// from its author's homeserver (its folder listed, the greatest edit read) and checked by the
-    /// specs: an indexer's word is trusted neither for what a post says nor for which version is
-    /// current. `NotFound` when the post is gone or holds no valid version.
+    /// The newest version of the typed post that `version_uri` names, read from its author's
+    /// homeserver and checked by the specs. `NotFound` when the post is gone or holds no valid
+    /// version.
     pub async fn read_public_typed_post(
         &self,
         version_uri: String,
     ) -> Result<TypedPost, CoreError> {
-        let Some((author, id)) = typed_version_post(&version_uri) else {
+        let Some((folder_kind, author, id)) = typed_version_post(&version_uri) else {
             return Err(CoreError::validation("not a typed post address"));
         };
         let pubky = self.inner.pubky.clone();
@@ -798,7 +1053,7 @@ impl PubkyMapsCore {
                 pubky,
                 user: author.clone(),
             };
-            newest_version(&folder, &author, &id)
+            newest_version(&folder, folder_kind, &author, &id)
                 .await?
                 .ok_or_else(|| CoreError::NotFound {
                     reason: "the typed post is gone".into(),
@@ -869,14 +1124,17 @@ impl PubkyMapsCore {
     }
 }
 
-async fn check_grant(session: &pubky::PubkySession) -> Result<(), CoreError> {
+async fn check_grant(session: &pubky::PubkySession, folder: PostFolder) -> Result<(), CoreError> {
     let info = crate::core::session_info_of(session).await;
-    if grants_typed_posts(info.capabilities) {
-        Ok(())
-    } else {
-        Err(CoreError::validation(
+    match folder {
+        PostFolder::Maps if grants_dir_write(&info.capabilities, TYPED_POSTS_DIR) => Ok(()),
+        PostFolder::Maps => Err(CoreError::validation(
             "this sign-in does not allow typed posts: sign in again with typed posts switched on",
-        ))
+        )),
+        PostFolder::Social if grants_social_posts(&info.capabilities) => Ok(()),
+        PostFolder::Social => Err(CoreError::validation(
+            "this sign-in does not allow writing posts",
+        )),
     }
 }
 

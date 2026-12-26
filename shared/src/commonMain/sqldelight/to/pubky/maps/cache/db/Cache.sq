@@ -73,6 +73,11 @@ CREATE TABLE place_label (
     name TEXT NOT NULL
 );
 
+-- Cover file URIs on the homeserver scheduled for deletion once a complete scan confirms nothing uses them.
+CREATE TABLE pending_cover_delete (
+    uri TEXT NOT NULL PRIMARY KEY
+);
+
 account:
 SELECT * FROM account LIMIT 1;
 
@@ -235,3 +240,37 @@ DELETE FROM nameless_place WHERE answered_at < :since OR answered_at > :until;
 
 deleteNamelessPlaces:
 DELETE FROM nameless_place;
+
+-- The signed-in user's own social rating posts under /pub/social/v1/posts/, so You lists and
+-- deletes them across restarts and with experimental typed posts switched off.
+CREATE TABLE own_rating (
+    uri TEXT NOT NULL PRIMARY KEY,
+    place TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    text TEXT,
+    created_at INTEGER NOT NULL
+);
+
+ownRatings:
+SELECT * FROM own_rating ORDER BY created_at DESC, uri;
+
+putOwnRating:
+INSERT OR REPLACE INTO own_rating(uri, place, rating, text, created_at) VALUES (?, ?, ?, ?, ?);
+
+deleteOwnRating:
+DELETE FROM own_rating WHERE uri = ?;
+
+deleteOwnRatings:
+DELETE FROM own_rating;
+
+pendingCoverDeletes:
+SELECT uri FROM pending_cover_delete;
+
+putPendingCoverDelete:
+INSERT OR REPLACE INTO pending_cover_delete(uri) VALUES (?);
+
+deletePendingCoverDelete:
+DELETE FROM pending_cover_delete WHERE uri = ?;
+
+deletePendingCoverDeletes:
+DELETE FROM pending_cover_delete;

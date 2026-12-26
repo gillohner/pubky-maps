@@ -1,21 +1,13 @@
 package to.pubky.maps.android
 
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -118,17 +110,7 @@ class MapLayersTest {
     private fun show(layers: Boolean = true) {
         compose.setContent {
             PubkyMapsTheme {
-                val dark = isSystemInDarkTheme()
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = false)
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     snackbarHostState = snackbars,
                     foragingCell = foragingCell,
                     foragingRegion = foragingRegion,
@@ -161,11 +143,7 @@ class MapLayersTest {
                         } else {
                             null
                         },
-                ) {
-                    Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-                        Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-                    }
-                }
+                )
             }
         }
     }

@@ -5,15 +5,12 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
@@ -349,26 +346,13 @@ class MapChromeScreenshotTest {
     ) {
         compose.setContent {
             PubkyMapsTheme {
-                val dark = isSystemInDarkTheme()
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = false)
-                            .first()
-                            .attribution,
+                PlaceholderMap(
                     mapUnavailable = mapUnavailable,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers = MapLayersUi(MapLayerChoice.atStart()),
                     controls = controls,
                     chrome = chrome,
-                ) {
-                    Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-                        Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-                    }
-                }
+                )
             }
         }
         compose.waitForIdle()

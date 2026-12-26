@@ -15,10 +15,11 @@ const val NODE = "https://www.openstreetmap.org/node/1"
 fun post(
     author: String,
     id: String,
-    content: TypedContent = TypedContent.Paid(PaidHow.Lightning, 1_000),
+    content: TypedContent = TypedContent.Paid(true, listOf(PaidHow.Lightning), at = 1_000),
     parent: String = NODE,
     at: Long = 1_000,
-) = TypedPostView("pubky://$author/pub/maps/v1/posts/$id", author, at, parent, content = content)
+    embed: String? = null,
+) = TypedPostView("pubky://$author/pub/maps/v1/posts/$id", author, at, parent, embed = embed, content = content)
 
 /** A [TypedPostReader] that answers from [posts] by author and records what it was asked. */
 class FakeTypedPostReader : TypedPostReader {

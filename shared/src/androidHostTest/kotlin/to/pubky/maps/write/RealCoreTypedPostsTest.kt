@@ -33,19 +33,27 @@ class RealCoreTypedPostsTest {
         }.let { core -> UniffiPubkyWrites { core } }
 
     @Test
-    fun everyKindIsAMapsPostAboutThePlace() {
+    fun everyKindBuildsUnderItsFolderAboutThePlace() {
         val drafts =
             listOf(
-                TypedDraft.Paid(PaidHow.Onchain),
-                TypedDraft.Condition(ConditionAbout.Shelter, ConditionIs.Dirty, "Leaves inside"),
-                TypedDraft.Review(3, null),
-                TypedDraft.Access(EntranceIs.StepFree, false, null),
-                TypedDraft.Found("Bufo bufo", "Common toad", 2, FoundWhere.Place),
+                TypedDraft.Paid(accepted = true, methods = listOf(PaidHow.Onchain)),
+                TypedDraft.Condition("amenity=shelter", ConditionIs.Dirty, "Leaves inside"),
+                TypedDraft.Rating(7, "Good espresso"),
+                TypedDraft.Facts(mapOf("wheelchair" to "yes", "toilets:wheelchair" to "no"), null),
+                TypedDraft.Found(
+                    scientificName = "Cantharellus cibarius",
+                    vernacularName = "Chanterelle",
+                    count = 2,
+                    eventDate = "2026-09-12",
+                    embed = "https://www.wikidata.org/wiki/Q188749",
+                    where = FoundWhere.Place,
+                ),
             )
         for (draft in drafts) {
             val built = writes.buildTypedPost(AUTHOR, "http://osm.org/way/270803095", draft)
-            assertTrue(built.path.startsWith("/pub/maps/v1/posts/"), built.path)
-            assertTrue(built.uri.startsWith("pubky://$AUTHOR/pub/maps/v1/posts/"), built.uri)
+            val dir = if (draft is TypedDraft.Rating) "/pub/social/v1/posts/" else "/pub/maps/v1/posts/"
+            assertTrue(built.path.startsWith(dir), built.path)
+            assertTrue(built.uri.startsWith("pubky://$AUTHOR$dir"), built.uri)
             val body = json(built.json)
             assertEquals(draft.kind.key, body["kind"]!!.jsonPrimitive.content)
             assertEquals(PLACE, body["parent"]!!.jsonPrimitive.content, "the place spelled as Tags and Posts spell it")
@@ -53,32 +61,37 @@ class RealCoreTypedPostsTest {
     }
 
     @Test
-    fun aFindIsRoundedAsThePageSaysAndNeverPlacedAtALinkThatNamesAPoint() {
+    fun aFindIsRoundedWithoutUncertaintyParamAndNeverPlacedAtAPointLink() {
         val point = GeoPoint(47.005, -8.545)
-        val coarse = writes.buildTypedPost(AUTHOR, "geo:47.005,-8.545", TypedDraft.Found("Bufo bufo", null, null, FoundWhere.Coarse(point)))
-        assertEquals("geo:47.01,-8.55;u=1000", json(coarse.json)["parent"]!!.jsonPrimitive.content)
-        assertEquals("About 1 km around it (47.01, -8.55)", foundChoiceText(FoundChoice.Coarse, point))
+        val coarse =
+            writes.buildTypedPost(
+                AUTHOR,
+                "geo:47.005,-8.545",
+                TypedDraft.Found("Bufo bufo", where = FoundWhere.Coarse(point)),
+            )
+        assertEquals("geo:47.01,-8.54", json(coarse.json)["parent"]!!.jsonPrimitive.content)
+        assertEquals("About 1 km around it (47.01, -8.54)", foundChoiceText(FoundChoice.Coarse, point))
         assertEquals(
             foundSpotUri("geo:1,1", FoundSpot.Coarse(47.376887, 8.541694)),
-            "geo:${twoDecimals(47.376887)},${twoDecimals(8.541694)};u=1000",
+            "geo:${twoDecimals(47.376887)},${twoDecimals(8.541694)}",
         )
         assertFailsWith<CoreFailure> {
-            writes.buildTypedPost(AUTHOR, "geo:47.005,-8.545", TypedDraft.Found("Bufo bufo", null, null, FoundWhere.Place))
+            writes.buildTypedPost(AUTHOR, "geo:47.005,-8.545", TypedDraft.Found("Bufo bufo", where = FoundWhere.Place))
         }
         // A node's link is its exact point.
         assertFailsWith<CoreFailure> {
             writes.buildTypedPost(
                 AUTHOR,
                 "https://www.openstreetmap.org/node/1",
-                TypedDraft.Found("Bufo bufo", null, null, FoundWhere.Place),
+                TypedDraft.Found("Bufo bufo", where = FoundWhere.Place),
             )
         }
     }
 
     @Test
     fun thePageSaysTheConditionLifetimesTheCoreSets() {
-        for (about in ConditionAbout.entries) {
-            assertEquals(conditionDefaultLifetimeMs(about.toCore()), conditionLifetimeDays(about) * 86_400_000L, "$about")
+        for (preset in ConditionPresets) {
+            assertEquals(conditionDefaultLifetimeMs(preset.tag), conditionLifetimeDays(preset.tag) * 86_400_000L, preset.tag)
         }
     }
 }

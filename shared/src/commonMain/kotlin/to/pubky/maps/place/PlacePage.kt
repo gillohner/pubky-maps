@@ -126,6 +126,8 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LOADING
@@ -179,6 +181,18 @@ data class PlacePageActions(
     val onOpenStreetPhoto: (StreetPhoto) -> Unit = {},
     /** The next departures when the place is a public transport stop the timetable has; null for other places. */
     val departures: DeparturesState? = null,
+    /** Opens the vehicle run for a tapped departure on this stop's board; null in static previews. */
+    val onSelectDeparture: ((DeparturesState, Departure) -> Unit)? = null,
+    /** Inline loading or failure notice shown on the tapped departure row while the board stays visible. */
+    val departureRowNotice: DepartureRowNotice? = null,
+    /** Full vehicle run currently shown in place of this stop's sections; null when viewing the stop page. */
+    val departureRun: DepartureRunUi? = null,
+    /** Restored scroll offset when returning to this stop's page from a departure run or deeper stop. */
+    val initialPlaceScroll: Int = 0,
+    /** Reports the stop page's current scroll position so Back restores the exact scroll place. */
+    val onPlaceScrollChanged: ((Int) -> Unit)? = null,
+    /** Clears the pending restored scroll offset once applied so later board refreshes stay put. */
+    val onPlaceScrollRestored: (() -> Unit)? = null,
     /** The place's typed posts (experimental); null while Settings > Experimental's switch is off. */
     val typed: to.pubky.maps.typed.TypedPlaceUi? = null,
     /** Hides an Overture Maps place marked "Not here?" on this phone; null for other places. */
@@ -191,6 +205,15 @@ data class PlacePageActions(
     val lookUpSites: Set<LookUpSite> = LookUpSite.entries.toSet(),
     /** Ordered Nexus server base URLs for resolving and failing over cached own photo attachments when Nexus has not answered yet. */
     val nexusServers: List<String> = emptyList(),
+)
+
+/** Open departure run state and callbacks wired from the map into [PlaceSheet] / [PlacePanel]. */
+data class DepartureRunUi(
+    val run: DepartureRunState,
+    val onBack: () -> Unit,
+    val onFocusStop: (TransitStopPoint) -> Unit,
+    val onOpenStopPlace: (TransitStopPoint, TransitLegMode?) -> Unit,
+    val onOpenLink: (String) -> Unit,
 )
 
 /** "Start here" on a place page: the place as the start of directions to the places opened next. */
@@ -347,7 +370,7 @@ private fun EventPlaceLine(
     context: PlacePageContext,
     modifier: Modifier = Modifier,
 ) {
-    val zone = event.zoneOf(page.place.point ?: page.card?.point, context.timeZone)
+    val zone = event.zoneOf(placeActionPoint(page.place, page.card), context.timeZone)
     val line = eventLine(event, Instant.fromEpochMilliseconds(context.nowMillis), zone)
     val color =
         when (line.tone) {
@@ -582,8 +605,9 @@ private fun RemoteImage(
 /**
  * The page under the header: inline Pubky Tags, where the place is (its address, its district and
  * town, where a link came from) and the offline note, a stop's departures, quick-action links
- * (Book/Reserve, Menu, Call, Website, Instagram, Facebook), the photo strip (card photo and Pubky photos), description (About and Travel guide, else the text of the file the place
- * came from), OSM details, one Posts list (with a Share your experience prompt and each post card's
+ * (Book/Reserve, Menu, Call, Website, Instagram, Facebook), the photo strip (card photo and Pubky photos),
+ * description (About and Travel guide, else the text of the file the place came from under From the
+ * file for linked waypoints), OSM details, one Posts list (with a Share your experience prompt and each post card's
  * author, date, text and photos), "Also on", street-level photos, Report a map problem, and the data
  * credits. A part that still loads shows grey bars of its shape, which cross-fade to it. Waiting
  * writes show a clock on their chip or card without extra lines; collections stay under Bookmark.
@@ -651,7 +675,16 @@ fun PlaceSections(
         PlaceIntro(page, context, actions)
         val card = page.card
         // What a stop's page is opened for, as Google Maps has it first.
-        actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
+        actions.departures?.let { depState ->
+            DeparturesSection(
+                state = depState,
+                placeName = card?.name ?: page.place.name,
+                context = context,
+                onOpenLink = actions.onOpenLink,
+                onSelectDeparture = actions.onSelectDeparture?.let { select -> { dep -> select(depState, dep) } },
+                rowNotice = actions.departureRowNotice,
+            )
+        }
         PlaceQuickLinksRow(page.osm, actions.onOpenLink)
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
         PhotoStrip(
@@ -664,14 +697,19 @@ fun PlaceSections(
         )
         val wikiUrl = page.wikipedia?.url ?: card?.alsoOn?.let { alsoOnWikipediaUrl(it, context.language) }
         val hasAbout = page.wikipedia != null || card?.description != null
+        val fileDescription = if (hasAbout) null else page.fileDescription(actions.departures)
         val wikivoyage = page.wikivoyage
         Loading(page.cardLoading, skeleton = { SkeletonBlock(listOf(1f, 0.8f, 0.6f)) }) {
             Column {
                 if (hasAbout) {
                     AboutSection(page, wikiUrl, actions)
-                } else {
-                    // A GPX waypoint's description from its file (not a Wikipedia introduction).
-                    page.place.description?.let { Description(it) }
+                } else if (fileDescription != null) {
+                    if (page.place.osm != null) {
+                        FromFileSection(fileDescription)
+                    } else {
+                        // A plain GPX waypoint's description from its file (not a Wikipedia introduction).
+                        Description(fileDescription)
+                    }
                 }
                 wikivoyage?.let { TravelGuideSection(page.place.uri, it, actions) }
                 val osm = page.osm
@@ -1095,6 +1133,18 @@ private fun CardImageContent(
 @Composable
 private fun Description(text: String) {
     Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm))
+}
+
+@Composable
+private fun FromFileSection(text: String) {
+    Column {
+        SectionTitle("From the file")
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+        )
+    }
 }
 
 @Composable

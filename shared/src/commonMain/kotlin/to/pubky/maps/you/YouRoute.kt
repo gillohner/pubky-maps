@@ -13,6 +13,7 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.routes.SavedRoutesController
 import to.pubky.maps.routes.SavedRoutesState
 import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
 
 /** The You page wired to live [account], [writes] and [savedRoutes] state. */
@@ -81,6 +82,13 @@ fun YouRoute(
         onOpenRoute = onOpenRoute,
         onOpenAllRoutes = onOpenAllRoutes,
         onOpenAllPosts = onOpenAllPosts,
+        onDeletePost =
+            controller?.let { c ->
+                { item ->
+                    val uri = item.uri
+                    if (uri != null) c.deleteTypedPost(WriteTarget(item.place, item.placeName), uri)
+                }
+            },
         writeMessages = controller?.messages ?: emptyFlow(),
         routeMessages = savedRoutes?.screenMessages ?: emptyFlow(),
         updateReady = updateReady,

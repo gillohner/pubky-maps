@@ -141,6 +141,8 @@ data class OwnData(
      * a write, a card read). A place in a collection on this phone has its own ([OwnList.points]).
      */
     val points: Map<String, GeoPoint> = emptyMap(),
+    /** Cached local `file://...` URIs for homeserver collection covers (`coverImage` URI -> local URI). */
+    val collectionCovers: Map<String, String> = emptyMap(),
 ) {
     /** What the user has about the place whose links are [links] (each spelled as the core stores it). */
     fun forPlace(links: Set<String>): OwnPlace {
@@ -225,6 +227,7 @@ internal fun ownData(
     summaries: Map<String, String> = emptyMap(),
     cachedPosts: List<CachedOwnPost> = emptyList(),
     postsScannedAt: Long = 0L,
+    ratings: List<OwnTypedPost> = emptyList(),
     normalize: (String) -> String,
 ): OwnData {
     val signedIn = viewer != null && cached?.publicKey == viewer
@@ -259,6 +262,9 @@ internal fun ownData(
             )
     }
     if (signedIn) {
+        ratings.forEach { rating ->
+            typedPosts += rating.copy(place = normalize(rating.place))
+        }
         cached.tags.forEach { tag ->
             val place = normalize(tag.place)
             tags[place to tag.label] = OwnTag(place, tag.label)
@@ -341,7 +347,9 @@ internal fun ownData(
                 }
 
                 op is WriteOp.TypedPost -> {
-                    typedPosts += OwnTypedPost(normalize(op.place), op.draft, op.at, done.uri)
+                    if (op.draft !is TypedDraft.Rating || !postScanned) {
+                        typedPosts += OwnTypedPost(normalize(op.place), op.draft, op.at, done.uri)
+                    }
                 }
 
                 op is WriteOp.DeleteTypedPost -> {
@@ -352,6 +360,8 @@ internal fun ownData(
                 op is WriteOp.DeleteList -> {
                     deletedLists += op.list
                 }
+
+                op is WriteOp.RetiredTypedPost -> {}
 
                 // Lists sent are stored as the homeserver returned them (in [lists]).
                 op is WriteOp.CreateList || op is WriteOp.EditList || op is WriteOp.EditListMany || op is WriteOp.ReviseList -> {}
@@ -391,6 +401,8 @@ internal fun ownData(
                     deletedLists += op.list
                 }
 
+                is WriteOp.RetiredTypedPost -> {}
+
                 else -> {
                     apply(op, pending = true, tags, saved, ownLists, named, points, summaries, normalize)
                 }
@@ -408,7 +420,13 @@ internal fun ownData(
                 .sortedBy { (it.name ?: it.place).lowercase() },
         lists = ownLists.values.filterNot { it.uri in deletedLists },
         posts = (postsByUri.values + unkeyedPosts).sortedByDescending { it.at },
-        typedPosts = typedPosts.filterNot { it.uri in deletedTypedPosts }.sortedByDescending { it.at },
+        typedPosts =
+            typedPosts
+                .filterNot { it.uri in deletedTypedPosts }
+                .let { entries ->
+                    val seenUris = mutableSetOf<String>()
+                    entries.filter { post -> post.uri == null || seenUris.add(post.uri) }
+                }.sortedByDescending { it.at },
         deletedTypedPosts = deletedTypedPosts,
         sentTypedPostDeletes = sentTypedPostDeletes,
         pending = if (signedIn) queue.size else 0,
@@ -497,7 +515,14 @@ private fun apply(
             lists[op.list] = list.withRevision(op.revision, normalize).copy(pending = list.pending || pending)
         }
 
-        is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost, is WriteOp.DeleteList -> {}
+        is WriteOp.Post,
+        is WriteOp.Photo,
+        is WriteOp.TypedPost,
+        is WriteOp.DeleteTypedPost,
+        is WriteOp.DeleteList,
+        is WriteOp.RetiredTypedPost,
+        -> {
+        }
     }
 }
 

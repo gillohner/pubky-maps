@@ -1,12 +1,7 @@
 package to.pubky.maps.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -28,11 +23,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -76,16 +69,7 @@ class RecentSearchRemoveTest {
         compose.setContent {
             val recents by store.entries.collectAsState()
             PubkyMapsTheme {
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = isSystemInDarkTheme())
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     search =
                         MapSearch(
                             SearchState(mode = SearchMode.Editing),
@@ -99,10 +83,8 @@ class RecentSearchRemoveTest {
                                     onRemoveRecent = store::remove.takeIf { removable },
                                 ),
                         ),
-                ) {
-                    val dark = isSystemInDarkTheme()
-                    Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)))
-                }
+                    showMapLabel = false,
+                )
             }
         }
     }

@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -35,6 +36,7 @@ import org.maplibre.spatialk.units.extensions.inMeters
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceSearchUi
@@ -52,6 +54,7 @@ import to.pubky.maps.routing.resolveTransitZone
 import to.pubky.maps.routing.speakGuidance
 import to.pubky.maps.search.AlongRouteController
 import to.pubky.maps.search.AlongRouteSearch
+import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SystemBack
@@ -266,29 +269,12 @@ internal fun rememberGuidance(
         }
     val alongSearchUi =
         if (!isTransit && alongController != null && alongState != null) {
-            GuidanceSearchUi(
-                state = alongState,
-                onClose = alongController::close,
-                onBackToTiles = alongController::backToTiles,
-                onPickTile = { tile -> directions.directions.value?.let { alongController.pickTile(tile, it) } },
-                onSubmitQuery = { query -> directions.directions.value?.let { alongController.searchText(query, it) } },
-                onPickPlace = { picked ->
-                    val p = picked.result.place
-                    val pt = p.point
-                    if (pt != null) {
-                        directions.addNextStop(RouteStop(p.uri, pt, p.title, p.osm))
-                    }
-                    alongController.close()
-                },
-                onVoiceSearch =
-                    voiceInput?.let { input ->
-                        {
-                            input.launch { spoken ->
-                                directions.directions.value?.let { alongController.searchText(spoken, it) }
-                            }
-                        }
-                    },
-                now = PlaceClock(now, TimeZone.currentSystemDefault()),
+            rememberAlongRouteSearchUi(
+                alongController = alongController,
+                alongState = alongState,
+                directions = directions,
+                voiceInput = voiceInput,
+                now = now,
             )
         } else {
             null
@@ -421,6 +407,43 @@ internal suspend fun pollLiveTransit(
                 delay(intervalMs)
             }
         }
+}
+
+/** Builds [GuidanceSearchUi] for searching along the remaining route and tracks time-zone loading. */
+@Composable
+fun rememberAlongRouteSearchUi(
+    alongController: AlongRouteController,
+    alongState: AlongRouteState,
+    directions: DirectionsController,
+    voiceInput: VoiceQueryInput?,
+    now: Instant,
+    zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
+): GuidanceSearchUi {
+    val tzVersion by zonesVersion.collectAsStateWithLifecycle()
+    return GuidanceSearchUi(
+        state = alongState,
+        onClose = alongController::close,
+        onBackToTiles = alongController::backToTiles,
+        onPickTile = { tile -> directions.directions.value?.let { alongController.pickTile(tile, it) } },
+        onSubmitQuery = { query -> directions.directions.value?.let { alongController.searchText(query, it) } },
+        onPickPlace = { picked ->
+            val p = picked.result.place
+            val pt = p.point
+            if (pt != null) {
+                directions.addNextStop(RouteStop(p.uri, pt, p.title, p.osm))
+            }
+            alongController.close()
+        },
+        onVoiceSearch =
+            voiceInput?.let { input ->
+                {
+                    input.launch { spoken ->
+                        directions.directions.value?.let { alongController.searchText(spoken, it) }
+                    }
+                }
+            },
+        now = PlaceClock(now, TimeZone.currentSystemDefault(), tzVersion),
+    )
 }
 
 internal suspend fun pollTransitTicks(

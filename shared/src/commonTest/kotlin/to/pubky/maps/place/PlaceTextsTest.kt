@@ -999,4 +999,375 @@ class PlaceTextsTest {
             )
         assertEquals("Tram, bus, trolleybus, subway, train and ferry stop", multiPlatform.categoryText())
     }
+
+    @Test
+    fun fileDescriptionSuppressesRepeatedLinkedSummaryOnceCardAnswers() {
+        fun linkedRef(description: String?) =
+            PlaceRef(
+                uri = "https://www.openstreetmap.org/node/1234",
+                name = "Café Schober",
+                point = GeoPoint(47.37171, 8.54513),
+                osm = OsmId(OsmType.Node, 1234),
+                source = PlaceSource.Map,
+                description = description,
+            )
+
+        fun card(
+            category: String? = "amenity/cafe",
+            type: String? = null,
+            address: String? = "Napfgasse 4, 8001 Zürich",
+        ) = PlaceCardInfo(
+            id = "c1",
+            uri = "https://www.openstreetmap.org/node/1234",
+            name = "Café Schober",
+            type = type,
+            category = category,
+            address = address,
+            lat = 47.37171,
+            lon = 8.54513,
+            description = null,
+            image = null,
+            credits = emptyList(),
+            attribution = null,
+            alsoOn = emptyList(),
+            refs = emptyList(),
+            collections = 0,
+            facts = emptyMap(),
+        )
+
+        // Exact Collection summary and shorter/offline-locality summaries are suppressed once the card answers.
+        assertNull(
+            PlacePageState(linkedRef("Café · Napfgasse 4, 8001 Zürich"), card = card()).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(linkedRef("Café · Napfgasse 4"), card = card()).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(linkedRef("Café · Hottingen, Zürich"), card = card()).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(linkedRef("Café"), card = card(address = null)).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(linkedRef("Napfgasse 4, 8001 Zürich"), card = card(category = null)).fileDescription(),
+        )
+        assertNull(
+            PlacePageState(
+                linkedRef("Café · Hottingen, Zürich"),
+                card = card(address = null),
+                locality = "Hottingen, Zürich",
+            ).fileDescription(),
+        )
+
+        // Stop summaries exported as "Bus stop · ..." are also suppressed once departures refine the stop kind.
+        val stopPoint = GeoPoint(47.3769, 8.5417)
+        val stopBoard =
+            DeparturesState(
+                TransitStop("Paradeplatz", stopPoint),
+                StopBoard(
+                    "Zürich, Paradeplatz",
+                    listOf(
+                        Departure("2", "Tiefenbrunnen", 1_795_608_060L, mode = TransitLegMode.Tram),
+                        Departure("13", "Albisgüetli", 1_795_608_120L, mode = TransitLegMode.Tram),
+                    ),
+                ),
+                loading = false,
+            )
+        assertNull(
+            PlacePageState(
+                linkedRef("Bus stop · Paradeplatz").copy(point = stopPoint),
+                card = card(category = "highway/bus_stop", address = "Paradeplatz, 8001 Zürich"),
+            ).fileDescription(stopBoard),
+        )
+
+        // Offline / missing card, missing address in card, and genuine file notes stay visible.
+        assertEquals(
+            "Café · Napfgasse 4, 8001 Zürich",
+            PlacePageState(linkedRef("Café · Napfgasse 4, 8001 Zürich"), card = null).fileDescription(),
+        )
+        assertEquals(
+            "Café · Napfgasse 4, 8001 Zürich",
+            PlacePageState(linkedRef("Café · Napfgasse 4, 8001 Zürich"), card = card(address = null)).fileDescription(),
+        )
+        assertEquals(
+            "Best espresso in town · Cash only",
+            PlacePageState(linkedRef("Best espresso in town · Cash only"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Bring cash",
+            PlacePageState(linkedRef("Bring cash"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Café · Cash only",
+            PlacePageState(linkedRef("Café · Cash only"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Meet at 18:00 · Napfgasse 4, 8001 Zürich",
+            PlacePageState(linkedRef("Meet at 18:00 · Napfgasse 4, 8001 Zürich"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Café · Napfgasse 4\nBring cash",
+            PlacePageState(linkedRef("Café · Napfgasse 4\nBring cash"), card = card()).fileDescription(),
+        )
+        assertEquals(
+            "Coffee shop · Napfgasse 4, 8001 Zürich",
+            PlacePageState(
+                linkedRef("Coffee shop · Napfgasse 4, 8001 Zürich"),
+                card = card(category = null, type = "Place"),
+            ).fileDescription(),
+        )
+        assertEquals(
+            "Photo stop",
+            PlacePageState(
+                linkedRef("Photo stop").copy(point = stopPoint),
+                card = card(category = "highway/bus_stop", address = "Paradeplatz, 8001 Zürich"),
+            ).fileDescription(stopBoard),
+        )
+        assertEquals(
+            "Main",
+            PlacePageState(linkedRef("Main"), card = card(address = "Main Street 1, Zürich")).fileDescription(),
+        )
+        assertNull(PlacePageState(linkedRef("   "), card = null).fileDescription())
+
+        // Plain GPX waypoints (no OSM link) always keep their description.
+        val plain =
+            PlaceRef(
+                uri = "geo:47.3497,8.4914",
+                name = "Uto Kulm",
+                point = GeoPoint(47.3497, 8.4914),
+                osm = null,
+                source = PlaceSource.Coordinates,
+                category = "Waypoint",
+                description = "Waypoint",
+            )
+        assertEquals("Waypoint", PlacePageState(plain, card = null).fileDescription())
+    }
+
+    @Test
+    fun bareHouseNumberResolvesToStreetAndNumberEverywhere() {
+        val point = GeoPoint(47.065, 8.408)
+        val bareRefWithAddress =
+            PlaceRef(
+                uri = "https://www.openstreetmap.org/way/196957343",
+                name = "22",
+                point = point,
+                osm = OsmId(OsmType.Way, 196957343),
+                source = PlaceSource.Map,
+                address = "Gotthardstrasse 22, 6415 Arth",
+            )
+        assertEquals("Gotthardstrasse 22", bareRefWithAddress.title)
+
+        val bareCardWithFacts =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/way/196957343",
+                        name = "22",
+                        point = point,
+                        osm = OsmId(OsmType.Way, 196957343),
+                        source = PlaceSource.Map,
+                    ),
+                card =
+                    PlaceCardInfo(
+                        id = "c22",
+                        uri = "https://www.openstreetmap.org/way/196957343",
+                        name = "22",
+                        type = "Place",
+                        category = "building/house",
+                        address = null,
+                        lat = point.lat,
+                        lon = point.lon,
+                        description = null,
+                        image = null,
+                        credits = emptyList(),
+                        attribution = null,
+                        alsoOn = emptyList(),
+                        refs = emptyList(),
+                        collections = 0,
+                        facts = mapOf("addr:street" to "Luzernerstrasse", "addr:housenumber" to "22"),
+                    ),
+            )
+        assertEquals("Luzernerstrasse 22", bareCardWithFacts.title)
+
+        val bareCardWithAddressOnly =
+            bareCardWithFacts.copy(
+                card = bareCardWithFacts.card!!.copy(address = "Seestrasse 22, 6402 Merlischachen", facts = emptyMap()),
+            )
+        assertEquals("Seestrasse 22", bareCardWithAddressOnly.title)
+
+        val photonStreetWithBareCard =
+            PlacePageState(
+                place = bareRefWithAddress.copy(name = "Dorfstrasse 22", address = null),
+                card = bareCardWithFacts.card!!.copy(facts = emptyMap()),
+            )
+        assertEquals("Dorfstrasse 22", photonStreetWithBareCard.title)
+
+        val realNamedNumber =
+            bareCardWithFacts.copy(
+                card = bareCardWithFacts.card!!.copy(name = "Café 1842"),
+            )
+        assertEquals("Café 1842", realNamedNumber.title)
+
+        val offlineKeptFactsWithoutCard =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/way/196957343",
+                        name = "22",
+                        point = point,
+                        osm = OsmId(OsmType.Way, 196957343),
+                        source = PlaceSource.Map,
+                    ),
+                card = null,
+                keptDetails = KeptDetails(mapOf("addr:street" to "Rigistrasse", "addr:housenumber" to "22"), 1_000L),
+            )
+        assertEquals("Rigistrasse 22", offlineKeptFactsWithoutCard.title)
+
+        // Restaurant "22" and bus stop "4" keep their real numeric names.
+        val restaurant22 =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/9001",
+                        name = "22",
+                        point = point,
+                        osm = OsmId(OsmType.Node, 9001),
+                        source = PlaceSource.Map,
+                        category = "Restaurant",
+                        address = "Bahnhofstrasse 5, 8001 Zürich",
+                    ),
+                card =
+                    bareCardWithFacts.card!!.copy(
+                        uri = "https://www.openstreetmap.org/node/9001",
+                        name = "22",
+                        type = "Restaurant",
+                        category = "amenity/restaurant",
+                        address = "Bahnhofstrasse 22, 8001 Zürich",
+                        facts = mapOf("amenity" to "restaurant", "addr:street" to "Bahnhofstrasse", "addr:housenumber" to "22"),
+                    ),
+            )
+        assertEquals("22", restaurant22.place.title)
+        assertEquals("22", restaurant22.title)
+
+        val busStop4 =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/9002",
+                        name = "4",
+                        point = point,
+                        osm = OsmId(OsmType.Node, 9002),
+                        source = PlaceSource.Map,
+                        category = "Bus stop",
+                        address = "Bahnhofstrasse 4, 8001 Zürich",
+                    ),
+                card =
+                    bareCardWithFacts.card!!.copy(
+                        uri = "https://www.openstreetmap.org/node/9002",
+                        name = "4",
+                        type = "BusStop",
+                        category = "highway/bus_stop",
+                        address = "Bahnhofstrasse 4, 8001 Zürich",
+                        facts = mapOf("highway" to "bus_stop", "addr:street" to "Bahnhofstrasse", "addr:housenumber" to "4"),
+                    ),
+            )
+        assertEquals("4", busStop4.place.title)
+        assertEquals("4", busStop4.title)
+
+        // Building "22" with addr:housenumber = "5" (not matching "22") keeps "22".
+        val building22AtNumber5 =
+            bareCardWithFacts.copy(
+                card =
+                    bareCardWithFacts.card!!.copy(
+                        facts = mapOf("addr:street" to "Bahnhofstrasse", "addr:housenumber" to "5"),
+                    ),
+            )
+        assertEquals("22", building22AtNumber5.title)
+
+        // Tapped vector-tile POI features keep numeric names for POIs/stops and resolve bare building numbers.
+        assertEquals(
+            "22",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90010,
+                    properties =
+                        mapOf(
+                            "name" to "22",
+                            "amenity" to "restaurant",
+                            "addr:street" to "Bahnhofstrasse",
+                            "addr:housenumber" to "5",
+                        ),
+                    point = point,
+                )?.name,
+        )
+        assertEquals(
+            "4",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90020,
+                    properties =
+                        mapOf(
+                            "name" to "4",
+                            "class" to "bus",
+                            "subclass" to "bus_stop",
+                            "addr:street" to "Bahnhofstrasse",
+                            "addr:housenumber" to "4",
+                        ),
+                    point = point,
+                )?.name,
+        )
+        assertEquals(
+            "Bahnhofstrasse 22",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90030,
+                    properties =
+                        mapOf(
+                            "name" to "22",
+                            "building" to "house",
+                            "addr:street" to "Bahnhofstrasse",
+                            "addr:housenumber" to "22",
+                        ),
+                    point = point,
+                )?.name,
+        )
+        assertEquals(
+            "22",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90031,
+                    properties = mapOf("name" to "22", "building" to "house", "addr:street" to "Bahnhofstrasse", "addr:housenumber" to "5"),
+                    point = point,
+                )?.name,
+        )
+        assertEquals(
+            "Bahnhofstrasse 22",
+            to.pubky.maps.map
+                .tappedPlace(
+                    id = 90032,
+                    properties =
+                        mapOf(
+                            "name" to "22",
+                            "class" to "building",
+                            "subclass" to "yes",
+                            "addr:street" to "Bahnhofstrasse",
+                            "addr:housenumber" to "22",
+                        ),
+                    point = point,
+                )?.name,
+        )
+
+        // Restaurant mapped on a building way keeps its numeric name because schemaType is Restaurant.
+        assertEquals(
+            "22",
+            resolveAddressPlaceName(
+                name = "22",
+                street = "Bahnhofstrasse",
+                houseNumber = "22",
+                osmKey = "building",
+                osmValue = "yes",
+                schemaType = "Restaurant",
+            ),
+        )
+    }
 }

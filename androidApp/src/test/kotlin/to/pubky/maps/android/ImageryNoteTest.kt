@@ -1,18 +1,9 @@
 package to.pubky.maps.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -31,7 +22,6 @@ import to.pubky.maps.config.MapType
 import to.pubky.maps.config.NO_SHARPER_IMAGERY_TEXT
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.MapLayersUi
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
@@ -62,14 +52,6 @@ class ImageryNoteTest {
                 "https://s2maps.eu",
             )
 
-    @Composable
-    private fun Placeholder() {
-        val dark = isSystemInDarkTheme()
-        Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-            Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-        }
-    }
-
     private fun show(
         note: String? = NO_SHARPER_IMAGERY_TEXT,
         fontScale: Float = 1f,
@@ -78,16 +60,12 @@ class ImageryNoteTest {
             PubkyMapsTheme {
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-                    MapScreen(
+                    PlaceholderMap(
                         attribution = satelliteCredits,
-                        mapUnavailable = false,
-                        onRetryMap = {},
-                        onMyLocation = {},
-                        onOpenYou = {},
                         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                         layers = MapLayersUi(MapLayerChoice(MapType.Satellite, MapLayerChoice.DEFAULT_DETAILS, usable = true)),
                         imageryNote = note,
-                    ) { Placeholder() }
+                    )
                 }
             }
         }
@@ -147,16 +125,12 @@ class ImageryNoteTest {
         var current by mutableStateOf<String?>(NO_SHARPER_IMAGERY_TEXT)
         compose.setContent {
             PubkyMapsTheme {
-                MapScreen(
+                PlaceholderMap(
                     attribution = satelliteCredits,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers = MapLayersUi(MapLayerChoice(MapType.Satellite, MapLayerChoice.DEFAULT_DETAILS, usable = true)),
                     imageryNote = current,
-                ) { Placeholder() }
+                )
             }
         }
         compose.waitForIdle()

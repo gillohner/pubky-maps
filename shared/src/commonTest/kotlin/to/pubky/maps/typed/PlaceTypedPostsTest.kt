@@ -4,7 +4,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import to.pubky.maps.write.ConditionAbout
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.TypedKind
 import kotlin.test.Test
@@ -24,7 +23,7 @@ class PlaceTypedPostsTest {
     fun nexusPostsAreReadFromTheirAuthorsHomeserversNeverFromNexus() =
         runTest {
             val known = post(ME, "A")
-            val theirs = post(FRIEND, "B", TypedContent.Condition(ConditionAbout.Bench, ConditionIs.Broken, null, 99_000))
+            val theirs = post(FRIEND, "B", TypedContent.Condition("amenity=bench", ConditionIs.Broken, null, 99_000))
             val gone = post(OTHER, "C")
             nexus.posts[NODE] = listOf(listed(known), listed(theirs), listed(gone))
             nexus.counts[NODE] = mapOf(TypedKind.Paid to 4, TypedKind.Condition to 1)
@@ -130,11 +129,11 @@ class PlaceTypedPostsTest {
     fun theForkNexusAnswersAreReadAsTheApiSays() {
         val json =
             """
-            [{"id":"0034GTJ9NFM00","author":"$FRIEND","namespace":"maps","kind":"paid",
+            [{"id":"0034GTJ9NFM00","author":"$FRIEND","namespace":"maps","kind":"payment",
               "uri":"pubky://$FRIEND/pub/maps/v1/posts/0034GTJ9NFM00","edit_id":"0034GTJ9NFM00",
               "version_uri":"pubky://$FRIEND/pub/maps/v1/posts/0034GTJ9NFM00/0034GTJ9NFM00.json",
               "parent":"$NODE","embed":null,"indexed_at":1796385600000},
-             {"id":"X","author":"$FRIEND","namespace":"other","kind":"paid","uri":"pubky://$FRIEND/pub/other/v1/posts/X",
+             {"id":"X","author":"$FRIEND","namespace":"other","kind":"payment","uri":"pubky://$FRIEND/pub/other/v1/posts/X",
               "version_uri":"pubky://$FRIEND/pub/other/v1/posts/X/X.json","indexed_at":1}]
             """.trimIndent()
         val posts = parseNexusTypedPosts(json)
@@ -143,7 +142,7 @@ class PlaceTypedPostsTest {
         assertEquals(1796385600000, posts[0].indexedAt)
         assertEquals(
             mapOf(TypedKind.Condition to 1, TypedKind.Paid to 3),
-            parseNexusTypedCounts("""{"namespace":"maps","counts":{"condition":1,"paid":3,"tip":2},"latest":{}}"""),
+            parseNexusTypedCounts("""{"namespace":"maps","counts":{"condition":1,"payment":3,"tip":2},"latest":{}}"""),
         )
     }
 }

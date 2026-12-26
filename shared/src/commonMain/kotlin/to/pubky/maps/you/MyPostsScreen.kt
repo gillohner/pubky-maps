@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,7 @@ import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.WriteMessage
+import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
 import to.pubky.maps.write.rowFactsText
 import to.pubky.maps.write.showWriteMessage
@@ -139,6 +141,13 @@ fun MyPostsRoute(
         onOpenPlace = onOpenPlace,
         onRetryWrites = retryWrites,
         onOpenLink = onOpenLink,
+        onDeletePost =
+            controller?.let { c ->
+                { item ->
+                    val uri = item.uri
+                    if (uri != null) c.deleteTypedPost(WriteTarget(item.place, item.placeName), uri)
+                }
+            },
         writeMessages = controller?.messages ?: emptyFlow(),
     )
 }
@@ -154,6 +163,7 @@ fun MyPostsScreen(
     onOpenPlace: ((place: String) -> Unit)? = null,
     onRetryWrites: (() -> Unit)? = null,
     onOpenLink: ((String) -> Unit)? = null,
+    onDeletePost: ((YouPostItem) -> Unit)? = null,
     writeMessages: Flow<WriteMessage> = emptyFlow(),
     nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
     timeZone: TimeZone = TimeZone.currentSystemDefault(),
@@ -162,10 +172,23 @@ fun MyPostsScreen(
     val signedIn = account as? AccountState.SignedIn
     val isSignedInActive = signedIn != null && !signedIn.signingOut
     val openPlace = onOpenPlace.takeUnless { signedIn?.signingOut == true }
+    val deletePost = onDeletePost.takeUnless { signedIn?.signingOut == true }
+    var deletingPostUri by rememberSaveable { mutableStateOf<String?>(null) }
     val showSpinner = state.refreshing || signedIn?.refreshing == true || signedIn?.signingOut == true
     val snackbars = remember { SnackbarHostState() }
     LaunchedEffect(writeMessages) {
         writeMessages.collect { message -> launch { snackbars.showWriteMessage(message) } }
+    }
+
+    val deletingPost = deletingPostUri?.let { uri -> state.posts.firstOrNull { it.uri == uri && it.canDelete } }
+    if (deletingPost != null && deletePost != null) {
+        DeleteRatingDialog(
+            onConfirm = {
+                deletingPostUri = null
+                deletePost(deletingPost)
+            },
+            onDismiss = { deletingPostUri = null },
+        )
     }
 
     Scaffold(
@@ -242,6 +265,12 @@ fun MyPostsScreen(
                             onOpenPlace = openPlace?.let { open -> { open(item.place) } },
                             onRetryWrites = onRetryWrites,
                             onOpenLink = onOpenLink,
+                            onDelete =
+                                if (item.canDelete && deletePost != null && item.uri != null) {
+                                    { deletingPostUri = item.uri }
+                                } else {
+                                    null
+                                },
                             nowMillis = nowMillis,
                             timeZone = timeZone,
                         )
@@ -270,6 +299,7 @@ private fun MyPostCard(
     onOpenPlace: (() -> Unit)?,
     onRetryWrites: (() -> Unit)?,
     onOpenLink: ((String) -> Unit)?,
+    onDelete: (() -> Unit)?,
     nowMillis: Long,
     timeZone: TimeZone,
 ) {
@@ -282,37 +312,59 @@ private fun MyPostCard(
         Column(modifier = Modifier.padding(bottom = Space.md)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = TouchTarget)
-                        .then(
-                            if (onOpenPlace != null) {
-                                Modifier.clickable(onClickLabel = "Open ${item.placeName}", onClick = onOpenPlace)
-                            } else {
-                                Modifier
-                            },
-                        ).padding(horizontal = Space.md, vertical = Space.sm),
+                modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
             ) {
-                Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(Space.sm))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        item.placeName,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (dateLine != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = TouchTarget)
+                            .then(
+                                if (onOpenPlace != null) {
+                                    Modifier.clickable(onClickLabel = "Open ${item.placeName}", onClick = onOpenPlace)
+                                } else {
+                                    Modifier
+                                },
+                            ).padding(
+                                start = Space.md,
+                                end =
+                                    if (onDelete !=
+                                        null
+                                    ) {
+                                        Space.xs
+                                    } else {
+                                        Space.md
+                                    },
+                                top = Space.sm,
+                                bottom = Space.sm,
+                            ),
+                ) {
+                    Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(Space.sm))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            dateLine,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            item.placeName,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        if (dateLine != null) {
+                            Text(
+                                dateLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (onOpenPlace != null) {
+                        Icon(AppIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (onOpenPlace != null) {
-                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (onDelete != null) {
+                    IconButton(onClick = onDelete) {
+                        Icon(AppIcons.Delete, contentDescription = "Delete rating")
+                    }
                 }
             }
             Column(

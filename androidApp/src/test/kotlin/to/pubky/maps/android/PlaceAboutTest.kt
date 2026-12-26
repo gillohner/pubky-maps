@@ -25,15 +25,18 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.waypointPlace
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceCredit
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlacePart
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.WikipediaSummary
+import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.ui.PubkyMapsTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -343,5 +346,203 @@ class PlaceAboutTest {
         compose.onAllNodesWithText("Travel guide").assertCountEquals(0)
         compose.onAllNodesWithText("Read on Wikivoyage").assertCountEquals(0)
         compose.onAllNodesWithText("Wikivoyage, CC BY-SA 4.0").assertCountEquals(0)
+    }
+
+    @Test
+    fun linkedCollectionWaypointHidesRepeatedSummaryOnceCardAnswersWithKindAndAddress() {
+        val osm = OsmId(OsmType.Node, 1234)
+        val linked =
+            waypointPlace(
+                Waypoint(
+                    name = "Café Schober",
+                    point = GeoPoint(47.37171, 8.54513),
+                    description = "Café · Napfgasse 4, 8001 Zürich",
+                    osm = osm,
+                ),
+            )
+        val page =
+            PlacePageState(
+                place = linked,
+                card =
+                    PlaceCardInfo(
+                        id = "id",
+                        uri = linked.uri,
+                        name = "Café Schober",
+                        type = "CafeOrCoffeeShop",
+                        category = "amenity/cafe",
+                        address = "Napfgasse 4, 8001 Zürich",
+                        lat = 47.37171,
+                        lon = 8.54513,
+                        description = null,
+                        image = null,
+                        credits = emptyList(),
+                        attribution = null,
+                        alsoOn = emptyList(),
+                        refs = listOf(linked.uri),
+                        collections = 0,
+                        facts = emptyMap(),
+                    ),
+                loading = emptySet(),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaceSections(
+                        page,
+                        context,
+                        PlacePageActions(
+                            onClose = {},
+                            onShare = null,
+                            openIn = emptyList(),
+                            onOpenIn = {},
+                            onOpenLink = {},
+                            onLoadMorePosts = {},
+                        ),
+                    )
+                }
+            }
+        }
+        compose.onAllNodesWithText("From the file").assertCountEquals(0)
+        compose.onAllNodesWithText("Café · Napfgasse 4, 8001 Zürich").assertCountEquals(0)
+    }
+
+    @Test
+    fun linkedWaypointShowsFromTheFileWhenOfflineOrNoteAddsToCardAndPlainWaypointStaysUntouched() {
+        val osm = OsmId(OsmType.Node, 1234)
+        val offlineLinked =
+            PlacePageState(
+                place =
+                    waypointPlace(
+                        Waypoint(
+                            name = "Café Schober",
+                            point = GeoPoint(47.37171, 8.54513),
+                            description = "Café · Napfgasse 4, 8001 Zürich",
+                            osm = osm,
+                        ),
+                    ),
+                loading = emptySet(),
+                failed = setOf(PlacePart.Card),
+            )
+        val noteWithCard =
+            PlacePageState(
+                place =
+                    waypointPlace(
+                        Waypoint(
+                            name = "Café Schober",
+                            point = GeoPoint(47.37171, 8.54513),
+                            description = "Best espresso in town.",
+                            osm = osm,
+                        ),
+                    ),
+                card =
+                    PlaceCardInfo(
+                        id = "id",
+                        uri = "https://www.openstreetmap.org/node/1234",
+                        name = "Café Schober",
+                        type = "CafeOrCoffeeShop",
+                        category = "amenity/cafe",
+                        address = "Napfgasse 4, 8001 Zürich",
+                        lat = 47.37171,
+                        lon = 8.54513,
+                        description = null,
+                        image = null,
+                        credits = emptyList(),
+                        attribution = null,
+                        alsoOn = emptyList(),
+                        refs = listOf("https://www.openstreetmap.org/node/1234"),
+                        collections = 0,
+                        facts = emptyMap(),
+                    ),
+                loading = emptySet(),
+            )
+        val plainWaypoint =
+            PlacePageState(
+                place = waypointPlace(Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914), "Summit of the Uetliberg.")),
+                loading = emptySet(),
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+            )
+
+        compose.setContent {
+            PubkyMapsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaceSections(offlineLinked, context, actions)
+                    PlaceSections(noteWithCard, context, actions)
+                    PlaceSections(plainWaypoint, context, actions)
+                }
+            }
+        }
+        compose.onAllNodesWithText("From the file").assertCountEquals(2)
+        compose.onNodeWithText("Café · Napfgasse 4, 8001 Zürich").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Best espresso in town.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Summit of the Uetliberg.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun linkedWaypointHidesFromTheFileWhileLoadingAndWhenAboutOrCardDescriptionShows() {
+        val osm = OsmId(OsmType.Node, 1234)
+        val linked =
+            waypointPlace(
+                Waypoint(
+                    name = "Café Schober",
+                    point = GeoPoint(47.37171, 8.54513),
+                    description = "Best espresso in town.",
+                    osm = osm,
+                ),
+            )
+        val loadingPage = PlacePageState(place = linked, loading = setOf(PlacePart.Card))
+        val aboutPage =
+            PlacePageState(
+                place = linked,
+                card =
+                    PlaceCardInfo(
+                        id = "id",
+                        uri = linked.uri,
+                        name = "Café Schober",
+                        type = "CafeOrCoffeeShop",
+                        category = "amenity/cafe",
+                        address = "Napfgasse 4, 8001 Zürich",
+                        lat = 47.37171,
+                        lon = 8.54513,
+                        description = "Historic café in Zürich.",
+                        image = null,
+                        credits = emptyList(),
+                        attribution = null,
+                        alsoOn = emptyList(),
+                        refs = listOf(linked.uri),
+                        collections = 0,
+                        facts = emptyMap(),
+                    ),
+                loading = emptySet(),
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+            )
+
+        compose.setContent {
+            PubkyMapsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaceSections(loadingPage, context, actions)
+                    PlaceSections(aboutPage, context, actions)
+                }
+            }
+        }
+        compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Historic café in Zürich.").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("From the file").assertCountEquals(0)
+        compose.onAllNodesWithText("Best espresso in town.").assertCountEquals(0)
     }
 }

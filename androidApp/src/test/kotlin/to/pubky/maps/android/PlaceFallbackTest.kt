@@ -1,19 +1,11 @@
 package to.pubky.maps.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -36,14 +28,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.MapLayerChoice
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapControlsUi
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapPlacesFallback
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.PlacePageActions
@@ -271,23 +261,14 @@ class PlaceFallbackTest {
         var shownPage by mutableStateOf(offlineOnMain)
         compose.setContent {
             PubkyMapsTheme {
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = false)
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     placePage =
                         PlacePageSlot(
                             full = false,
                             sheet = { frame -> PlaceSheet(shownPage, context, plainActions, SheetStop.Half, {}, frame) },
                             panel = { modifier -> PlacePanel(shownPage, context, plainActions, modifier) },
                         ),
-                ) { Placeholder() }
+                )
             }
         }
         compose.waitForIdle()
@@ -306,21 +287,12 @@ class PlaceFallbackTest {
     fun missingServicesPanelShowsPinakesFallbackDetail() {
         compose.setContent {
             PubkyMapsTheme {
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = false)
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     missing = setOf(ServicePart.Pinakes),
                     pinakesFallback = MapPlacesFallback.Followed,
                     layers = MapLayersUi(MapLayerChoice.atStart()),
                     controls = MapControlsUi(connected = true),
-                ) { Placeholder() }
+                )
             }
         }
         compose.waitForIdle()
@@ -402,34 +374,17 @@ class PlaceFallbackTest {
         assertEquals(0, compose.onAllNodesWithContentDescription("Loading").fetchSemanticsNodes().size)
     }
 
-    @Composable
-    private fun Placeholder() {
-        val dark = isSystemInDarkTheme()
-        Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-            Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-        }
-    }
-
     private fun captureFollowedPlace(file: String) {
         compose.setContent {
             PubkyMapsTheme {
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = isSystemInDarkTheme())
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     placePage =
                         PlacePageSlot(
                             full = false,
                             sheet = { frame -> PlaceSheet(followedPage, context, plainActions, SheetStop.Half, {}, frame) },
                             panel = { modifier -> PlacePanel(followedPage, context, plainActions, modifier) },
                         ),
-                ) { Placeholder() }
+                )
             }
         }
         compose.waitForIdle()

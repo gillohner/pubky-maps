@@ -4,11 +4,22 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.get
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.close
+import io.ktor.utils.io.copyTo
+import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+import okio.IOException
 import org.maplibre.compose.resource.MapResourceError
 import org.maplibre.compose.resource.MapResourceLoad
 import to.pubky.maps.links.GeoPoint
@@ -150,6 +161,96 @@ class ResponseLimitPolicyTest {
                 }
             assertFailsWith<ResponseTooLargeException> {
                 client.get("https://test.example/oversized")
+            }
+        }
+
+    @Test
+    fun responseSizeLimitChannelThrowsEvenAfterConsumerPauseAndCopyTo() =
+        runTest {
+            // The second chunk waits for the first read, so both never arrive in one read.
+            val firstChunkRead = CompletableDeferred<Unit>()
+            val incrementalClient =
+                HttpClient(
+                    MockEngine {
+                        val channel = ByteChannel(autoFlush = true)
+                        launch {
+                            channel.writeFully("123456".encodeToByteArray())
+                            firstChunkRead.await()
+                            channel.writeFully("789abc".encodeToByteArray())
+                            channel.close()
+                        }
+                        respond(channel, HttpStatusCode.OK)
+                    },
+                ) {
+                    install(ResponseSizeLimit) { maxBytes = 8 }
+                }
+
+            var readBytes = 0
+            val thrownRead =
+                assertFailsWith<Throwable> {
+                    incrementalClient.prepareGet("https://test.example/stream").execute { response ->
+                        val channel = response.bodyAsChannel()
+                        val buf = ByteArray(16)
+                        while (true) {
+                            val n = channel.readAvailable(buf, 0, buf.size)
+                            if (n < 0) break
+                            readBytes += n
+                            firstChunkRead.complete(Unit)
+                            // Pause after reading the first 6-byte chunk before the second chunk overflows.
+                            repeat(4) { yield() }
+                        }
+                    }
+                }
+            assertEquals(6, readBytes)
+            assertTrue(thrownRead.isResponseTooLarge(), "Expected ResponseTooLargeException on readAvailable, got $thrownRead")
+
+            val thrownCopy =
+                assertFailsWith<Throwable> {
+                    incrementalClient.prepareGet("https://test.example/stream").execute { response ->
+                        val channel = response.bodyAsChannel()
+                        repeat(8) { yield() }
+                        channel.copyTo(ByteChannel())
+                    }
+                }
+            assertTrue(thrownCopy.isResponseTooLarge(), "Expected ResponseTooLargeException on copyTo, got $thrownCopy")
+        }
+
+    @Test
+    fun readLimitedTextThrowsSourceClosedCauseInsteadOfTruncatedText() =
+        runTest {
+            val emptyFailed =
+                ByteChannel(autoFlush = true).apply {
+                    close(IOException("connection reset mid-stream"))
+                }
+            val partialStream = ByteChannel(autoFlush = true)
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        when (request.url.encodedPath) {
+                            "/empty-reset" -> {
+                                respond(emptyFailed, HttpStatusCode.OK)
+                            }
+
+                            else -> {
+                                launch {
+                                    partialStream.writeFully("{\"partial\":".encodeToByteArray())
+                                    repeat(2) { yield() }
+                                    partialStream.close(IOException("connection reset mid-stream"))
+                                }
+                                respond(partialStream, HttpStatusCode.OK)
+                            }
+                        }
+                    },
+                )
+            for (path in listOf("/empty-reset", "/partial-reset")) {
+                val thrown =
+                    assertFailsWith<Throwable> {
+                        client.getLimited("https://test.example$path", 1024) { it.readLimitedText(1024) }
+                    }
+                assertTrue(
+                    generateSequence(thrown) { it.cause }.any { it is IOException && it.message?.contains("reset") == true },
+                    "Expected mid-stream IOException on $path rather than truncated body, got $thrown",
+                )
             }
         }
 

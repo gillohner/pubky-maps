@@ -258,7 +258,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
             "INSERT INTO account VALUES ('$USER', 'Ada', 7)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(9L, CacheDatabase.Schema.version)
+        assertEquals(11L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 1, CacheDatabase.Schema.version)
 
@@ -324,6 +324,56 @@ class SqlWriteStoreTest {
         assertEquals(mapOf("geo:1,2" to KeptSummary("Bench · Lindenhof, Zürich")), store.summaries())
         SqlAccountCache(driver).clear()
         assertEquals(emptyMap(), store.summaries(), "sign-out deletes them with the account")
+    }
+
+    @Test
+    fun aVersionEightCacheGainsOwnRatingsAndSignOutClearsThem() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v8.db").path}", Properties())
+        CacheDatabase.Schema.create(driver)
+        driver.execute(null, "DROP TABLE own_post", 0)
+        driver.execute(null, "DROP TABLE own_rating", 0)
+        driver.execute(null, "DROP TABLE pending_cover_delete", 0)
+        driver.execute(null, "INSERT INTO account VALUES ('$USER', 'Ada', 7)", 0)
+
+        CacheDatabase.Schema.migrate(driver, 8, CacheDatabase.Schema.version)
+
+        val store = SqlWriteStore(driver)
+        assertEquals(emptyList(), store.ratings())
+        val rating =
+            OwnTypedPost(
+                place = "https://www.openstreetmap.org/node/1",
+                draft = TypedDraft.Rating(9, "Great"),
+                at = 1234L,
+                uri = "pubky://$USER/pub/social/v1/posts/r1",
+            )
+        store.putRating(rating)
+        assertEquals(listOf(rating), store.ratings())
+        store.deleteRating(rating.uri!!)
+        assertEquals(emptyList(), store.ratings())
+
+        store.replaceRatings(listOf(rating))
+        assertEquals(listOf(rating), store.ratings())
+        SqlAccountCache(driver).clear()
+        assertEquals(emptyList(), store.ratings(), "sign-out clears own ratings")
+        driver.close()
+    }
+
+    @Test
+    fun aVersionNineCacheGainsOwnRatingsAndClearsPublicOtherPostsOnce() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v9-ratings.db").path}", Properties())
+        CacheDatabase.Schema.create(driver)
+        driver.execute(null, "DROP TABLE own_rating", 0)
+        driver.execute(null, "DROP TABLE pending_cover_delete", 0)
+        driver.execute(null, "INSERT INTO other_post VALUES (0, 'pub-old-rating')", 0)
+        driver.execute(null, "INSERT INTO other_post VALUES (1, 'priv-old-other')", 0)
+
+        CacheDatabase.Schema.migrate(driver, 9, CacheDatabase.Schema.version)
+
+        val store = SqlWriteStore(driver)
+        assertEquals(emptyList(), store.otherPosts(false), "public other_post rows clear once so earlier ratings are scanned")
+        assertEquals(listOf("priv-old-other"), store.otherPosts(true))
+        assertEquals(emptyList(), store.ratings())
+        driver.close()
     }
 
     @Test
@@ -453,9 +503,9 @@ class SqlWriteStoreTest {
         val review =
             WriteOp.TypedPost(
                 place = "https://www.openstreetmap.org/node/1",
-                draft = TypedDraft.Review(5, "Great"),
+                draft = TypedDraft.Rating(10, "Great"),
                 at = 10L,
-                path = "/pub/maps/v1/posts/R",
+                path = "/pub/social/v1/posts/R",
                 uri = "pubky://x/r",
                 json = "{}",
             )
@@ -479,6 +529,33 @@ class SqlWriteStoreTest {
         val queued = store.enqueueAll(listOf(review, photo))
         assertEquals(2, queued.size)
         assertEquals(queued, store.queue())
+    }
+
+    @Test
+    fun oldFormatTypedPostInOutboxDecodesAsRetiredInsteadOfStalling() {
+        val driver = accountDb()
+        val queries =
+            to.pubky.maps.cache.db
+                .CacheDatabase(driver)
+                .cacheQueries
+        val oldReview =
+            """
+            {"type":"typed_post","place":"https://www.openstreetmap.org/node/1","draft":{"type":"review","rating":4},
+            "at":10,"path":"/pub/maps/v1/posts/A/A.json","uri":"pubky://x/pub/maps/v1/posts/A","json":"{}"}
+            """.trimIndent().replace("\n", "")
+        val oldCondition =
+            """
+            {"type":"typed_post","place":"https://www.openstreetmap.org/node/1",
+            "draft":{"type":"condition","about":"Water","state":"Dry"},
+            "at":11,"path":"/pub/maps/v1/posts/B/B.json","uri":"pubky://x/pub/maps/v1/posts/B","json":"{}"}
+            """.trimIndent().replace("\n", "")
+        queries.putOutbox(oldReview)
+        queries.putOutbox(oldCondition)
+        val queued = SqlWriteStore(driver).queue().map { it.op }
+        assertEquals(2, queued.size)
+        assertTrue(queued.all { it is WriteOp.RetiredTypedPost })
+        assertEquals("Review", (queued[0] as WriteOp.RetiredTypedPost).label)
+        assertEquals("Condition", (queued[1] as WriteOp.RetiredTypedPost).label)
     }
 
     @Test
@@ -558,7 +635,7 @@ class SqlWriteStoreTest {
             "INSERT INTO other_post VALUES (0, 'pub-old-post')",
             "INSERT INTO other_post VALUES (1, 'priv-old-post')",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(9L, CacheDatabase.Schema.version)
+        assertEquals(11L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 8, CacheDatabase.Schema.version)
 
@@ -568,5 +645,50 @@ class SqlWriteStoreTest {
         val post = CachedOwnPost("pubky://$USER/pub/social/v1/posts/0034B", "geo:1,2", "note", "Migrated", 50L)
         store.putPost(post)
         assertEquals(listOf(post), store.posts())
+
+        val rating = OwnTypedPost("geo:1,2", TypedDraft.Rating(5, "Great"), 60L, uri = "pubky://$USER/pub/social/v1/posts/0034R")
+        store.putRating(rating)
+        assertEquals(listOf(rating), store.ratings())
+
+        val cover = "pubky://$USER/priv/pubky.maps/covers/old.jpg"
+        store.putPendingCoverDelete(cover)
+        assertEquals(setOf(cover), store.pendingCoverDeletes())
+        store.deletePendingCoverDelete(cover)
+        assertTrue(store.pendingCoverDeletes().isEmpty())
+
+        store.putPendingCoverDelete(cover)
+        SqlAccountCache(driver).clear()
+        assertTrue(store.pendingCoverDeletes().isEmpty(), "sign-out clears pending cover deletes")
+    }
+
+    @Test
+    fun aVersionTenAccountCacheMigratesToPendingCoverDeletes() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v10-account.db").path}", Properties())
+        listOf(
+            "CREATE TABLE account (public_key TEXT NOT NULL PRIMARY KEY, name TEXT, refreshed_at INTEGER)",
+            "CREATE TABLE tag (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL)",
+            "CREATE TABLE other_tag (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
+            "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, saved_at INTEGER NOT NULL DEFAULT 0)",
+            "CREATE TABLE not_place_page (uri TEXT NOT NULL PRIMARY KEY, answered_at INTEGER NOT NULL)",
+            "CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, op TEXT NOT NULL)",
+            "CREATE TABLE own_list (uri TEXT NOT NULL PRIMARY KEY, private INTEGER NOT NULL, list TEXT NOT NULL)",
+            "CREATE TABLE other_post (private INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY (private, id))",
+            "CREATE TABLE own_post (uri TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, attachments TEXT NOT NULL)",
+            "CREATE TABLE own_rating (uri TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, rating INTEGER NOT NULL, text TEXT, created_at INTEGER NOT NULL)",
+            "CREATE TABLE place_label (place TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL)",
+            "CREATE TABLE nameless_place (place TEXT NOT NULL PRIMARY KEY, answered_at INTEGER NOT NULL)",
+            "CREATE TABLE place_point (place TEXT NOT NULL PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL)",
+            "CREATE TABLE place_summary (place TEXT NOT NULL PRIMARY KEY, summary TEXT NOT NULL, partial INTEGER NOT NULL DEFAULT 0)",
+            "INSERT INTO own_rating VALUES ('pubky://$USER/pub/social/v1/posts/0034R', 'geo:1,2', 4, 'Nice', 60)",
+        ).forEach { driver.execute(null, it, 0) }
+        assertEquals(11L, CacheDatabase.Schema.version)
+
+        CacheDatabase.Schema.migrate(driver, 10, CacheDatabase.Schema.version)
+
+        val store = SqlWriteStore(driver)
+        assertEquals(1, store.ratings().size, "existing ratings survive v10 -> v11 migration")
+        val cover = "pubky://$USER/priv/pubky.maps/covers/migrated.jpg"
+        store.putPendingCoverDelete(cover)
+        assertEquals(setOf(cover), store.pendingCoverDeletes())
     }
 }

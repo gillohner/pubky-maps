@@ -1,12 +1,8 @@
 package to.pubky.maps.android
 
 import android.view.View
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -53,12 +49,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.OpenInApp
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.PlaceHeader
 import to.pubky.maps.place.PlacePageActions
@@ -169,16 +163,7 @@ class PlaceIconActionsTest {
             hostView = LocalView.current
             PubkyMapsTheme {
                 val actions = actions()
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = isSystemInDarkTheme())
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     placePage =
                         PlacePageSlot(
                             full = stop == SheetStop.Full,
@@ -187,15 +172,11 @@ class PlaceIconActionsTest {
                             },
                             panel = { modifier -> PlacePanel(page, context, actions, modifier) },
                         ),
-                ) { Placeholder() }
+                    showMapLabel = false,
+                )
             }
         }
         compose.waitForIdle()
-    }
-
-    @Composable
-    private fun Placeholder() {
-        Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
     }
 
     private fun iconButton(label: String) = compose.onNode(hasContentDescription(label) and hasClickAction())

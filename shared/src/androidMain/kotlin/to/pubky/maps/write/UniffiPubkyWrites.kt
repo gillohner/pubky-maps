@@ -5,20 +5,19 @@ import to.pubky.maps.account.mapped
 import to.pubky.maps.account.parseTag
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
-import to.pubky.maps.core.AccessEntrance
 import to.pubky.maps.core.BuiltObject
 import to.pubky.maps.core.CollectionEdit
 import to.pubky.maps.core.CollectionItem
 import to.pubky.maps.core.ConditionState
-import to.pubky.maps.core.ConditionSubject
 import to.pubky.maps.core.CoreException
 import to.pubky.maps.core.FoundSpot
 import to.pubky.maps.core.ListOptions
 import to.pubky.maps.core.OwnCollection
-import to.pubky.maps.core.PaidMethod
+import to.pubky.maps.core.PaymentMethod
 import to.pubky.maps.core.PhotoAttachment
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.TypedPostDraft
+import to.pubky.maps.core.buildCollectionCoverFile
 import to.pubky.maps.core.buildPhotoFile
 import to.pubky.maps.core.buildPhotoPost
 import to.pubky.maps.core.buildReview
@@ -75,6 +74,75 @@ class UniffiPubkyWrites(
                 post = buildPhotoPost(author, place, attachments, caption).toWrite(),
             )
         }
+
+    override fun buildCoverFile(
+        author: String,
+        image: ByteArray,
+        mimeType: String,
+        private: Boolean,
+    ): BuiltCoverFile =
+        mapped {
+            val built = buildCollectionCoverFile(author, image, mimeType, private)
+            BuiltCoverFile(path = built.path, uri = built.uri)
+        }
+
+    private fun coverFileAddress(uri: String): Pair<String, String>? {
+        val rest = uri.removePrefix("pubky://")
+        if (rest == uri) return null
+        val slash = rest.indexOf('/')
+        if (slash <= 0) return null
+        val owner = rest.substring(0, slash)
+        val path = rest.substring(slash)
+        val supported =
+            path.startsWith("/pub/social/v1/files/") ||
+                path.startsWith("/priv/pubky.maps/covers/") ||
+                path.startsWith("/pub/pubky.maps/covers/") ||
+                path.startsWith("/priv/social/v1/files/")
+        if (!supported) return null
+        return owner to path
+    }
+
+    private fun isAppCoverPath(path: String): Boolean =
+        path.startsWith("/priv/pubky.maps/covers/") || path.startsWith("/pub/pubky.maps/covers/")
+
+    override suspend fun readFile(uri: String): ByteArray? {
+        val (owner, path) = coverFileAddress(uri) ?: return null
+        return try {
+            mapped {
+                val c = core()
+                if (path.startsWith("/priv/")) {
+                    if (c.currentSession()?.publicKey == owner) c.get(path) else null
+                } else {
+                    try {
+                        c.publicGetBounded(uri, MAX_COLLECTION_COVER_BYTES.toULong())
+                    } catch (e: CoreException.NotFound) {
+                        throw e
+                    } catch (e: CoreException) {
+                        // Public file of the signed-in user may still be readable via own storage.
+                        if (c.currentSession()?.publicKey == owner) c.get(path) else throw e
+                    }
+                }
+            }
+        } catch (_: CoreFailure.NotFound) {
+            null
+        } catch (_: CoreFailure.Other) {
+            null
+        }
+    }
+
+    override suspend fun deleteFile(uri: String) {
+        val (owner, path) = coverFileAddress(uri) ?: return
+        if (!isAppCoverPath(path)) {
+            throw CoreFailure.Other("refusing to delete shared file outside app covers")
+        }
+        mapped {
+            val c = core()
+            if (c.currentSession()?.publicKey != owner) {
+                throw CoreFailure.Auth("not signed in as the cover owner")
+            }
+            c.delete(path)
+        }
+    }
 
     override fun buildList(
         author: String,
@@ -140,6 +208,8 @@ class UniffiPubkyWrites(
                 name = revision.name,
                 setDescription = revision.setDescription,
                 description = revision.description,
+                setCoverImage = revision.setCoverImage,
+                coverImage = revision.coverImage,
                 order = revision.order,
                 notes = revision.notes.map { (uri, note) -> CollectionItem(uri, note) },
             )
@@ -190,6 +260,15 @@ class UniffiPubkyWrites(
                             attachments = post.attachments,
                         )
                     },
+                ratings =
+                    scan.ratings.map { rating ->
+                        OwnTypedPost(
+                            place = rating.place,
+                            draft = TypedDraft.Rating(rating.rating.toInt(), rating.text),
+                            at = rating.at,
+                            uri = rating.uri,
+                        )
+                    },
                 complete = scan.complete,
                 oldestScannedId = scan.oldestScannedId,
             )
@@ -227,6 +306,7 @@ internal fun OwnCollection.toOwnList() =
         description = listDescription(description),
         otherItems = otherItems.toInt(),
         notes = items.mapNotNull { item -> listItemNote(item.note)?.let { item.uri to it } }.toMap(),
+        coverImage = coverImage?.trim()?.takeIf { it.isNotEmpty() },
     )
 
 private fun BuiltObject.toWrite() = BuiltWrite(path = path, uri = uri, json = json)
@@ -235,59 +315,48 @@ private fun BuiltObject.toWrite() = BuiltWrite(path = path, uri = uri, json = js
 internal fun TypedDraft.toCore(): TypedPostDraft =
     when (this) {
         is TypedDraft.Paid -> {
-            TypedPostDraft.Paid(
-                when (how) {
-                    PaidHow.Lightning -> PaidMethod.LIGHTNING
-                    PaidHow.Onchain -> PaidMethod.ONCHAIN
-                    PaidHow.Both -> PaidMethod.BOTH
-                },
+            TypedPostDraft.Payment(
+                accepted = accepted,
+                methods = methods.map { it.toCore() },
+                note = note,
             )
         }
 
         is TypedDraft.Condition -> {
-            TypedPostDraft.Condition(about.toCore(), state.toCore(), note, expiresAtMs = null)
+            TypedPostDraft.Condition(about, state.toCore(), note, expiresAtMs = null)
         }
 
-        is TypedDraft.Review -> {
-            TypedPostDraft.Review(rating.coerceIn(0, 255).toUByte(), text)
+        is TypedDraft.Rating -> {
+            TypedPostDraft.Rating(rating.coerceIn(0, 255).toUByte(), text)
         }
 
-        is TypedDraft.Access -> {
-            TypedPostDraft.Access(
-                entrance?.let {
-                    when (it) {
-                        EntranceIs.StepFree -> AccessEntrance.STEP_FREE
-                        EntranceIs.Steps -> AccessEntrance.STEPS
-                        EntranceIs.Ramp -> AccessEntrance.RAMP
-                    }
-                },
-                toilet,
-                note,
-            )
+        is TypedDraft.Facts -> {
+            TypedPostDraft.Facts(tags, note)
         }
 
         is TypedDraft.Found -> {
             TypedPostDraft.Found(
-                taxon,
-                common,
-                count?.coerceAtLeast(0)?.toUInt(),
-                when (val where = where) {
-                    FoundWhere.Place -> FoundSpot.Place
-                    is FoundWhere.Coarse -> FoundSpot.Coarse(where.point.lat, where.point.lon)
-                    is FoundWhere.Exact -> FoundSpot.Exact(where.point.lat, where.point.lon)
-                },
+                scientificName = scientificName,
+                vernacularName = vernacularName,
+                individualCount = count?.coerceAtLeast(0)?.toUInt(),
+                eventDate = eventDate,
+                embed = embed,
+                note = note,
+                spot =
+                    when (val where = where) {
+                        FoundWhere.Place -> FoundSpot.Place
+                        is FoundWhere.Coarse -> FoundSpot.Coarse(where.point.lat, where.point.lon)
+                        is FoundWhere.Exact -> FoundSpot.Exact(where.point.lat, where.point.lon)
+                    },
             )
         }
     }
 
-internal fun ConditionAbout.toCore(): ConditionSubject =
+internal fun PaidHow.toCore(): PaymentMethod =
     when (this) {
-        ConditionAbout.Water -> ConditionSubject.WATER
-        ConditionAbout.Toilet -> ConditionSubject.TOILET
-        ConditionAbout.Trail -> ConditionSubject.TRAIL
-        ConditionAbout.Bench -> ConditionSubject.BENCH
-        ConditionAbout.Shelter -> ConditionSubject.SHELTER
-        ConditionAbout.Other -> ConditionSubject.OTHER
+        PaidHow.Lightning -> PaymentMethod.LIGHTNING
+        PaidHow.LightningContactless -> PaymentMethod.LIGHTNING_CONTACTLESS
+        PaidHow.Onchain -> PaymentMethod.ONCHAIN
     }
 
 internal fun ConditionIs.toCore(): ConditionState =
@@ -297,4 +366,8 @@ internal fun ConditionIs.toCore(): ConditionState =
         ConditionIs.Dirty -> ConditionState.DIRTY
         ConditionIs.Broken -> ConditionState.BROKEN
         ConditionIs.Dry -> ConditionState.DRY
+        ConditionIs.Blocked -> ConditionState.BLOCKED
+        ConditionIs.Muddy -> ConditionState.MUDDY
+        ConditionIs.Icy -> ConditionState.ICY
+        ConditionIs.Snow -> ConditionState.SNOW
     }
