@@ -1,6 +1,7 @@
 package to.pubky.maps.settings
 
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.OpenInApp
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.StorageChoice
@@ -263,6 +264,22 @@ internal val OpenInApp.note: String?
             OpenInApp.AppleMaps -> "Opens Apple's web map. There is no Apple Maps app for Android."
             OpenInApp.AnyGeoApp -> "Any map app on this phone, picked from a list (a geo: link)."
             else -> null
+        }
+
+internal val LookUpSite.title: String
+    get() =
+        when (this) {
+            LookUpSite.BookingCom -> "Booking.com"
+            LookUpSite.Tripadvisor -> "Tripadvisor"
+            LookUpSite.GoogleMaps -> "Google Maps"
+        }
+
+internal val LookUpSite.note: String
+    get() =
+        when (this) {
+            LookUpSite.BookingCom -> "Hotels: opens the place page or searches Booking.com."
+            LookUpSite.Tripadvisor -> "Hotels, food and sights: opens the place page or searches Tripadvisor."
+            LookUpSite.GoogleMaps -> "Hotels, food and sights: opens the place page or searches Google Maps."
         }
 
 internal const val SYNONYM_BADGE = "Synonym"

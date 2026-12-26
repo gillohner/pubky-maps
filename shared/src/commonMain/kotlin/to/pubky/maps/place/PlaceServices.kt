@@ -2,6 +2,7 @@ package to.pubky.maps.place
 
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.links.OsmId
@@ -55,10 +56,11 @@ class PlaceServices(
     val findOverturePlace: (suspend (uri: String) -> PlaceRef?)? = null,
 )
 
-/** What "Open in" offers for a place, and how an entry is opened; none where map links are missing. */
+/** What "Open in" and "Look it up on" offer for a place, and how an entry is opened; none where map links are missing. */
 class OpenInApps(
     val actions: (PlaceRef) -> List<OpenInAction>,
     val open: (OpenInAction) -> Unit,
+    val lookUpSites: Set<LookUpSite> = LookUpSite.entries.toSet(),
 )
 
 /** Keeps a place across activity recreation (a tapped point of interest stays open on rotation). */

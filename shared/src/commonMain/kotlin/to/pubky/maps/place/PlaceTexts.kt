@@ -5,6 +5,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.search.EventTime
@@ -315,8 +316,9 @@ fun savedText(at: LocalDateTime): String = "${at.date.day} ${MONTHS[at.date.mont
 /**
  * The "Also on" links worth a row: one Wikipedia (the phone's language, else English, left out
  * when [hasWikipedia] is already shown in About), one Wikivoyage (left out when [hasWikivoyage] is
- * already shown in Travel guide), every other service once, not the link the page is about, and
- * not Wikidata's "Official website" when the details already have a website row ([hasWebsite]).
+ * already shown in Travel guide), every other service once, not the link the page is about, not
+ * services handled in "Look it up on" ([excludedSites]), and not Wikidata's "Official website" when
+ * the details already have a website row ([hasWebsite]).
  */
 fun alsoOnShown(
     links: List<AlsoOnLink>,
@@ -325,12 +327,17 @@ fun alsoOnShown(
     hasWebsite: Boolean = false,
     hasWikipedia: Boolean = false,
     hasWikivoyage: Boolean = false,
+    excludedSites: Set<LookUpSite> = emptySet(),
 ): List<AlsoOnLink> {
     val safeLinks =
         links
             // Only web pages: a link from card data must never open another app's scheme.
             .mapNotNull { link -> httpLink(link.uri)?.let { link.copy(uri = it) } }
-            .filter { it.uri != pageUri && !(hasWebsite && it.site == "Official website") }
+            .filter {
+                it.uri != pageUri &&
+                    !(hasWebsite && it.site == "Official website") &&
+                    (excludedSites.isEmpty() || lookUpSiteOf(it) !in excludedSites)
+            }
     val others =
         safeLinks.filterNot {
             it.site.startsWith(WikiSite.Wikipedia.alsoOnPrefix) ||

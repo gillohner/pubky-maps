@@ -134,6 +134,8 @@ class OverpassDetailsTest {
                 "instagram" to "cafe.example",
                 "contact:facebook" to "cafe.example",
                 "facebook" to "cafe.example",
+                "contact:tripadvisor" to "https://www.tripadvisor.com/123",
+                "tripadvisor" to "https://www.tripadvisor.com/123",
             )
         for (key in OsmDetails.KEYS) {
             assertNotNull(OsmDetails.from(mapOf(key to (values[key] ?: "yes"))), key)

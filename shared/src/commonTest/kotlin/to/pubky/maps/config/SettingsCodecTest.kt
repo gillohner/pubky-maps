@@ -18,6 +18,7 @@ class SettingsCodecTest {
             .withServerRemoved(Service.PkarrRelay, "https://pkarr.pubky.org")
             .withStorage(DataKind.CheckIns, StorageChoice.Public)
             .withOpenIn(OpenInApp.Waze, false)
+            .withLookUp(LookUpSite.Tripadvisor, false)
             .copy(mushroomPickingBans = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark, typedPosts = true)
             .copy(regionsWifiOnly = false, regionsOnRemovable = true)
             .copy(mapType = MapType.Satellite)
@@ -219,6 +220,7 @@ class SettingsCodecTest {
               },
               "storage": { "lists": "public", "voice_notes": "public" },
               "openIn": { "waze": false, "magic_earth": true },
+              "lookUp": { "booking_com": false, "unknown_site": false },
               "mushroomPickingBans": false,
               "theme": "sepia"
             }
@@ -229,6 +231,8 @@ class SettingsCodecTest {
         assertEquals(listOf(ServerEntry("Own", "https://photon.example.org")), settings.servers[Service.Photon])
         assertEquals(StorageChoice.Public, settings.storage(DataKind.Lists))
         assertFalse(settings.isOpenInEnabled(OpenInApp.Waze))
+        assertFalse(settings.isLookUpEnabled(LookUpSite.BookingCom))
+        assertTrue(settings.isLookUpEnabled(LookUpSite.Tripadvisor))
         assertFalse(settings.mushroomPickingBans)
         assertEquals(setOf(Service.Photon), settings.serverOverrides.keys)
     }

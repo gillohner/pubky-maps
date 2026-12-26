@@ -17,7 +17,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Map | Distance | Automatic (from the phone's region), Kilometres or Miles (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
-| Map | Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
+| Map | Open in other apps | Choose which apps **Open in** and which sites **Look it up on** offer | [Open in other apps](#open-in-other-apps) |
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
 | Privacy | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
 | Privacy | Clear search history | Delete recent searches (asks first). With none, the row only says so | [Search](search.md#recent-searches) |
@@ -189,8 +189,9 @@ not on the chip.
 
 ## Open in other apps
 
-A switch per app a place can be opened in from the place page's **Open in** menu.
-`links/OpenIn.kt` builds the list.
+Switches for the map apps in a place page's **Open in** menu (`links/OpenIn.kt`), and for the sites
+(**Booking.com**, **Tripadvisor**, **Google Maps**) offered under **Look it up on** for hotels, food
+and sights (`place/PlaceLookUp.kt`).
 
 ## Map
 

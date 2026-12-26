@@ -93,6 +93,7 @@ import org.maplibre.spatialk.units.extensions.inMeters
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
@@ -2117,6 +2118,7 @@ private fun rememberPlacePage(
             typed = typedUi,
             onWebsitePreviewVisible = places.pages::loadWebsitePreview,
             offlineMode = offlineMode,
+            lookUpSites = openIn?.lookUpSites ?: LookUpSite.entries.toSet(),
         )
     val activeDraft = composer.activeDraft()
     return placePageSlot(

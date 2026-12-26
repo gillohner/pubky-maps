@@ -115,6 +115,7 @@ private data class StoredSettings(
     val servers: Map<String, List<StoredServer>> = emptyMap(),
     val storage: Map<String, String> = emptyMap(),
     val openIn: Map<String, Boolean> = emptyMap(),
+    val lookUp: Map<String, Boolean> = emptyMap(),
     /** Written only when off, so the default (on) can change for users who never touched it. */
     val mushroomPickingBans: Boolean? = null,
     /** Written only when off, as [mushroomPickingBans]. */
@@ -158,6 +159,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
                 },
         storage = storageChoices.entries.associate { it.key.key to it.value.key },
         openIn = openInChoices.mapKeys { it.key.key },
+        lookUp = lookUpChoices.mapKeys { it.key.key },
         mushroomPickingBans = if (mushroomPickingBans) null else false,
         voiceGuidance = if (voiceGuidance) null else false,
         streetPhotosLayer = if (streetPhotosLayer) true else null,
@@ -217,10 +219,12 @@ private fun StoredSettings.toSettings(): AppSettings {
                 kind to choice
             }.toMap()
     val openInChoices = openIn.entries.mapNotNull { (key, on) -> OpenInApp.fromKey(key)?.let { it to on } }.toMap()
+    val lookUpChoices = lookUp.entries.mapNotNull { (key, on) -> LookUpSite.fromKey(key)?.let { it to on } }.toMap()
     return AppSettings(
         serverOverrides,
         storageChoices,
         openInChoices,
+        lookUpChoices,
         mushroomPickingBans ?: true,
         voiceGuidance ?: true,
         streetPhotosLayer ?: false,

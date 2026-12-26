@@ -617,6 +617,9 @@ class ScreenshotTest {
     @Test
     fun openInTabletDark() = capture("open-in", Device.Tablet, dark = true) { OpenInApps() }
 
+    @Test
+    fun openInLargeFontTallPhoneLight() = capture("open-in", Device.TallPhone, dark = false, largeFont = true) { OpenInApps() }
+
     private val update = AvailableUpdate(versionCode = 1_000_012, versionName = "0.1.0-edge.12", sizeBytes = 14_236_512)
 
     /** The update dialog over the map, as it shows after the start-up check. */

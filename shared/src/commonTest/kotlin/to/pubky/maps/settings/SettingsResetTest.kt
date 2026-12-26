@@ -3,6 +3,7 @@ package to.pubky.maps.settings
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.DistanceChoice
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.OpenInApp
@@ -114,6 +115,11 @@ class SettingsResetTest {
             listOf("1 server list"),
             settingsToReset(AppSettings().withServerRemoved(Service.PkarrRelay, "https://pkarr.pubky.org")),
         )
+        assertEquals(
+            listOf("Open in other apps"),
+            settingsToReset(AppSettings().withLookUp(LookUpSite.Tripadvisor, false)),
+        )
+        assertTrue(AppSettings().withLookUp(LookUpSite.BookingCom, false).resetToDefaults().isLookUpEnabled(LookUpSite.BookingCom))
     }
 
     @Test

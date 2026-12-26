@@ -133,6 +133,16 @@ class AppSettingsTest {
     }
 
     @Test
+    fun lookUpSitesAreOnByDefaultAndResetWhenReturnedToDefault() {
+        for (site in LookUpSite.entries) assertTrue(defaults.isLookUpEnabled(site), "$site")
+        val updated = defaults.withLookUp(LookUpSite.BookingCom, false).withLookUp(LookUpSite.Tripadvisor, false)
+        assertFalse(updated.isLookUpEnabled(LookUpSite.BookingCom))
+        assertFalse(updated.isLookUpEnabled(LookUpSite.Tripadvisor))
+        assertTrue(updated.isLookUpEnabled(LookUpSite.GoogleMaps))
+        assertEquals(defaults, defaults.withLookUp(LookUpSite.BookingCom, false).withLookUp(LookUpSite.BookingCom, true))
+    }
+
+    @Test
     fun afterALostFileEveryKindIsKeptAsPrivatelyAsItCanBe() {
         val recovered = AppSettings.afterLostFile()
 

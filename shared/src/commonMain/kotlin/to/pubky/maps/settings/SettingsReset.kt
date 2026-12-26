@@ -36,7 +36,11 @@ internal fun settingsToReset(
         if (settings.offlineMode) add("Offline mode")
         if (!settings.regionsWifiOnly) add("Download on Wi-Fi only")
         if (settings.regionsOnRemovable) add("Keep new regions on the SD card")
-        if (settings.openInChoices.any { (app, on) -> on != app.onByDefault }) add("Open in other apps")
+        if (settings.openInChoices.any { (app, on) -> on != app.onByDefault } ||
+            settings.lookUpChoices.any { (site, on) -> on != site.onByDefault }
+        ) {
+            add("Open in other apps")
+        }
         storedOnlineToReset(settings)?.let(::add)
         if (!settings.mushroomPickingBans) add("Mushroom picking bans")
         if (!settings.voiceGuidance) add("Voice guidance")

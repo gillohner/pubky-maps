@@ -85,6 +85,9 @@ The app uses only public sources that need no key. Each one is credited where it
 - Open reviews: [Mangrove](https://mangrove.reviews) (CC BY 4.0, or CC BY-SA 4.0 / 3.0 where
   specified per review), read-only when a place page opens and credited in **Reviews from Mangrove**
   and at the bottom of the page.
+- External place lookups (**Look it up on**): Booking.com, Tripadvisor and Google Maps open in your
+  browser or installed app only when tapped (exact links from Pinakes or OpenStreetMap when known,
+  or a search by name and town), with no data fetched from them and no affiliate codes.
 - Foraging forecast: [Open-Meteo](https://open-meteo.com/en/terms) (CC BY 4.0), 14-day rain and
   temperature per 0.1° grid cell while the Foraging layer is on, credited in Map data and on the
   forecast sheet.

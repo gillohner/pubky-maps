@@ -104,6 +104,24 @@ enum class OpenInApp(
 }
 
 /**
+ * External site offered in the place page's "Look it up on" section for matching categories,
+ * switched on or off in Settings → Open in other apps.
+ */
+enum class LookUpSite(
+    val key: String,
+    val onByDefault: Boolean = true,
+) {
+    BookingCom("booking_com"),
+    Tripadvisor("tripadvisor"),
+    GoogleMaps("google_maps"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): LookUpSite? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
  * Whether the app and its map are light or dark. [key] is how the settings file stores it and never
  * changes. Google Maps, CoMaps and OsmAnd all let the user keep the map light on a phone set to dark
  * (a dark map is hard to read in sunlight) or dark on a light one.
@@ -141,6 +159,7 @@ data class AppSettings(
     val serverOverrides: Map<Service, List<ServerEntry>> = emptyMap(),
     val storageChoices: Map<DataKind, StorageChoice> = emptyMap(),
     val openInChoices: Map<OpenInApp, Boolean> = emptyMap(),
+    val lookUpChoices: Map<LookUpSite, Boolean> = emptyMap(),
     /**
      * On days or hours when mushroom picking is banned, mark the Foraging area closed and turn off
      * sharing finds; off shows the rule without blocking sharing. Toggled in
@@ -224,6 +243,13 @@ data class AppSettings(
         app: OpenInApp,
         enabled: Boolean,
     ): AppSettings = copy(openInChoices = if (enabled == app.onByDefault) openInChoices - app else openInChoices + (app to enabled))
+
+    fun isLookUpEnabled(site: LookUpSite): Boolean = lookUpChoices[site] ?: site.onByDefault
+
+    fun withLookUp(
+        site: LookUpSite,
+        enabled: Boolean,
+    ): AppSettings = copy(lookUpChoices = if (enabled == site.onByDefault) lookUpChoices - site else lookUpChoices + (site to enabled))
 
     // Server list edits. A list that ends up equal to the defaults stops being an override.
 

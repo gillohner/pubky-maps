@@ -5,6 +5,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OsmId
@@ -349,6 +350,29 @@ class PlaceTextsTest {
             )
 
         assertEquals(listOf("Wikidata"), alsoOnShown(links, "https://www.openstreetmap.org/node/1", "en").map { it.site })
+    }
+
+    @Test
+    fun alsoOnExcludesSitesHandledByLookItUpOn() {
+        val links =
+            listOf(
+                AlsoOnLink("Google Maps", "https://www.google.com/maps?cid=1", derived = true),
+                AlsoOnLink("Tripadvisor", "https://www.tripadvisor.com/123", derived = true),
+                AlsoOnLink("Wikidata", "https://www.wikidata.org/wiki/Q123", derived = true),
+            )
+        assertEquals(
+            listOf("Wikidata"),
+            alsoOnShown(
+                links,
+                "https://www.openstreetmap.org/node/1",
+                "en",
+                excludedSites = setOf(LookUpSite.Tripadvisor, LookUpSite.GoogleMaps),
+            ).map { it.site },
+        )
+        assertEquals(
+            listOf("Google Maps", "Tripadvisor", "Wikidata"),
+            alsoOnShown(links, "https://www.openstreetmap.org/node/1", "en").map { it.site },
+        )
     }
 
     @Test

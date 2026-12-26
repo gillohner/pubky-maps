@@ -44,6 +44,7 @@ import to.pubky.maps.account.accountRowTarget
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.DistanceChoice
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.StorageChoice
@@ -697,6 +698,7 @@ private fun AppNavigation(
                                     }.orEmpty()
                             },
                             open = l.openApp,
+                            lookUpSites = LookUpSite.entries.filterTo(mutableSetOf()) { settings.isLookUpEnabled(it) },
                         )
                     },
                 writes = mapWrites,

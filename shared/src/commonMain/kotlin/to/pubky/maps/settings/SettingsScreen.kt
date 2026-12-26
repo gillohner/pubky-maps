@@ -32,6 +32,7 @@ import to.pubky.maps.account.AccountState
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DistanceChoice
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.OpenInApp
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
@@ -128,7 +129,10 @@ fun SettingsScreen(
     var choosingDistance by rememberSaveable { mutableStateOf(false) }
     var showingMapData by rememberSaveable { mutableStateOf(false) }
     val withSynonym = Service.listed.count { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }
-    val appsOn = OpenInApp.entries.count { settings.isOpenInEnabled(it) }
+    val appsOn =
+        OpenInApp.entries.count { settings.isOpenInEnabled(it) } +
+            LookUpSite.entries.count { settings.isLookUpEnabled(it) }
+    val appsAll = OpenInApp.entries.size + LookUpSite.entries.size
     // Back closes the sheet first, as on the map.
     SystemBack(enabled = showingMapData) { showingMapData = false }
     Box(Modifier.fillMaxSize()) {
@@ -186,7 +190,7 @@ fun SettingsScreen(
                 if (offlineMaps != null) {
                     item { LinkRow("Offline maps", offlineMaps, onOpenOfflineMaps, AppIcons.DownloadForOffline) }
                 }
-                item { LinkRow("Open in other apps", openInSummary(appsOn, OpenInApp.entries.size), onOpenOpenIn, AppIcons.Apps) }
+                item { LinkRow("Open in other apps", openInSummary(appsOn, appsAll), onOpenOpenIn, AppIcons.Apps) }
                 item {
                     // The map's own Map data sheet, with every credit of the server lists.
                     ListRow(
@@ -385,11 +389,11 @@ fun SettingsScreen(
 /** The Zoom buttons switch's line. */
 internal const val ZOOM_BUTTONS_SUMMARY = "Always shown with assistive apps"
 
-/** The Open in other apps row's line: how many of the apps a place offers. */
+/** The Open in other apps row's line: how many of the apps and sites a place offers. */
 internal fun openInSummary(
     on: Int,
     all: Int,
-): String = "$on of $all apps offered for a place"
+): String = "$on of $all offered for a place"
 
 /** The Server lists row's line: how many lists name a Synonym server. */
 internal fun serverListsSummary(
