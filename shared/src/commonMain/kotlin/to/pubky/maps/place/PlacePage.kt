@@ -301,7 +301,7 @@ private fun PlaceLine(
     context: PlacePageContext,
     modifier: Modifier = Modifier,
 ) {
-    page.card?.event?.let { event ->
+    page.event?.let { event ->
         EventPlaceLine(page, event, context, modifier)
         return
     }

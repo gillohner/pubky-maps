@@ -8,8 +8,11 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.CardEvent
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.clock
+import to.pubky.maps.place.eventTimeZone
 import to.pubky.maps.place.formatCoordinate
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -26,7 +29,24 @@ data class EventTime(
     val end: Instant?,
     val site: String?,
     val allDay: Boolean = false,
+    /** IANA time zone id when Pinakes' search card names one (`Europe/Zurich`), else null. */
+    val zone: String? = null,
 ) {
+    /** The zone this event tells its times in: its card's [zone], else [point]'s own clock, else [phoneZone]. */
+    fun zoneOf(
+        point: GeoPoint?,
+        phoneZone: TimeZone,
+    ): TimeZone = eventTimeZone(zone, point, phoneZone)
+
+    /** Converts this search timing into the [CardEvent] carried by [to.pubky.maps.place.PlaceRef]. */
+    fun toCardEvent(): CardEvent =
+        CardEvent(
+            startMillis = start.toEpochMilliseconds(),
+            endMillis = end?.toEpochMilliseconds(),
+            allDay = allDay,
+            zone = zone,
+        )
+
     /** Explicit end time when present and strictly after [start], else null. */
     internal fun explicitEnd(): Instant? = end?.takeIf { it > start }
 

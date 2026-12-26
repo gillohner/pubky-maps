@@ -512,6 +512,59 @@ class PlaceTextsTest {
         }
 
     @Test
+    fun anEventPageUsesItsSearchTimingUntilACardArrives() {
+        val searchEvent = CardEvent(startMillis = 1_795_629_600_000L, endMillis = 1_795_640_400_000L)
+        val ref =
+            PlaceRef(
+                uri = "https://www.meetup.com/e",
+                name = "Bitcoin Meetup Zürich",
+                point = GeoPoint(47.3769, 8.5384),
+                osm =
+                    to.pubky.maps.links
+                        .OsmId(to.pubky.maps.links.OsmType.Node, 1),
+                source = PlaceSource.Pinakes,
+                category = "Event",
+                event = searchEvent,
+            )
+        val loading = PlacePageState(ref, loading = setOf(PlacePart.Card))
+        assertEquals(searchEvent, loading.event)
+        assertFalse(loading.holdsHoursLine)
+
+        val failed = PlacePageState(ref, loading = emptySet(), failed = setOf(PlacePart.Card))
+        assertEquals(searchEvent, failed.event)
+
+        val cancelledCard =
+            PlaceCardInfo(
+                id = "e",
+                uri = ref.uri,
+                name = ref.name,
+                type = "Event",
+                category = null,
+                address = null,
+                lat = 47.3769,
+                lon = 8.5384,
+                description = null,
+                image = null,
+                credits = emptyList(),
+                attribution = null,
+                alsoOn = emptyList(),
+                refs = listOf(ref.uri),
+                collections = 0,
+                facts = emptyMap(),
+                typePath = listOf("Thing", "Event"),
+                event = searchEvent.copy(status = EventStatus.Cancelled),
+            )
+        assertEquals(cancelledCard.event, loading.copy(card = cancelledCard, loading = emptySet()).event)
+        assertNull(
+            loading
+                .copy(
+                    card = cancelledCard.copy(type = "Place", typePath = listOf("Thing", "Place"), event = null),
+                    loading = emptySet(),
+                ).event,
+        )
+    }
+
+    @Test
     fun anEventsVenueStandsWhereAnAddressGoes() {
         val ref = PlaceRef("https://www.meetup.com/e", "Bitcoin Meetup Zürich", GeoPoint(47.3769, 8.5384), null, PlaceSource.Pinakes)
         val card =

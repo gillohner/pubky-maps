@@ -10,6 +10,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.validTimeZoneId
 import to.pubky.maps.write.LabelResult
 import to.pubky.maps.write.tagLabel
 import kotlin.time.Instant
@@ -143,7 +144,7 @@ fun parsePinakes(json: String): List<PinakesPlace> = parsePinakesAnswer(json).it
 private fun PinakesCard.eventTime(): EventTime? {
     if (!isEventType(type, typePath)) return null
     val start = start?.let(Instant::parseOrNull) ?: return null
-    return EventTime(start, end?.let(Instant::parseOrNull), site?.trim()?.ifEmpty { null })
+    return EventTime(start, end?.let(Instant::parseOrNull), site?.trim()?.ifEmpty { null }, zone = validTimeZoneId(tz))
 }
 
 /** Whether a Pinakes card of [type] (with its ancestors [typePath]) is an event: schema.org's `Event` or a kind of it. */
@@ -235,9 +236,10 @@ private data class PinakesCard(
     val refs: List<String> = emptyList(),
     @SerialName("also_on") val alsoOn: List<PinakesAlsoOn> = emptyList(),
     val collections: Int = 0,
-    /** An event's start and end (RFC 3339), null on other cards. */
+    /** An event's start, end and IANA time zone (RFC 3339 / tzdb), null on other cards. */
     val start: String? = null,
     val end: String? = null,
+    val tz: String? = null,
     /** The service the link is on ("Meetup", "OpenStreetMap"). */
     val site: String? = null,
 )

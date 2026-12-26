@@ -495,6 +495,7 @@ object SearchRanking {
                     source = PlaceSource.Pinakes,
                     zoom = PLACE_ZOOM,
                     category = card.type?.let(::schemaTypeLabel),
+                    event = card.event?.toCardEvent(),
                 ),
             pinakesRank = card.rank,
             collections = card.collections,
@@ -559,12 +560,14 @@ object SearchRanking {
                 zoom = zoomFor(place.type),
                 address = place.address,
                 category = categoryOf(place.osmKey, place.osmValue, place.type) ?: card.type?.let(::schemaTypeLabel),
+                event = card.event?.toCardEvent(),
             ),
         photonRank = place.rank,
         pinakesRank = card.rank,
         collections = card.collections,
         prominence = prominenceOf(place.osmKey, place.osmValue),
         kind = placeKindOf(place.osmKey, place.osmValue, place.type).takeIf { it != PlaceKind.Other } ?: placeKindOf(card.typePath),
+        event = card.event,
     )
 
     private fun categoryScore(

@@ -1,9 +1,11 @@
 package to.pubky.maps.search
 
 import io.ktor.http.Url
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.PlaceTimeZones
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -210,4 +212,36 @@ class SearchEventsTest {
         assertFalse(EventTime(at("2026-12-14T06:00:00Z"), at("2026-12-14T06:00:00Z"), null).upcomingAt(now))
         assertTrue(EventTime(at("2026-12-14T06:00:00Z"), at("2026-12-14T05:00:00Z"), null).overAt(now, zurich))
     }
+
+    @Test
+    fun aSearchEventCardReadsOptionalTimeZoneAndCarriesTimingOntoPlaceRef() =
+        runTest {
+            registerTestSearchAssets()
+            PlaceTimeZones.ensureLoaded()
+            val json =
+                """
+                {"items":[
+                  {"uri":"https://example.com/ny","type":"Event","type_path":["Thing","Event"],"name":"NY Talk","site":"Luma","point":{"lat":47.3769,"lon":8.5384},"start":"2026-12-20T18:00:00Z","end":"2026-12-20T20:00:00Z","tz":"America/New_York"},
+                  {"uri":"https://example.com/bad","type":"Event","type_path":["Thing","Event"],"name":"Bad Zone","point":{"lat":47.3769,"lon":8.5384},"start":"2026-12-20T18:00:00Z","tz":"Mars/Olympus"}
+                ]}
+                """.trimIndent()
+            val cards = parsePinakes(json)
+            assertEquals("America/New_York", cards[0].event?.zone)
+            assertNull(cards[1].event?.zone, "an unknown zone is left out")
+
+            val nyPoint = GeoPoint(47.3769, 8.5384)
+            assertEquals(TimeZone.of("America/New_York"), cards[0].event!!.zoneOf(nyPoint, TimeZone.UTC))
+            assertEquals(zurich, cards[1].event!!.zoneOf(nyPoint, TimeZone.UTC), "else the place's own clock")
+
+            val ranked = SearchRanking.rank("events", Fixtures.zurich, emptyList(), cards)
+            val nyPlace = ranked.first { it.place.uri == "https://example.com/ny" }.place
+            assertEquals(
+                to.pubky.maps.place.CardEvent(
+                    startMillis = at("2026-12-20T18:00:00Z").toEpochMilliseconds(),
+                    endMillis = at("2026-12-20T20:00:00Z").toEpochMilliseconds(),
+                    zone = "America/New_York",
+                ),
+                nyPlace.event,
+            )
+        }
 }

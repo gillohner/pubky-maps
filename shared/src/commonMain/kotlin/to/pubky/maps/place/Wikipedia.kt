@@ -30,7 +30,6 @@ import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.TAG_LABELS
 import to.pubky.maps.search.categoryOf
-import to.pubky.maps.search.isEventType
 import to.pubky.maps.search.placeKindOf
 import to.pubky.maps.search.readSearchTextOrThrow
 
@@ -331,7 +330,7 @@ fun isTravelGuidePlace(
     card: PlaceCardInfo?,
     facts: Map<String, String>? = null,
 ): Boolean {
-    if (card?.event != null || isEventType(card?.type, card?.typePath.orEmpty())) return false
+    if (isEventPlace(place, card)) return false
     if (hasExplicitWikivoyage(card, facts)) return true
     val cardCategory = card?.category
     val cardKey = cardCategory?.substringBefore('/')?.ifEmpty { null }

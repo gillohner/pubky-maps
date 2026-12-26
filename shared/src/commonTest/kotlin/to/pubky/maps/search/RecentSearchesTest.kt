@@ -193,4 +193,38 @@ class RecentSearchesTest {
                 assertEquals(false, restored.hasPubkyUri)
             }
         }
+
+    @Test
+    fun eventTimingRoundTripsThroughRecentSearches() =
+        runTest {
+            fileSystem.createDirectories(path.parent!!)
+            val event =
+                to.pubky.maps.place.CardEvent(
+                    startMillis = 1_795_629_600_000L,
+                    endMillis = 1_795_640_400_000L,
+                    zone = "Europe/Zurich",
+                )
+            val eventPlace =
+                PlaceRef(
+                    uri = "https://www.meetup.com/bitcoin-meetup-switzerland/events/frxnbvykccbjb/",
+                    name = "Bitcoin Meetup Zürich",
+                    point = GeoPoint(47.376877, 8.538444),
+                    osm = null,
+                    source = PlaceSource.Pinakes,
+                    category = "Event",
+                    event = event,
+                )
+            withStore { store ->
+                store.add(RecentSearch("events", eventPlace))
+                store.entries.first { it.isNotEmpty() }
+            }
+            withStore { store ->
+                val restored =
+                    store.entries
+                        .first { it.isNotEmpty() }
+                        .single()
+                        .place!!
+                assertEquals(event, restored.event)
+            }
+        }
 }

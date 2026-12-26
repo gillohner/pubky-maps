@@ -10,7 +10,6 @@ import to.pubky.maps.search.FOOD_SHOPS
 import to.pubky.maps.search.HOTEL_TOURISM
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.categoryOf
-import to.pubky.maps.search.isEventType
 import to.pubky.maps.search.overturePlaceKindOf
 import to.pubky.maps.search.placeKindOf
 import to.pubky.maps.settings.title
@@ -48,7 +47,7 @@ internal fun lookUpCategoryOf(
     place: PlaceRef,
     card: PlaceCardInfo?,
 ): LookUpCategory? {
-    if (card?.event != null || isEventType(card?.type, card?.typePath.orEmpty())) return null
+    if (isEventPlace(place, card)) return null
     if (isTransitStop(card?.category, card?.typePath.orEmpty(), place.category)) return null
 
     val cardCategory = card?.category

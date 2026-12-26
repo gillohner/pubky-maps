@@ -691,6 +691,13 @@ class WikipediaTest {
             assertTrue(!isTravelGuidePlace(place("amenity/cafe"), card(type = "CafeOrCoffeeShop", category = "amenity/cafe")))
             assertTrue(!isTravelGuidePlace(place("railway/tram_stop"), card(category = "railway/tram_stop")))
             assertTrue(!isTravelGuidePlace(place(null), card(type = "Event", typePath = listOf("Thing", "Event"), event = CardEvent(0))))
+            assertTrue(!isTravelGuidePlace(place("Event").copy(event = CardEvent(0)), null))
+            assertTrue(
+                isTravelGuidePlace(
+                    place("Event").copy(event = CardEvent(0)),
+                    card(type = "Museum", typePath = listOf("Thing", "Place", "Museum")),
+                ),
+            )
             // Realistic human-readable PlaceRef.category labels when card is null or unclassified:
             val nonGuideLabels =
                 listOf(

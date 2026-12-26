@@ -101,7 +101,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    Details and the card's address, if it has one, takes their place.
    An event's line says when it is in place of what it is, as its row in
    [search](search.md#events) does: "Today, 19:00–22:00 · 850 m", in the zone its card names (else
-   the place's own clock, else the phone's). It is green while the event is under way ("Now, until
+   the place's own clock, else the phone's). When opened from search or recent searches, it keeps
+   the row's timing while the card loads and if the card cannot be read, then updates to the card's
+   status, days or time zone once it arrives. It is green while the event is under way ("Now, until
    22:00", or "Now" for three hours when no end is given) and red once it is over ("Ended"),
    cancelled ("Cancelled · Wed 6 Jan, 19:00–22:00", just "Cancelled" once its time has begun) or
    postponed ("Postponed", with no time: the card's is the old one). One moved online says
