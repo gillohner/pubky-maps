@@ -61,6 +61,7 @@ class OsmNotesTest {
                     )
                 when (behaviour(request.url.host)) {
                     "ok" -> respond("""{"type":"Feature","properties":{"id":4711}}""", HttpStatusCode.OK, json)
+                    "redirect" -> respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://other.invalid/"))
                     "401" -> respond("", HttpStatusCode.Unauthorized)
                     "refused" -> respond("", HttpStatusCode.BadRequest, headersOf("Error", "Text is too long"))
                     "notFound" -> respond("<html>Not Found</html>", HttpStatusCode.NotFound)
@@ -289,6 +290,17 @@ class OsmNotesTest {
             val refused = mismatchApi.create(schober, "Wrong server", signedIn = true)
             assertTrue(refused is NoteAnswer.Refused)
             assertEquals(0, sent.size)
+
+            // A 3xx redirect counts as not reached (Unreachable) for signed-in notes and hands over for anonymous ones.
+            sent.clear()
+            val redirectSignedIn = notes(listOf(devUrl), auth = { auth }) { "redirect" }
+            assertEquals(NoteAnswer.Unreachable, redirectSignedIn.create(schober, "Redirect", signedIn = true))
+            assertEquals(1, sent.size)
+
+            sent.clear()
+            val redirectFallback = notes(listOf("https://a.test", "https://b.test")) { if (it == "a.test") "redirect" else "ok" }
+            assertEquals(NoteAnswer.Sent, redirectFallback.create(pin, "Redirect fallback"))
+            assertEquals(2, sent.size)
         }
 
     @Test

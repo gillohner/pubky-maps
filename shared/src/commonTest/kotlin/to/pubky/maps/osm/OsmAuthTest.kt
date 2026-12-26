@@ -181,12 +181,22 @@ class OsmAuthTest {
         }
 
     @Test
-    fun fetchUserReturnsUnauthorizedOn401() =
+    fun fetchUserReturnsUnauthorizedOn401AndUnreachableOnRedirect() =
         runTest {
             val client =
                 HttpOsmAuthClient(
                     HttpClient(MockEngine { respond("", HttpStatusCode.Unauthorized) }),
                 )
             assertEquals(OsmUserResult.Unauthorized, client.fetchUser(ServerDefaults.OSM_DEV_SERVER_URL, "revoked"))
+
+            val redirectClient =
+                HttpClient(
+                    MockEngine {
+                        respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://other.invalid/"))
+                    },
+                ) { followRedirects = false }
+            val authClient = HttpOsmAuthClient(redirectClient)
+            assertEquals(OsmUserResult.Unreachable, authClient.fetchUser(ServerDefaults.OSM_DEV_SERVER_URL, "tok"))
+            assertEquals(OsmTokenResult.Unreachable, authClient.exchangeCode(ServerDefaults.OSM_DEV_SERVER_URL, "cid", "c", "v"))
         }
 }

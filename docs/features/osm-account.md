@@ -18,7 +18,8 @@ OpenStreetMap name. Everything else in Pubky Maps works without an OpenStreetMap
   `master.apis.dev.openstreetmap.org` / `api06.dev.openstreetmap.org` when added). Adding another
   OpenStreetMap server accepts an optional OAuth client ID.
 - The OAuth `state` and PKCE `code_verifier` are kept encrypted in `SecretStore` while the browser
-  tab is open, checked on callback, and cleared immediately on exchange, cancellation, or mismatch.
+  tab is open, checked on callback, and cleared only on a matching exchange or cancellation
+  (stray or mismatched callbacks are ignored).
 - The OAuth access token is kept encrypted in `SecretStore` (outside Android backups) and never
   logged or exposed to the UI state.
 - A token is sent only to the exact server URL it was issued for. If the server rejects a request

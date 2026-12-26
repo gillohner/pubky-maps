@@ -210,6 +210,7 @@ class HttpOsmNotes(
         var reachedOne = false
         for (server in candidateServers) {
             try {
+                var redirect = false
                 val answered =
                     client.submitFormLimited(osmNotesUrl(server), form, ResponseLimits.SMALL_JSON_BYTES, block = {
                         header(HttpHeaders.Accept, "application/json")
@@ -224,6 +225,12 @@ class HttpOsmNotes(
                             activeAuth != null && status == HttpStatusCode.Unauthorized -> {
                                 onUnauthorized(activeAuth.accessToken)
                                 NoteAnswer.Unauthorized
+                            }
+
+                            // Redirects are never followed so bearer tokens stay on the configured server; treat 3xx as not reached.
+                            status.value in 300..399 -> {
+                                redirect = true
+                                null
                             }
 
                             // A 2xx that is not a new note (a web page, an empty answer) made none: the next server.
@@ -243,7 +250,7 @@ class HttpOsmNotes(
                         }
                     }
                 if (answered != null) return answered
-                reachedOne = true
+                if (!redirect) reachedOne = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: HttpRequestTimeoutException) {
@@ -287,7 +294,11 @@ internal expect fun failedBeforeSending(e: Throwable): Boolean
 private const val CONNECT_TIMEOUT_MS = 5_000L
 private const val REQUEST_TIMEOUT_MS = 15_000L
 
-/** The HTTP client of notes: the platform engine and the app's User-Agent, as the OSM API usage policy asks. */
+/**
+ * The HTTP client of OpenStreetMap notes and OAuth requests: the platform engine, the app's
+ * User-Agent as the OSM API usage policy asks, and redirects disabled so bearer tokens are never
+ * forwarded to another host.
+ */
 fun osmHttpClient(appVersion: String): HttpClient = osmHttpClient(appVersion, CONNECT_TIMEOUT_MS, REQUEST_TIMEOUT_MS)
 
 /**
@@ -304,6 +315,7 @@ internal fun osmHttpClient(
 ): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
+        followRedirects = false
         install(OfflineModeGate)
         install(ResponseSizeLimit) { maxBytes = ResponseLimits.SMALL_JSON_BYTES }
         install(UserAgent) { agent = searchUserAgent(appVersion) }

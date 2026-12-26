@@ -12,6 +12,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -124,14 +125,90 @@ class OsmAccountControllerTest {
             assertEquals(OsmAccountState.SignedOut("Sign-in was cancelled."), controller.state.value)
             assertEquals(0, auth.exchanges)
             assertNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN])
+        }
+
+    @Test
+    fun strayWrongStateAndIncompleteCallbacksLeaveRunningFlowAndDoNotOpenAccountPage() =
+        runTest {
+            val secrets = MemorySecretStore()
+            val auth = FakeOsmAuthClient()
+            val controller =
+                OsmAccountController(
+                    authClient = auth,
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    createVerifier = { "v" },
+                    createState = { "expected-state" },
+                )
+            val ui = OsmAccountUi(controller) { devServer }
+            controller.start()
+            runCurrent()
+
+            // No sign-in running: any callback changes nothing and does not open the account page.
+            ui.onCallback("pubkymaps://osm?code=stray&state=any")
+            ui.onCallback("pubkymaps://osm?error=access_denied&state=any")
+            ui.onCallback("pubkymaps://osm")
+            runCurrent()
+            assertEquals(OsmAccountState.SignedOut(), controller.state.value)
+            assertFalse(ui.showAccount.value)
+            assertEquals(0, auth.exchanges)
 
             controller.signIn(devServer)
-            controller.onCallback("pubkymaps://osm?code=code-1&state=wrong-state")
             runCurrent()
-            val stateAfterMismatch = assertIs<OsmAccountState.SignedOut>(controller.state.value)
-            assertTrue(stateAfterMismatch.notice != null)
+            assertIs<OsmAccountState.SigningIn>(controller.state.value)
+
+            // Incomplete link and wrong state leave the running flow untouched and nothing opens.
+            ui.onCallback("pubkymaps://osm")
+            ui.onCallback("pubkymaps://osm?code=only-code")
+            ui.onCallback("pubkymaps://osm?code=evil&state=wrong-state")
+            runCurrent()
+            assertIs<OsmAccountState.SigningIn>(controller.state.value)
+            assertFalse(ui.showAccount.value)
             assertEquals(0, auth.exchanges)
+            assertNotNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN])
+
+            // Real callback afterwards still succeeds and opens the account page.
+            ui.onCallback("pubkymaps://osm?code=real-code&state=expected-state")
+            runCurrent()
+            assertTrue(ui.showAccount.value)
+            val signedIn = assertIs<OsmAccountState.SignedIn>(controller.state.value)
+            assertEquals("TestMapper", signedIn.user.displayName)
+            assertEquals(1, auth.exchanges)
             assertNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN])
+        }
+
+    @Test
+    fun doubleTapOnSignInReturnsRunningFlowWithoutStartingAnother() =
+        runTest {
+            val secrets = MemorySecretStore()
+            var generated = 0
+            val controller =
+                OsmAccountController(
+                    authClient = FakeOsmAuthClient(),
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    createVerifier = {
+                        generated++
+                        "verifier-$generated"
+                    },
+                    createState = { "state-$generated" },
+                ).apply { start() }
+            runCurrent()
+
+            val firstDeferred = async { controller.signIn(devServer) }
+            val secondDeferred = async { controller.signIn(devServer) }
+            runCurrent()
+            val firstUrl = firstDeferred.await()
+            val secondUrl = secondDeferred.await()
+            assertNotNull(firstUrl)
+            assertEquals(firstUrl, secondUrl)
+            assertEquals(1, generated)
+
+            controller.onCallback("pubkymaps://osm?code=ok&state=state-1")
+            runCurrent()
+            assertIs<OsmAccountState.SignedIn>(controller.state.value)
         }
 
     @Test

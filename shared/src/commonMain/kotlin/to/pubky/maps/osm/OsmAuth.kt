@@ -216,6 +216,7 @@ class HttpOsmAuthClient(
                 ResponseLimits.SMALL_JSON_BYTES,
                 block = { header(HttpHeaders.Accept, "application/json") },
             ) { response ->
+                if (response.status.value in 300..399) return@submitFormLimited OsmTokenResult.Unreachable
                 val body = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
                 val obj = runCatching { osmAuthJson.parseToJsonElement(body) as? JsonObject }.getOrNull()
                 if (!response.status.isSuccess()) {
@@ -262,6 +263,7 @@ class HttpOsmAuthClient(
                 },
             ) { response ->
                 if (response.status == HttpStatusCode.Unauthorized) return@getLimited OsmUserResult.Unauthorized
+                if (response.status.value in 300..399) return@getLimited OsmUserResult.Unreachable
                 if (!response.status.isSuccess()) return@getLimited OsmUserResult.Failed
                 val body = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
                 val userObj =

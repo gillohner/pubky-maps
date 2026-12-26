@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.account.SecretStore
 import to.pubky.maps.config.ServerEntry
+import kotlin.concurrent.Volatile
 
 /** What the UI shows for the user's OpenStreetMap account. Never holds the OAuth access token. */
 sealed interface OsmAccountState {
@@ -77,6 +78,7 @@ class OsmAccountController(
     private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val restored = CompletableDeferred<Unit>()
 
+    @Volatile
     private var credentials: OsmCredentials? = null
     private var pending: PendingOsmSignIn? = null
 
@@ -120,13 +122,7 @@ class OsmAccountController(
                 val savedPending = io { secrets.read(SecretStore.OSM_PENDING_SIGN_IN) }?.let(::decodePendingOsmSignIn)
                 if (savedPending != null) {
                     pending = savedPending
-                    val url =
-                        osmAuthorizeUrl(
-                            serverUrl = savedPending.serverUrl,
-                            clientId = savedPending.clientId,
-                            state = savedPending.state,
-                            codeChallenge = pkceS256Challenge(savedPending.codeVerifier),
-                        )
+                    val url = authorizeUrl(savedPending)
                     mutableState.value = OsmAccountState.SigningIn(url, savedPending.serverName, savedPending.serverUrl)
                 } else {
                     mutableState.value = OsmAccountState.SignedOut()
@@ -143,13 +139,21 @@ class OsmAccountController(
         val result = CompletableDeferred<String?>()
         enqueue {
             try {
+                restored.await()
                 if (credentials != null) return@enqueue
+                val running = pending
+                if (running != null) {
+                    val url = authorizeUrl(running)
+                    mutableState.value = OsmAccountState.SigningIn(url, running.serverName, running.serverUrl)
+                    result.complete(url)
+                    return@enqueue
+                }
                 val verifier = createVerifier()
                 val stateNonce = createState()
                 val flow = PendingOsmSignIn(server.url, server.name, clientId, stateNonce, verifier)
                 io { secrets.write(SecretStore.OSM_PENDING_SIGN_IN, encodePendingOsmSignIn(flow)) }
                 pending = flow
-                val url = osmAuthorizeUrl(server.url, clientId, stateNonce, pkceS256Challenge(verifier))
+                val url = authorizeUrl(flow)
                 mutableState.value = OsmAccountState.SigningIn(url, server.name, server.url)
                 result.complete(url)
             } finally {
@@ -168,45 +172,40 @@ class OsmAccountController(
         }
     }
 
-    /** Completes or rejects the `pubkymaps://osm?...` OAuth 2 callback. */
-    fun onCallback(url: String) {
+    /**
+     * Completes or rejects the `pubkymaps://osm?...` OAuth 2 callback. Calls [onMatched] only when
+     * the link carries the `state` of the running sign-in flow; stray, incomplete, or mismatched
+     * callbacks leave any running flow untouched.
+     */
+    fun onCallback(
+        url: String,
+        onMatched: () -> Unit = {},
+    ) {
         enqueue {
             restored.await()
             val currentCredentials = credentials
             val flow = pending ?: io { secrets.read(SecretStore.OSM_PENDING_SIGN_IN) }?.let(::decodePendingOsmSignIn)
+            if (currentCredentials != null || flow == null) return@enqueue
             when (val parsed = parseOsmCallback(url)) {
                 is OsmCallback.Error -> {
-                    if (flow != null && parsed.state == flow.state) {
-                        pending = null
-                        io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
-                        val message =
-                            if (parsed.error == "access_denied") {
-                                "Sign-in was cancelled."
-                            } else {
-                                "OpenStreetMap did not complete the sign-in."
-                            }
-                        if (currentCredentials == null) mutableState.value = OsmAccountState.SignedOut(message)
-                    }
+                    if (parsed.state != flow.state) return@enqueue
+                    onMatched()
+                    pending = null
+                    io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+                    val message =
+                        if (parsed.error == "access_denied") {
+                            "Sign-in was cancelled."
+                        } else {
+                            "OpenStreetMap did not complete the sign-in."
+                        }
+                    mutableState.value = OsmAccountState.SignedOut(message)
                 }
 
-                OsmCallback.Invalid -> {
-                    if (flow != null && currentCredentials == null) {
-                        pending = null
-                        io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
-                        mutableState.value = OsmAccountState.SignedOut("OpenStreetMap sign-in link was incomplete. Please try again.")
-                    }
-                }
+                OsmCallback.Invalid -> {}
 
                 is OsmCallback.Code -> {
-                    if (flow == null || parsed.state != flow.state) {
-                        pending = null
-                        io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
-                        if (currentCredentials == null) {
-                            mutableState.value =
-                                OsmAccountState.SignedOut("OpenStreetMap sign-in could not be verified. Please try again.")
-                        }
-                        return@enqueue
-                    }
+                    if (parsed.state != flow.state) return@enqueue
+                    onMatched()
                     pending = null
                     io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
                     val tokenResult =
@@ -378,6 +377,14 @@ class OsmAccountController(
         }
     }
 
+    private fun authorizeUrl(flow: PendingOsmSignIn): String =
+        osmAuthorizeUrl(
+            serverUrl = flow.serverUrl,
+            clientId = flow.clientId,
+            state = flow.state,
+            codeChallenge = pkceS256Challenge(flow.codeVerifier),
+        )
+
     private fun enqueue(action: suspend () -> Unit) {
         actions.trySend(action)
     }
@@ -396,8 +403,7 @@ class OsmAccountUi(
     val showAccount: StateFlow<Boolean> = show.asStateFlow()
 
     fun onCallback(url: String) {
-        controller.onCallback(url)
-        show.value = true
+        controller.onCallback(url) { show.value = true }
     }
 
     fun accountShown() {

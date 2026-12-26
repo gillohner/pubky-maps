@@ -63,6 +63,7 @@ in [Privacy](features/privacy.md#what-servers-learn). Paths are under
 - **The session opens without a screen lock,** so it can be restored when the app starts.
 - **One key signs the update feed and the region list.** The list names its kind and the feed names
   none, and the app refuses one in place of the other.
+- **Tags and Posts stay public.** Deleting one does not reach copies others made.
 - **OpenStreetMap notes and edits under your OpenStreetMap account are public under your OSM name for good.** Staying anonymous keeps notes unattributed, and Pubky and OSM identities are never cross-posted.
 
 ## Not a concern
