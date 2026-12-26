@@ -108,7 +108,9 @@ expect_drawn() {
 
 # The tiles the app's own reader gave the map since the start, as "<pack>/<z>/<x>/<y>: <bytes>" lines.
 pack_tiles() {
-    adb logcat -d -s PubkyMapsRegionProbe:I | sed -n 's/.*PubkyMapsRegionProbe: tile //p' > "$out/$1-tiles.txt" || true
+    : > "$out/$1-tiles.txt"
+    read_logcat -s PubkyMapsRegionProbe:I > "$out/$1-logcat.txt" 2> /dev/null || fail "could not read logcat ($1)"
+    sed -n 's/.*PubkyMapsRegionProbe: tile //p' "$out/$1-logcat.txt" > "$out/$1-tiles.txt" || true
 }
 
 for variant in provider native; do

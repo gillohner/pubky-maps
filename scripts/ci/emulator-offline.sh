@@ -312,7 +312,7 @@ expect_water offline-dark-recreated "#1c4587"
 sleep 5
 adb shell cmd uimode night no
 expect_water offline-light-recreated-again "#3c78d8"
-adb logcat -d -T "$gone" > "$out/logcat-without-server.txt" || fail "could not read the log without the server"
+read_logcat -T "$gone" > "$out/logcat-without-server.txt" 2> /dev/null || fail "could not read the log without the server"
 failed=$(grep -E "loading style failed" "$out/logcat-without-server.txt") || true
 echo "five map loads without the server, styles failed to load: $(grep -c . <<< "$failed")"
 [ -z "$failed" ] || fail "a cached style failed to load without the server: ${failed:0:300}"
@@ -341,7 +341,7 @@ adb shell cmd uimode night no
 sleep 3
 expect_water offline-light-during-check "#3c78d8"
 age=$((SECONDS - app_started))
-adb logcat -d -T "$since" > "$out/logcat-during-check.txt" || fail "could not read the log of the theme switches"
+read_logcat -T "$since" > "$out/logcat-during-check.txt" 2> /dev/null || fail "could not read the log of the theme switches"
 rc=0
 failed=$(python3 -I "$here/tile_failures.py" "$out/logcat-during-check.txt" "$out/maplibre-updated.db") || rc=$?
 ((rc != 2)) || fail "could not check the failed loads against the area's tiles: $failed"

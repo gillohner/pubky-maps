@@ -757,6 +757,5 @@ layer_switch "Trail conditions" false
 
 check_alive "end"
 
-adb logcat -d > "$out/logcat.txt"
-python3 -I "$here/strict_mode.py" "$out/logcat.txt" || fail "StrictMode caught our code (search)"
+check_strict_mode "search"
 echo "search test passed"

@@ -86,7 +86,8 @@ open_map() {
     if [ -n "${4:-}" ]; then
         local drawn=""
         for _ in $(seq 1 30); do
-            drawn=$(adb logcat -d -s ActivityTaskManager:I | sed -n 's/.*Fully drawn [^ ]*: +\([0-9a-z]*\).*/\1/p' | tail -1)
+            read_logcat -s ActivityTaskManager:I > "$out/drawn-logcat.txt" 2> /dev/null || fail "could not read start logcat (zoom $3)"
+            drawn=$(sed -n 's/.*Fully drawn [^ ]*: +\([0-9a-z]*\).*/\1/p' "$out/drawn-logcat.txt" | tail -1)
             [ -n "$drawn" ] && break
             sleep 1
         done
@@ -306,7 +307,10 @@ open_map 47.3769 8.5417 14
 adb logcat -G 16M || true
 adb logcat -c || true
 # How many searches of the regions the app has logged.
-logged() { adb logcat -d -s PubkyMapsRegionSearch:D | grep -c "searched the regions in" || true; }
+logged() {
+    read_logcat -s PubkyMapsRegionSearch:D > "$out/region-search-logcat.txt" 2> /dev/null || return 1
+    grep -c "searched the regions in" "$out/region-search-logcat.txt" || true
+}
 xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline over Zürich"
 tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
@@ -314,53 +318,58 @@ searches=0
 first_time=0
 # Twice: the first time a search runs code the phone has not run yet, the second time it is the search itself.
 for pass in first second; do
-[ "$pass" = first ] || first_time=$(logged)
+if [ "$pass" != first ]; then first_time=$(logged) || fail "could not read region search log"; fi
 for query in bahnhofstrasse "zurich%shb" cafe "restaurant%skrone" migros "bahnhofstrasse%s12" sprungli "st%sgallen" \
     "rue%sde%sberne%s5" matterhorn apotheke "coop%sbern" "hauptstrasse%s1%sbern" kunsthaus "pizzeria%swinterthur"; do
     searches=$((searches + 1))
     # The bar keeps the text before: each search starts from an empty bar, so it is the text meant.
     if wait_for "Clear search" 3 > "$out/xy"; then read -r xy < "$out/xy"; adb shell input tap $xy; fi  # not tap_to: it empties the bar, it opens no page
-    before=$(logged)
+    before=$(logged) || fail "could not read region search log"
     adb shell input text "$query"
     for _ in $(seq 1 15); do
-        [ "$(logged)" -gt "$before" ] && break
+        now=$(logged) || fail "could not read region search log"
+        [ "$now" -gt "$before" ] && break
         sleep 1
     done
-    [ "$(logged)" -gt "$before" ] || fail "the app logged no search of the regions for search $searches"
+    now=$(logged) || fail "could not read region search log"
+    [ "$now" -gt "$before" ] || fail "the app logged no search of the regions for search $searches"
     # Typing is searched as it pauses: the last search logged is the whole text's, once no more are logged.
-    seen=$(logged)
+    seen=$(logged) || fail "could not read region search log"
     for _ in $(seq 1 10); do
         sleep 2
-        now=$(logged)
+        now=$(logged) || fail "could not read region search log"
         [ "$now" -eq "$seen" ] && break
         seen=$now
     done
-    places=$(adb logcat -d -s PubkyMapsRegionSearch:D | sed -n 's/.*searched the regions in [0-9]* ms: \([0-9]*\) places.*/\1/p' | tail -1)
+    read_logcat -s PubkyMapsRegionSearch:D > "$out/region-search-logcat.txt" 2> /dev/null || fail "could not read region search log"
+    places=$(sed -n 's/.*searched the regions in [0-9]* ms: \([0-9]*\) places.*/\1/p' "$out/region-search-logcat.txt" | tail -1)
     [ "${places:-0}" -gt 0 ] || fail "search $searches found nothing in Switzerland's search file"
 done
 done
 # Far outside the regions: the word's places are not near the map, so a box around it finds none.
 # The map is opened anew, which empties the log: the searches so far are kept first.
-adb logcat -d -s PubkyMapsRegionSearch:D > "$out/search-times.txt" || true
-inside=$(logged)
+read_logcat -s PubkyMapsRegionSearch:D > "$out/search-times.txt" 2> /dev/null || fail "could not read region search times"
+inside=$(logged) || fail "could not read region search log"
 open_map 52.5200 13.4050 12
 xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline over Berlin"
 tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open over Berlin (no Back)"
 sleep 1
 adb shell input text "str"
 for _ in $(seq 1 30); do
-    [ "$(logged)" -gt 0 ] && break
+    now=$(logged) || fail "could not read region search log"
+    [ "$now" -gt 0 ] && break
     sleep 1
 done
-[ "$(logged)" -gt 0 ] || fail "the app logged no search of the regions from outside them"
-seen=$(logged)
+now=$(logged) || fail "could not read region search log"
+[ "$now" -gt 0 ] || fail "the app logged no search of the regions from outside them"
+seen=$(logged) || fail "could not read region search log"
 for _ in $(seq 1 10); do
     sleep 2
-    now=$(logged)
+    now=$(logged) || fail "could not read region search log"
     [ "$now" -eq "$seen" ] && break
     seen=$now
 done
-adb logcat -d -s PubkyMapsRegionSearch:D >> "$out/search-times.txt" || true
+read_logcat -s PubkyMapsRegionSearch:D >> "$out/search-times.txt" 2> /dev/null || fail "could not read outside-region search times"
 python3 -I - "$out/search-times.txt" "$searches" "$search_median_ms" "$first_time" "$inside" <<'PY' | tee -a "$out/timings.txt"
 import re, sys
 logged = [int(ms) for ms in re.findall(r"searched the regions in (\d+) ms", open(sys.argv[1]).read())]

@@ -13,7 +13,8 @@ fail() {
     local anr
     echo "::error::$*"
     if [ ! -e "$out/app-log.txt" ]; then
-        adb logcat -d > "$out/logcat.txt" || true
+        : > "$out/logcat.txt"
+        read_logcat > "$out/logcat.txt" 2> /dev/null || true
         anr=$(own_anr "$out/logcat.txt")
         if [ -n "$anr" ] && [[ "$*" != *"(ANR)"* ]]; then
             echo "::error::Pubky Maps had stopped responding (ANR) and Android closed it: $anr"
@@ -28,6 +29,14 @@ fail() {
 
 # shellcheck source=anr-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/anr-lib.sh"
+
+# Reads logcat with `adb logcat -d "$@"` only when a device is attached (`timeout 5 adb get-state`),
+# bounded by `timeout 30`, so a disconnected or dead emulator fails fast instead of hanging on
+# `- waiting for device -`.
+read_logcat() {
+    timeout 5 adb get-state > /dev/null 2>&1 || return 1
+    timeout 30 adb logcat -d "$@"
+}
 
 hide_error_dialogs
 
@@ -176,11 +185,13 @@ tap_to() {
 # native one (MapLibre) shows it in the tombstone header, an ANR is the system's "ANR in" line.
 check_no_crash() {
     local anr
-    adb logcat -d -b crash > "$out/crash.txt" || true
+    : > "$out/crash.txt"
+    read_logcat -b crash > "$out/crash.txt" 2> /dev/null || fail "could not read crash log ($1)"
     if grep -qE "Process: $pkg|>>> $pkg <<<" "$out/crash.txt"; then
         fail "the app crashed ($1); see crash.txt"
     fi
-    adb logcat -d -b system > "$out/system.txt" || true
+    : > "$out/system.txt"
+    read_logcat -b system > "$out/system.txt" 2> /dev/null || fail "could not read system log ($1)"
     anr=$(own_anr "$out/system.txt")
     if [ -n "$anr" ]; then
         fail "Pubky Maps is not responding (ANR) ($1): $anr"
@@ -196,6 +207,7 @@ check_alive() {
 
 # Saves the log and fails when StrictMode caught our code ($1: the step); scripts/ci/strict_mode.py.
 check_strict_mode() {
-    adb logcat -d > "$out/logcat.txt" || true
+    : > "$out/logcat.txt"
+    read_logcat > "$out/logcat.txt" 2> /dev/null || fail "could not read logcat ($1)"
     python3 -I "$(dirname "${BASH_SOURCE[0]}")/strict_mode.py" "$out/logcat.txt" || fail "StrictMode caught our code ($1)"
 }
