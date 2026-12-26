@@ -54,6 +54,10 @@ data class MapPlacesState(
     val hidden: Boolean = true,
     /** Non-null when Pinakes failed and a fallback source answered for the view. */
     val fallback: MapPlacesFallback? = null,
+    /** True while asking Pinakes or fallback sources for the current view. */
+    val loading: Boolean = false,
+    /** True when the last fetch failed and no places (including fallbacks) could be shown. */
+    val unreachable: Boolean = false,
 )
 
 /**
@@ -95,16 +99,19 @@ class MapPlacesLayer(
         // The map's Try again: the last view's places again where the layer shows; further out than
         // [MIN_ZOOM], or before the map has rested anywhere (Pinakes missing from a link's card), one
         // page of a grid cell at the view's centre, drawn nowhere, only to hear whether Pinakes answers.
-        health?.whenTriedAgain(ServicePart.Pinakes) {
-            val last = lastView
-            if (last != null && last.second >= MIN_ZOOM) {
-                asked = null
-                onCameraIdle(last.first, last.second, forceFollowed = true)
-            } else {
-                askWhetherPinakesAnswers(last?.first)
-            }
-            true
+        health?.whenTriedAgain(ServicePart.Pinakes) { retry() }
+    }
+
+    /** Re-asks the last resting view (or probes Pinakes when zoomed out / before first view). */
+    fun retry(): Boolean {
+        val last = lastView
+        if (last != null && last.second >= MIN_ZOOM) {
+            asked = null
+            onCameraIdle(last.first, last.second, forceFollowed = true)
+        } else {
+            askWhetherPinakesAnswers(last?.first)
         }
+        return true
     }
 
     private data class Asked(
@@ -140,7 +147,7 @@ class MapPlacesLayer(
     ) {
         lastView = view to zoom
         if (zoom < MIN_ZOOM) {
-            _state.value = _state.value.copy(hidden = true)
+            _state.value = _state.value.copy(hidden = true, loading = false, unreachable = false)
             return
         }
         _state.value = _state.value.copy(hidden = false)
@@ -155,6 +162,7 @@ class MapPlacesLayer(
         val area = view.expandedBy(0.5).snappedOutward(GRID_DEGREES)
         asked = Asked(area, zoom, clock.now(), truncated = false)
         job?.cancel()
+        _state.value = _state.value.copy(loading = true, unreachable = false)
         job =
             scope.launch {
                 val fetched = data.areaPlaces(area, MAX_PAGES)
@@ -180,6 +188,8 @@ class MapPlacesLayer(
                                 initial.size >= MAX_PLACES,
                                 hidden = _state.value.hidden,
                                 fallback = initialFallback,
+                                loading = activeViewerLoading(viewer(), followed),
+                                unreachable = false,
                             )
                     }
                     val activeViewer = viewer()
@@ -192,9 +202,9 @@ class MapPlacesLayer(
                     shownFollowed = followedPlaces
                     if (kept == null && followedPlaces.isEmpty()) {
                         if (carriedFollowed.isNotEmpty()) {
-                            _state.value = _state.value.copy(places = emptyList(), fallback = null)
+                            _state.value = _state.value.copy(places = emptyList(), fallback = null, loading = false, unreachable = true)
                         } else {
-                            _state.value = _state.value.copy(fallback = null)
+                            _state.value = _state.value.copy(fallback = null, loading = false, unreachable = true)
                         }
                         return@launch
                     }
@@ -213,6 +223,8 @@ class MapPlacesLayer(
                             merged.size >= MAX_PLACES,
                             hidden = _state.value.hidden,
                             fallback = fallback,
+                            loading = false,
+                            unreachable = false,
                         )
                     return@launch
                 }
@@ -222,6 +234,11 @@ class MapPlacesLayer(
                 _state.value = MapPlacesState(fetched.places, area, fetched.more, hidden = _state.value.hidden)
             }
     }
+
+    private fun activeViewerLoading(
+        viewer: String?,
+        followed: FollowedPlaceSource?,
+    ): Boolean = viewer != null && followed != null
 
     /** The kept places in [area]; null without an offline area there, or when they cannot be read. */
     private suspend fun keptIn(area: GeoBox): List<MapPlace>? {

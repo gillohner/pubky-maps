@@ -24,6 +24,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.getSearchText
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -241,6 +242,10 @@ sealed interface BitcoinLayerState {
          * still draw from kept regions and areas.
          */
         val unreachable: Boolean = false,
+        /** True when at least one shown place lies inside the current map view (or before a view is known). */
+        val hasInView: Boolean = true,
+        /** Nearest known Bitcoin place outside the current view when [hasInView] is false. */
+        val nearestOutOfView: GeoPoint? = null,
     ) : BitcoinLayerState
 
     /** Switched on with no places on the phone and no connection, Offline mode or no server in the list: nothing to draw, nobody asked. */
@@ -278,6 +283,7 @@ class BitcoinLayer(
 
     private var job: Job? = null
     private var offlineJob: Job? = null
+    private var viewMatchJob: Job? = null
 
     /** The copy on the phone, once read; kept while the app runs, also while the layer is off. */
     private var kept: KeptBitcoinPlaces? = null
@@ -289,6 +295,7 @@ class BitcoinLayer(
     private var offlineInView: List<BitcoinPlace> = emptyList()
     private var lastView: GeoBox? = null
     private var lastZoom: Double = 0.0
+    private var viewMatch: Pair<Boolean, GeoPoint?> = true to null
 
     /** What the last [show] asked for, for Try again, and what the running job was started for. */
     private var askedFor: List<String> = emptyList()
@@ -340,6 +347,7 @@ class BitcoinLayer(
                     btcMapOsmIds = ids
                     read = true
                 }
+                refreshViewMatch()
                 publishState()
                 val onPhone = kept
                 val due = onPhone == null || clock.now() - Instant.fromEpochMilliseconds(onPhone.fetchedAt) >= refreshEvery
@@ -371,6 +379,7 @@ class BitcoinLayer(
                         btcMapOsmIds = updatedIds
                         btcMapFailed = false
                         recoverOutage()
+                        refreshViewMatch()
                         publishState()
                         writeKept(updated)
                     }
@@ -400,10 +409,16 @@ class BitcoinLayer(
         if (zoom < MIN_OSM_ZOOM) {
             offlineJob?.cancel()
             offlineInView = emptyList()
-            if (shown) publishState()
+            if (shown) {
+                refreshViewMatch()
+                publishState()
+            }
             return
         }
-        if (shown) refreshOffline(view)
+        if (shown) {
+            refreshOffline(view)
+            refreshViewMatch()
+        }
     }
 
     /** Stops drawing the layer; an outage it named leaves the map's notice. */
@@ -413,8 +428,11 @@ class BitcoinLayer(
         job = null
         offlineJob?.cancel()
         offlineJob = null
+        viewMatchJob?.cancel()
+        viewMatchJob = null
         offlineInView = emptyList()
         lastView = null
+        viewMatch = true to null
         btcMapFailed = false
         mutableState.value = BitcoinLayerState.Off
         recoverOutage()
@@ -437,6 +455,33 @@ class BitcoinLayer(
                     }
                 if (!shown) return@launch
                 offlineInView = loaded
+                refreshViewMatch()
+                publishState()
+            }
+    }
+
+    private fun refreshViewMatch() {
+        val view = lastView
+        if (!shown || view == null) {
+            viewMatchJob?.cancel()
+            viewMatch = true to null
+            return
+        }
+        val places = kept?.places.orEmpty()
+        val extra = if (btcMapOsmIds.isEmpty()) offlineInView else offlineInView.filter { it.osmId !in btcMapOsmIds }
+        val zoom = lastZoom
+        if (places.isEmpty() && extra.isEmpty()) {
+            viewMatchJob?.cancel()
+            viewMatch = false to null
+            publishState()
+            return
+        }
+        viewMatchJob?.cancel()
+        viewMatchJob =
+            scope.launch {
+                val result = withContext(work) { computeBitcoinViewMatch(view, zoom, places, extra) }
+                if (!shown || lastView != view || lastZoom != zoom) return@launch
+                viewMatch = result
                 publishState()
             }
     }
@@ -454,7 +499,13 @@ class BitcoinLayer(
         val extra = if (btcMapOsmIds.isEmpty()) offlineInView else offlineInView.filter { it.osmId !in btcMapOsmIds }
         val canAsk = lastOnline && askedFor.isNotEmpty()
         if (onPhone != null) {
-            mutableState.value = BitcoinLayerState.Shown(onPhone.places, osmPlaces = extra)
+            mutableState.value =
+                BitcoinLayerState.Shown(
+                    places = onPhone.places,
+                    osmPlaces = extra,
+                    hasInView = viewMatch.first,
+                    nearestOutOfView = viewMatch.second,
+                )
             return
         }
         if (extra.isNotEmpty()) {
@@ -463,6 +514,8 @@ class BitcoinLayer(
                     places = emptyList(),
                     osmPlaces = extra,
                     unreachable = canAsk && btcMapFailed,
+                    hasInView = viewMatch.first,
+                    nearestOutOfView = viewMatch.second,
                 )
             return
         }
@@ -521,6 +574,23 @@ class BitcoinLayer(
         reportedOutage = false
         health?.recovered(ServicePart.Bitcoin)
     }
+}
+
+internal fun computeBitcoinViewMatch(
+    view: GeoBox,
+    zoom: Double,
+    places: List<BitcoinPlace>,
+    osmPlaces: List<BitcoinPlace>,
+): Pair<Boolean, GeoPoint?> {
+    val visibleBtc = places.any { view.contains(it.lat, it.lon) }
+    val visibleOsm = zoom >= BitcoinLayer.MIN_OSM_ZOOM && osmPlaces.any { view.contains(it.lat, it.lon) }
+    if (visibleBtc || visibleOsm) return true to null
+    val candidates = if (zoom >= BitcoinLayer.MIN_OSM_ZOOM) places + osmPlaces else places
+    if (candidates.isEmpty()) return false to null
+    val center = view.center
+    val nearest =
+        candidates.minByOrNull { distanceMeters(center, GeoPoint(it.lat, it.lon)) }?.let { GeoPoint(it.lat, it.lon) }
+    return false to nearest
 }
 
 private fun instantOrNull(text: String): Instant? = runCatching { Instant.parse(text) }.getOrNull()

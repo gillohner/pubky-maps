@@ -397,6 +397,7 @@ data class ForagingLayerState(
     val cells: List<ForagingForecast> = emptyList(),
     val zoomedOut: Boolean = true,
     val unreachable: Boolean = false,
+    val loading: Boolean = false,
 )
 
 /**
@@ -440,6 +441,7 @@ class ForagingLayer(
     private var shown = false
     private var reportedOutage = false
     private var job: Job? = null
+    private var asking = false
     private val regionJobs = HashMap<ForagingCell, Job>()
 
     init {
@@ -478,6 +480,7 @@ class ForagingLayer(
         if (!online || zoom < minZoom) {
             job?.cancel()
             job = null
+            asking = false
             regionJobs.values.forEach { it.cancel() }
             regionJobs.clear()
             mutableRegions.value = mutableRegions.value.filterValues { it !is CellRegionLookup.Loading }
@@ -561,6 +564,7 @@ class ForagingLayer(
         shown = false
         job?.cancel()
         job = null
+        asking = false
         regionJobs.values.forEach { it.cancel() }
         regionJobs.clear()
         mutableRegions.value = mutableRegions.value.filterValues { it !is CellRegionLookup.Loading }
@@ -590,6 +594,7 @@ class ForagingLayer(
 
     private fun askMissing() {
         job?.cancel()
+        asking = false
         if (!shown || !online || inView.isEmpty()) {
             updateOutage(false)
             return
@@ -603,34 +608,40 @@ class ForagingLayer(
             emitState()
             return
         }
+        asking = true
+        emitState()
         job =
             scope.launch {
-                val answer =
-                    try {
-                        source.weatherIn(askedServers, missing)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        SourceAnswer.Unreachable
-                    }
-                if (!shown || !online) return@launch
-                val now = clock.now()
-                when (answer) {
-                    is SourceAnswer.Answered -> {
-                        for ((cell, weather) in answer.value) {
-                            kept[cell] = Kept(weather, now)
-                            failedAt.remove(cell)
+                try {
+                    val answer =
+                        try {
+                            source.weatherIn(askedServers, missing)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            SourceAnswer.Unreachable
                         }
-                        trimCache()
-                    }
+                    if (!shown || !online) return@launch
+                    val now = clock.now()
+                    when (answer) {
+                        is SourceAnswer.Answered -> {
+                            for ((cell, weather) in answer.value) {
+                                kept[cell] = Kept(weather, now)
+                                failedAt.remove(cell)
+                            }
+                            trimCache()
+                        }
 
-                    SourceAnswer.Unreachable -> {
-                        for (cell in missing) failedAt[cell] = now
+                        SourceAnswer.Unreachable -> {
+                            for (cell in missing) failedAt[cell] = now
+                        }
                     }
+                    val stillFailed = viewSet.any { fresh(it) == null && it in failedAt }
+                    updateOutage(stillFailed)
+                } finally {
+                    asking = false
+                    if (shown && online && inView.isNotEmpty()) emitState()
                 }
-                val stillFailed = viewSet.any { fresh(it) == null && it in failedAt }
-                updateOutage(stillFailed)
-                emitState()
             }
     }
 
@@ -661,7 +672,7 @@ class ForagingLayer(
                 }
             }
         val anyUnreachable = inView.any { fresh(it) == null && it in failedAt }
-        mutableState.value = ForagingLayerState(cells = cells, zoomedOut = false, unreachable = anyUnreachable)
+        mutableState.value = ForagingLayerState(cells = cells, zoomedOut = false, unreachable = anyUnreachable, loading = asking)
     }
 
     private fun updateOutage(outage: Boolean) {

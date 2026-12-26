@@ -1,0 +1,645 @@
+package to.pubky.maps.map
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapType
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.Service
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.regions.RegionNotice
+import to.pubky.maps.place.BitcoinLayer
+import to.pubky.maps.place.BitcoinLayerState
+import to.pubky.maps.place.BitcoinPlace
+import to.pubky.maps.place.BitcoinPlacesFile
+import to.pubky.maps.place.BitcoinPlacesSource
+import to.pubky.maps.place.BtcMapChange
+import to.pubky.maps.place.CellLayerState
+import to.pubky.maps.place.ForagingCell
+import to.pubky.maps.place.ForagingFindArea
+import to.pubky.maps.place.ForagingFindCell
+import to.pubky.maps.place.ForagingFindsState
+import to.pubky.maps.place.ForagingForecast
+import to.pubky.maps.place.ForagingForestLayerState
+import to.pubky.maps.place.ForagingLayer
+import to.pubky.maps.place.ForagingLayerState
+import to.pubky.maps.place.ForagingRating
+import to.pubky.maps.place.ForagingWeather
+import to.pubky.maps.place.ForagingWeatherSource
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.MapPlace
+import to.pubky.maps.place.MapPlacesPage
+import to.pubky.maps.place.PlaceCardInfo
+import to.pubky.maps.place.PlaceData
+import to.pubky.maps.place.PlacePerson
+import to.pubky.maps.place.PlacePost
+import to.pubky.maps.place.ResourceView
+import to.pubky.maps.place.SacScale
+import to.pubky.maps.place.StreetPhotoLayerState
+import to.pubky.maps.place.StreetPhotoTiles
+import to.pubky.maps.place.TrailConditionsLayer
+import to.pubky.maps.place.TrailWay
+import to.pubky.maps.place.Vegan
+import to.pubky.maps.place.VeganLayer
+import to.pubky.maps.place.VeganPlace
+import to.pubky.maps.place.VeganSource
+import to.pubky.maps.place.Wheelchair
+import to.pubky.maps.place.WheelchairLayer
+import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.osmBitcoinPlace
+import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.status.ServicePart
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.SavedEntry
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MapLayerStatusTest {
+    private val lucerneView = GeoBox(west = 8.30, south = 47.04, east = 8.32, north = 47.06)
+    private val tokyoView = GeoBox(west = 139.75, south = 35.67, east = 139.78, north = 35.69)
+    private val nairobiView = GeoBox(west = 36.81, south = -1.30, east = 36.84, north = -1.27)
+
+    @Test
+    fun everyMapDetailHasTextOrDrawingInEveryState() {
+        val allStates =
+            listOf(
+                MapDetailStatus.TooFarOut(16.0),
+                MapDetailStatus.Loading,
+                MapDetailStatus.Empty(),
+                MapDetailStatus.Drawn,
+                MapDetailStatus.Unreachable,
+                MapDetailStatus.Offline,
+                MapDetailStatus.NeedsConnection,
+            )
+        for (detail in MapDetail.entries) {
+            for (status in allStates) {
+                val message = layerStatusMessage(detail, status)
+                if (status == MapDetailStatus.Drawn) {
+                    assertNull(message, "${detail.name} Drawn should have no message")
+                    assertNull(tileStatusLabel(status), "${detail.name} Drawn should have no tile label")
+                } else {
+                    assertFalse(message.isNullOrBlank(), "${detail.name} in $status must have a map message")
+                    if (status != MapDetailStatus.Offline) {
+                        assertFalse(
+                            tileStatusLabel(status).isNullOrBlank(),
+                            "${detail.name} in $status must have a tile label",
+                        )
+                    }
+                }
+            }
+            // Verify detailStatus evaluates every detail across Offline, Loading, Empty, Drawn, Unreachable and TooFarOut.
+            val offlineSignal = MapDetailStatusSignals(MapLayerChoice(MapType.Default, setOf(detail), usable = false), 15.0, lucerneView)
+            val offlineStatus = assertNotNull(detailStatus(detail, offlineSignal), "${detail.name} offline")
+            if (detail.needsConnection) {
+                assertEquals(MapDetailStatus.Offline, offlineStatus, "${detail.name} must be Offline when !usable")
+            } else {
+                assertTrue(offlineStatus != MapDetailStatus.Offline, "${detail.name} works offline")
+            }
+
+            val loadingSignals = loadingSignalsFor(detail)
+            assertEquals(MapDetailStatus.Loading, detailStatus(detail, loadingSignals), "${detail.name} loading")
+
+            val drawnSignals = drawnSignalsFor(detail)
+            assertEquals(MapDetailStatus.Drawn, detailStatus(detail, drawnSignals), "${detail.name} drawn")
+
+            val emptySignals = emptySignalsFor(detail)
+            if (detail !in setOf(MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking)) {
+                assertIs<MapDetailStatus.Empty>(detailStatus(detail, emptySignals), "${detail.name} empty")
+            }
+
+            if (detail.service != null) {
+                val unreachableSignals = unreachableSignalsFor(detail)
+                assertEquals(
+                    MapDetailStatus.Unreachable,
+                    detailStatus(detail, unreachableSignals),
+                    "${detail.name} unreachable",
+                )
+            }
+
+            val minZoom = minZoomOf(detail)
+            if (minZoom > 0.0) {
+                val tooFarSignals =
+                    MapDetailStatusSignals(
+                        choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true),
+                        zoom = minZoom - 0.5,
+                        view = lucerneView,
+                    )
+                val status = assertIs<MapDetailStatus.TooFarOut>(detailStatus(detail, tooFarSignals), "${detail.name} too far out")
+                assertEquals(minZoom, status.minZoom)
+            }
+        }
+    }
+
+    @Test
+    fun expectedWordingMatchesSpecification() {
+        assertEquals(
+            "Zoom in to see wheelchair access",
+            layerStatusMessage(MapDetail.Wheelchair, MapDetailStatus.TooFarOut(16.0)),
+        )
+        assertEquals(
+            "Loading vegan places",
+            layerStatusMessage(MapDetail.Vegan, MapDetailStatus.Loading),
+        )
+        assertEquals(
+            "No bitcoin places here",
+            layerStatusMessage(MapDetail.Bitcoin, MapDetailStatus.Empty(GeoPoint(47.37, 8.54))),
+        )
+        assertEquals(
+            "Can't reach the vegan layer",
+            layerStatusMessage(MapDetail.Vegan, MapDetailStatus.Unreachable),
+        )
+        assertEquals("Zoom in", tileStatusLabel(MapDetailStatus.TooFarOut(16.0)))
+        assertEquals("Loading…", tileStatusLabel(MapDetailStatus.Loading))
+        assertEquals("None here", tileStatusLabel(MapDetailStatus.Empty()))
+        assertEquals("Can't reach", tileStatusLabel(MapDetailStatus.Unreachable))
+        assertEquals("Needs connection", tileStatusLabel(MapDetailStatus.NeedsConnection))
+    }
+
+    @Test
+    fun emptyBookmarksAndOverpassReturnNearestPlaceInLoadedData() {
+        val tokyoSaved =
+            SavedEntry(
+                place = "https://www.openstreetmap.org/node/1",
+                name = "Tokyo Cafe",
+                kept = Kept.Phone,
+                point = GeoPoint(35.68, 139.77),
+            )
+        val signals =
+            MapDetailStatusSignals(
+                choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Bookmarks), usable = true),
+                zoom = 15.0,
+                view = nairobiView,
+                ownLoaded = true,
+                savedPins = listOf(tokyoSaved),
+            )
+        val status = assertIs<MapDetailStatus.Empty>(detailStatus(MapDetail.Bookmarks, signals))
+        assertEquals(GeoPoint(35.68, 139.77), status.nearest)
+    }
+
+    @Test
+    fun singleCellOverpassFailureReportsUnreachableInsteadOfEmpty() =
+        runTest {
+            val layer =
+                VeganLayer(
+                    source = VeganSource { _, _ -> SourceAnswer.Unreachable },
+                    scope = backgroundScope,
+                    health = ServiceHealth(),
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            layer.onCameraIdle(lucerneView, zoom = 16.0, servers = listOf("https://overpass.example"), online = true)
+            // Before fetch runs, loading is true.
+            assertTrue(layer.state.value.loading)
+            runCurrent()
+            val state = layer.state.value
+            assertFalse(state.loading)
+            // Wheelchair/Vegan use minFailuresForNotice = 2 for ServiceHealth, so 1 failure keeps unreachable false
+            // while hasFailedCellInView is true so the layer does not lie "No vegan places here".
+            assertFalse(state.unreachable)
+            assertTrue(state.hasFailedCellInView)
+            val signals =
+                MapDetailStatusSignals(
+                    choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Vegan), usable = true),
+                    zoom = 16.0,
+                    view = lucerneView,
+                    vegan = state,
+                )
+            assertEquals(MapDetailStatus.Unreachable, detailStatus(MapDetail.Vegan, signals))
+        }
+
+    @Test
+    fun overpassCellLayerLoadingClearsAfterEmptyAnswer() =
+        runTest {
+            val gate = CompletableDeferred<SourceAnswer<List<VeganPlace>>>()
+            val layer =
+                VeganLayer(
+                    source = VeganSource { _, _ -> gate.await() },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            layer.onCameraIdle(nairobiView, zoom = 16.0, servers = listOf("https://overpass.example"), online = true)
+            assertTrue(layer.state.value.loading)
+            val signalsWhileLoading =
+                MapDetailStatusSignals(
+                    choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Vegan), usable = true),
+                    zoom = 16.0,
+                    view = nairobiView,
+                    vegan = layer.state.value,
+                )
+            assertEquals(MapDetailStatus.Loading, detailStatus(MapDetail.Vegan, signalsWhileLoading))
+
+            gate.complete(SourceAnswer.Answered(emptyList(), "https://overpass.example"))
+            runCurrent()
+            assertFalse(layer.state.value.loading)
+            assertFalse(layer.state.value.hasFailedCellInView)
+            val signalsAfterEmpty = signalsWhileLoading.copy(vegan = layer.state.value)
+            assertEquals(MapDetailStatus.Empty(), detailStatus(MapDetail.Vegan, signalsAfterEmpty))
+        }
+
+    @Test
+    fun bitcoinLayerReportsEmptyWithNearestPlaceOutsideCurrentView() =
+        runTest {
+            val lucerneBtc = BitcoinPlace(id = 1L, lat = 47.05, lon = 8.31, name = "Lucerne BTC", osm = "node:1")
+            val tokyoBtc = BitcoinPlace(id = 2L, lat = 35.68, lon = 139.77, name = "Tokyo BTC", osm = "node:2")
+            val layer =
+                BitcoinLayer(
+                    source =
+                        BitcoinPlacesSource { servers, _ ->
+                            SourceAnswer.Answered(
+                                listOf(
+                                    BtcMapChange(1L, lucerneBtc, null),
+                                    BtcMapChange(2L, tokyoBtc, null),
+                                ),
+                                servers.first(),
+                            )
+                        },
+                    file =
+                        object : BitcoinPlacesFile {
+                            private var raw: String? = null
+
+                            override suspend fun read(): String? = raw
+
+                            override suspend fun write(text: String) {
+                                raw = text
+                            }
+                        },
+                    scope = backgroundScope,
+                    work = StandardTestDispatcher(testScheduler),
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            layer.show(listOf("https://btcmap.example"), online = true)
+            layer.onCameraIdle(nairobiView, zoom = 15.0)
+            runCurrent()
+            val emptyShown = assertIs<BitcoinLayerState.Shown>(layer.state.value)
+            assertFalse(emptyShown.hasInView)
+            // Tokyo is closer to Nairobi than Lucerne? Wait: Lucerne (47N, 8E) vs Tokyo (35N, 139E) from Nairobi (-1S, 36E) -> Lucerne is closer.
+            assertEquals(GeoPoint(47.05, 8.31), emptyShown.nearestOutOfView)
+
+            layer.onCameraIdle(tokyoView, zoom = 15.0)
+            runCurrent()
+            val drawnShown = assertIs<BitcoinLayerState.Shown>(layer.state.value)
+            assertTrue(drawnShown.hasInView)
+            assertNull(drawnShown.nearestOutOfView)
+        }
+
+    @Test
+    fun foragingAndMapPlacesLayersTrackLoadingState() =
+        runTest {
+            val foragingGate = CompletableDeferred<SourceAnswer<Map<ForagingCell, ForagingWeather>>>()
+            val foragingLayer =
+                ForagingLayer(
+                    source = ForagingWeatherSource { _, _ -> foragingGate.await() },
+                    scope = backgroundScope,
+                )
+            foragingLayer.onCameraIdle(lucerneView, zoom = 11.0, servers = listOf("https://open-meteo.example"), online = true)
+            assertTrue(foragingLayer.state.value.loading)
+            foragingGate.complete(SourceAnswer.Answered(emptyMap(), "https://open-meteo.example"))
+            runCurrent()
+            assertFalse(foragingLayer.state.value.loading)
+
+            val placeGate = CompletableDeferred<SourceAnswer<MapPlacesPage>>()
+            val placesLayer =
+                MapPlacesLayer(
+                    data =
+                        object : PlaceData {
+                            override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                            override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> = error("not used")
+
+                            override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                            override suspend fun placesIn(
+                                bbox: GeoBox,
+                                cursor: String?,
+                            ): SourceAnswer<MapPlacesPage> = placeGate.await()
+
+                            override suspend fun views(
+                                uris: List<String>,
+                                viewer: String?,
+                            ): SourceAnswer<List<ResourceView>> = error("not used")
+
+                            override suspend fun posts(
+                                resourceId: String,
+                                embeds: Boolean,
+                                skip: Int,
+                                limit: Int,
+                            ): SourceAnswer<List<PlacePost>> = error("not used")
+
+                            override suspend fun people(
+                                ids: List<String>,
+                                viewer: String?,
+                            ): SourceAnswer<List<PlacePerson>> = error("not used")
+                        },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            placesLayer.onCameraIdle(lucerneView, zoom = 13.0)
+            assertTrue(placesLayer.state.value.loading)
+            placeGate.complete(SourceAnswer.Unreachable)
+            runCurrent()
+            assertFalse(placesLayer.state.value.loading)
+            assertTrue(placesLayer.state.value.unreachable)
+        }
+
+    @Test
+    fun layerNoticePriorityAndDrawnClearsNotice() {
+        val zoomNotice = MapNotice.LayerStatus(MapDetail.Wheelchair, MapDetailStatus.TooFarOut(16.0))
+        // Layer status shows ahead of background Missing and UpdateReady, and behind Region / SearchThisArea.
+        assertEquals(
+            zoomNotice,
+            shownNotices(
+                mapUnavailable = false,
+                offline = false,
+                connected = true,
+                regions = true,
+                region = null,
+                searchThisArea = false,
+                missing = setOf(ServicePart.Pinakes),
+                dismissedParts = emptySet(),
+                update = true,
+                layerStatus = zoomNotice,
+            ).chip,
+        )
+        val download = RegionNotice.Download("ch-zh", "Zürich", 1000)
+        assertEquals(
+            MapNotice.Region(download),
+            shownNotices(
+                mapUnavailable = false,
+                offline = true,
+                connected = false,
+                regions = true,
+                region = download,
+                searchThisArea = false,
+                missing = emptySet(),
+                dismissedParts = emptySet(),
+                update = false,
+                layerStatus = zoomNotice,
+            ).chip,
+        )
+        // When the active layer's outage is the only missing part, Missing handles it.
+        val veganUnreachable = MapNotice.LayerStatus(MapDetail.Vegan, MapDetailStatus.Unreachable)
+        assertEquals(
+            MapNotice.Missing(setOf(ServicePart.Vegan)),
+            shownNotices(
+                mapUnavailable = false,
+                offline = false,
+                connected = true,
+                regions = true,
+                region = null,
+                searchThisArea = false,
+                missing = setOf(ServicePart.Vegan),
+                dismissedParts = emptySet(),
+                update = false,
+                layerStatus = veganUnreachable,
+            ).chip,
+        )
+        // Drawn produces no notice.
+        assertNull(layerNoticeOf(MapDetail.Vegan, mapOf(MapDetail.Vegan to MapDetailStatus.Drawn)))
+        assertNull(layerNoticeOf(MapDetail.Hiking, mapOf(MapDetail.Hiking to MapDetailStatus.Offline)))
+
+        // Dismissing Missing for the active layer keeps LayerStatus(Unreachable) from popping right back up.
+        assertNull(
+            shownNotices(
+                mapUnavailable = false,
+                offline = false,
+                connected = true,
+                regions = true,
+                region = null,
+                searchThisArea = false,
+                missing = setOf(ServicePart.Vegan),
+                dismissedParts = setOf(ServicePart.Vegan),
+                update = false,
+                layerStatus = veganUnreachable,
+            ).chip,
+        )
+    }
+
+    @Test
+    fun overpassToggleOffAndBackOnDuringFetchKeepsLoadingAndHeldOrSettlingAvoidFalseStates() =
+        runTest {
+            val gate = CompletableDeferred<SourceAnswer<List<VeganPlace>>>()
+            val layer =
+                VeganLayer(
+                    source = { _, _ -> gate.await() },
+                    scope = backgroundScope,
+                )
+            layer.onCameraIdle(lucerneView, zoom = 16.5, servers = listOf("https://ovp.example"), online = true)
+            assertTrue(layer.state.value.loading)
+
+            // Hide and re-enable before the in-flight Overpass request finishes.
+            layer.hide()
+            assertFalse(layer.state.value.loading)
+            layer.onCameraIdle(lucerneView, zoom = 16.5, servers = listOf("https://ovp.example"), online = true)
+            assertTrue(layer.state.value.loading)
+            assertEquals(
+                MapDetailStatus.Loading,
+                detailStatus(
+                    MapDetail.Vegan,
+                    MapDetailStatusSignals(
+                        choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Vegan), usable = true),
+                        zoom = 16.5,
+                        view = lucerneView,
+                        vegan = layer.state.value,
+                    ),
+                ),
+            )
+            gate.complete(SourceAnswer.Answered(emptyList(), "https://ovp.example"))
+            runCurrent()
+            assertFalse(layer.state.value.loading)
+
+            // Settling after camera move shows Loading instead of flashing Empty; held on dropped pin avoids Loading.
+            val emptySignals = emptySignalsFor(MapDetail.Vegan)
+            assertEquals(MapDetailStatus.Loading, detailStatus(MapDetail.Vegan, emptySignals.copy(cameraSettling = true)))
+            assertNull(
+                detailStatus(
+                    MapDetail.Vegan,
+                    loadingSignalsFor(MapDetail.Vegan).copy(vegan = CellLayerState(zoomedOut = true), held = true),
+                ),
+            )
+        }
+
+    @Test
+    fun bitcoinLayerEmptyViewPublishesHasInViewFalseAndForagingTracksForestLoading() =
+        runTest {
+            val layer =
+                BitcoinLayer(
+                    source = { servers, _ -> SourceAnswer.Answered(emptyList(), servers.first()) },
+                    file =
+                        object : BitcoinPlacesFile {
+                            override suspend fun read(): String? = null
+
+                            override suspend fun write(text: String) {}
+                        },
+                    scope = backgroundScope,
+                    work = StandardTestDispatcher(testScheduler),
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            layer.show(listOf("https://btcmap.example"), online = true)
+            runCurrent()
+            layer.onCameraIdle(nairobiView, zoom = 15.0)
+            val emptyShown = assertIs<BitcoinLayerState.Shown>(layer.state.value)
+            assertFalse(emptyShown.hasInView)
+            assertNull(emptyShown.nearestOutOfView)
+
+            val forestLoadingSignals =
+                emptySignalsFor(MapDetail.Foraging).copy(
+                    foragingForests = ForagingForestLayerState(zoomedOut = false, loading = true),
+                )
+            assertEquals(MapDetailStatus.Loading, detailStatus(MapDetail.Foraging, forestLoadingSignals))
+
+            val forestFailedSignals =
+                emptySignalsFor(MapDetail.Foraging).copy(
+                    foragingForests = ForagingForestLayerState(zoomedOut = false, hasFailedCellInView = true),
+                )
+            assertEquals(MapDetailStatus.Unreachable, detailStatus(MapDetail.Foraging, forestFailedSignals))
+        }
+
+    private fun minZoomOf(detail: MapDetail): Double =
+        when (detail) {
+            MapDetail.PubkyPlaces -> MapPlacesLayer.MIN_ZOOM
+            MapDetail.StreetPhotos -> STREET_PHOTO_GRID_ZOOM.toDouble()
+            MapDetail.TrailConditions -> TrailConditionsLayer.MIN_ZOOM
+            MapDetail.Outdoor -> OUTDOOR_MIN_ZOOM
+            MapDetail.Wheelchair -> WheelchairLayer.MIN_ZOOM
+            MapDetail.Vegan -> VeganLayer.MIN_ZOOM
+            MapDetail.Foraging -> ForagingLayer.MIN_ZOOM
+            MapDetail.Bookmarks, MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking, MapDetail.Bitcoin -> 0.0
+        }
+
+    private fun loadingSignalsFor(detail: MapDetail): MapDetailStatusSignals {
+        val choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true)
+        return MapDetailStatusSignals(
+            choice = choice,
+            zoom = 17.0,
+            view = lucerneView,
+            tileStates = detail.service?.let { mapOf(it to TileLayerState.Finding) }.orEmpty(),
+            pubkyPlaces = MapPlacesState(hidden = false, loading = true),
+            ownLoaded = false,
+            streetPhotos = StreetPhotoLayerState.Finding,
+            bitcoin = BitcoinLayerState.Loading,
+            poiBaseReady = false,
+            wheelchair = CellLayerState(zoomedOut = false, loading = true),
+            vegan = CellLayerState(zoomedOut = false, loading = true),
+            trailConditions = CellLayerState(zoomedOut = false, loading = true),
+            foraging = ForagingLayerState(zoomedOut = false, loading = true),
+        )
+    }
+
+    private fun drawnSignalsFor(detail: MapDetail): MapDetailStatusSignals {
+        val choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true)
+        val server = detail.service?.let { ServerDefaults.lists[it].firstOrNull() }
+        val point = GeoPoint(47.05, 8.31)
+        return MapDetailStatusSignals(
+            choice = choice,
+            zoom = 17.0,
+            view = lucerneView,
+            tileStates =
+                if (detail.service != null &&
+                    server != null
+                ) {
+                    mapOf(detail.service!! to TileLayerState.Shown(server))
+                } else {
+                    emptyMap()
+                },
+            pubkyPlaces =
+                MapPlacesState(
+                    places =
+                        listOf(
+                            MapPlace("https://osm.org/node/1", "A", point.lat, point.lon, type = "Cafe", category = "amenity/cafe"),
+                        ),
+                    area = lucerneView,
+                    hidden = false,
+                ),
+            ownLoaded = true,
+            savedPins = listOf(SavedEntry("https://osm.org/node/1", Kept.Phone, "Saved", point = point)),
+            streetPhotos = StreetPhotoLayerState.Shown(StreetPhotoTiles("https://p.test/{z}/{x}/{y}.mvt", 15, "https://p.test")),
+            streetPhotosDrawn = true,
+            bitcoin =
+                BitcoinLayerState.Shown(
+                    listOf(osmBitcoinPlace(OsmId(OsmType.Node, 1), point.lat, point.lon, "Btc")),
+                    hasInView = true,
+                ),
+            poiBaseReady = true,
+            outdoorDrawn = true,
+            wheelchair =
+                CellLayerState(
+                    places = listOf(WheelchairPlace(OsmId(OsmType.Node, 1), point.lat, point.lon, "W", Wheelchair.Yes)),
+                    zoomedOut = false,
+                ),
+            vegan =
+                CellLayerState(
+                    places = listOf(VeganPlace(OsmId(OsmType.Node, 1), point.lat, point.lon, "V", Vegan.Yes)),
+                    zoomedOut = false,
+                ),
+            trailConditions =
+                CellLayerState(
+                    places = listOf(TrailWay(OsmId(OsmType.Way, 1), listOf(point, GeoPoint(47.051, 8.311)), "T", SacScale.Hiking)),
+                    zoomedOut = false,
+                ),
+            foraging =
+                ForagingLayerState(
+                    cells = listOf(ForagingForecast(ForagingCell(470, 83), 50, ForagingRating.Fair, 10.0, 5.0, 12.0, 6.0, emptyList(), 0L)),
+                    zoomedOut = false,
+                ),
+            foragingFinds =
+                ForagingFindsState(
+                    cells = listOf(ForagingFindArea(ForagingFindCell(4705, 831), 1)),
+                    zoomedOut = false,
+                ),
+        )
+    }
+
+    private fun emptySignalsFor(detail: MapDetail): MapDetailStatusSignals {
+        val choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true)
+        return MapDetailStatusSignals(
+            choice = choice,
+            zoom = 17.0,
+            view = lucerneView,
+            pubkyPlaces = MapPlacesState(places = emptyList(), area = lucerneView, hidden = false),
+            ownLoaded = true,
+            savedPins = emptyList(),
+            streetPhotos = StreetPhotoLayerState.Shown(StreetPhotoTiles("https://p.test/{z}/{x}/{y}.mvt", 15, "https://p.test")),
+            streetPhotosDrawn = false,
+            bitcoin = BitcoinLayerState.Shown(emptyList(), hasInView = false, nearestOutOfView = GeoPoint(47.37, 8.54)),
+            poiBaseReady = true,
+            outdoorDrawn = false,
+            wheelchair = CellLayerState(places = emptyList(), zoomedOut = false),
+            vegan = CellLayerState(places = emptyList(), zoomedOut = false),
+            trailConditions = CellLayerState(places = emptyList(), zoomedOut = false),
+            foraging = ForagingLayerState(cells = emptyList(), zoomedOut = false),
+        )
+    }
+
+    private fun unreachableSignalsFor(detail: MapDetail): MapDetailStatusSignals {
+        val choice = MapLayerChoice(MapType.Default, setOf(detail), usable = true)
+        return MapDetailStatusSignals(
+            choice = choice,
+            zoom = 17.0,
+            view = lucerneView,
+            tileStates = detail.service?.let { mapOf(it to TileLayerState.Unreachable) }.orEmpty(),
+            pubkyPlaces = MapPlacesState(places = emptyList(), area = lucerneView, hidden = false, unreachable = true),
+            streetPhotos = StreetPhotoLayerState.Unreachable,
+            bitcoin = BitcoinLayerState.Unreachable,
+            wheelchair = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
+            vegan = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
+            trailConditions = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
+            foraging = ForagingLayerState(cells = emptyList(), zoomedOut = false, unreachable = true),
+            foragingUnreachable = true,
+        )
+    }
+}

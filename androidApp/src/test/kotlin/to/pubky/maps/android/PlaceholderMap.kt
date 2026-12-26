@@ -24,6 +24,7 @@ import to.pubky.maps.map.MapChromeState
 import to.pubky.maps.map.MapControlsUi
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapLayersUi
+import to.pubky.maps.map.MapNotice
 import to.pubky.maps.map.MapPlacesFallback
 import to.pubky.maps.map.MapRegionsUi
 import to.pubky.maps.map.MapScreen
@@ -126,6 +127,9 @@ internal fun PlaceholderMap(
     foragingCredits: List<AttributionLink> = emptyList(),
     onCloseForagingCell: () -> Unit = {},
     imageryNote: String? = null,
+    layerNotice: MapNotice.LayerStatus? = null,
+    onTapLayerNotice: (MapNotice.LayerStatus) -> Unit = {},
+    onDismissLayerNotice: (MapNotice.LayerStatus) -> Unit = {},
     mapModifier: Modifier = Modifier,
     showMapLabel: Boolean = true,
 ) {
@@ -178,5 +182,8 @@ internal fun PlaceholderMap(
         foragingCredits = foragingCredits,
         onCloseForagingCell = onCloseForagingCell,
         imageryNote = imageryNote,
+        layerNotice = layerNotice,
+        onTapLayerNotice = onTapLayerNotice,
+        onDismissLayerNotice = onDismissLayerNotice,
     ) { PlaceholderMapBox(modifier = mapModifier, showLabel = showMapLabel) }
 }

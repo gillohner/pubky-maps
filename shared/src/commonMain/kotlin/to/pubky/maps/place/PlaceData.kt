@@ -109,6 +109,13 @@ data class GeoBox(
 
     fun contains(point: GeoPoint): Boolean = point.lon in west..east && point.lat in south..north
 
+    fun contains(
+        lat: Double,
+        lon: Double,
+    ): Boolean = lon in west..east && lat in south..north
+
+    val center: GeoPoint get() = GeoPoint((south + north) / 2.0, (west + east) / 2.0)
+
     /** This box widened to the [step]-degree grid around it, kept on the globe. */
     fun snappedOutward(step: Double): GeoBox =
         GeoBox(
