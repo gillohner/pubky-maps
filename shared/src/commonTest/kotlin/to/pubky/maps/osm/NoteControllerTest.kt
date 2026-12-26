@@ -121,9 +121,12 @@ class NoteControllerTest {
             if (i >= 0) notes[i] = notes[i].copy(onItsWay = false, status = status, errorReason = errorReason)
         }
 
-        override fun deleteSignedIn(exceptId: String?) {
+        override fun deleteSignedIn(
+            exceptId: String?,
+            account: OsmAccountKey?,
+        ) {
             if (failDelete) error("disk full")
-            notes.removeAll { it.signedIn && it.id != exceptId }
+            notes.removeAll { it.signedIn && it.id != exceptId && (account == null || it.matchesAccount(account)) }
         }
     }
 
@@ -1024,5 +1027,97 @@ class NoteControllerTest {
             assertEquals(NoteSend.NotSent(NoteAnswer.Unauthorized), controller.sends.value["n1"])
             assertEquals(emptyList(), outbox.notes)
             assertEquals(false, controller.waiting.value)
+        }
+
+    @Test
+    fun signingOutAccountBKeepsAccountAHeldNoteAndAnonymousNoteWhileDeletingAccountBNote() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L, signInId = "sign-in-b")
+            var activeAuth: OsmNoteAuth? = accountA
+            val notes =
+                FakeNotes(
+                    NoteAnswer.Unreachable,
+                    NoteAnswer.Unreachable,
+                    NoteAnswer.Unauthorized,
+                    NoteAnswer.Unreachable,
+                    NoteAnswer.Unreachable,
+                    NoteAnswer.Unreachable,
+                )
+            val outbox = FakeOutbox()
+            val controller = controller(notes, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            controller.send("n-a", target, "Note A", signedIn = true)
+            controller.send("n-anon", target, "Anon", signedIn = false)
+            runCurrent()
+            controller.flush()
+            runCurrent()
+
+            activeAuth = accountB
+            controller.onSignedIn()
+            runCurrent()
+            controller.send("n-b", target, "Note B", signedIn = true)
+            runCurrent()
+
+            assertEquals(listOf("n-a", "n-anon", "n-b"), outbox.notes.map { it.id })
+            activeAuth = null
+            controller.clearSignedInWaiting(accountB.accountKey())
+
+            assertEquals(listOf("n-a", "n-anon"), outbox.notes.map { it.id })
+            assertEquals(WaitingNoteStatus.NeedsSignIn, outbox.notes.first { it.id == "n-a" }.status)
+            assertEquals(NoteSend.NotSent(NoteAnswer.Unauthorized), controller.sends.value["n-a"])
+            assertEquals(null, controller.sends.value["n-b"])
+            assertEquals(true, controller.waiting.value)
+        }
+
+    @Test
+    fun scopedSignOutLeavesOtherServerNoteAndSparesInFlightTryingOnlyForMatchingAccount() =
+        runTest {
+            val accountDev = OsmNoteAuth("https://dev.osm.test", "tok-dev", userId = 202L, signInId = "sign-in-dev")
+            val accountMain = OsmNoteAuth("https://api.osm.test", "tok-main", userId = 202L, signInId = "sign-in-main")
+            var activeAuth: OsmNoteAuth? = accountMain
+            val gate = CompletableDeferred<Unit>()
+            val notes =
+                FakeNotes(
+                    NoteAnswer.Unreachable,
+                    NoteAnswer.Unreachable,
+                    NoteAnswer.Unreachable,
+                ).apply { hold = gate }
+            val otherServerNote =
+                WaitingNote(
+                    id = "n-dev",
+                    target = target,
+                    text = "Dev server note",
+                    writtenAt = 50L,
+                    signedIn = true,
+                    serverUrl = accountDev.serverUrl,
+                    userId = 202L,
+                    signInId = "sign-in-dev",
+                    status = WaitingNoteStatus.NeedsSignIn,
+                )
+            val outbox = FakeOutbox(otherServerNote)
+            val controller = controller(notes, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            gate.complete(Unit)
+            controller.send("n-main", target, "Main server note", signedIn = true)
+            runCurrent()
+            assertEquals(listOf("n-dev", "n-main"), outbox.notes.map { it.id })
+
+            // Hold next flush while n-main is in flight, then sign out of accountMain.
+            notes.hold = CompletableDeferred()
+            controller.flush()
+            runCurrent()
+            assertEquals("n-main", controller.notesWaiting.value?.sending)
+
+            activeAuth = null
+            controller.clearSignedInWaiting(accountMain.accountKey())
+            // n-dev (same userId on another server) stayed; n-main stayed only until its HTTP call finishes.
+            assertEquals(listOf("n-dev", "n-main"), outbox.notes.map { it.id })
+
+            notes.hold?.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("n-dev"), outbox.notes.map { it.id })
         }
 }

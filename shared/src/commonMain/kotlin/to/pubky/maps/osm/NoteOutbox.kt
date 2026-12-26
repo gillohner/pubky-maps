@@ -42,8 +42,11 @@ data class WaitingNote(
     val status: WaitingNoteStatus = WaitingNoteStatus.Waiting,
     val errorReason: String? = null,
 ) {
+    /** True when anonymous or [account] belongs to the OpenStreetMap server and account that wrote this note. */
+    fun matchesAccount(account: OsmAccountKey?): Boolean = !signedIn || osmAccountMatches(serverUrl, userId, signInId, account)
+
     /** True when anonymous or [auth] belongs to the OpenStreetMap server and account that wrote this note. */
-    fun matchesAccount(auth: OsmNoteAuth?): Boolean = !signedIn || osmAccountMatches(serverUrl, userId, signInId, auth)
+    fun matchesAccount(auth: OsmNoteAuth?): Boolean = matchesAccount(auth?.accountKey())
 }
 
 /** The notes waiting for a connection, oldest first. Calls block on disk. */
@@ -71,8 +74,14 @@ interface NoteOutbox {
         errorReason: String? = null,
     ) {}
 
-    /** Removes waiting notes tied to a signed-in OpenStreetMap account, except [exceptId] while in flight. */
-    fun deleteSignedIn(exceptId: String? = null) {}
+    /**
+     * Removes waiting notes tied to a signed-in OpenStreetMap account (scoped to [account] when
+     * provided, or all signed-in notes when null), except [exceptId] while in flight.
+     */
+    fun deleteSignedIn(
+        exceptId: String? = null,
+        account: OsmAccountKey? = null,
+    ) {}
 }
 
 /** [NoteOutbox] in its own SQLite database: anonymous notes stay at sign-out; signed-in notes leave. */
@@ -158,7 +167,20 @@ class SqlNoteOutbox(
         queries.setWaitingNoteStatus(status = status.dbValue, error_reason = errorReason, id = id)
     }
 
-    override fun deleteSignedIn(exceptId: String?) {
-        queries.deleteSignedInWaitingNotes(exceptId ?: "")
+    override fun deleteSignedIn(
+        exceptId: String?,
+        account: OsmAccountKey?,
+    ) {
+        if (account == null) {
+            queries.deleteSignedInWaitingNotes(exceptId ?: "")
+            return
+        }
+        queries.transaction {
+            for (note in waiting()) {
+                if (note.signedIn && note.id != exceptId && note.matchesAccount(account)) {
+                    queries.deleteWaitingNote(note.id)
+                }
+            }
+        }
     }
 }

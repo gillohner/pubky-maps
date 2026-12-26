@@ -119,20 +119,28 @@ internal const val OSM_SIGN_IN_ENDED_REASON = "Your OpenStreetMap sign-in ended.
 internal const val OSM_WRONG_ACCOUNT_REASON = "Waiting for the OpenStreetMap account that wrote it."
 internal const val OSM_CREATE_MAYBE_SENT_REASON = "Maybe already on the map. Check before you send again."
 
+/** True when [account] belongs to the OpenStreetMap server and account (by user id or sign-in id) that wrote an item. */
+internal fun osmAccountMatches(
+    expectedServerUrl: String?,
+    expectedUserId: Long?,
+    expectedSignInId: String?,
+    account: OsmAccountKey?,
+): Boolean {
+    val expectedServer = expectedServerUrl ?: return true
+    if (account == null) return false
+    if (ServerUrl.parse(account.serverUrl) != ServerUrl.parse(expectedServer)) return false
+    if (expectedUserId != null && account.userId != null) return expectedUserId == account.userId
+    if (expectedSignInId != null && account.signInId != null) return expectedSignInId == account.signInId
+    return false
+}
+
 /** True when [auth] belongs to the OpenStreetMap server and account (by user id or sign-in id) that wrote an item. */
 internal fun osmAccountMatches(
     expectedServerUrl: String?,
     expectedUserId: Long?,
     expectedSignInId: String?,
     auth: OsmNoteAuth?,
-): Boolean {
-    val expectedServer = expectedServerUrl ?: return true
-    if (auth == null) return false
-    if (ServerUrl.parse(auth.serverUrl) != ServerUrl.parse(expectedServer)) return false
-    if (expectedUserId != null && auth.userId != null) return expectedUserId == auth.userId
-    if (expectedSignInId != null && auth.signInId != null) return expectedSignInId == auth.signInId
-    return false
-}
+): Boolean = osmAccountMatches(expectedServerUrl, expectedUserId, expectedSignInId, auth?.accountKey())
 
 internal enum class OutboxKeepResult {
     Kept,
@@ -237,8 +245,11 @@ data class WaitingOsmEdit(
                 ?: createTarget?.let { it.name?.trim()?.ifEmpty { null } ?: it.categoryLabel }
                 ?: comment
 
+    /** True when [account] belongs to the OpenStreetMap server and account that wrote this edit. */
+    fun matchesAccount(account: OsmAccountKey?): Boolean = osmAccountMatches(serverUrl, userId, signInId, account)
+
     /** True when [auth] belongs to the OpenStreetMap server and account that wrote this edit. */
-    fun matchesAccount(auth: OsmNoteAuth?): Boolean = osmAccountMatches(serverUrl, userId, signInId, auth)
+    fun matchesAccount(auth: OsmNoteAuth?): Boolean = matchesAccount(auth?.accountKey())
 
     fun toAnswer(): OsmEditAnswer =
         when (status) {
@@ -322,7 +333,10 @@ interface OsmEditOutbox {
         conflict: StoredOsmConflict? = null,
     ) {}
 
-    fun deleteAllSignedIn(exceptIds: Set<String> = emptySet()) {}
+    fun deleteAllSignedIn(
+        exceptIds: Set<String> = emptySet(),
+        account: OsmAccountKey? = null,
+    ) {}
 
     fun localEdits(): Map<OsmId, LocalOsmEdit> = emptyMap()
 
@@ -522,10 +536,18 @@ class SqlOsmEditOutbox(
         }
     }
 
-    override fun deleteAllSignedIn(exceptIds: Set<String>) {
+    override fun deleteAllSignedIn(
+        exceptIds: Set<String>,
+        account: OsmAccountKey?,
+    ) {
         queries.transaction {
             for (row in queries.waitingOsmEdits().executeAsList()) {
-                if (row.id !in exceptIds) queries.deleteWaitingOsmEdit(row.id)
+                if (
+                    row.id !in exceptIds &&
+                    (account == null || osmAccountMatches(row.server_url, row.user_id, row.sign_in_id, account))
+                ) {
+                    queries.deleteWaitingOsmEdit(row.id)
+                }
             }
         }
     }

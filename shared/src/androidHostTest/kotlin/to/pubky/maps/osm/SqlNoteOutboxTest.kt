@@ -79,10 +79,37 @@ class SqlNoteOutboxTest {
         assertEquals(false, heldB.onItsWay)
 
         open(create = false).apply {
-            put(WaitingNote("d", pin, "In flight signed-in note.", 40, signedIn = true))
-            deleteSignedIn(exceptId = "d")
+            put(
+                WaitingNote(
+                    "d",
+                    pin,
+                    "In flight signed-in note.",
+                    40,
+                    signedIn = true,
+                    serverUrl = "https://api.osm.test",
+                    userId = 202L,
+                    signInId = "s-202",
+                ),
+            )
+            put(
+                WaitingNote(
+                    "e",
+                    pin,
+                    "Other account note.",
+                    50,
+                    signedIn = true,
+                    serverUrl = "https://api.osm.test",
+                    userId = 101L,
+                    signInId = "s-101",
+                ),
+            )
+            // Scoped sign-out of account 99 deletes only "b", keeping anonymous "a", in-flight "d", and account 101's "e".
+            deleteSignedIn(exceptId = "d", account = OsmAccountKey("https://api.osm.test", userId = 99L, signInId = "s-42"))
         }
-        assertEquals(listOf("a", "d"), open(create = false).waiting().map { it.id })
+        assertEquals(listOf("a", "d", "e"), open(create = false).waiting().map { it.id })
+        // Scoped sign-out of account 202 deletes only "d" (not in exceptId), keeping "a" and account 101's "e".
+        open(create = false).deleteSignedIn(account = OsmAccountKey("https://api.osm.test", userId = 202L, signInId = "s-202"))
+        assertEquals(listOf("a", "e"), open(create = false).waiting().map { it.id })
         open(create = false).deleteSignedIn()
         assertEquals(listOf("a"), open(create = false).waiting().map { it.id })
     }
@@ -225,9 +252,25 @@ class SqlNoteOutboxTest {
         assertEquals(setOf(target.osm, target2.osm), locals.keys)
         assertEquals(true, locals[target.osm]?.sent)
 
-        // deleteAllSignedIn keeps exceptIds and deletes everything else.
-        outbox.deleteAllSignedIn(exceptIds = setOf("e2"))
-        assertEquals(listOf("e2"), outbox.waiting().map { it.id })
+        // Scoped deleteAllSignedIn removes only matching account's edits not in exceptIds, keeping other accounts untouched.
+        outbox.put(
+            WaitingOsmEdit(
+                id = "e-other",
+                target = target2,
+                patch = closePatch,
+                comment = "Other account edit",
+                surveyed = false,
+                writtenAt = 300L,
+                serverUrl = "https://api.openstreetmap.org",
+                userId = 888L,
+                signInId = "signin-888",
+            ),
+        )
+        val account777 = OsmAccountKey("https://api.openstreetmap.org", userId = 777L, signInId = "signin-777")
+        outbox.deleteAllSignedIn(exceptIds = setOf("e2"), account = account777)
+        assertEquals(listOf("e2", "e-other"), outbox.waiting().map { it.id })
+        outbox.deleteAllSignedIn(account = account777)
+        assertEquals(listOf("e-other"), outbox.waiting().map { it.id })
         outbox.deleteAllSignedIn()
         assertEquals(emptyList<WaitingOsmEdit>(), outbox.waiting())
 

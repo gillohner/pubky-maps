@@ -263,19 +263,27 @@ class NoteController(
     }
 
     /**
-     * Deletes every waiting note tied to a signed-in OpenStreetMap account when the user signs out,
-     * suspending until the outbox and memory state reflect the removal. Any in-flight batch note is
-     * marked in [dropAfterRun] to be deleted once its call finishes without sending.
+     * Deletes waiting notes tied to a signed-in OpenStreetMap account when the user signs out (scoped
+     * to [account] when provided, keeping held items belonging to other accounts untouched),
+     * suspending until the outbox and memory state reflect the removal. Any matching in-flight batch
+     * note is marked in [dropAfterRun] to be deleted once its call finishes without sending.
      */
-    suspend fun clearSignedInWaiting() {
+    suspend fun clearSignedInWaiting(account: OsmAccountKey? = null) {
         signedOutEpoch++
         val box = outbox ?: return
         val removedIds =
             outboxLock.withLock {
-                if (onDisk { box.deleteSignedIn(exceptId = trying) } == null) return
-                val tryingSignedIn = trying?.takeIf { id -> kept.any { it.id == id && it.signedIn } }
-                if (tryingSignedIn != null) dropAfterRun = dropAfterRun + tryingSignedIn
-                val removed = kept.filter { it.signedIn && it.id != trying }.map { it.id }.toSet()
+                if (onDisk { box.deleteSignedIn(exceptId = trying, account = account) } == null) return
+                val tryingMatches =
+                    trying?.takeIf { id ->
+                        kept.any { it.id == id && it.signedIn && (account == null || it.matchesAccount(account)) }
+                    }
+                if (tryingMatches != null) dropAfterRun = dropAfterRun + tryingMatches
+                val removed =
+                    kept
+                        .filter { it.signedIn && it.id != trying && (account == null || it.matchesAccount(account)) }
+                        .map { it.id }
+                        .toSet()
                 kept = kept.filterNot { it.id in removed }
                 notTried = notTried - removed
                 settled = settled - removed
@@ -304,10 +312,10 @@ class NoteController(
     }
 
     /** Launches [clearSignedInWaiting] in [scope] without waiting for completion. */
-    fun dropSignedInWaiting() {
+    fun dropSignedInWaiting(account: OsmAccountKey? = null) {
         signedOutEpoch++
         if (outbox == null) return
-        scope.launch { clearSignedInWaiting() }
+        scope.launch { clearSignedInWaiting(account) }
     }
 
     /** Puts [note] in the outbox unless [expectedEpoch] was invalidated by sign-out while in flight. */

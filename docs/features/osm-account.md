@@ -39,8 +39,9 @@ works without an OpenStreetMap account.
   rate limits (`429`), timeouts and interrupted runs stay in the outbox and try again safely
   (since the live object is read first); `401 Unauthorized` holds the edit until that same account
   signs in again; conflicts, refusals and deleted places stay listed with the reason and open for
-  review when tapped without keeping the background job running. Signing out of OpenStreetMap
-  deletes waiting edits before sign-out completes.
+  review when tapped without keeping the background job running. Signing out of an OpenStreetMap
+  account deletes waiting edits belonging to that account before sign-out completes (named in the
+  sign-out confirmation), while held edits from another OpenStreetMap account stay on this phone.
 - **Offline baseline checks:** edits entered offline without reading live OpenStreetMap tags check
   for any non-empty live value (including `contact:phone` and `contact:website`), use what an
   earlier waiting or sent edit of the same place set as their baseline so consecutive offline fixes

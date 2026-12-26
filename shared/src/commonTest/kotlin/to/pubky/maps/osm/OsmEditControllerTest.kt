@@ -123,8 +123,11 @@ class OsmEditControllerTest {
             }
         }
 
-        override fun deleteAllSignedIn(exceptIds: Set<String>) {
-            edits.removeAll { it.id !in exceptIds }
+        override fun deleteAllSignedIn(
+            exceptIds: Set<String>,
+            account: OsmAccountKey?,
+        ) {
+            edits.removeAll { it.id !in exceptIds && (account == null || it.matchesAccount(account)) }
         }
 
         override fun localEdits(): Map<OsmId, LocalOsmEdit> = locals.toMap()
@@ -1439,5 +1442,126 @@ class OsmEditControllerTest {
                     .single()
                     .osm,
             )
+        }
+
+    @Test
+    fun signingOutAccountBKeepsAccountAHeldEditAndDeletesOnlyAccountBEdit() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L, signInId = "sign-in-b")
+            val osmA = OsmId(OsmType.Node, 111)
+            val osmB = OsmId(OsmType.Node, 222)
+            val targetA = OsmEditTarget(osmA, "Café A", GeoPoint(47.37, 8.54))
+            val targetB = OsmEditTarget(osmB, "Café B", GeoPoint(47.38, 8.55))
+            var activeAuth: OsmNoteAuth? = accountA
+            val outbox = FakeEditOutbox()
+            val edits =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>) = items.associate { it.id to OsmEditAnswer.Unreachable }
+                }
+            val ctrl =
+                OsmEditController(edits, backgroundScope, outbox, io = StandardTestDispatcher(testScheduler), currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.send("e-a", targetA, OsmEditPatch(setTags = mapOf("phone" to "+41 44 111")), "Fix A", surveyed = false)
+            runCurrent()
+
+            activeAuth = accountB
+            ctrl.onSignedIn()
+            runCurrent()
+            ctrl.send("e-b", targetB, OsmEditPatch(setTags = mapOf("phone" to "+41 44 222")), "Fix B", surveyed = false)
+            runCurrent()
+
+            assertEquals(listOf("e-a", "e-b"), outbox.waiting().map { it.id })
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().first { it.id == "e-a" }.status)
+            assertEquals(setOf(osmA, osmB), ctrl.localEdits.value.keys)
+
+            activeAuth = null
+            ctrl.clearSignedInWaiting(accountB.accountKey())
+
+            assertEquals(listOf("e-a"), outbox.waiting().map { it.id })
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().single().status)
+            assertEquals(setOf(osmA), ctrl.localEdits.value.keys)
+            assertEquals(false, ctrl.waiting.value)
+        }
+
+    @Test
+    fun scopedSignOutKeepsSentLocalsOtherServerEditsAndAccountACreatedPlacesWhileRemovingAccountBCreate() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountDev = OsmNoteAuth("https://dev.osm.test", "tok-dev", userId = 202L, signInId = "sign-in-dev")
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L, signInId = "sign-in-b")
+            val sentOsm = OsmId(OsmType.Node, 10)
+            val devOsm = OsmId(OsmType.Node, 20)
+            val pinA = GeoPoint(47.37, 8.54)
+            val pinB = GeoPoint(47.38, 8.55)
+            val createA = OsmCreateTarget(pinA, "Place A", "Café", "amenity", "cafe")
+            val createB = OsmCreateTarget(pinB, "Place B", "Bakery", "shop", "bakery")
+            val devEdit =
+                WaitingOsmEdit(
+                    id = "e-dev",
+                    target = OsmEditTarget(devOsm, "Dev Café", pinA),
+                    patch = OsmEditPatch(setTags = mapOf("phone" to "+41 44 000")),
+                    comment = "Dev fix",
+                    surveyed = false,
+                    writtenAt = 50L,
+                    serverUrl = accountDev.serverUrl,
+                    userId = 202L,
+                    signInId = "sign-in-dev",
+                    status = WaitingOsmEditStatus.NeedsSignIn,
+                )
+            val outbox =
+                FakeEditOutbox(devEdit).apply {
+                    locals[sentOsm] =
+                        LocalOsmEdit(
+                            sentOsm,
+                            OsmEditPatch(setTags = mapOf("website" to "https://a.example")),
+                            sent = true,
+                            editedAt = clock.nowMs - 1_000L,
+                        )
+                }
+            var activeAuth: OsmNoteAuth? = accountA
+            val edits =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>) = items.associate { it.id to OsmEditAnswer.Unreachable }
+                }
+            val ctrl =
+                OsmEditController(
+                    edits,
+                    backgroundScope,
+                    outbox,
+                    io = StandardTestDispatcher(testScheduler),
+                    clock = clock,
+                    currentAuth = { activeAuth },
+                )
+            runCurrent()
+
+            ctrl.sendCreate("c-a", createA, mapOf("amenity" to "cafe", "name" to "Place A"), "Add A", surveyed = false)
+            runCurrent()
+
+            activeAuth = accountB
+            ctrl.onSignedIn()
+            runCurrent()
+            ctrl.sendCreate("c-b", createB, mapOf("shop" to "bakery", "name" to "Place B"), "Add B", surveyed = false)
+            runCurrent()
+
+            assertEquals(setOf("e-dev", "c-a", "c-b"), outbox.waiting().map { it.id }.toSet())
+            assertEquals(
+                setOf("c-a", "c-b"),
+                ctrl.localCreatedPlaces.value
+                    .map { it.id }
+                    .toSet(),
+            )
+
+            activeAuth = null
+            ctrl.clearSignedInWaiting(accountB.accountKey())
+
+            assertEquals(listOf("e-dev", "c-a"), outbox.waiting().map { it.id })
+            assertEquals(listOf("c-a"), ctrl.localCreatedPlaces.value.map { it.id })
+            assertEquals(setOf(sentOsm, devOsm), ctrl.localEdits.value.keys)
         }
 }

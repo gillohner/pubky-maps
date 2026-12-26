@@ -425,19 +425,27 @@ class OsmEditController(
     }
 
     /**
-     * Deletes every waiting edit and pending local override before sign-out finishes; any batch edit
+     * Deletes waiting edits and pending local overrides before sign-out finishes (scoped to [account]
+     * when provided, leaving held edits from other accounts untouched); any matching batch edit
      * currently in flight is marked to be dropped as soon as its HTTP call finishes.
      */
-    suspend fun clearSignedInWaiting() {
+    suspend fun clearSignedInWaiting(account: OsmAccountKey? = null) {
         signedOutEpoch++
         val box = outbox ?: return
         val removedIds =
             outboxLock.withLock {
-                val inFlightIds = trying
-                if (onDisk { box.deleteAllSignedIn(exceptIds = inFlightIds) } == null) return
+                val inFlightIds =
+                    trying.filterTo(HashSet()) { id ->
+                        account == null || kept.any { it.id == id && it.matchesAccount(account) }
+                    }
+                if (onDisk { box.deleteAllSignedIn(exceptIds = inFlightIds, account = account) } == null) return
                 dropAfterRun = dropAfterRun + inFlightIds
-                val removed = kept.filter { it.id !in inFlightIds }.map { it.id }.toSet()
-                kept = kept.filter { it.id in inFlightIds }
+                val removed =
+                    kept
+                        .filter { it.id !in trying && (account == null || it.matchesAccount(account)) }
+                        .map { it.id }
+                        .toSet()
+                kept = kept.filterNot { it.id in removed }
                 notTried = notTried - removed
                 settled = settled - removed
                 lastKnownAuth = null
@@ -449,8 +457,10 @@ class OsmEditController(
         if (removedIds.isNotEmpty()) _sends.update { it - removedIds }
     }
 
-    fun dropSignedInWaiting() {
-        scope.launch { clearSignedInWaiting() }
+    fun dropSignedInWaiting(account: OsmAccountKey? = null) {
+        signedOutEpoch++
+        if (outbox == null) return
+        scope.launch { clearSignedInWaiting(account) }
     }
 
     private suspend fun removeIfWaiting(id: String) {

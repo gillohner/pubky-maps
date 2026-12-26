@@ -41,8 +41,19 @@ sealed interface OsmAccountState {
         val serverUrl: String,
         val refreshing: Boolean = false,
         val signingOut: Boolean = false,
-    ) : OsmAccountState
+        val signInId: String? = null,
+    ) : OsmAccountState {
+        /** Non-secret account identity for matching waiting notes and edits belonging to this session. */
+        fun accountKey(): OsmAccountKey = OsmAccountKey(serverUrl = serverUrl, userId = user.id, signInId = signInId)
+    }
 }
+
+/** Non-secret identity of an OpenStreetMap sign-in account/session (never carries an access token). */
+data class OsmAccountKey(
+    val serverUrl: String,
+    val userId: Long? = null,
+    val signInId: String? = null,
+)
 
 /** Bearer credentials used by [HttpOsmNotes] and [HttpOsmEdits] for a matching [serverUrl]; [toString] is redacted. */
 data class OsmNoteAuth(
@@ -51,6 +62,9 @@ data class OsmNoteAuth(
     val userId: Long? = null,
     val signInId: String? = null,
 ) {
+    /** Non-secret account identity for scoping outbox operations without passing tokens. */
+    fun accountKey(): OsmAccountKey = OsmAccountKey(serverUrl = serverUrl, userId = userId, signInId = signInId)
+
     override fun toString(): String = "OsmNoteAuth(serverUrl=$serverUrl, userId=$userId, accessToken=<redacted>)"
 }
 
@@ -124,12 +138,7 @@ class OsmAccountController(
                     credentials = session
                     pending = null
                     io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
-                    mutableState.value =
-                        OsmAccountState.SignedIn(
-                            user = session.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
-                            serverName = session.serverName,
-                            serverUrl = session.serverUrl,
-                        )
+                    mutableState.value = session.toSignedInState()
                     restored.complete(Unit)
                     if (session.user == null) {
                         refreshStoredUser(session)
@@ -249,12 +258,7 @@ class OsmAccountController(
                                 )
                             io { secrets.write(SecretStore.OSM_SESSION, encodeOsmCredentials(stored)) }
                             credentials = stored
-                            mutableState.value =
-                                OsmAccountState.SignedIn(
-                                    user = user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
-                                    serverName = stored.serverName,
-                                    serverUrl = stored.serverUrl,
-                                )
+                            mutableState.value = stored.toSignedInState()
                         }
 
                         is OsmTokenResult.Refused -> {
@@ -286,23 +290,25 @@ class OsmAccountController(
     }
 
     /** Revokes the OAuth 2 token (best effort), clears [SecretStore], and runs [afterSignedOut] before reporting signed out. */
-    fun signOut(afterSignedOut: suspend () -> Unit = {}) {
+    fun signOut(afterSignedOut: suspend () -> Unit = {}) = signOutAccount { _ -> afterSignedOut() }
+
+    /**
+     * Revokes the OAuth 2 token (best effort), clears [SecretStore], and passes the non-secret
+     * [OsmAccountKey] of the signed-out session (or null if no session was active) to [afterSignedOut]
+     * before reporting signed out.
+     */
+    fun signOutAccount(afterSignedOut: suspend (OsmAccountKey?) -> Unit) {
         enqueue {
             val current = credentials
             if (current == null) {
                 pending = null
                 io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
-                afterSignedOut()
+                afterSignedOut(null)
                 mutableState.value = OsmAccountState.SignedOut()
                 return@enqueue
             }
-            mutableState.value =
-                OsmAccountState.SignedIn(
-                    user = current.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
-                    serverName = current.serverName,
-                    serverUrl = current.serverUrl,
-                    signingOut = true,
-                )
+            val signedOutAccount = OsmAccountKey(current.serverUrl, current.user?.id, current.signInId)
+            mutableState.value = current.toSignedInState(signingOut = true)
             val revoked =
                 withContext(io) {
                     authClient.revokeToken(current.serverUrl, current.clientId, current.accessToken)
@@ -313,7 +319,7 @@ class OsmAccountController(
                 secrets.delete(SecretStore.OSM_SESSION)
                 secrets.delete(SecretStore.OSM_PENDING_SIGN_IN)
             }
-            afterSignedOut()
+            afterSignedOut(signedOutAccount)
             mutableState.value = OsmAccountState.SignedOut(notice = if (revoked) null else OSM_NOT_REVOKED)
         }
     }
@@ -346,7 +352,7 @@ class OsmAccountController(
                 val updated = current.copy(user = result.user)
                 io { secrets.write(SecretStore.OSM_SESSION, encodeOsmCredentials(updated)) }
                 credentials = updated
-                mutableState.value = OsmAccountState.SignedIn(result.user, updated.serverName, updated.serverUrl)
+                mutableState.value = updated.toSignedInState()
             }
 
             OsmUserResult.Unauthorized -> {
@@ -356,12 +362,7 @@ class OsmAccountController(
             }
 
             OsmUserResult.Failed, OsmUserResult.Unreachable -> {
-                mutableState.value =
-                    OsmAccountState.SignedIn(
-                        user = current.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
-                        serverName = current.serverName,
-                        serverUrl = current.serverUrl,
-                    )
+                mutableState.value = current.toSignedInState()
             }
         }
     }
@@ -384,16 +385,20 @@ class OsmAccountController(
                 if (current == null) {
                     mutableState.value = OsmAccountState.SignedOut()
                 } else {
-                    mutableState.value =
-                        OsmAccountState.SignedIn(
-                            user = current.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
-                            serverName = current.serverName,
-                            serverUrl = current.serverUrl,
-                        )
+                    mutableState.value = current.toSignedInState()
                 }
             }
         }
     }
+
+    private fun OsmCredentials.toSignedInState(signingOut: Boolean = false): OsmAccountState.SignedIn =
+        OsmAccountState.SignedIn(
+            user = user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
+            serverName = serverName,
+            serverUrl = serverUrl,
+            signingOut = signingOut,
+            signInId = signInId,
+        )
 
     private fun authorizeUrl(flow: PendingOsmSignIn): String =
         osmAuthorizeUrl(

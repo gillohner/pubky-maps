@@ -89,6 +89,8 @@ fun OsmAccountScreen(
     browserMissing: Boolean = false,
     waitingSignedInNotes: Int = 0,
     waitingOsmEdits: Int = 0,
+    heldOtherAccountNotes: Int = 0,
+    heldOtherAccountEdits: Int = 0,
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     Scaffold(
@@ -241,7 +243,9 @@ fun OsmAccountScreen(
             }
         }
     }
-    if (confirmSignOut) {
+    val canConfirmSignOut = state is OsmAccountState.SignedIn && !state.signingOut
+    if (!canConfirmSignOut) confirmSignOut = false
+    if (confirmSignOut && canConfirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("Sign out of OpenStreetMap?") },
@@ -250,21 +254,15 @@ fun OsmAccountScreen(
                     Text("This phone forgets your OpenStreetMap sign-in. Notes and edits you already sent stay on OpenStreetMap.")
                     val totalWaiting = waitingSignedInNotes + waitingOsmEdits
                     if (totalWaiting > 0) {
-                        val what =
-                            when {
-                                waitingSignedInNotes > 0 && waitingOsmEdits > 0 -> {
-                                    "$waitingSignedInNotes waiting notes and $waitingOsmEdits waiting edits are"
-                                }
-
-                                waitingOsmEdits > 0 -> {
-                                    if (waitingOsmEdits == 1) "1 waiting edit is" else "$waitingOsmEdits waiting edits are"
-                                }
-
-                                else -> {
-                                    if (waitingSignedInNotes == 1) "1 waiting note is" else "$waitingSignedInNotes waiting notes are"
-                                }
-                            }
-                        Text("$what set to use your account and will be deleted instead of going without it.")
+                        val what = waitingItemsPhrase(waitingSignedInNotes, waitingOsmEdits)
+                        val verb = if (totalWaiting == 1) "is" else "are"
+                        Text("$what $verb set to use your account and will be deleted instead of going without it.")
+                    }
+                    val totalOther = heldOtherAccountNotes + heldOtherAccountEdits
+                    if (totalOther > 0) {
+                        val otherWhat = waitingItemsPhrase(heldOtherAccountNotes, heldOtherAccountEdits)
+                        val verb = if (totalOther == 1) "stays" else "stay"
+                        Text("$otherWhat from another OpenStreetMap account $verb on this phone.")
                     }
                 }
             },
@@ -297,8 +295,13 @@ fun OsmAccountRoute(
     val openTab = rememberBrowserTabOpener()
     var browserMissing by rememberSaveable { mutableStateOf(false) }
     val openBrowser: (String) -> Unit = { url -> browserMissing = !openTab(url) }
-    val waitingSignedInNotes = waiting?.notes?.count { it.signedIn } ?: 0
-    val waitingOsmEdits = waitingEdits?.edits?.size ?: 0
+    val accountKey = (state as? OsmAccountState.SignedIn)?.accountKey()
+    val signedInNotes = waiting?.notes.orEmpty().filter { it.signedIn }
+    val allWaitingEdits = waitingEdits?.edits.orEmpty()
+    val waitingSignedInNotes = if (accountKey != null) signedInNotes.count { it.matchesAccount(accountKey) } else 0
+    val waitingOsmEdits = if (accountKey != null) allWaitingEdits.count { it.matchesAccount(accountKey) } else 0
+    val heldOtherAccountNotes = if (accountKey != null) signedInNotes.count { !it.matchesAccount(accountKey) } else 0
+    val heldOtherAccountEdits = if (accountKey != null) allWaitingEdits.count { !it.matchesAccount(accountKey) } else 0
     OsmAccountScreen(
         state = state,
         activeServer = activeServer,
@@ -315,17 +318,32 @@ fun OsmAccountRoute(
         },
         onRefresh = osmAccount.controller::refresh,
         onSignOut = {
-            osmAccount.controller.signOut(
-                afterSignedOut = {
-                    notes?.clearSignedInWaiting()
-                    osmEdits?.clearSignedInWaiting()
-                },
-            )
+            osmAccount.controller.signOutAccount { signedOutAccount ->
+                if (signedOutAccount != null) {
+                    notes?.clearSignedInWaiting(signedOutAccount)
+                    osmEdits?.clearSignedInWaiting(signedOutAccount)
+                }
+            }
         },
         onOpenMapNotesServers = onOpenMapNotesServers,
         onBack = onBack,
         browserMissing = browserMissing,
         waitingSignedInNotes = waitingSignedInNotes,
         waitingOsmEdits = waitingOsmEdits,
+        heldOtherAccountNotes = heldOtherAccountNotes,
+        heldOtherAccountEdits = heldOtherAccountEdits,
     )
+}
+
+private fun waitingItemsPhrase(
+    notes: Int,
+    edits: Int,
+): String {
+    val noteLabel = if (notes == 1) "1 waiting note" else "$notes waiting notes"
+    val editLabel = if (edits == 1) "1 waiting edit" else "$edits waiting edits"
+    return when {
+        notes > 0 && edits > 0 -> "$noteLabel and $editLabel"
+        edits > 0 -> editLabel
+        else -> noteLabel
+    }
 }

@@ -50,7 +50,8 @@ A note whose request reached no server at all waits on the phone (`note-outbox.d
 folder), and the page says so. Anonymous waiting notes stay when you sign out; waiting notes set to
 use your OpenStreetMap account are marked as signed in, bound to that account so a different
 account never sends them, shown as such under **Notes waiting**, and deleted only if you confirm
-explicit OpenStreetMap sign-out (after its warning) or delete them by hand. If your OpenStreetMap
+explicit sign-out of that OpenStreetMap account (after its warning; held items from another
+OpenStreetMap account stay on this phone and are noted separately) or delete them by hand. If your OpenStreetMap
 sign-in ends by itself (`401 Unauthorized`, or another account is signed in), a signed-in waiting
 note is not deleted and does not keep the background job running: it stays held under **Notes
 waiting** with its reason, opens OpenStreetMap account settings when tapped, and goes out

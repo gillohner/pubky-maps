@@ -430,6 +430,42 @@ class OsmAccountControllerTest {
             runCurrent()
             val signedIn = assertIs<OsmAccountState.SignedIn>(controller.state.value)
             assertEquals("Refreshed", signedIn.user.displayName)
+            assertEquals("signin-legacy", signedIn.signInId)
             assertEquals(OsmNoteAuth(devServer.url, "tok-saved", userId = 9L, signInId = "signin-legacy"), controller.currentAuth())
+        }
+
+    @Test
+    fun signOutAccountPassesSignedOutKeyAndPassesNullAfterTokenRejection() =
+        runTest {
+            val secrets = MemorySecretStore()
+            secrets.values[SecretStore.OSM_SESSION] =
+                encodeOsmCredentials(
+                    OsmCredentials(
+                        serverUrl = devServer.url,
+                        serverName = devServer.name,
+                        clientId = devServer.oauthClientId!!,
+                        accessToken = "tok-b",
+                        user = OsmUser(202L, "MapperB"),
+                        signInId = "signin-b",
+                    ),
+                )
+            val controller =
+                OsmAccountController(
+                    authClient = FakeOsmAuthClient(),
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                ).apply { start() }
+            runCurrent()
+
+            val passed = mutableListOf<OsmAccountKey?>()
+            controller.signOutAccount { passed += it }
+            runCurrent()
+            assertEquals(listOf<OsmAccountKey?>(OsmAccountKey(devServer.url, userId = 202L, signInId = "signin-b")), passed)
+
+            // When session was already cleared by 401 before signOutAccount runs, callback gets null.
+            controller.signOutAccount { passed += it }
+            runCurrent()
+            assertEquals(listOf(OsmAccountKey(devServer.url, userId = 202L, signInId = "signin-b"), null), passed)
         }
 }
