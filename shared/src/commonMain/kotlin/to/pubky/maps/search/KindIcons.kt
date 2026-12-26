@@ -293,7 +293,7 @@ private fun ImageVector.Builder.addGlyph(
     centreX: Float,
     centreY: Float,
 ): ImageVector.Builder {
-    val scale = share * 24f / GRID
+    val scale = glyphShare(kind, share) * 24f / GRID
     return addGroup(
         scaleX = scale,
         scaleY = scale,
@@ -304,11 +304,22 @@ private fun ImageVector.Builder.addGlyph(
 }
 
 /**
+ * The croissant glyph is wide and shallow (~520 of 960 units tall), so scaling it up slightly
+ * keeps its segments legible on 18 dp badges and 24 x 30 dp pins while staying inside the outline.
+ */
+private fun glyphShare(
+    kind: PlaceKind,
+    baseShare: Float,
+): Float = if (kind == PlaceKind.Bakery) baseShare * BAKERY_GLYPH_MULTIPLIER else baseShare
+
+private const val BAKERY_GLYPH_MULTIPLIER = 1.18f
+
+/**
  * The map pin of [kind]: [fill] with a white outline and the kind's white glyph in its head. The tip
  * sits at the bottom middle, so the pin stands on its point and leaves the point's own map label
  * readable beside it.
  */
-internal fun pinIcon(
+fun pinIcon(
     kind: PlaceKind,
     fill: Color,
 ): ImageVector =
@@ -334,7 +345,7 @@ private const val GLYPH_SHARE = 0.5f
  * Smaller, plainer search pin for Overture Maps places: [fill] with a white outline and a plain
  * white dot instead of a category glyph, drawn under OpenStreetMap results.
  */
-internal fun overturePinIcon(fill: Color): ImageVector =
+fun overturePinIcon(fill: Color): ImageVector =
     ImageVector
         .Builder(
             name = "OverturePin",
@@ -360,7 +371,7 @@ private const val BADGE_GLYPH_SHARE = 0.58f
  * The round map badge of [kind]: [fill] with a white outline and the kind's white glyph (a dot for a
  * place of no particular kind), centred on its point.
  */
-internal fun badgeIcon(
+fun badgeIcon(
     kind: PlaceKind,
     fill: Color,
 ): ImageVector =

@@ -1,5 +1,8 @@
 package to.pubky.maps.search
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.VectorGroup
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -49,11 +52,39 @@ class PlaceKindTest {
     fun everyKindHasItsIconPinAndBadge() {
         for (kind in PlaceKind.entries) {
             assertEquals(960f, kind.icon.viewportWidth, kind.name)
-            assertEquals(24f, pinIcon(kind, androidx.compose.ui.graphics.Color.Red).viewportWidth, kind.name)
-            assertEquals(30f, pinIcon(kind, androidx.compose.ui.graphics.Color.Red).viewportHeight, kind.name)
-            assertEquals(24f, badgeIcon(kind, androidx.compose.ui.graphics.Color.Red).viewportHeight, kind.name)
+            assertEquals(24f, pinIcon(kind, Color.Red).viewportWidth, kind.name)
+            assertEquals(30f, pinIcon(kind, Color.Red).viewportHeight, kind.name)
+            assertEquals(24f, badgeIcon(kind, Color.Red).viewportWidth, kind.name)
+            assertEquals(24f, badgeIcon(kind, Color.Red).viewportHeight, kind.name)
         }
+        val overture = overturePinIcon(Color.Gray)
+        assertEquals(24f, overture.viewportWidth)
+        assertEquals(30f, overture.viewportHeight)
     }
+
+    @Test
+    fun bakeryGlyphIsScaledUpOnBadgesAndPinsForLegibility() {
+        val foodBadge = glyphGroup(badgeIcon(PlaceKind.Food, Color.Red))
+        val bakeryBadge = glyphGroup(badgeIcon(PlaceKind.Bakery, Color.Red))
+        assertEquals(bakeryBadge.scaleX, bakeryBadge.scaleY)
+        assertEquals(1.18f, bakeryBadge.scaleX / foodBadge.scaleX, 0.001f)
+
+        val foodPin = glyphGroup(pinIcon(PlaceKind.Food, Color.Red))
+        val bakeryPin = glyphGroup(pinIcon(PlaceKind.Bakery, Color.Red))
+        assertEquals(bakeryPin.scaleX, bakeryPin.scaleY)
+        assertEquals(1.18f, bakeryPin.scaleX / foodPin.scaleX, 0.001f)
+
+        for (unscaled in listOf(PlaceKind.Cafe, PlaceKind.Bar, PlaceKind.Other)) {
+            assertEquals(foodBadge.scaleX, glyphGroup(badgeIcon(unscaled, Color.Red)).scaleX, unscaled.name)
+            assertEquals(foodPin.scaleX, glyphGroup(pinIcon(unscaled, Color.Red)).scaleX, unscaled.name)
+        }
+        assertEquals(foodPin.scaleX, glyphGroup(overturePinIcon(Color.Gray)).scaleX)
+    }
+
+    private fun glyphGroup(icon: ImageVector): VectorGroup =
+        icon.root
+            .filterIsInstance<VectorGroup>()
+            .last()
 
     @Test
     fun aPinakesTypeGivesTheKindOfItsMostSpecificKnownType() {
