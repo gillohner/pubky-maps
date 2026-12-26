@@ -48,6 +48,7 @@ import to.pubky.maps.account.AccountUser
 import to.pubky.maps.account.Connection
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.cache.CachedAccount
+import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapScreen
@@ -72,6 +73,7 @@ import to.pubky.maps.write.explanation
 import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
 import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
 import to.pubky.maps.you.SIGN_IN_ADDS_LINE
+import to.pubky.maps.you.YouPostItem
 import to.pubky.maps.you.YouScreen
 import to.pubky.maps.you.youUiState
 
@@ -108,8 +110,10 @@ class YouPageTest {
         account: AccountState = AccountState.SignedOut(),
         own: OwnData = OwnData(),
         dark: Boolean = false,
+        settings: AppSettings? = null,
         onOpenPlace: ((String) -> Unit)? = { openedPlaces += it },
         onCreateCollection: ((String, String, Kept) -> Unit)? = null,
+        onDeletePost: ((YouPostItem) -> Unit)? = null,
     ) {
         accountState = account
         ownState = own
@@ -122,6 +126,7 @@ class YouPageTest {
                             account = accountState,
                             own = ownState,
                             placeLabel = { place -> accountPlaceLabel(place, ownState.names, normalize = { it }) },
+                            settings = settings,
                         ),
                     onBack = {},
                     onOpenSettings = { settingsClicks++ },
@@ -131,6 +136,7 @@ class YouPageTest {
                     onOpenCollection = { openedCollections += it },
                     onOpenAllCollections = { allCollectionsClicks++ },
                     onCreateCollection = onCreateCollection,
+                    onDeletePost = onDeletePost,
                 )
             }
         }
@@ -424,13 +430,44 @@ class YouPageTest {
             OwnData(
                 viewer = pk,
                 known = true,
-                typedPosts = listOf(OwnTypedPost(cafe, TypedDraft.Paid(PaidHow.Lightning), at = 100L, uri = "u1")),
+                typedPosts = listOf(OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = 100L, uri = "u1")),
                 names = mapOf(cafe to "Café Henrici"),
             )
         val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
-        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own)
+        show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own, settings = AppSettings(typedPosts = true))
         scrollTo("Paid here · Paid with Lightning")
         compose.onNodeWithText("Paid here · Paid with Lightning", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun ownRatingShownAndDeletableOnYouEvenWithTypedPostsOff() {
+        val ratingUri = "pubky://$pk/pub/social/v1/posts/r1"
+        val deleted = mutableListOf<YouPostItem>()
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(cafe, TypedDraft.Rating(9, "Great coffee"), at = 200L, uri = ratingUri),
+                        OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = 100L, uri = "u1"),
+                    ),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(
+            account = AccountState.SignedIn(user, cached, Connection.Online),
+            own = own,
+            settings = AppSettings(typedPosts = false),
+            onDeletePost = { deleted += it },
+        )
+        scrollTo("Rating · ★ 4.5 · Great coffee")
+        compose.onNodeWithText("Rating · ★ 4.5 · Great coffee", substring = true).assertIsDisplayed()
+        compose.onAllNodesWithText("Paid here · Paid with Lightning", substring = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Delete rating").performClick()
+        compose.onNodeWithText("Delete this rating?").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf(ratingUri), deleted.map { it.uri })
     }
 
     @Test

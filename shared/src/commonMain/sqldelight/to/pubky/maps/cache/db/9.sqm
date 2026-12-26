@@ -1,0 +1,13 @@
+-- Version 10: the signed-in user's own social rating posts, listed and deletable on You across
+-- restarts even with experimental typed posts switched off, and re-scan public posts once so
+-- ratings cached as other posts by earlier versions are picked up.
+
+CREATE TABLE own_rating (
+    uri TEXT NOT NULL PRIMARY KEY,
+    place TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    text TEXT,
+    created_at INTEGER NOT NULL
+);
+
+DELETE FROM other_post WHERE private = 0;

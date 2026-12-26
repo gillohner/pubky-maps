@@ -33,21 +33,23 @@ Sections appear in this order:
    signed in, items kept only on this phone carry the **On this phone** badge, and unsent writes
    show **Not sent yet**. When there is at least one bookmark, **All bookmarks** (or
    **See all `N` bookmarks** past 3) opens the full list directly (Back returns to **You**).
-3. **Collections (`N`):** newest collections (up to 3) with their badge (`On this phone`,
-   `Private`, `Public`) and place count; **New collection** right under the heading creates an
-   empty collection on your phone or homeserver (Title, optional Description, and where it is kept
-   with a plain sentence); tapping a collection opens its page directly (Back returns to **You**).
-   Past 3 collections, **See all `N` collections** opens the collections overview.
-4. **Posts (`N`):** your public posts and photos about places read from your homeserver (newest
-   first, up to 2000 unskipped posts per scan with older cached collections and posts kept until a
-   full scan completes, cached on the phone in `account-cache.db` so they show offline and at start,
-   and merged by post address with waiting and just-sent writes plus typed posts written in this
-   session). The count appears once the homeserver scan runs; each preview row shows the place name,
-   date, text and a photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens
-   **Posts** (re-scanning on open only when the earlier scan is not yet complete), which shows each
-   post in full with its photo grid, opens its place or remote photos on tap, and offers **Retry**
-   when waiting offline or busy. A note states that only things about places show here (other Pubky
-   posts stay out).
+3. **Collections (`N`):** newest collections (up to 3) with their cover thumbnail (when set), badge
+   (`On this phone`, `Private`, `Public`) and place count; **New collection** right under the
+   heading creates an empty collection on your phone or homeserver (Title, optional Description, and
+   where it is kept with a plain sentence); tapping a collection opens its page directly (Back
+   returns to **You**). Past 3 collections, **See all `N` collections** opens the collections
+   overview.
+4. **Posts (`N`):** your public posts, photos and place ratings read from `/pub/social/v1/posts/`
+   on your homeserver in one scan (newest first, up to 2000 unskipped posts per scan with older
+   cached collections, posts and ratings kept until a full scan completes, cached on the phone in
+   `account-cache.db` so they show offline and at start, and merged by post address with waiting
+   and just-sent writes plus typed posts written in this session); place ratings stay listed even
+   when typed posts are switched off, each with **Delete** to remove every version. The count
+   appears once the homeserver scan runs; each preview row shows the place name, date, text and a
+   photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens **Posts** (re-scanning on
+   open only when the earlier scan is not yet complete), which shows each post in full with its photo
+   grid, opens its place or remote photos on tap, and offers **Retry** when waiting offline or busy.
+   A note states that only things about places show here (other Pubky posts stay out).
 5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone (newest first, up to
    3 previews with a small offline map, length, duration and climb); tapping opens the route on the
    map. **All routes** (or **See all `N` routes** past 3) opens **Routes** to open, rename, share as

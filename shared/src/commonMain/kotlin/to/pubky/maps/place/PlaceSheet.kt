@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,12 +25,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.routing.DepartureRunBody
+import to.pubky.maps.routing.DepartureRunHeader
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.RouteHeader
@@ -55,6 +60,7 @@ import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.placeBoundsKey
 import to.pubky.maps.ui.sharedBoundsOf
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** What TalkBack names the sheet while a link's place is being read. */
 const val OPENING_LINK = "Opening the link…"
@@ -131,6 +137,13 @@ fun PlaceSheet(
     var keptRoute by remember { mutableStateOf(route) }
     if (route != null) keptRoute = route
     val routeShown = route != null && page != null
+    val depRun = actions.departureRun
+    val departureRunShown = depRun != null && route == null && page != null
+    var keptDepartureRun by remember { mutableStateOf(depRun) }
+    if (depRun != null) keptDepartureRun = depRun
+    val scrolls = rememberPlaceAndRunScrolls(page, actions, depRun?.run?.mapKey, departureRunShown)
+    val placeScroll = scrolls.placeScroll
+    val runScroll = scrolls.runScroll
     var tagEditing by rememberSaveable(page?.place?.uri) { mutableStateOf(initialTagEditing) }
     var handledTrigger by rememberSaveable(page?.place?.uri) { mutableIntStateOf(0) }
     // MapSheet starts at Hidden before moving to its initial stop; only clear editing once the sheet has opened above Lowest.
@@ -187,20 +200,27 @@ fun PlaceSheet(
             when {
                 page == null -> OPENING_LINK
                 route != null -> routeTitle(route.directions, page.title)
+                departureRunShown -> departureRunTitle(depRun.run)
                 else -> page.title
             },
         modifier = modifier,
         topSpace = frame.topSpace,
         bottomInset = frame.bottomInset,
         heights = if (page == null || routeAlone) SheetHeights.One else SheetHeights.Three,
+        scrollState = if (departureRunShown) runScroll else placeScroll,
         // A link being read is no place yet: it leaves when the place comes, or the link fails. A route's
         // sheet dragged off the screen leaves the route, and the place's comes back.
-        onClosed = if (routeShown) route.onClose else onClosed.takeIf { page != null },
+        onClosed =
+            when {
+                routeShown -> route.onClose
+                departureRunShown -> depRun.onBack
+                else -> onClosed.takeIf { page != null }
+            },
         // While the card loads, the page's length is not known yet: half stays half of the room instead of
         // growing by the card when it arrives, and the map left in view, where a picked place is centred,
         // does not change under it. A short page shrinks once its card is in or has failed. A route's
         // list is as long as its steps.
-        lengthUnknown = !routeShown && (page?.cardLoading ?: true),
+        lengthUnknown = !routeShown && !departureRunShown && (page?.cardLoading ?: true),
         sheetModifier = frame.sheetModifier.then(sheetModifier),
         above = frame.above,
         ride = frame.ride,
@@ -219,28 +239,40 @@ fun PlaceSheet(
             if (page == null) {
                 PlaceHeaderLoading()
             } else {
-                PlaceOrRoute(routeShown) { showsRoute ->
+                PlaceOrRoute(routeShown to departureRunShown) { (showsRoute, showsDepRun) ->
                     val ui = route ?: keptRoute
-                    if (showsRoute && ui != null) {
-                        // Keep Lowest preview active from frame 1 and when a tall large-font preview folds Lowest into Half.
-                        RouteHeader(
-                            ui,
-                            page.title,
-                            stepShown =
-                                stop != SheetStop.Hidden && (stop == SheetStop.Lowest || rest == SheetStop.Lowest),
-                        )
-                    } else {
-                        PlaceHeader(
-                            page,
-                            context,
-                            actions,
-                            // A result's row grows into the header; a sheet on its way out shares nothing, so the
-                            // row it goes back to does not come flying up from the bottom edge.
-                            modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri).takeIf { rest != SheetStop.Hidden }),
-                            expanded = rest == SheetStop.Half || rest == SheetStop.Full,
-                            pageHidden = pageHidden,
-                            onOpenTag = openTag,
-                        )
+                    val activeDepRun = depRun ?: keptDepartureRun
+                    when {
+                        showsRoute && ui != null -> {
+                            // Keep Lowest preview active from frame 1 and when a tall large-font preview folds Lowest into Half.
+                            RouteHeader(
+                                ui,
+                                page.title,
+                                stepShown =
+                                    stop != SheetStop.Hidden && (stop == SheetStop.Lowest || rest == SheetStop.Lowest),
+                            )
+                        }
+
+                        showsDepRun && activeDepRun != null -> {
+                            DepartureRunHeader(
+                                run = activeDepRun.run,
+                                onBack = activeDepRun.onBack,
+                            )
+                        }
+
+                        else -> {
+                            PlaceHeader(
+                                page,
+                                context,
+                                actions,
+                                // A result's row grows into the header; a sheet on its way out shares nothing, so the
+                                // row it goes back to does not come flying up from the bottom edge.
+                                modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri).takeIf { rest != SheetStop.Hidden }),
+                                expanded = rest == SheetStop.Half || rest == SheetStop.Full,
+                                pageHidden = pageHidden,
+                                onOpenTag = openTag,
+                            )
+                        }
                     }
                 }
             }
@@ -248,8 +280,9 @@ fun PlaceSheet(
         body =
             page?.takeUnless { routeAlone }?.let {
                 {
-                    PlaceOrRoute(routeShown) { showsRoute ->
+                    PlaceOrRoute(routeShown to departureRunShown) { (showsRoute, showsDepRun) ->
                         val ui = route ?: keptRoute
+                        val activeDepRun = depRun ?: keptDepartureRun
                         when {
                             showsRoute && keepsPage -> {
                                 RouteStepsLoading(lastSteps)
@@ -265,6 +298,19 @@ fun PlaceSheet(
                                     ui.onStep,
                                     legArrivals = ui.legArrivals,
                                     placeName = it.title,
+                                )
+                            }
+
+                            showsDepRun && activeDepRun != null -> {
+                                DepartureRunBody(
+                                    run = activeDepRun.run,
+                                    now = Instant.fromEpochMilliseconds(context.nowMillis),
+                                    onFocusStop = { stopPoint ->
+                                        activeDepRun.onFocusStop(stopPoint)
+                                        if (currentStop == SheetStop.Full) currentOnStopChange(SheetStop.Half)
+                                    },
+                                    onOpenStopPlace = activeDepRun.onOpenStopPlace,
+                                    onOpenLink = activeDepRun.onOpenLink,
                                 )
                             }
 
@@ -299,15 +345,64 @@ private fun routeMayCome(directions: Directions?): Boolean =
  * size is not animated here: the sheet or the panel around it moves to the new part's size.
  */
 @Composable
-private fun PlaceOrRoute(
-    route: Boolean,
-    content: @Composable (route: Boolean) -> Unit,
+private fun <T> PlaceOrRoute(
+    route: T,
+    content: @Composable (route: T) -> Unit,
 ) {
     AnimatedContent(
         targetState = route,
         transitionSpec = { (fadeIn(Motion.effects()) togetherWith fadeOut(Motion.effectsFast())).using(null) },
         label = "place or route",
     ) { showsRoute -> content(showsRoute) }
+}
+
+private data class PlaceScrolls(
+    val placeScroll: ScrollState,
+    val runScroll: ScrollState,
+)
+
+@Composable
+private fun rememberPlaceAndRunScrolls(
+    page: PlacePageState?,
+    actions: PlacePageActions,
+    runMapKey: String?,
+    departureRunShown: Boolean,
+): PlaceScrolls {
+    val placeScroll = rememberSaveable(page?.place?.uri, saver = ScrollState.Saver) { ScrollState(actions.initialPlaceScroll) }
+    val runScroll = rememberSaveable(runMapKey, saver = ScrollState.Saver) { ScrollState(0) }
+    val currentOnScrollChanged by rememberUpdatedState(actions.onPlaceScrollChanged)
+    val currentOnScrollRestored by rememberUpdatedState(actions.onPlaceScrollRestored)
+    LaunchedEffect(placeScroll, page?.place?.uri) {
+        snapshotFlow { placeScroll.value }.collect { currentOnScrollChanged?.invoke(it) }
+    }
+    LaunchedEffect(
+        actions.initialPlaceScroll,
+        page?.place?.uri,
+        departureRunShown,
+        actions.departures?.loading == true,
+        placeScroll.maxValue,
+    ) {
+        val target = actions.initialPlaceScroll
+        if (target <= 0 || departureRunShown || page == null) return@LaunchedEffect
+        if (placeScroll.maxValue >= target) {
+            if (placeScroll.value != target) placeScroll.scrollTo(target)
+            currentOnScrollRestored?.invoke()
+        } else if (placeScroll.maxValue > 0 && actions.departures?.loading != true) {
+            withFrameNanos {}
+            if (placeScroll.maxValue > 0) {
+                val clamped = target.coerceAtMost(placeScroll.maxValue)
+                if (placeScroll.value != clamped) placeScroll.scrollTo(clamped)
+                currentOnScrollRestored?.invoke()
+            }
+        }
+    }
+    return PlaceScrolls(placeScroll, runScroll)
+}
+
+private fun departureRunTitle(run: DepartureRunState): String {
+    val line = run.leg.badgeLabel
+    val to = run.leg.headsign ?: run.departure.to
+    return if (to.isNotBlank()) "$line to $to" else line
 }
 
 /**
@@ -357,6 +452,13 @@ fun PlacePanel(
     var keptRoute by remember { mutableStateOf(route) }
     if (route != null) keptRoute = route
     val routeShown = route != null && page != null
+    val depRun = actions.departureRun
+    val departureRunShown = depRun != null && route == null && page != null
+    var keptDepartureRun by remember { mutableStateOf(depRun) }
+    if (depRun != null) keptDepartureRun = depRun
+    val scrolls = rememberPlaceAndRunScrolls(page, actions, depRun?.run?.mapKey, departureRunShown)
+    val placeScroll = scrolls.placeScroll
+    val runScroll = scrolls.runScroll
     var tagEditing by rememberSaveable(page?.place?.uri) { mutableStateOf(initialTagEditing) }
     var handledTrigger by rememberSaveable(page?.place?.uri) { mutableIntStateOf(0) }
     LaunchedEffect(inlineTagTrigger) {
@@ -387,35 +489,52 @@ fun PlacePanel(
             when {
                 page == null -> OPENING_LINK
                 route != null -> routeTitle(route.directions, page.title)
+                departureRunShown -> departureRunTitle(depRun.run)
                 else -> page.title
             },
         modifier = modifier,
+        scrollState = if (departureRunShown) runScroll else placeScroll,
         header = {
             if (page == null) {
                 PlaceHeaderLoading()
             } else {
-                PlaceOrRoute(routeShown) { showsRoute ->
+                PlaceOrRoute(routeShown to departureRunShown) { (showsRoute, showsDepRun) ->
                     val ui = route ?: keptRoute
-                    if (showsRoute && ui != null) {
-                        // As far from the panel's top as the content under it leaves it from the bottom.
-                        RouteHeader(ui, page.title, Modifier.padding(top = Space.xl))
-                    } else {
-                        PlaceHeader(
-                            page,
-                            context,
-                            actions,
-                            modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri)).padding(top = Space.sm),
-                            onClose = actions.onClose,
-                            onOpenTag = openTag,
-                        )
+                    val activeDepRun = depRun ?: keptDepartureRun
+                    when {
+                        showsRoute && ui != null -> {
+                            // As far from the panel's top as the content under it leaves it from the bottom.
+                            RouteHeader(ui, page.title, Modifier.padding(top = Space.xl))
+                        }
+
+                        showsDepRun && activeDepRun != null -> {
+                            DepartureRunHeader(
+                                run = activeDepRun.run,
+                                onBack = activeDepRun.onBack,
+                                onClose = actions.onClose,
+                                modifier = Modifier.padding(top = Space.sm),
+                            )
+                        }
+
+                        else -> {
+                            PlaceHeader(
+                                page,
+                                context,
+                                actions,
+                                modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri)).padding(top = Space.sm),
+                                onClose = actions.onClose,
+                                onOpenTag = openTag,
+                            )
+                        }
                     }
                 }
             }
         },
     ) {
         if (page != null) {
-            PlaceOrRoute(routeShown) { showsRoute ->
+            PlaceOrRoute(routeShown to departureRunShown) { (showsRoute, showsDepRun) ->
                 val ui = route ?: keptRoute
+                val activeDepRun = depRun ?: keptDepartureRun
                 when {
                     showsRoute && stepsLoading -> {
                         RouteStepsLoading(lastSteps)
@@ -431,6 +550,16 @@ fun PlacePanel(
                             ui.onStep,
                             legArrivals = ui.legArrivals,
                             placeName = page.title,
+                        )
+                    }
+
+                    showsDepRun && activeDepRun != null -> {
+                        DepartureRunBody(
+                            run = activeDepRun.run,
+                            now = Instant.fromEpochMilliseconds(context.nowMillis),
+                            onFocusStop = activeDepRun.onFocusStop,
+                            onOpenStopPlace = activeDepRun.onOpenStopPlace,
+                            onOpenLink = activeDepRun.onOpenLink,
                         )
                     }
 
@@ -467,6 +596,7 @@ private fun TransitRouteBody(
                 onOpenTrip = ui.onOpenTransitTrip,
                 onEarlier = ui.onEarlierTransit,
                 onLater = ui.onLaterTransit,
+                explicitTime = ui.directions.transitTime.at != null,
             )
         }
     }

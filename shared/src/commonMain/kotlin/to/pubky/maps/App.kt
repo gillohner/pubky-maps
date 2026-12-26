@@ -132,6 +132,7 @@ import to.pubky.maps.write.ListRoute
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.SavedRoute
 import to.pubky.maps.write.TypedPostRoute
+import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
@@ -456,10 +457,15 @@ fun AppNavigation(
     // Outlives SettingsDestination so an in-flight reset finishes its post-write update even if the user leaves.
     val appScope = rememberCoroutineScope()
     val navController = rememberNavController()
-    val back: () -> Unit = {
+    val popBack: () -> Boolean = {
         // Only from a page that is fully shown: a second quick tap would also leave the page below.
-        if (navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) navController.navigateUp()
+        if (navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) {
+            navController.navigateUp()
+        } else {
+            false
+        }
     }
+    val back: () -> Unit = { popBack() }
     val accountState: AccountState? =
         account
             ?.controller
@@ -518,31 +524,12 @@ fun AppNavigation(
         val signedIn = (accountState as? AccountState.SignedIn)?.takeUnless { it.signingOut } != null
         LaunchedEffect(signedIn) {
             if (!signedIn) return@LaunchedEffect
-            val waiting = controller.takeSignInFirst() ?: return@LaunchedEffect
-            clearShownMapList()
-            navController.popBackStack(MapDestination, inclusive = false)
-            when (waiting.intent) {
-                WriteIntent.Save -> {
-                    controller.save(waiting.target)
-                }
-
-                WriteIntent.Tag -> {
-                    val label = waiting.tagLabel
-                    if (label != null) {
-                        controller.tag(waiting.target, label)
-                    } else {
-                        controller.requestInlineTag(waiting.target.uri)
-                    }
-                }
-
-                WriteIntent.Post, WriteIntent.Photo -> {
-                    controller.requestComposer(waiting.target.uri)
-                }
-
-                else -> {
-                    navController.open(WriteDestination(waiting.intent, waiting.target))
-                }
-            }
+            resumeWriteAfterSignIn(
+                controller = controller,
+                clearShownMapList = clearShownMapList,
+                popToMap = { navController.popBackStack(MapDestination, inclusive = false) },
+                openWriteDestination = { intent, target -> navController.open(WriteDestination(intent, target)) },
+            )
         }
     }
 
@@ -878,8 +865,6 @@ fun AppNavigation(
             }
         }
         composable<YouDestination> {
-            val controller = writes?.controller
-            val normalize: (String) -> String = { controller?.normalize(it) ?: it }
             val savedController = tracks?.saved
             YouRoute(
                 account = account,
@@ -887,13 +872,7 @@ fun AppNavigation(
                 onBack = back,
                 onOpenSettings = { navController.open(SettingsDestination) },
                 onOpenAccount = account?.let { { navController.open(AccountDestination) } },
-                onOpenPlace =
-                    links?.let {
-                        { place ->
-                            val (key, point) = accountRowTarget(place, controller?.own?.value ?: OwnData(), normalize)
-                            openOwnPlace(key, point)
-                        }
-                    },
+                onOpenPlace = accountPlaceOpener(links, writes?.controller, openOwnPlace),
                 onOpenAllBookmarks = writes?.let { { navController.open(SavedDestination(bookmarks = true)) } },
                 onOpenCollection = writes?.let { { uri -> navController.open(SavedDestination(collection = uri)) } },
                 onOpenAllCollections = writes?.let { { navController.open(SavedDestination()) } },
@@ -906,20 +885,12 @@ fun AppNavigation(
             )
         }
         composable<MyPostsDestination> {
-            val controller = writes?.controller
-            val normalize: (String) -> String = { controller?.normalize(it) ?: it }
             val openLink = rememberSafeLinkOpener()
             MyPostsRoute(
                 account = account,
                 writes = writes,
                 onBack = back,
-                onOpenPlace =
-                    links?.let {
-                        { place ->
-                            val (key, point) = accountRowTarget(place, controller?.own?.value ?: OwnData(), normalize)
-                            openOwnPlace(key, point)
-                        }
-                    },
+                onOpenPlace = accountPlaceOpener(links, writes?.controller, openOwnPlace),
                 onOpenLink = openLink,
                 settings = settings,
             )
@@ -1113,13 +1084,10 @@ fun AppNavigation(
                         ?.signInFirst
                         ?.collectAsStateWithLifecycle()
                         ?.value
-                // Going back from the sign-in without signing in drops the write that waited for it; the
-                // page leaving the screen for other reasons (the activity recreated while the user is in
-                // Pubky Ring) keeps it.
-                val leave = {
-                    writes?.controller?.leftSignIn()
-                    back()
-                }
+                // Going back from the sign-in without signing in drops the write that waited for it; an
+                // ignored back press or leaving the screen for other reasons (the activity recreated
+                // while the user is in Pubky Ring) keeps it.
+                val leave = { leaveAccountSignIn(writes?.controller, popBack) }
                 SystemBack(enabled = waiting != null) { leave() }
                 AccountRoute(
                     account = account,
@@ -1156,6 +1124,7 @@ fun AppNavigation(
                         if (!settings.typedPosts) {
                             LaunchedEffect(Unit) { navController.popBackStack() }
                         } else {
+                            val shown = page?.takeIf { it.place.uri == target.uri }
                             TypedPostRoute(
                                 writes = writes.controller,
                                 target = target,
@@ -1166,6 +1135,8 @@ fun AppNavigation(
                                     navController.open(ExperimentalDestination)
                                 },
                                 onClose = back,
+                                placeCategory = shown?.card?.category,
+                                placeFacts = shown?.card?.facts?.takeIf { it.isNotEmpty() } ?: shown?.keptDetails?.facts.orEmpty(),
                             )
                         }
                     }
@@ -1245,12 +1216,33 @@ fun AppNavigation(
                                     }
                                 val resolved =
                                     overture ?: card?.point?.let { pt ->
+                                        val rawName = card.name ?: own.names[place]
+                                        val cardCategory =
+                                            card.category?.let { cat ->
+                                                val key = cat.substringBefore('/', "")
+                                                val value = cat.substringAfter('/', "")
+                                                to.pubky.maps.search
+                                                    .categoryOf(key.ifEmpty { null }, value.ifEmpty { null }, photonType = null)
+                                            } ?: card.type?.let {
+                                                to.pubky.maps.search
+                                                    .schemaTypeLabel(it)
+                                            }
                                         PlaceRef(
                                             uri = place,
-                                            name = card.name ?: own.names[place],
+                                            name =
+                                                to.pubky.maps.place
+                                                    .resolveAddressPlaceName(
+                                                        name = rawName,
+                                                        address = card.address,
+                                                        facts = card.facts,
+                                                        category = card.category,
+                                                        schemaType = card.type,
+                                                    ),
                                             point = pt,
                                             osm = osmIdFromUrl(place),
                                             source = PlaceSource.Pinakes,
+                                            address = card.address,
+                                            category = cardCategory,
                                         )
                                     }
                                 if (resolved != null) {
@@ -1286,6 +1278,8 @@ fun AppNavigation(
                         showMapList()
                     },
                     referencePoint = lastUserLocation ?: lastMapCenter,
+                    photos = writes.photos,
+                    onShareText = links?.share,
                 )
             }
         }
@@ -1377,6 +1371,71 @@ internal fun typedPostsGrant(state: AccountState?): TypedPostsGrant =
         false -> TypedPostsGrant.NotAllowed
         null -> TypedPostsGrant.Unknown
     }
+
+/**
+ * Leaves the Account page when [navigateBack] actually pops it, clearing any pending write that
+ * waited for sign-in; an ignored back press (still entering or already popping) keeps it.
+ */
+internal fun leaveAccountSignIn(
+    writes: WriteController?,
+    navigateBack: () -> Boolean,
+) {
+    if (navigateBack()) writes?.leftSignIn()
+}
+
+/**
+ * Opens a place row from You or Posts on the map via [accountRowTarget] when [links] is present,
+ * or returns null so rows stay non-clickable when map links are unavailable.
+ */
+internal fun accountPlaceOpener(
+    links: AppLinks?,
+    writes: WriteController?,
+    openOwnPlace: (place: String, point: PlaceRef?) -> Unit,
+): ((place: String) -> Unit)? =
+    links?.let {
+        { place ->
+            val normalize: (String) -> String = { writes?.normalize(it) ?: it }
+            val (key, point) = accountRowTarget(place, writes?.own?.value ?: OwnData(), normalize)
+            openOwnPlace(key, point)
+        }
+    }
+
+/**
+ * Resumes the write waiting for sign-in once signed in: clears any active collection or bookmarks
+ * map, pops back to the map, and executes or opens the pending write.
+ */
+internal fun resumeWriteAfterSignIn(
+    controller: WriteController,
+    clearShownMapList: () -> Unit,
+    popToMap: () -> Unit,
+    openWriteDestination: (WriteIntent, WriteTarget) -> Unit,
+) {
+    val waiting = controller.takeSignInFirst() ?: return
+    clearShownMapList()
+    popToMap()
+    when (waiting.intent) {
+        WriteIntent.Save -> {
+            controller.save(waiting.target)
+        }
+
+        WriteIntent.Tag -> {
+            val label = waiting.tagLabel
+            if (label != null) {
+                controller.tag(waiting.target, label)
+            } else {
+                controller.requestInlineTag(waiting.target.uri)
+            }
+        }
+
+        WriteIntent.Post, WriteIntent.Photo -> {
+            controller.requestComposer(waiting.target.uri)
+        }
+
+        else -> {
+            openWriteDestination(waiting.intent, waiting.target)
+        }
+    }
+}
 
 /**
  * Opens a place from Bookmarks or Account on the map, resolving non-OSM places against downloaded

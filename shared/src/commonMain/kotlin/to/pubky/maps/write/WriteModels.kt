@@ -55,6 +55,8 @@ data class OwnList(
     val otherItems: Int = 0,
     /** Curator notes per place (normalized URI -> note), shown on the collection page. */
     val notes: Map<String, String> = emptyMap(),
+    /** Optional cover image URI (`file://...` on phone, `pubky://...` or `https://...` on homeserver). */
+    val coverImage: String? = null,
 ) {
     /** The spec's cap: a list holds at most this many items, places or not. */
     val full: Boolean get() = items.size + otherItems >= MAX_LIST_ITEMS
@@ -101,11 +103,13 @@ data class OwnList(
                     if (note == null) remove(place) else this[place] = note
                 }
             }
+        val updatedCoverImage = if (revision.setCoverImage) revision.coverImage else coverImage
         return copy(
             name = updatedName,
             description = updatedDescription,
             items = updatedItems,
             notes = updatedNotes,
+            coverImage = updatedCoverImage,
         )
     }
 
@@ -138,11 +142,13 @@ data class CollectionRevision(
     val name: String? = null,
     val setDescription: Boolean = false,
     val description: String? = null,
+    val setCoverImage: Boolean = false,
+    val coverImage: String? = null,
     val order: List<String>? = null,
     val notes: Map<String, String?> = emptyMap(),
 ) {
     val hasChanges: Boolean
-        get() = name != null || setDescription || order != null || notes.isNotEmpty()
+        get() = name != null || setDescription || setCoverImage || order != null || notes.isNotEmpty()
 }
 
 /**
@@ -240,7 +246,8 @@ sealed interface WriteOp {
 
     /**
      * A typed post (experimental) built when the user wrote it: a `maps` post under
-     * `/pub/maps/v1/posts/` ([path], [uri], [json] from the core's builder), sent like a post.
+     * `/pub/maps/v1/posts/` or a social `rating` post under `/pub/social/v1/posts/`
+     * ([path], [uri], [json] from the core's builder), sent like a post.
      */
     @Serializable
     @SerialName("typed_post")
@@ -252,6 +259,18 @@ sealed interface WriteOp {
         val path: String,
         val uri: String,
         val json: String,
+    ) : WriteOp
+
+    /**
+     * A waiting typed post from the older experimental format decoded on upgrade: never sent, taken
+     * back from the outbox with a message for the user.
+     */
+    @Serializable
+    @SerialName("retired_typed_post")
+    data class RetiredTypedPost(
+        override val place: String,
+        val label: String,
+        val reason: String,
     ) : WriteOp
 
     /** Deletes the user's typed post [uri] (every version of it). */
@@ -326,13 +345,14 @@ sealed interface WriteOp {
         val name: String,
     ) : WriteOp
 
-    /** Revises [list]'s title, description, place order and/or per-place notes. */
+    /** Revises [list]'s title, description, cover image, place order and/or per-place notes. */
     @Serializable
     @SerialName("list_revise")
     data class ReviseList(
         override val place: String = "",
         val list: String,
         val revision: CollectionRevision,
+        val coverUpload: PhotoUpload? = null,
     ) : WriteOp
 }
 

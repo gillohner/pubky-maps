@@ -62,6 +62,28 @@ interface PubkyWrites {
         return BuiltPhoto(filePath = built.filePaths.single(), post = built.post)
     }
 
+    /**
+     * A collection cover photo's remote path (`/pub/social/v1/files/<hash>.<ext>` when public, or
+     * `/priv/pubky.maps/covers/<hash>.<ext>` when [private]) and `pubky://` URI.
+     */
+    fun buildCoverFile(
+        author: String,
+        image: ByteArray,
+        mimeType: String,
+        private: Boolean,
+    ): BuiltCoverFile = throw UnsupportedOperationException("cover uploads are not supported in this test fake")
+
+    /**
+     * Reads a stored file URI (`pubky://<owner>/{pub/social/v1/files|priv/pubky.maps/covers|priv/social/v1/files}/<name>`)
+     * for caching collection covers locally; returns null when missing or unsupported.
+     */
+    suspend fun readFile(uri: String): ByteArray? = null
+
+    /**
+     * Deletes one of the user's own uploaded cover files; a file that is already gone is no error.
+     */
+    suspend fun deleteFile(uri: String) {}
+
     /** A list holding [places], with [description] when not null: public under `/pub`, [private] under `/priv`. */
     fun buildList(
         author: String,
@@ -180,7 +202,13 @@ data class BuiltPhoto(
     val post: BuiltWrite,
 )
 
-/** The lists and place posts found in one root, and the posts read that are neither (pass them as `skip` next time). */
+/** A collection cover photo's upload path and `pubky://` URI. */
+data class BuiltCoverFile(
+    val path: String,
+    val uri: String,
+)
+
+/** The lists, place posts and place ratings found in one root, and the posts read that are none of them (pass as `skip`). */
 data class ListScan(
     val lists: List<OwnList>,
     val otherPostIds: List<String>,
@@ -188,6 +216,8 @@ data class ListScan(
     val unreadPostIds: List<String> = emptyList(),
     /** Public `note` and `image` posts about places, newest first. */
     val posts: List<CachedOwnPost> = emptyList(),
+    /** Public social `rating` posts about places, newest first. */
+    val ratings: List<OwnTypedPost> = emptyList(),
     /** True when the listing reached the end without stopping at the scan cap. */
     val complete: Boolean = true,
     /** Oldest post id in the scanned batch, when any post folder was scanned; older cached items stay when ![complete]. */

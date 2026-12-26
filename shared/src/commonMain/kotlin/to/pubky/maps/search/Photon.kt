@@ -9,6 +9,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.resolveAddressPlaceName
 
 /** A place or address Photon found. [rank] is its position in Photon's answer, 0 first. */
 data class PhotonPlace(
@@ -29,13 +30,34 @@ data class PhotonPlace(
     val rank: Int,
     val countryCode: String? = null,
 ) {
+    private val resolvedStreetName: String?
+        get() =
+            resolveAddressPlaceName(
+                name = name,
+                street = street,
+                houseNumber = houseNumber,
+                osmKey = osmKey,
+                osmValue = osmValue,
+                category = if (osmKey == null) type else null,
+            )
+
     /** "Bahnhofstrasse 21", or null without a street. */
     val streetLine: String?
-        get() = street?.let { listOfNotNull(it, houseNumber).joinToString(" ") }
+        get() =
+            street?.let { s ->
+                val number = houseNumber ?: name?.takeIf { resolvedStreetName != null && resolvedStreetName != name }
+                listOfNotNull(s, number).joinToString(" ")
+            }
 
-    /** What the place is called on screen: its name, else its street address, else its town. */
+    /** What the place is called on screen: its name (replacing a bare house number on an address/building when a street is known), else its street address, else its town. */
     val title: String
-        get() = name ?: streetLine ?: city ?: state ?: country ?: "${formatCoordinate(point.lat)}, ${formatCoordinate(point.lon)}"
+        get() =
+            resolvedStreetName
+                ?: streetLine
+                ?: city
+                ?: state
+                ?: country
+                ?: "${formatCoordinate(point.lat)}, ${formatCoordinate(point.lon)}"
 
     /**
      * The address line under the title: street and town for places in a town ("Heimplatz 1, 8001

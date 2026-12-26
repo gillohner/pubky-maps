@@ -1,9 +1,7 @@
 package to.pubky.maps.typed
 
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.write.ConditionAbout
 import to.pubky.maps.write.ConditionIs
-import to.pubky.maps.write.FoundWhere
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.conditionLifetimeDays
@@ -14,11 +12,25 @@ private const val DAY_MS = 86_400_000L
 /** What a draft the user sent at [at] says, as a reader of it would read it. */
 fun TypedDraft.toContent(at: Long): TypedContent =
     when (this) {
-        is TypedDraft.Paid -> TypedContent.Paid(how, at)
-        is TypedDraft.Condition -> TypedContent.Condition(about, state, note, at + conditionLifetimeDays(about) * DAY_MS)
-        is TypedDraft.Review -> TypedContent.Review(rating, text)
-        is TypedDraft.Access -> TypedContent.Access(entrance, toilet, note)
-        is TypedDraft.Found -> TypedContent.Found(taxon, common, count)
+        is TypedDraft.Paid -> {
+            TypedContent.Paid(accepted, methods, note, at)
+        }
+
+        is TypedDraft.Condition -> {
+            TypedContent.Condition(about, state, note, at + conditionLifetimeDays(about) * DAY_MS)
+        }
+
+        is TypedDraft.Rating -> {
+            TypedContent.Rating(rating, text)
+        }
+
+        is TypedDraft.Facts -> {
+            TypedContent.Facts(tags, note)
+        }
+
+        is TypedDraft.Found -> {
+            TypedContent.Found(scientificName, vernacularName, count, eventDate, embed, note)
+        }
     }
 
 /** The user's ([viewer]) typed posts sent from this phone in this run, as posts about their place. */
@@ -28,21 +40,27 @@ fun sentViews(
 ): List<TypedPostView> =
     own.mapNotNull { post ->
         val uri = post.uri ?: return@mapNotNull null
-        TypedPostView(uri, viewer, post.at, post.place, content = post.draft.toContent(post.at))
+        TypedPostView(
+            uri,
+            viewer,
+            post.at,
+            post.place,
+            embed = (post.draft as? TypedDraft.Found)?.embed,
+            content = post.draft.toContent(post.at),
+        )
     }
 
 /**
  * A place page's typed posts (experimental), for its Typed posts section: what they say grouped by
  * kind ([summary]), the user's own sent ones ([mine], which they can delete with [onDelete] when
- * [canDelete]), whether
- * Nexus is still being read ([loading]) or could not be ([unreachable]).
+ * [canDelete]), whether Nexus is still being read ([loading]) or could not be ([unreachable]).
  */
 data class TypedPlaceUi(
     val summary: TypedSummary,
     val mine: List<TypedPostView>,
     val loading: Boolean,
     val unreachable: Boolean,
-    /** The sign-in may delete typed posts (false only when the app knows it may not: no Delete then). */
+    /** The sign-in may delete `/pub/maps/v1/posts/` typed posts (false only when the app knows it may not). */
     val canDelete: Boolean,
     val onDelete: (uri: String) -> Unit,
 )
@@ -86,7 +104,7 @@ fun typedPlaceUi(
 data class ConditionDot(
     val place: String,
     val point: GeoPoint,
-    val about: ConditionAbout,
+    val about: String,
     val state: ConditionIs,
 )
 
@@ -113,12 +131,34 @@ fun conditionDots(
             ConditionDot(place, point, condition.about, condition.state)
         }
 
-/** One line saying what a typed post says, as the user's own rows say it ("Paid with Lightning"). */
+/** One line saying what a typed post says, as the user's own rows say it. */
 fun TypedContent.toDraftSummary(): String =
     when (this) {
-        is TypedContent.Paid -> TypedDraft.Paid(how)
-        is TypedContent.Condition -> TypedDraft.Condition(about, state, note)
-        is TypedContent.Review -> TypedDraft.Review(rating, text)
-        is TypedContent.Access -> TypedDraft.Access(entrance, toilet, note)
-        is TypedContent.Found -> TypedDraft.Found(taxon, common, count, FoundWhere.Place)
+        is TypedContent.Paid -> {
+            TypedDraft.Paid(accepted, methods, note)
+        }
+
+        is TypedContent.Condition -> {
+            TypedDraft.Condition(about, state, note)
+        }
+
+        is TypedContent.Rating -> {
+            TypedDraft.Rating(rating, text)
+        }
+
+        is TypedContent.Facts -> {
+            TypedDraft.Facts(tags, note)
+        }
+
+        is TypedContent.Found -> {
+            TypedDraft.Found(
+                scientificName,
+                vernacularName,
+                count,
+                eventDate,
+                embed,
+                note,
+                to.pubky.maps.write.FoundWhere.Place,
+            )
+        }
     }.summary()

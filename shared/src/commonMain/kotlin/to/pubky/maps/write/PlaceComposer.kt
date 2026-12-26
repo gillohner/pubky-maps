@@ -190,7 +190,12 @@ data class PlaceComposerDraft(
         alt: String,
     ): PlaceComposerDraft = copy(photos = photos.map { if (it.id == id) it.copy(alt = alt) else it })
 
-    /** True when the draft has content to send and every field is within its spec limits and permissions. */
+    /**
+     * True when the draft has content to send and every field is within its spec limits.
+     *
+     * `grant` remains in the signature for callers and tests; social ratings write to `/pub/social/v1/posts/`.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun canPost(
         typedPosts: Boolean,
         grant: TypedPostsGrant = TypedPostsGrant.Allowed,
@@ -201,8 +206,7 @@ data class PlaceComposerDraft(
         if (textLen > POST_MAX) return false
         if (maxPhotos != null && photos.size > maxPhotos) return false
         if (photos.any { altLength(it.alt) > ALT_MAX }) return false
-        val rated = typedPosts && rating in 1..5
-        if (rated && grant == TypedPostsGrant.NotAllowed) return false
+        val rated = typedPosts && rating in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS
         return textLen > 0 || photos.isNotEmpty() || rated
     }
 }
@@ -212,7 +216,6 @@ private val ThumbnailRemoveBadgeSize = 24.dp
 private val ThumbnailRemoveIconSize = 16.dp
 private val AltCheckIconSize = 12.dp
 private val PublicIconSize = 18.dp
-private const val STAR_COUNT = 5
 
 /**
  * State holder for [PlaceComposerSheet] used by the map route. Tracks in-flight submissions per
@@ -304,6 +307,8 @@ class PlaceComposerState(
             }
     }
 
+    // `grant` remains for callers; social ratings write to `/pub/social/v1/posts/`.
+    @Suppress("UNUSED_PARAMETER")
     fun submit(
         target: WriteTarget,
         targetUri: String,
@@ -386,7 +391,10 @@ fun rememberPlaceComposerState(
  * a bottom sheet over the place page so the place stays visible behind the scrim and the keyboard
  * pushes the composer up cleanly. Swiping down, tapping the scrim or pressing Back closes the sheet
  * while keeping [draft].
+ *
+ * `grant` and `onSignInAgain` remain in the signature for callers; social ratings write to `/pub/social/v1/posts/`.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun PlaceComposerSheet(
     visible: Boolean,
@@ -461,9 +469,7 @@ fun PlaceComposerSheet(
                 visible = visible,
                 draft = draft,
                 typedPosts = typedPosts,
-                grant = grant,
                 maxPhotos = maxPhotos,
-                onSignInAgain = onSignInAgain,
                 focusOnOpen = focusOnOpen,
                 publicExplained = publicExplained,
                 editingAltId = editingAltId,
@@ -518,9 +524,7 @@ private fun PlaceComposerBody(
     visible: Boolean,
     draft: PlaceComposerDraft,
     typedPosts: Boolean,
-    grant: TypedPostsGrant,
     maxPhotos: Int?,
-    onSignInAgain: (() -> Unit)?,
     focusOnOpen: Boolean,
     publicExplained: Boolean,
     editingAltId: Int?,
@@ -557,8 +561,6 @@ private fun PlaceComposerBody(
                 rating = draft.rating,
                 enabled = editable,
                 onRatingChange = onRatingChange,
-                notAllowed = draft.rating > 0 && grant == TypedPostsGrant.NotAllowed,
-                onSignInAgain = onSignInAgain,
             )
         }
         val textLength = postLength(draft.text)
@@ -645,43 +647,16 @@ private fun StarsRow(
     rating: Int,
     enabled: Boolean,
     onRatingChange: (Int) -> Unit,
-    notAllowed: Boolean,
-    onSignInAgain: (() -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
-            for (star in 1..STAR_COUNT) {
-                val filled = star <= rating
-                val selected = star == rating
-                IconButton(
-                    onClick = { if (enabled) onRatingChange(if (selected) 0 else star) },
-                    enabled = enabled,
-                    modifier =
-                        Modifier.size(TouchTarget).semantics {
-                            stateDescription = if (selected) "Selected" else "Not selected"
-                        },
-                ) {
-                    Icon(
-                        if (filled) AppIcons.Star else AppIcons.StarBorder,
-                        contentDescription = if (star == 1) "1 star" else "$star stars",
-                        tint = if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        if (notAllowed) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            HalfStarPickerRow(rating = rating, enabled = enabled, onRatingChange = onRatingChange)
+            if (rating in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS) {
                 Text(
-                    "Your sign-in does not allow star ratings yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
+                    ratingStarsText(rating),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                onSignInAgain?.let { signIn ->
-                    TextButton(onClick = signIn, contentPadding = PaddingValues(horizontal = Space.sm)) {
-                        Text("Sign in again")
-                    }
-                }
             }
         }
     }

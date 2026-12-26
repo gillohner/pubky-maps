@@ -102,6 +102,36 @@ class FakePubkyWrites : PubkyWrites {
         )
     }
 
+    override fun buildCoverFile(
+        author: String,
+        image: ByteArray,
+        mimeType: String,
+        private: Boolean,
+    ): BuiltCoverFile {
+        builds += "cover(${image.size}, $mimeType, private=$private)"
+        val id = "C${image.size}"
+        val path = if (private) "/priv/pubky.maps/covers/$id.jpg" else "/pub/social/v1/files/$id.jpg"
+        return BuiltCoverFile(
+            path = path,
+            uri = "pubky://$author$path",
+        )
+    }
+
+    var readableFiles: Map<String, ByteArray> = emptyMap()
+    val readFileFailures = ArrayDeque<Throwable?>()
+    val deleteFileFailures = ArrayDeque<Throwable?>()
+
+    override suspend fun readFile(uri: String): ByteArray? {
+        call("readFile($uri)")
+        readFileFailures.removeFirstOrNull()?.let { throw it }
+        return readableFiles[uri]
+    }
+
+    override suspend fun deleteFile(uri: String) {
+        call("deleteFile($uri)")
+        deleteFileFailures.removeFirstOrNull()?.let { throw it }
+    }
+
     override fun buildList(
         author: String,
         name: String,
@@ -125,9 +155,10 @@ class FakePubkyWrites : PubkyWrites {
     ): BuiltWrite {
         builds += "typed($place, $draft)"
         val id = "T${++posts}"
+        val dir = if (draft is TypedDraft.Rating) "/pub/social/v1/posts/" else "/pub/maps/v1/posts/"
         return BuiltWrite(
-            "/pub/maps/v1/posts/$id/$id.json",
-            "pubky://$author/pub/maps/v1/posts/$id",
+            "$dir$id/$id.json",
+            "pubky://$author$dir$id",
             """{"kind":"${draft.kind.key}","parent":"$place"}""",
         )
     }
@@ -176,6 +207,7 @@ class FakePubkyWrites : PubkyWrites {
     ): OwnList {
         call(
             "reviseList($listUri, name=${revision.name}, setDesc=${revision.setDescription}, " +
+                "setCover=${revision.setCoverImage}, cover=${revision.coverImage}, " +
                 "order=${revision.order}, notes=${revision.notes})",
         )
         val list = scans.values.flatMap { it.lists }.first { it.uri == listUri }
@@ -248,6 +280,7 @@ open class MemoryWriteStore : WriteStore {
     private var seq = 0L
     var stored = listOf<OwnList>()
     var storedPosts = listOf<CachedOwnPost>()
+    val storedRatings = mutableListOf<OwnTypedPost>()
     val others = mutableMapOf<Boolean, MutableSet<String>>()
     val names = mutableMapOf<String, String>()
     val placePoints = mutableMapOf<String, GeoPoint>()
@@ -350,6 +383,35 @@ open class MemoryWriteStore : WriteStore {
     override fun forgetNamelessPlaces() {
         check(!namelessFails) { "disk I/O error" }
         nameless.clear()
+    }
+
+    override fun ratings(): List<OwnTypedPost> = storedRatings.toList()
+
+    override fun replaceRatings(ratings: List<OwnTypedPost>) {
+        storedRatings.clear()
+        storedRatings += ratings
+    }
+
+    override fun putRating(rating: OwnTypedPost) {
+        val uri = rating.uri ?: return
+        storedRatings.removeAll { it.uri == uri }
+        storedRatings += rating
+    }
+
+    override fun deleteRating(uri: String) {
+        storedRatings.removeAll { it.uri == uri }
+    }
+
+    val coverDeletes = mutableSetOf<String>()
+
+    override fun pendingCoverDeletes(): Set<String> = coverDeletes.toSet()
+
+    override fun putPendingCoverDelete(uri: String) {
+        coverDeletes += uri
+    }
+
+    override fun deletePendingCoverDelete(uri: String) {
+        coverDeletes -= uri
     }
 }
 

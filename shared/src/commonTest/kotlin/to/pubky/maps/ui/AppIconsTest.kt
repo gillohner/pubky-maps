@@ -52,6 +52,8 @@ class AppIconsTest {
             AppIcons.Mic,
             AppIcons.LocalParking,
             AppIcons.Wc,
+            AppIcons.Group,
+            AppIcons.Warning,
         )
 
     @Test

@@ -13,6 +13,7 @@ import to.pubky.maps.core.PhotoAttachment
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.buildBookmark
 import to.pubky.maps.core.buildCollection
+import to.pubky.maps.core.buildCollectionCoverFile
 import to.pubky.maps.core.buildPhotoFile
 import to.pubky.maps.core.buildPhotoPost
 import to.pubky.maps.core.buildReview
@@ -20,6 +21,7 @@ import to.pubky.maps.core.buildTag
 import to.pubky.maps.core.defaultCoreConfig
 import to.pubky.maps.core.editCollection
 import to.pubky.maps.core.maxPostAttachments
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -215,6 +217,7 @@ class RealCoreWritesTest {
                 true,
                 "Coffee",
                 description,
+                null,
                 listOf(CollectionItem(PLACE, null)),
                 2u,
             ).toOwnList()
@@ -228,6 +231,7 @@ class RealCoreWritesTest {
                 description = "Where to sit",
                 otherItems = 2,
                 notes = mapOf(PLACE to "Best cortado"),
+                coverImage = "pubky://$AUTHOR/priv/social/v1/files/cover.jpg",
             ),
             OwnCollection(
                 "L1",
@@ -236,6 +240,7 @@ class RealCoreWritesTest {
                 true,
                 "Coffee",
                 " Where to sit ",
+                " pubky://$AUTHOR/priv/social/v1/files/cover.jpg ",
                 listOf(CollectionItem(PLACE, " Best cortado ")),
                 2u,
             ).toOwnList(),
@@ -263,6 +268,8 @@ class RealCoreWritesTest {
                     name = "Best Coffee",
                     setDescription = true,
                     description = "New desc",
+                    setCoverImage = false,
+                    coverImage = null,
                     order = listOf(second, PLACE),
                     notes = listOf(CollectionItem(PLACE, "Quiet garden"), CollectionItem(second, "   ")),
                 ),
@@ -308,12 +315,104 @@ class RealCoreWritesTest {
     }
 
     @Test
+    fun buildCoverFileAndReviseCollectionCoverThroughRealCore() {
+        val writes = UniffiPubkyWrites { error("the core was built") }
+        val pubBuilt = writes.buildCoverFile(AUTHOR, JPEG, "image/jpeg", private = false)
+        val privBuilt = writes.buildCoverFile(AUTHOR, JPEG, "image/jpeg", private = true)
+        assertTrue(pubBuilt.path.startsWith("/pub/social/v1/files/"))
+        assertTrue(pubBuilt.uri.startsWith("pubky://$AUTHOR/pub/social/v1/files/"))
+        assertTrue(privBuilt.path.startsWith("/priv/pubky.maps/covers/"))
+        assertTrue(privBuilt.uri.startsWith("pubky://$AUTHOR/priv/pubky.maps/covers/"))
+
+        val created = buildCollection(AUTHOR, "Coffee", null, listOf(CollectionItem(PLACE, null)))
+        val withCover =
+            editCollection(
+                AUTHOR,
+                created.id,
+                created.editId!!,
+                created.json,
+                CollectionEdit.Revise(
+                    name = null,
+                    setDescription = false,
+                    description = null,
+                    setCoverImage = true,
+                    coverImage = pubBuilt.uri,
+                    order = null,
+                    notes = emptyList(),
+                ),
+            )!!
+        val content = json(json(withCover.json)["content"]!!.jsonPrimitive.content)
+        assertEquals(pubBuilt.uri, content["cover_image"]!!.jsonPrimitive.content)
+
+        val cleared =
+            editCollection(
+                AUTHOR,
+                created.id,
+                withCover.editId!!,
+                withCover.json,
+                CollectionEdit.Revise(
+                    name = null,
+                    setDescription = false,
+                    description = null,
+                    setCoverImage = true,
+                    coverImage = null,
+                    order = null,
+                    notes = emptyList(),
+                ),
+            )!!
+        assertEquals(null, json(json(cleared.json)["content"]!!.jsonPrimitive.content)["cover_image"])
+    }
+
+    @Test
+    fun directoryCollectionCoverStoreStoresPrunesAndClearsByScope() {
+        val root = Files.createTempDirectory("collection-covers-test").toFile()
+        try {
+            val store = DirectoryCollectionCoverStore(root)
+            val phoneA = store.writePhoneCover(JPEG)!!
+            val jpegB = JPEG + byteArrayOf(0x01, 0x02)
+            val phoneB = store.writePhoneCover(jpegB)!!
+            assertTrue(phoneA.startsWith("file://"), "expected file:// URI for phone cover, got $phoneA")
+            assertEquals(listOf(phoneA), collectionCoverCandidates(phoneA, emptyMap(), emptyList()))
+            assertEquals(null, store.writePhoneCover(byteArrayOf(1, 2, 3)), "non-image bytes refused")
+
+            store.prunePhoneCovers(setOf(phoneA))
+            assertTrue(java.io.File(java.net.URI(phoneA)).isFile)
+            assertFalse(java.io.File(java.net.URI(phoneB)).isFile)
+
+            val uri1 = "pubky://$AUTHOR/priv/pubky.maps/covers/a.jpg"
+            val uri2 = "pubky://$AUTHOR/pub/social/v1/files/b.jpg"
+            val acc1 = store.writeAccountCover(uri1, JPEG)!!
+            val acc2 = store.writeAccountCover(uri2, jpegB)!!
+            assertTrue(acc1.startsWith("file://"), "expected file:// URI for account cover, got $acc1")
+            assertEquals(acc1, store.uri(uri1))
+            assertEquals(acc2, store.uri(uri2))
+            assertEquals(listOf(acc1), collectionCoverCandidates(uri1, mapOf(uri1 to acc1), emptyList()))
+
+            store.pruneAccountCovers(setOf(uri1))
+            assertEquals(acc1, store.uri(uri1))
+            assertEquals(null, store.uri(uri2))
+
+            store.clearAccountCovers()
+            assertEquals(null, store.uri(uri1))
+            assertTrue(java.io.File(java.net.URI(phoneA)).isFile, "sign-out account clear leaves phone covers")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun writesWithoutASessionAskForTheSignIn() =
         runBlocking {
             val writes = core().let { core -> UniffiPubkyWrites { core } }
 
             assertFailsWith<CoreFailure.Auth> { writes.tag(PLACE, "cafe") }
             assertFailsWith<CoreFailure.Auth> { writes.save(PLACE) }
+            assertFailsWith<CoreFailure.Auth> {
+                writes.deleteFile("pubky://$AUTHOR/priv/pubky.maps/covers/a.jpg")
+            }
+            assertFailsWith<CoreFailure.Other> {
+                writes.deleteFile("pubky://$AUTHOR/pub/social/v1/files/a.jpg")
+            }
             assertEquals(PLACE, writes.normalize("https://osm.org/node/270803095"))
             assertEquals("not a place", writes.normalize("not a place"), "kept as it is when the core cannot read it")
         }

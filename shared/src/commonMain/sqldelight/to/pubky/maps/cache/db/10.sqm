@@ -1,0 +1,5 @@
+-- Version 11: remember unreferenced homeserver collection cover files to delete once a complete scan confirms nothing uses them.
+
+CREATE TABLE pending_cover_delete (
+    uri TEXT NOT NULL PRIMARY KEY
+);

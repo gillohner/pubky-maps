@@ -1,18 +1,10 @@
 package to.pubky.maps.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -35,7 +27,6 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.MapControlsUi
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapRegionsUi
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.RegionMessages
 import to.pubky.maps.offline.regions.RegionNotice
@@ -62,23 +53,11 @@ class MapOfflineScreenshotTest {
     private val calls = mutableListOf<String>()
 
     @Composable
-    private fun Placeholder() {
-        val dark = isSystemInDarkTheme()
-        Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-            Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-        }
-    }
-
-    @Composable
     private fun Map(
         notice: RegionNotice?,
         offlineMode: Boolean = true,
-    ) = MapScreen(
+    ) = PlaceholderMap(
         attribution = ServerDefaults.regionsAttribution,
-        mapUnavailable = false,
-        onRetryMap = {},
-        onMyLocation = {},
-        onOpenYou = {},
         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
         layers =
             MapLayersUi(MapLayerChoice.atStart(usable = false), offlineMode = offlineMode, onOfflineModeChange = {
@@ -95,7 +74,7 @@ class MapOfflineScreenshotTest {
                 onOfflineModeChange = { calls += "mode $it" },
                 onOpenOfflineMaps = { calls += "offline maps" },
             ),
-    ) { Placeholder() }
+    )
 
     private fun capture(
         name: String,

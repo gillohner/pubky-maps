@@ -1,14 +1,12 @@
 package to.pubky.maps.typed
 
-import to.pubky.maps.write.ConditionAbout
 import to.pubky.maps.write.ConditionIs
-import to.pubky.maps.write.EntranceIs
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedKind
 
-/** One condition line: the newest post about [about], current until [expiresAt] or past after it. */
+/** One condition line: the newest post about [about] (`key=value`), current until [expiresAt] or past after it. */
 data class ConditionLine(
-    val about: ConditionAbout,
+    val about: String,
     val state: ConditionIs,
     val note: String?,
     /** When it was posted, epoch ms. */
@@ -17,31 +15,33 @@ data class ConditionLine(
     val current: Boolean,
 )
 
-/** "Paid with Bitcoin here": the newest payment ([at], [how]) and how many posts say so. */
+/** "Paid with Bitcoin here": the newest payment ([accepted], [methods], [at]) and how many posts say so. */
 data class PaidLine(
-    val how: PaidHow,
+    val accepted: Boolean,
+    val methods: List<PaidHow>,
+    val note: String?,
     val at: Long,
     val count: Int,
 )
 
-/** The average of each person's newest rating, and how many people rated. */
+/** The average of each person's newest rating (in whole stars, `0.5..5.0`), and how many people rated. */
 data class RatingLine(
     val average: Double,
     val count: Int,
 )
 
-/** The newest entrance and toilet facts, and the newest notes (at most three). */
-data class AccessLine(
-    val entrance: EntranceIs?,
-    val toilet: Boolean?,
+/** The newest facts per OSM tag key and the newest notes (at most three). */
+data class FactsLine(
+    val tags: Map<String, String>,
     val notes: List<String>,
 )
 
-/** A species found here: the newest find of [taxon] and how many finds of it there are. */
+/** A species found here: the newest find of [scientificName] (or [embed]) and how many finds of it there are. */
 data class FoundLine(
-    val taxon: String,
-    val common: String?,
+    val scientificName: String,
+    val vernacularName: String?,
     val count: Int?,
+    val embed: String?,
     val at: Long,
     val finds: Int,
 )
@@ -51,19 +51,19 @@ data class TypedSummary(
     val conditions: List<ConditionLine> = emptyList(),
     val paid: PaidLine? = null,
     val rating: RatingLine? = null,
-    val access: AccessLine? = null,
+    val facts: FactsLine? = null,
     val found: List<FoundLine> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = conditions.isEmpty() && paid == null && rating == null && access == null && found.isEmpty()
+    val isEmpty: Boolean get() = conditions.isEmpty() && paid == null && rating == null && facts == null && found.isEmpty()
 }
 
 /**
  * Groups [posts] (one place's, from every source) by kind, at [now] (epoch ms):
- * - conditions: the newest per subject, current ones first; one past its expiry is past, never current;
- * - paid: the newest payment and how many posts say Bitcoin is taken (Nexus' [counts] when it knows more);
- * - rating: the average of each person's newest rating, so one person counts once;
- * - access: the newest entrance and toilet facts, the newest notes;
- * - found: one line per species (its scientific name), newest find first.
+ * - conditions: the newest per `about`, current ones first; one past its expiry is past, never current;
+ * - paid: the newest payment (worked or refused) and how many posts say so (Nexus' [counts] when it knows more);
+ * - rating: the average of each person's newest rating in stars (half stars divided by 2), so one person counts once;
+ * - facts: the newest value per tag key (newest per person and place first) and the newest notes;
+ * - found: one line per species (by `embed` when set, else scientific name), newest find first.
  */
 fun summarize(
     posts: List<TypedPostView>,
@@ -80,35 +80,46 @@ fun summarize(
     val paidPosts = newest.mapNotNull { it.content as? TypedContent.Paid }
     val paid =
         paidPosts.maxByOrNull { it.at }?.let { latest ->
-            PaidLine(latest.how, latest.at, maxOf(paidPosts.size, counts[TypedKind.Paid] ?: 0))
+            PaidLine(latest.accepted, latest.methods, latest.note, latest.at, maxOf(paidPosts.size, counts[TypedKind.Paid] ?: 0))
         }
     val ratings =
         newest
-            .mapNotNull { post -> (post.content as? TypedContent.Review)?.let { post.author to it.rating } }
+            .mapNotNull { post -> (post.content as? TypedContent.Rating)?.let { post.author to (it.rating / 2.0) } }
             .distinctBy { it.first }
             .map { it.second }
     val rating = if (ratings.isEmpty()) null else RatingLine(ratings.average(), ratings.size)
-    val access =
-        newest.mapNotNull { it.content as? TypedContent.Access }.takeIf { it.isNotEmpty() }?.let { all ->
-            AccessLine(
-                entrance = all.firstNotNullOfOrNull { it.entrance },
-                toilet = all.firstNotNullOfOrNull { it.toilet },
+    val factsPosts =
+        newest
+            .mapNotNull { post -> (post.content as? TypedContent.Facts)?.let { post.author to it } }
+            .distinctBy { it.first }
+            .map { it.second }
+    val facts =
+        factsPosts.takeIf { it.isNotEmpty() }?.let { all ->
+            val merged = LinkedHashMap<String, String>()
+            for (item in all) {
+                for ((k, v) in item.tags) {
+                    if (k !in merged) merged[k] = v
+                }
+            }
+            FactsLine(
+                tags = merged,
                 notes = all.mapNotNull { it.note }.take(3),
             )
         }
     val found =
         newest
             .mapNotNull { post -> (post.content as? TypedContent.Found)?.let { post to it } }
-            .groupBy { (_, f) -> f.taxon.lowercase() }
+            .groupBy { (post, f) -> (f.embed ?: post.embed)?.lowercase() ?: f.scientificName.lowercase() }
             .map { (_, finds) ->
                 val (post, latest) = finds.first()
                 FoundLine(
-                    latest.taxon,
-                    latest.common ?: finds.firstNotNullOfOrNull { it.second.common },
-                    latest.count,
-                    post.createdAt,
-                    finds.size,
+                    scientificName = latest.scientificName,
+                    vernacularName = latest.vernacularName ?: finds.firstNotNullOfOrNull { it.second.vernacularName },
+                    count = latest.count,
+                    embed = latest.embed ?: post.embed ?: finds.firstNotNullOfOrNull { it.second.embed ?: it.first.embed },
+                    at = post.createdAt,
+                    finds = finds.size,
                 )
             }
-    return TypedSummary(conditions, paid, rating, access, found)
+    return TypedSummary(conditions, paid, rating, facts, found)
 }

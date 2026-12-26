@@ -1,14 +1,5 @@
 package to.pubky.maps.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -31,7 +22,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.PlacePageActions
@@ -46,6 +36,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.RouteStartChoice
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.isAppDark
 
 private const val PHONE_LIGHT = "w412dp-h915dp-notnight-mdpi"
 private const val PHONE_DARK = "w412dp-h915dp-night-mdpi"
@@ -190,14 +181,6 @@ class OverturePlaceTest {
         compose.onNodeWithText("Add to collection").assertDoesNotExist()
     }
 
-    @Composable
-    private fun Placeholder() {
-        val dark = isSystemInDarkTheme()
-        Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-            Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-        }
-    }
-
     @OptIn(ExperimentalRoborazziApi::class)
     private fun captureOverturePlace(file: String) {
         val actions =
@@ -213,23 +196,19 @@ class OverturePlaceTest {
             )
         compose.setContent {
             PubkyMapsTheme {
-                MapScreen(
+                PlaceholderMap(
                     attribution =
                         ServerDefaults.lists
-                            .mapStyles(darkTheme = isSystemInDarkTheme())
+                            .mapStyles(darkTheme = isAppDark)
                             .first()
                             .attribution + ServerDefaults.overtureAttribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
                     placePage =
                         PlacePageSlot(
                             full = false,
                             sheet = { frame -> PlaceSheet(overturePage, context, actions, SheetStop.Full, {}, frame) },
                             panel = { modifier -> PlacePanel(overturePage, context, actions, modifier) },
                         ),
-                ) { Placeholder() }
+                )
             }
         }
         compose.waitForIdle()

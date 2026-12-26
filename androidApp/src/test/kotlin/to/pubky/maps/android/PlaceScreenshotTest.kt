@@ -2,15 +2,10 @@ package to.pubky.maps.android
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -28,12 +23,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.OpenInApp
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.map.droppedPin
 import to.pubky.maps.map.routeCredits
@@ -475,17 +468,7 @@ class PlaceScreenshotTest {
         stop: SheetStop = SheetStop.Half,
         actions: PlacePageActions = this.actions,
     ) {
-        val dark = isSystemInDarkTheme()
-        MapScreen(
-            attribution =
-                ServerDefaults.lists
-                    .mapStyles(darkTheme = dark)
-                    .first()
-                    .attribution,
-            mapUnavailable = false,
-            onRetryMap = {},
-            onMyLocation = {},
-            onOpenYou = {},
+        PlaceholderMap(
             placePage =
                 PlacePageSlot(
                     full = stop == SheetStop.Full,
@@ -494,14 +477,7 @@ class PlaceScreenshotTest {
                     },
                     panel = { modifier -> PlacePanel(page, context, actions, modifier) },
                 ),
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize().background(placeholderMapColor(dark)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-            }
-        }
+        )
     }
 
     @Test

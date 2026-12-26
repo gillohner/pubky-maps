@@ -94,7 +94,7 @@ class MyPostsScreenshotTest {
                         listOf(
                             OwnTypedPost(
                                 cafe,
-                                TypedDraft.Review(rating = 5, text = "Friendly staff"),
+                                TypedDraft.Rating(rating = 10, text = "Friendly staff"),
                                 at = now - 2 * 86_400_000L,
                                 uri = "t1",
                             ),
@@ -136,6 +136,7 @@ class MyPostsScreenshotTest {
                         onOpenPlace = {},
                         onRetryWrites = {},
                         onOpenLink = {},
+                        onDeletePost = {},
                         nowMillis = now,
                         timeZone = TimeZone.UTC,
                     )

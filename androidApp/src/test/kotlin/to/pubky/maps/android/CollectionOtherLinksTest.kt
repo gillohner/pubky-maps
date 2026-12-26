@@ -52,8 +52,10 @@ class CollectionOtherLinksTest {
     private val oneOther =
         OwnList("pubky://$me/priv/social/v1/posts/0034A0000002", Kept.Private, "Weekend", listOf(schober), otherItems = 1)
     private val placesOnly = OwnList("pubky://$me/pub/social/v1/posts/0034A0000003", Kept.Public, "Coffee in Zürich", listOf(schober))
+    private val sharedLinks = mutableListOf<String>()
 
     private fun showSaved() {
+        sharedLinks.clear()
         compose.setContent {
             PubkyMapsTheme {
                 SavedScreen(
@@ -70,6 +72,7 @@ class CollectionOtherLinksTest {
                     onBack = {},
                     // The page's GPX icon in the shots, as on the phone.
                     onShareFile = {},
+                    onShareText = { sharedLinks += it },
                     onCreateList = { _, _, _ -> },
                     onRemoveFromList = { _, _, _ -> },
                     onDeleteList = {},
@@ -90,10 +93,24 @@ class CollectionOtherLinksTest {
         compose.onNodeWithText("Reading and coffee").performClick()
         compose.onNodeWithText("Lindenhof").assertExists()
         compose.onNodeWithText("3 other links not shown: they are not places.").assertExists()
+        compose.onNodeWithText("Share").assertExists().performClick()
+        org.junit.Assert.assertEquals(
+            listOf(
+                "Reading and coffee\nQuiet tables to read at\n\n" +
+                    "Conditorei Schober\nhttps://www.openstreetmap.org/node/270803095\n\n" +
+                    "Lindenhof\nhttps://www.openstreetmap.org/way/4",
+            ),
+            sharedLinks,
+        )
 
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Weekend").performClick()
         compose.onNodeWithText("1 other link not shown: it is not a place.").assertExists()
+        compose.onNodeWithText("Share").assertExists().performClick()
+        org.junit.Assert.assertEquals(
+            "Weekend\n\nConditorei Schober\nhttps://www.openstreetmap.org/node/270803095",
+            sharedLinks.last(),
+        )
         compose.onAllNodesWithText("3 other links", substring = true).assertCountEquals(0)
 
         compose.onNodeWithContentDescription("Back").performClick()

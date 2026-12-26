@@ -2,9 +2,7 @@ package to.pubky.maps.typed
 
 import kotlinx.serialization.Serializable
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.write.ConditionAbout
 import to.pubky.maps.write.ConditionIs
-import to.pubky.maps.write.EntranceIs
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedKind
 
@@ -22,7 +20,9 @@ sealed interface TypedContent {
     /** [at]: when the payment was, epoch ms (the post's own time when it does not say). */
     @Serializable
     data class Paid(
-        val how: PaidHow,
+        val accepted: Boolean,
+        val methods: List<PaidHow>,
+        val note: String? = null,
         val at: Long,
     ) : TypedContent {
         override val kind get() = TypedKind.Paid
@@ -30,9 +30,9 @@ sealed interface TypedContent {
 
     @Serializable
     data class Condition(
-        val about: ConditionAbout,
+        val about: String,
         val state: ConditionIs,
-        val note: String?,
+        val note: String? = null,
         /** Epoch ms; after it the condition is past. */
         val expiresAt: Long,
     ) : TypedContent {
@@ -40,27 +40,30 @@ sealed interface TypedContent {
     }
 
     @Serializable
-    data class Review(
+    data class Rating(
+        /** 1 to 10 half stars. */
         val rating: Int,
-        val text: String?,
+        val text: String? = null,
     ) : TypedContent {
-        override val kind get() = TypedKind.Review
+        override val kind get() = TypedKind.Rating
     }
 
     @Serializable
-    data class Access(
-        val entrance: EntranceIs?,
-        val toilet: Boolean?,
-        val note: String?,
+    data class Facts(
+        val tags: Map<String, String>,
+        val note: String? = null,
     ) : TypedContent {
-        override val kind get() = TypedKind.Access
+        override val kind get() = TypedKind.Facts
     }
 
     @Serializable
     data class Found(
-        val taxon: String,
-        val common: String?,
-        val count: Int?,
+        val scientificName: String,
+        val vernacularName: String? = null,
+        val count: Int? = null,
+        val eventDate: String? = null,
+        val embed: String? = null,
+        val note: String? = null,
     ) : TypedContent {
         override val kind get() = TypedKind.Found
     }
@@ -68,7 +71,7 @@ sealed interface TypedContent {
 
 /**
  * One typed post (its newest version) as read from its author's homeserver. [uri] is its address
- * (`pubky://<author>/pub/maps/v1/posts/<id>`), by which every source of it is merged.
+ * (`pubky://<author>/pub/{maps|social}/v1/posts/<id>`), by which every source of it is merged.
  */
 @Serializable
 data class TypedPostView(
@@ -78,6 +81,8 @@ data class TypedPostView(
     val createdAt: Long,
     /** The place link it is about, as written. */
     val parent: String,
+    /** Optional embedded species link on `found` posts. */
+    val embed: String? = null,
     /** Where it is when [parent] is a `geo:` point. */
     val point: GeoPoint? = null,
     val content: TypedContent,

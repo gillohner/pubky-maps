@@ -22,6 +22,7 @@ import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.areaPlaces
+import to.pubky.maps.place.resolveAddressPlaceName
 import to.pubky.maps.place.splitViewBoxes
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.TAG_LABELS_BY_VALUE
@@ -325,12 +326,24 @@ fun tappedPlace(
     point: GeoPoint,
 ): PlaceRef? {
     val osm = id?.let(::osmIdOfTileFeature) ?: return null
-    val name = (properties["name"] ?: properties["name_int"])?.trim()?.ifEmpty { null } ?: return null
+    val rawName = (properties["name"] ?: properties["name_int"])?.trim()?.ifEmpty { null } ?: return null
+    val street = (properties["addr:street"] ?: properties["street"])?.trim()?.ifEmpty { null }
+    val houseNumber = (properties["addr:housenumber"] ?: properties["housenumber"])?.trim()?.ifEmpty { null }
     val category =
         properties["subclass"]?.let { TAG_LABELS_BY_VALUE[it] ?: categoryOf(omtKeyOf(properties["class"], it), it, photonType = null) }
             ?: listOf("amenity", "shop", "tourism", "leisure", "historic", "office", "man_made")
                 .firstNotNullOfOrNull { key -> properties[key]?.let { categoryOf(key, it, photonType = null) } }
             ?: properties["kind"]?.let { categoryOf("place", it, photonType = null) }
+    val name =
+        resolveAddressPlaceName(
+            name = rawName,
+            street = street,
+            houseNumber = houseNumber,
+            facts = properties,
+            osmKey = properties["subclass"]?.let { omtKeyOf(properties["class"], it) } ?: properties["class"],
+            osmValue = properties["subclass"],
+            category = category,
+        ) ?: rawName
     return PlaceRef(uri = osm.url, name = name, point = point, osm = osm, source = PlaceSource.Map, category = category)
 }
 

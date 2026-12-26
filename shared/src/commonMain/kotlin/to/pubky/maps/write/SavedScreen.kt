@@ -136,6 +136,10 @@ data class SavedScreenState(
     val defaultKept: Kept = Kept.Private,
     /** Reference point (the user's position or last map centre) for Nearest sort in Bookmarks. */
     val referencePoint: GeoPoint? = null,
+    /** Cached local `file://...` URIs for homeserver collection covers (`coverImage` URI -> local URI). */
+    val coverFiles: Map<String, String> = emptyMap(),
+    /** Nexus server URLs in order for loading public collection cover photos. */
+    val nexusServers: List<String> = emptyList(),
 )
 
 /**
@@ -164,6 +168,9 @@ fun SavedScreen(
     onShowOnMap: ((list: OwnList) -> Unit)? = null,
     onShowBookmarksOnMap: ((BookmarksMapRequest) -> Unit)? = null,
     onUpdateList: ((list: OwnList, revision: CollectionRevision) -> Unit)? = null,
+    onUpdateListWithCover: ((list: OwnList, revision: CollectionRevision, newCover: PreparedPhoto?) -> Unit)? = null,
+    photos: PhotoInput? = null,
+    onShareText: ((String) -> Unit)? = null,
     onRemoveMany: ((List<BookmarkActionTarget>, (Boolean) -> Unit) -> Unit)? = null,
     onAddManyToList: ((List<WriteTarget>, OwnList, (Boolean) -> Unit) -> Unit)? = null,
     onCreateListWithPlaces: ((List<WriteTarget>, name: String, description: String, kept: Kept, (Boolean) -> Unit) -> Unit)? = null,
@@ -238,8 +245,10 @@ fun SavedScreen(
     LaunchedEffect(onCreateList) {
         if (onCreateList == null) newCollectionOpen = false
     }
-    LaunchedEffect(onUpdateList) {
-        if (onUpdateList == null) editingListUri = null
+    val updateListWithCover: ((OwnList, CollectionRevision, PreparedPhoto?) -> Unit)? =
+        onUpdateListWithCover ?: onUpdateList?.let { fn -> { l, rev, _ -> fn(l, rev) } }
+    LaunchedEffect(updateListWithCover == null) {
+        if (updateListWithCover == null) editingListUri = null
     }
     LaunchedEffect(availableBookmarkKinds, bookmarkKindFilter) {
         if (bookmarkKindFilter != null && (availableBookmarkKinds.size < 2 || bookmarkKindFilter !in availableBookmarkKinds)) {
@@ -396,15 +405,16 @@ fun SavedScreen(
         return
     }
     val editing = open?.takeIf { editingListUri == it.uri }
-    if (editing != null && onUpdateList != null) {
+    if (editing != null && updateListWithCover != null) {
         EditCollectionPage(
             list = editing,
             state = state,
-            onSave = { revision ->
-                onUpdateList(editing, revision)
+            onClose = { editingListUri = null },
+            photos = photos,
+            onSaveWithCover = { revision, newCover ->
+                updateListWithCover(editing, revision, newCover)
                 editingListUri = null
             },
-            onClose = { editingListUri = null },
         )
         return
     }
@@ -524,7 +534,7 @@ fun SavedScreen(
                             )
                         }
                     }
-                    if (open != null && onUpdateList != null && (open.kept == Kept.Phone || state.signedIn)) {
+                    if (open != null && updateListWithCover != null && (open.kept == Kept.Phone || state.signedIn)) {
                         IconButton(onClick = { editingListUri = open.uri }) {
                             Icon(AppIcons.Edit, contentDescription = "Edit collection")
                         }
@@ -586,6 +596,7 @@ fun SavedScreen(
                         onOpen,
                         onRemoveFromList = onRemoveFromList,
                         onShowOnMap = onShowOnMap,
+                        onShareText = onShareText,
                     )
                 }
 
@@ -768,7 +779,13 @@ private fun BookmarksOverview(
                 title = list.name,
                 summary = null,
                 end = RowEnd.Page,
-                icon = AppIcons.SavedList,
+                icon = if (list.coverImage == null) AppIcons.SavedList else null,
+                leading =
+                    if (list.coverImage != null) {
+                        { CollectionCoverThumbnail(list.coverImage, state.coverFiles, state.nexusServers) }
+                    } else {
+                        null
+                    },
                 onClick = { onOpenList(list.uri) },
                 onClickLabel = "Open collection",
                 titleMaxLines = ROW_LINES,
@@ -1113,6 +1130,7 @@ private fun AddBookmarksToCollectionPage(
  * its places (a tap opens one on the map) and a line for the items that are not places. Its name is
  * the top bar's title, as Google Maps' list page puts the list's name at the top.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CollectionPage(
     list: OwnList,
@@ -1121,11 +1139,13 @@ private fun CollectionPage(
     onOpen: (place: String, name: String?) -> Unit,
     onRemoveFromList: ((place: String, name: String?, list: OwnList) -> Unit)? = null,
     onShowOnMap: ((list: OwnList) -> Unit)? = null,
+    onShareText: ((String) -> Unit)? = null,
 ) {
     val names = list.items.associateWith { list.names[it] ?: state.names[it] }
     val entriesToTellApart = rowsToTellApart(list.items.map { RowText(it, names[it], state.summaries[it]) })
     val canRemove = onRemoveFromList != null && (list.kept == Kept.Phone || state.signedIn)
     val canShowOnMap = onShowOnMap != null && list.items.any { collectionPoint(it, list, state) != null }
+    val canShare = onShareText != null && list.items.isNotEmpty()
     LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "about") {
@@ -1133,16 +1153,41 @@ private fun CollectionPage(
                 verticalArrangement = Arrangement.spacedBy(Space.sm),
                 modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
             ) {
+                if (list.coverImage != null) {
+                    CollectionCoverBanner(
+                        coverImage = list.coverImage,
+                        coverFiles = state.coverFiles,
+                        nexusServers = state.nexusServers,
+                        contentDescription = "${list.name} cover photo",
+                    )
+                }
                 list.description?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                 CollectionFacts(list)
-                if (canShowOnMap) {
-                    FilledTonalButton(
-                        onClick = { onShowOnMap(list) },
-                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                if (canShowOnMap || canShare) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs),
                     ) {
-                        LabelIcon(AppIcons.Place)
-                        Spacer(Modifier.width(Space.sm))
-                        Text("Show on map")
+                        if (canShowOnMap) {
+                            FilledTonalButton(
+                                onClick = { onShowOnMap(list) },
+                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                            ) {
+                                LabelIcon(AppIcons.Place)
+                                Spacer(Modifier.width(Space.sm))
+                                Text("Show on map")
+                            }
+                        }
+                        if (canShare) {
+                            OutlinedButton(
+                                onClick = { onShareText(collectionShareText(list, state)) },
+                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                            ) {
+                                LabelIcon(AppIcons.Share)
+                                Spacer(Modifier.width(Space.sm))
+                                Text("Share")
+                            }
+                        }
                     }
                 }
             }

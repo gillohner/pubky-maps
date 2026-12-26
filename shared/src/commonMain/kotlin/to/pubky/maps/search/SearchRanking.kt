@@ -6,6 +6,9 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.geoUri
+import to.pubky.maps.place.isAddressOrBuildingPlace
+import to.pubky.maps.place.isBareHouseNumber
+import to.pubky.maps.place.resolveAddressPlaceName
 import kotlin.math.min
 
 /**
@@ -530,13 +533,40 @@ object SearchRanking {
         card: PinakesPlace,
     ): SearchResult {
         val row = fromPinakes(card)
+        val mergedAddress = row.place.address ?: place.address
+        val mergedCategory = place.category ?: row.place.category
+        val resolvedCardName =
+            resolveAddressPlaceName(
+                name = card.name,
+                address = mergedAddress,
+                osmKey = place.key.ifEmpty { null },
+                osmValue = place.value.ifEmpty { null },
+                category = mergedCategory,
+                schemaType = card.type,
+            )
+        val finalName =
+            if (resolvedCardName != null &&
+                isBareHouseNumber(resolvedCardName) &&
+                !isBareHouseNumber(place.name) &&
+                isAddressOrBuildingPlace(
+                    osmKey = place.key.ifEmpty { null },
+                    osmValue = place.value.ifEmpty { null },
+                    category = place.category,
+                    schemaType = card.type,
+                )
+            ) {
+                place.name
+            } else {
+                resolvedCardName ?: place.name
+            }
         return row.copy(
             place =
                 row.place.copy(
+                    name = finalName,
                     zoom = zoomFor(place.photonType),
-                    address = row.place.address ?: place.address,
+                    address = mergedAddress,
                     locality = place.locality,
-                    category = place.category ?: row.place.category,
+                    category = mergedCategory,
                 ),
             prominence = prominenceOf(place.key, place.value),
             kind = placeKindOf(place.key, place.value, place.photonType).takeIf { it != PlaceKind.Other } ?: row.kind,
@@ -548,27 +578,56 @@ object SearchRanking {
     private fun merged(
         place: PhotonPlace,
         card: PinakesPlace,
-    ) = SearchResult(
-        place =
-            PlaceRef(
-                // The OSM link: a place picked on our map is tagged on its OSM link.
-                uri = card.osm?.url ?: card.uri,
-                name = card.name ?: place.title,
-                point = card.point,
-                osm = card.osm,
-                source = PlaceSource.Pinakes,
-                zoom = zoomFor(place.type),
+    ): SearchResult {
+        val categoryLabel = categoryOf(place.osmKey, place.osmValue, place.type) ?: card.type?.let(::schemaTypeLabel)
+        val resolvedCardName =
+            resolveAddressPlaceName(
+                name = card.name,
+                street = place.street,
+                houseNumber = place.houseNumber,
                 address = place.address,
-                category = categoryOf(place.osmKey, place.osmValue, place.type) ?: card.type?.let(::schemaTypeLabel),
-                event = card.event?.toCardEvent(),
-            ),
-        photonRank = place.rank,
-        pinakesRank = card.rank,
-        collections = card.collections,
-        prominence = prominenceOf(place.osmKey, place.osmValue),
-        kind = placeKindOf(place.osmKey, place.osmValue, place.type).takeIf { it != PlaceKind.Other } ?: placeKindOf(card.typePath),
-        event = card.event,
-    )
+                osmKey = place.osmKey,
+                osmValue = place.osmValue,
+                category = if (place.osmKey == null) place.type else null,
+                schemaType = card.type,
+            )
+        val finalName =
+            if (resolvedCardName != null &&
+                isBareHouseNumber(resolvedCardName) &&
+                !isBareHouseNumber(place.title) &&
+                isAddressOrBuildingPlace(
+                    osmKey = place.osmKey,
+                    osmValue = place.osmValue,
+                    category = if (place.osmKey == null) place.type else null,
+                    schemaType = card.type,
+                )
+            ) {
+                place.title
+            } else {
+                resolvedCardName ?: place.title
+            }
+        return SearchResult(
+            place =
+                PlaceRef(
+                    // The OSM link: a place picked on our map is tagged on its OSM link.
+                    uri = card.osm?.url ?: card.uri,
+                    name = finalName,
+                    point = card.point,
+                    osm = card.osm,
+                    source = PlaceSource.Pinakes,
+                    zoom = zoomFor(place.type),
+                    address = place.address,
+                    category = categoryLabel,
+                    event = card.event?.toCardEvent(),
+                ),
+            photonRank = place.rank,
+            pinakesRank = card.rank,
+            collections = card.collections,
+            prominence = prominenceOf(place.osmKey, place.osmValue),
+            kind = placeKindOf(place.osmKey, place.osmValue, place.type).takeIf { it != PlaceKind.Other } ?: placeKindOf(card.typePath),
+            event = card.event,
+        )
+    }
 
     private fun categoryScore(
         area: SearchArea,

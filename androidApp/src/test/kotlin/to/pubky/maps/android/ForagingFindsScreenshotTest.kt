@@ -1,17 +1,11 @@
 package to.pubky.maps.android
 
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -34,13 +28,11 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.FORAGING_PICKER_DOT_TAG
 import to.pubky.maps.map.ForagingGridPickerUi
 import to.pubky.maps.map.MapLayersUi
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.NOTICE_CHIP_TAG
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.CellRegionLookup
@@ -92,17 +84,7 @@ class ForagingFindsScreenshotTest {
     private fun show() {
         compose.setContent {
             PubkyMapsTheme {
-                val dark = isSystemInDarkTheme()
-                MapScreen(
-                    attribution =
-                        ServerDefaults.lists
-                            .mapStyles(darkTheme = false)
-                            .first()
-                            .attribution,
-                    mapUnavailable = false,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenYou = {},
+                PlaceholderMap(
                     placePage = placePage,
                     layers = layers,
                     missing = missing,
@@ -124,14 +106,8 @@ class ForagingFindsScreenshotTest {
                         foragingForest = null
                         foragingFind = null
                     },
-                ) {
-                    Box(
-                        Modifier.fillMaxSize().testTag("map-root").background(placeholderMapColor(dark)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-                    }
-                }
+                    mapModifier = Modifier.testTag("map-root"),
+                )
             }
         }
         compose.waitForIdle()

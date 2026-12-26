@@ -525,8 +525,23 @@ internal class RegionSearchFile private constructor(
         val areas = names("area", rows.mapNotNull { it.area })
         return rows.map { row ->
             val kind = kinds[row.kind]
+            val streetName = row.street?.let(streets::get)
+            val displayName =
+                if (kind != null && kind.key.isNotEmpty()) {
+                    to.pubky.maps.place
+                        .resolveAddressPlaceName(
+                            name = row.name,
+                            street = streetName,
+                            houseNumber = row.number,
+                            osmKey = kind.key,
+                            osmValue = kind.value,
+                            category = kind.category,
+                        ) ?: row.name
+                } else {
+                    row.name
+                }
             OfflinePlace(
-                name = row.name,
+                name = displayName,
                 osm = osmOf(row.osmType, row.osmId),
                 key = kind?.key.orEmpty(),
                 value = kind?.value.orEmpty(),
@@ -534,7 +549,7 @@ internal class RegionSearchFile private constructor(
                 point = point(row.lat, row.lon),
                 locality = row.locality?.let(localities::get),
                 otherWords = row.alt,
-                address = row.street?.let { street -> addressLine(streets[street], row.number, row.area?.let(areas::get)) },
+                address = row.street?.let { addressLine(streetName, row.number, row.area?.let(areas::get)) },
             )
         }
     }

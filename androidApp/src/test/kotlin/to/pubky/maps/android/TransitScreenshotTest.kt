@@ -1,15 +1,9 @@
 package to.pubky.maps.android
 
 import android.content.res.Configuration
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziComposeOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -20,9 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.GuidanceUi
@@ -421,23 +413,7 @@ class TransitScreenshotTest {
 
     @Composable
     private fun Following(ui: GuidanceUi) {
-        val dark = isSystemInDarkTheme()
-        MapScreen(
-            attribution =
-                ServerDefaults.lists
-                    .mapStyles(darkTheme = dark)
-                    .first()
-                    .attribution,
-            mapUnavailable = false,
-            onRetryMap = {},
-            onMyLocation = {},
-            onOpenYou = {},
-            guidance = ui,
-        ) {
-            Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
-                Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-            }
-        }
+        PlaceholderMap(guidance = ui)
     }
 
     @Test
@@ -481,9 +457,171 @@ class TransitScreenshotTest {
         }
 
     @Test
+    fun tripDetailRtlPhoneLight() =
+        capture("transit-trip-rtl", Device.Phone, dark = false) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full)
+            }
+        }
+
+    @Test
     fun tripDisruptedPhoneLight() =
         capture("transit-trip-disrupted", Device.Phone, dark = false) {
             RouteScreen(transitUi(tripPageOpen = true, disrupted = true), SheetStop.Full)
+        }
+
+    private fun tightUi(): DirectionsUi {
+        val bus =
+            TransitLeg(
+                mode = TransitLegMode.Bus,
+                routeShortName = "1",
+                routeLongName = null,
+                routeColorHex = "6a1b9a",
+                routeTextColorHex = "ffffff",
+                headsign = "Luzern",
+                agencyName = "vbl",
+                from =
+                    TransitStopPoint(
+                        "Kriens",
+                        luzern,
+                        track = "C",
+                        time = Instant.parse("2026-12-25T20:50:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T20:50:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Luzern",
+                        luzern,
+                        time = Instant.parse("2026-12-25T21:02:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T21:02:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T21:02:00Z"),
+                        scheduledArrivalTime = Instant.parse("2026-12-25T21:02:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 720,
+                distanceMeters = null,
+                points = listOf(luzern, luzern),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+                tripId = "trip-bus1",
+            )
+        val walk =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Luzern", luzern, timeZoneId = "Europe/Zurich"),
+                to = TransitStopPoint("Luzern Bahnhof", luzern, timeZoneId = "Europe/Zurich"),
+                durationSeconds = 240,
+                distanceMeters = 326.0,
+                points = listOf(luzern, luzern),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val train =
+            TransitLeg(
+                mode = TransitLegMode.Rail,
+                routeShortName = "S3",
+                routeLongName = null,
+                routeColorHex = "1565c0",
+                routeTextColorHex = "ffffff",
+                headsign = "Brunnen",
+                agencyName = "SBB",
+                from =
+                    TransitStopPoint(
+                        "Luzern Bahnhof",
+                        luzern,
+                        track = "11",
+                        time = Instant.parse("2026-12-25T21:06:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T21:06:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Merlischachen",
+                        zurich,
+                        time = Instant.parse("2026-12-25T21:20:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T21:20:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T21:20:00Z"),
+                        scheduledArrivalTime = Instant.parse("2026-12-25T21:20:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 840,
+                distanceMeters = null,
+                points = listOf(luzern, zurich),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+                tripId = "trip-s3",
+                occupancy = TransitOccupancy(firstClass = 1, secondClass = 2),
+            )
+        val tightTrip =
+            TransitItinerary(
+                id = "tight",
+                startTime = Instant.parse("2026-12-25T20:50:00Z"),
+                endTime = Instant.parse("2026-12-25T21:20:00Z"),
+                durationSeconds = 1800,
+                transfers = 1,
+                legs = listOf(bus, walk, train),
+                occupancy = TransitOccupancy(firstClass = 1, secondClass = 2),
+            )
+        val saferTrip =
+            tightTrip.copy(
+                id = "safer",
+                startTime = Instant.parse("2026-12-25T21:10:00Z"),
+                endTime = Instant.parse("2026-12-25T21:40:00Z"),
+                legs =
+                    listOf(
+                        bus.copy(
+                            from =
+                                bus.from.copy(
+                                    time = Instant.parse("2026-12-25T21:10:00Z"),
+                                    scheduledTime = Instant.parse("2026-12-25T21:10:00Z"),
+                                ),
+                            to =
+                                bus.to.copy(
+                                    arrivalTime = Instant.parse("2026-12-25T21:20:00Z"),
+                                    scheduledArrivalTime = Instant.parse("2026-12-25T21:20:00Z"),
+                                ),
+                        ),
+                        walk,
+                        train.copy(
+                            from =
+                                train.from.copy(
+                                    time = Instant.parse("2026-12-25T21:26:00Z"),
+                                    scheduledTime = Instant.parse("2026-12-25T21:26:00Z"),
+                                ),
+                        ),
+                    ),
+            )
+        val plan = TransitPlan(listOf(tightTrip, saferTrip), server = "https://api.transitous.org")
+        return transitUi(tripPageOpen = true).let {
+            it.copy(
+                directions =
+                    it.directions.copy(
+                        status = RouteStatus.TransitFound(plan, selectedIndex = 0, tripPageOpen = true),
+                    ),
+            )
+        }
+    }
+
+    @Test
+    fun tripTightPhoneLight() =
+        capture("transit-trip-tight", Device.Phone, dark = false) {
+            RouteScreen(tightUi(), SheetStop.Full)
+        }
+
+    @Test
+    fun tripTightPhoneDark() =
+        capture("transit-trip-tight", Device.Phone, dark = true) {
+            RouteScreen(tightUi(), SheetStop.Full)
         }
 
     @Test

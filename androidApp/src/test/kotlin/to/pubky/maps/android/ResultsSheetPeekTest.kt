@@ -2,18 +2,10 @@ package to.pubky.maps.android
 
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -46,9 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -131,26 +121,9 @@ class ResultsSheetPeekTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
                 PubkyMapsTheme {
-                    MapScreen(
-                        attribution =
-                            ServerDefaults.lists
-                                .mapStyles(darkTheme = false)
-                                .first()
-                                .attribution,
-                        mapUnavailable = false,
-                        onRetryMap = {},
-                        onMyLocation = {},
-                        onOpenYou = {},
+                    PlaceholderMap(
                         search = MapSearch(search.value, recents = emptyList(), userLocation = here, actions = SearchActions()),
-                    ) {
-                        val dark = isSystemInDarkTheme()
-                        Box(
-                            Modifier.fillMaxSize().background(placeholderMapColor(dark)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
-                        }
-                    }
+                    )
                 }
             }
         }

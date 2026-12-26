@@ -6,10 +6,9 @@ import to.pubky.maps.links.GeoPoint
 
 /*
  * Typed posts (experimental, behind Settings > Experimental > "Typed posts (experimental)"): small
- * structured facts about a place, written as `maps` posts under `/pub/maps/v1/posts/`. The core
- * builds and checks them with the namespaced-posts fork of the specs; these types mirror the core's
- * so common code does not need the bindings. The format may change. A draft waits in the outbox
- * as JSON, so the serial names stay as they are.
+ * structured facts about a place (`payment`, `condition`, `facts`, `found` under `/pub/maps/v1/posts/`
+ * and social `rating` under `/pub/social/v1/posts/`), built and validated by `pubky-maps-specs` and
+ * `pubky-social-specs` in the Rust core.
  */
 
 /** The kinds of typed posts, in the order the write page offers them. [key] is the spec's kind name. */
@@ -17,32 +16,90 @@ import to.pubky.maps.links.GeoPoint
 enum class TypedKind(
     val key: String,
 ) {
-    Paid("paid"),
+    Paid("payment"),
     Condition("condition"),
-    Review("review"),
-    Access("access"),
+    Rating("rating"),
+    Facts("facts"),
     Found("found"),
 }
 
-/** How the user paid with Bitcoin. */
+/** How the user paid (or tried to pay) with Bitcoin. */
 @Serializable
-enum class PaidHow { Lightning, Onchain, Both }
+enum class PaidHow(
+    val key: String,
+) {
+    Lightning("lightning"),
+    LightningContactless("lightning_contactless"),
+    Onchain("onchain"),
+}
 
-/** What a condition is about. Each has its own default lifetime ([conditionLifetimeDays]). */
-@Serializable
-enum class ConditionAbout { Water, Toilet, Trail, Bench, Shelter, Other }
+/** Common condition subjects with friendly labels and their OpenStreetMap `key=value` tag. */
+data class ConditionPreset(
+    val tag: String,
+    val title: String,
+)
+
+val ConditionPresets: List<ConditionPreset> =
+    listOf(
+        ConditionPreset("amenity=drinking_water", "Drinking water"),
+        ConditionPreset("amenity=toilets", "Toilet"),
+        ConditionPreset("highway=path", "Path / trail"),
+        ConditionPreset("amenity=bench", "Bench"),
+        ConditionPreset("amenity=shelter", "Shelter"),
+    )
 
 /** What a condition says. */
 @Serializable
-enum class ConditionIs { Ok, Closed, Dirty, Broken, Dry }
-
-/** How a place's entrance is reached. */
-@Serializable
-enum class EntranceIs { StepFree, Steps, Ramp }
+enum class ConditionIs {
+    Ok,
+    Closed,
+    Dirty,
+    Broken,
+    Dry,
+    Blocked,
+    Muddy,
+    Icy,
+    Snow,
+}
 
 /**
- * Where a `found` post says the species was. [Place]: the place's own link (an OpenStreetMap way or relation);
- * [Coarse]: its point rounded to about 1 km, marked so (`;u=1000`); [Exact]: the point itself.
+ * A plain-language question for `facts`, backed by an OpenStreetMap tag key (raw keys stay hidden
+ * in the UI).
+ */
+data class FactOption(
+    val value: String,
+    val label: String,
+)
+
+data class FactQuestion(
+    val key: String,
+    val title: String,
+    val options: List<FactOption>,
+)
+
+/** Curated species with Wikidata pages, available offline too. */
+data class SpeciesOption(
+    val scientificName: String,
+    val commonName: String,
+    val wikidataUrl: String,
+)
+
+val BuiltInSpecies: List<SpeciesOption> =
+    listOf(
+        SpeciesOption("Cantharellus cibarius", "Chanterelle", "https://www.wikidata.org/wiki/Q188749"),
+        SpeciesOption("Boletus edulis", "Porcini", "https://www.wikidata.org/wiki/Q19740"),
+        SpeciesOption("Morchella esculenta", "Morel", "https://www.wikidata.org/wiki/Q1129282"),
+        SpeciesOption("Craterellus cornucopioides", "Black trumpet", "https://www.wikidata.org/wiki/Q857903"),
+        SpeciesOption("Macrolepiota procera", "Parasol mushroom", "https://www.wikidata.org/wiki/Q243381"),
+        SpeciesOption("Amanita muscaria", "Fly agaric", "https://www.wikidata.org/wiki/Q131227"),
+        SpeciesOption("Allium ursinum", "Wild garlic", "https://www.wikidata.org/wiki/Q130882"),
+        SpeciesOption("Sambucus nigra", "Elder", "https://www.wikidata.org/wiki/Q22701"),
+    )
+
+/**
+ * Where a `found` post says the species was. [Place]: the place's own link (an OpenStreetMap way or
+ * relation); [Coarse]: its point rounded to 2 fraction digits (~1 km), `geo:<lat>,<lon>` with no
+ * `;u=`; [Exact]: the point itself (5 fraction digits).
  */
 @Serializable
 sealed interface FoundWhere {
@@ -69,9 +126,11 @@ sealed interface TypedDraft {
     val kind: TypedKind
 
     @Serializable
-    @SerialName("paid")
+    @SerialName("payment")
     data class Paid(
-        val how: PaidHow,
+        val accepted: Boolean,
+        val methods: List<PaidHow>,
+        val note: String? = null,
     ) : TypedDraft {
         override val kind get() = TypedKind.Paid
     }
@@ -79,38 +138,41 @@ sealed interface TypedDraft {
     @Serializable
     @SerialName("condition")
     data class Condition(
-        val about: ConditionAbout,
+        val about: String,
         val state: ConditionIs,
-        val note: String?,
+        val note: String? = null,
     ) : TypedDraft {
         override val kind get() = TypedKind.Condition
     }
 
     @Serializable
-    @SerialName("review")
-    data class Review(
+    @SerialName("rating")
+    data class Rating(
+        /** 1 to 10 half stars (`0.5` to `5` stars). */
         val rating: Int,
-        val text: String?,
+        val text: String? = null,
     ) : TypedDraft {
-        override val kind get() = TypedKind.Review
+        override val kind get() = TypedKind.Rating
     }
 
     @Serializable
-    @SerialName("access")
-    data class Access(
-        val entrance: EntranceIs?,
-        val toilet: Boolean?,
-        val note: String?,
+    @SerialName("facts")
+    data class Facts(
+        val tags: Map<String, String>,
+        val note: String? = null,
     ) : TypedDraft {
-        override val kind get() = TypedKind.Access
+        override val kind get() = TypedKind.Facts
     }
 
     @Serializable
     @SerialName("found")
     data class Found(
-        val taxon: String,
-        val common: String?,
-        val count: Int?,
+        val scientificName: String,
+        val vernacularName: String? = null,
+        val count: Int? = null,
+        val eventDate: String? = null,
+        val embed: String? = null,
+        val note: String? = null,
         val where: FoundWhere,
     ) : TypedDraft {
         override val kind get() = TypedKind.Found
@@ -121,18 +183,405 @@ sealed interface TypedDraft {
 object TypedLimits {
     const val NOTE = 280
     const val NAME = 100
-    const val REVIEW_TEXT = 1000
+    const val RATING_TEXT = 2000
+    const val RATING_MIN_HALF_STARS = 1
+    const val RATING_MAX_HALF_STARS = 10
+    const val PAYMENT_METHODS_MIN = 1
+    const val PAYMENT_METHODS_MAX = 3
+    const val FACTS_TAGS_MIN = 1
+    const val FACTS_TAGS_MAX = 30
+    const val TAG_KEY_MAX = 255
+    const val TAG_VALUE_MAX = 255
     const val COUNT_MAX = 10_000
+    const val URI_MAX = 1024
 }
 
-/** How many days a condition about [about] stays current when the user does not choose: the spec's defaults. */
-fun conditionLifetimeDays(about: ConditionAbout): Int =
-    when (about) {
-        ConditionAbout.Water, ConditionAbout.Other -> 7
-        ConditionAbout.Toilet -> 3
-        ConditionAbout.Trail, ConditionAbout.Shelter -> 14
-        ConditionAbout.Bench -> 30
+private fun isDisallowedControl(c: Char): Boolean = (c.code < 0x20 && c != '\t' && c != '\n' && c != '\r') || c.code == 0x7F
+
+internal fun hasNoDisallowedControl(text: String?): Boolean = text == null || text.none(::isDisallowedControl)
+
+/** How many days a condition about [about] (`key=value`) stays current by default: the spec's table. */
+fun conditionLifetimeDays(about: String): Int =
+    when (frozenTrim(about)) {
+        "amenity=drinking_water" -> 7
+        "amenity=toilets" -> 3
+        "amenity=bench" -> 30
+        "amenity=shelter" -> 14
+        else -> if (frozenTrim(about).startsWith("highway=")) 14 else 7
     }
+
+private val PrimaryConditionKeys =
+    listOf("amenity", "highway", "tourism", "leisure", "natural", "shop", "man_made", "waterway", "barrier")
+
+/** True when [about] is a valid OpenStreetMap `key=value` tag for `condition.about`. */
+fun isValidConditionAbout(about: String): Boolean {
+    val trimmed = frozenTrim(about)
+    val eq = trimmed.indexOf('=')
+    if (eq <= 0 || eq >= trimmed.lastIndex) return false
+    val key = trimmed.substring(0, eq)
+    val value = trimmed.substring(eq + 1)
+    return isValidOsmTagKey(key) &&
+        hasNoDisallowedControl(value) &&
+        codePointCount(value) in 1..TypedLimits.TAG_VALUE_MAX &&
+        frozenTrim(value).isNotEmpty()
+}
+
+internal fun isValidOsmTagKey(key: String): Boolean =
+    codePointCount(key) in 1..TypedLimits.TAG_KEY_MAX &&
+        !key.contains('=') &&
+        key.none { isFrozenWhitespace(it) || it.code < 0x20 || it.code == 0x7F }
+
+/**
+ * Prefills `condition.about` from a place's own OSM tags ([category] `key/value` and [facts]), or
+ * returns null when the place has no known tag so the form starts with nothing chosen.
+ */
+fun prefillConditionAbout(
+    category: String?,
+    facts: Map<String, String>,
+): String? {
+    val normCategory = category?.trim()?.replace('/', '=')?.takeIf(::isValidConditionAbout)
+    if (normCategory != null && ConditionPresets.any { it.tag == normCategory }) return normCategory
+    if (facts["drinking_water"] == "yes" || facts["amenity"] == "drinking_water") return "amenity=drinking_water"
+    if (facts["amenity"] == "toilets") return "amenity=toilets"
+    if (facts["amenity"] == "bench") return "amenity=bench"
+    if (facts["amenity"] == "shelter") return "amenity=shelter"
+    val highway = facts["highway"]?.let { "highway=$it" }?.takeIf(::isValidConditionAbout)
+    if (highway != null) return highway
+    if (normCategory != null) return normCategory
+    for (key in PrimaryConditionKeys) {
+        val candidate = facts[key]?.let { "$key=$it" }?.takeIf(::isValidConditionAbout)
+        if (candidate != null) return candidate
+    }
+    return null
+}
+
+/** Human-readable title for a `condition.about` OSM `key=value` tag. */
+fun conditionAboutTitle(about: String): String {
+    val trimmed = frozenTrim(about)
+    ConditionPresets.firstOrNull { it.tag == trimmed }?.let { return it.title }
+    return when (trimmed) {
+        "highway=footway" -> {
+            "Footpath"
+        }
+
+        "highway=track" -> {
+            "Track"
+        }
+
+        "highway=cycleway" -> {
+            "Cycleway"
+        }
+
+        "highway=steps" -> {
+            "Steps"
+        }
+
+        else -> {
+            val value = trimmed.substringAfter('=', trimmed).replace('_', ' ').trim()
+            value.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        }
+    }
+}
+
+private val EntranceQuestion =
+    FactQuestion(
+        key = "wheelchair",
+        title = "Entrance",
+        options =
+            listOf(
+                FactOption("yes", "Step-free"),
+                FactOption("limited", "1 step / limited"),
+                FactOption("no", "Steps"),
+            ),
+    )
+
+private val AccessibleToiletQuestion =
+    FactQuestion(
+        key = "toilets:wheelchair",
+        title = "Accessible toilet",
+        options =
+            listOf(
+                FactOption("yes", "Yes"),
+                FactOption("no", "No"),
+            ),
+    )
+
+private val OutdoorSeatingQuestion =
+    FactQuestion(
+        key = "outdoor_seating",
+        title = "Outdoor seating",
+        options = listOf(FactOption("yes", "Yes"), FactOption("no", "No")),
+    )
+
+private val TakeawayQuestion =
+    FactQuestion(
+        key = "takeaway",
+        title = "Takeaway",
+        options = listOf(FactOption("yes", "Yes"), FactOption("no", "No")),
+    )
+
+private val WifiQuestion =
+    FactQuestion(
+        key = "internet_access",
+        title = "Wi-Fi",
+        options = listOf(FactOption("wlan", "Wi-Fi"), FactOption("no", "No Wi-Fi")),
+    )
+
+private val DrinkingWaterQuestion =
+    FactQuestion(
+        key = "drinking_water",
+        title = "Drinking water",
+        options = listOf(FactOption("yes", "Available"), FactOption("no", "None")),
+    )
+
+private val ShelterQuestion =
+    FactQuestion(
+        key = "shelter",
+        title = "Shelter / roof",
+        options = listOf(FactOption("yes", "Yes"), FactOption("no", "No")),
+    )
+
+private val FeeQuestion =
+    FactQuestion(
+        key = "fee",
+        title = "Entry fee",
+        options = listOf(FactOption("no", "Free"), FactOption("yes", "Paid")),
+    )
+
+private val CardPaymentQuestion =
+    FactQuestion(
+        key = "payment:cards",
+        title = "Card payment",
+        options = listOf(FactOption("yes", "Cards accepted"), FactOption("no", "Cash only")),
+    )
+
+private val ToiletsQuestion =
+    FactQuestion(
+        key = "toilets",
+        title = "Toilets",
+        options = listOf(FactOption("yes", "Yes"), FactOption("no", "No")),
+    )
+
+private val FoodCategories =
+    setOf("cafe", "restaurant", "bar", "pub", "fast_food", "ice_cream", "biergarten", "bakery", "food_court")
+
+private val OutdoorCategories =
+    setOf("park", "viewpoint", "camp_site", "alpine_hut", "shelter", "drinking_water", "bench", "toilets", "peak", "spring")
+
+/** Plain-language `facts` questions tailored to the place's category and tags (raw OSM tags stay hidden). */
+fun factQuestionsFor(
+    category: String?,
+    facts: Map<String, String> = emptyMap(),
+): List<FactQuestion> {
+    val sub = category?.substringAfter('/', "")?.lowercase().orEmpty()
+    val prefix = category?.substringBefore('/', "")?.lowercase().orEmpty()
+    val amenity = facts["amenity"]?.lowercase()
+    return when {
+        sub in FoodCategories || amenity in FoodCategories || prefix == "craft" -> {
+            listOf(EntranceQuestion, AccessibleToiletQuestion, OutdoorSeatingQuestion, TakeawayQuestion, WifiQuestion, CardPaymentQuestion)
+        }
+
+        prefix == "highway" || prefix == "natural" || sub in OutdoorCategories || amenity in OutdoorCategories -> {
+            listOf(EntranceQuestion, AccessibleToiletQuestion, DrinkingWaterQuestion, ShelterQuestion, FeeQuestion)
+        }
+
+        prefix == "shop" || prefix == "tourism" -> {
+            listOf(EntranceQuestion, AccessibleToiletQuestion, CardPaymentQuestion, ToiletsQuestion, FeeQuestion)
+        }
+
+        else -> {
+            listOf(EntranceQuestion, AccessibleToiletQuestion, ToiletsQuestion, FeeQuestion)
+        }
+    }
+}
+
+/** Plain-English summary of one `facts` tag entry (`wheelchair=yes` -> `"Step-free entrance"`). */
+fun formatFactTag(
+    key: String,
+    value: String,
+): String =
+    when (key to value) {
+        "wheelchair" to "yes" -> {
+            "Step-free entrance"
+        }
+
+        "wheelchair" to "limited" -> {
+            "Limited wheelchair access"
+        }
+
+        "wheelchair" to "no" -> {
+            "Steps at the entrance"
+        }
+
+        "toilets:wheelchair" to "yes" -> {
+            "Accessible toilet"
+        }
+
+        "toilets:wheelchair" to "no" -> {
+            "No accessible toilet"
+        }
+
+        "outdoor_seating" to "yes" -> {
+            "Outdoor seating"
+        }
+
+        "outdoor_seating" to "no" -> {
+            "No outdoor seating"
+        }
+
+        "takeaway" to "yes" -> {
+            "Takeaway available"
+        }
+
+        "takeaway" to "no" -> {
+            "No takeaway"
+        }
+
+        "internet_access" to "wlan", "internet_access" to "yes" -> {
+            "Wi-Fi available"
+        }
+
+        "internet_access" to "no" -> {
+            "No Wi-Fi"
+        }
+
+        "drinking_water" to "yes" -> {
+            "Drinking water available"
+        }
+
+        "drinking_water" to "no" -> {
+            "No drinking water"
+        }
+
+        "shelter" to "yes" -> {
+            "Has shelter"
+        }
+
+        "shelter" to "no" -> {
+            "No shelter"
+        }
+
+        "fee" to "no" -> {
+            "Free entry"
+        }
+
+        "fee" to "yes" -> {
+            "Paid entry"
+        }
+
+        "payment:cards" to "yes" -> {
+            "Cards accepted"
+        }
+
+        "payment:cards" to "no" -> {
+            "Cash only"
+        }
+
+        "toilets" to "yes" -> {
+            "Has toilets"
+        }
+
+        "toilets" to "no" -> {
+            "No toilets"
+        }
+
+        else -> {
+            val label = key.replace(':', ' ').replace('_', ' ').replaceFirstChar { it.titlecase() }
+            "$label: ${value.replace('_', ' ')}"
+        }
+    }
+
+/** Canonicalizes a pasted Wikidata entity URL (`https://www.wikidata.org/wiki/Q...`), or returns null. */
+fun normalizeWikidataUrl(input: String): String? {
+    val trimmed = frozenTrim(input)
+    if (trimmed.isEmpty()) return null
+    val rest =
+        when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed.drop(8)
+            trimmed.startsWith("http://", ignoreCase = true) -> trimmed.drop(7)
+            else -> return null
+        }.substringBefore('?').substringBefore('#')
+    val slash = rest.indexOf('/')
+    if (slash <= 0) return null
+    val host = rest.substring(0, slash).lowercase()
+    if (host != "wikidata.org" && host != "www.wikidata.org" && host != "m.wikidata.org") return null
+    val path = rest.substring(slash + 1).removeSuffix("/")
+    val qid = path.removePrefix("wiki/")
+    if (qid == path) return null
+    val digits = qid.removePrefix("Q").removePrefix("q")
+    if (digits.isEmpty() || digits.startsWith('0') || !digits.all(Char::isDigit)) return null
+    return "https://www.wikidata.org/wiki/Q$digits"
+}
+
+private val Ipv6Literal = Regex("^\\[[0-9a-fA-F:.]+]$")
+
+/** True when [url] is a valid `http://` or `https://` URL within [TypedLimits.URI_MAX] code points. */
+internal fun isValidHttpUrl(url: String): Boolean {
+    val trimmed = frozenTrim(url)
+    if (codePointCount(trimmed) > TypedLimits.URI_MAX) return false
+    if (trimmed.any { isFrozenWhitespace(it) || it.code < 0x20 || it.code == 0x7F }) return false
+    val rest =
+        when {
+            trimmed.startsWith("https://") -> trimmed.drop(8)
+            trimmed.startsWith("http://") -> trimmed.drop(7)
+            else -> return false
+        }
+    val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+    if (authority.isEmpty()) return false
+    val hostPort = authority.substringAfter('@')
+    if (hostPort.startsWith('[')) {
+        val end = hostPort.indexOf(']')
+        if (end <= 1) return false
+        val literal = hostPort.substring(0, end + 1)
+        if (!Ipv6Literal.matches(literal)) return false
+        val tail = hostPort.substring(end + 1)
+        if (tail.isNotEmpty()) {
+            val port = tail.takeIf { it.startsWith(':') }?.drop(1)?.toIntOrNull()
+            if (port == null || port !in 1..65535) return false
+        }
+        return true
+    }
+    val colon = hostPort.lastIndexOf(':')
+    val host =
+        if (colon >= 0) {
+            val port = hostPort.substring(colon + 1).toIntOrNull()
+            if (port == null || port !in 1..65535) return false
+            hostPort.substring(0, colon)
+        } else {
+            hostPort
+        }
+    return host.isNotEmpty() && !host.contains('[') && !host.contains(']')
+}
+
+/** True when [date] is a valid Gregorian `YYYY-MM-DD` date, matching `pubky-social-specs`. */
+internal fun isValidEventDate(date: String): Boolean {
+    val match = Regex("""^(\d{4})-(\d{2})-(\d{2})$""").matchEntire(date) ?: return false
+    val year = match.groupValues[1].toInt()
+    val month = match.groupValues[2].toInt()
+    val day = match.groupValues[3].toInt()
+    if (month !in 1..12) return false
+    val maxDay =
+        when (month) {
+            2 -> if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) 29 else 28
+            4, 6, 9, 11 -> 30
+            else -> 31
+        }
+    return day in 1..maxDay
+}
+
+/** Formats half stars (`1..10`) as `"4"` or `"4.5"`. */
+fun ratingNumberText(halfStars: Int): String =
+    if (halfStars % 2 == 0) {
+        (halfStars / 2).toString()
+    } else {
+        "${halfStars / 2}.5"
+    }
+
+/** Formats half stars (`1..10`) as `"1 star"`, `"3.5 stars"`, `"5 stars"`. */
+fun ratingStarsText(halfStars: Int): String {
+    val number = ratingNumberText(halfStars)
+    return if (halfStars == 2) "1 star" else "$number stars"
+}
 
 /** [text] as the core sends it: without the whitespace around it, a blank one as none. */
 internal fun optionalText(text: String): String? = frozenTrim(text).ifEmpty { null }
@@ -141,68 +590,108 @@ internal fun optionalText(text: String): String? = frozenTrim(text).ifEmpty { nu
 fun TypedDraft.canPost(): Boolean =
     when (this) {
         is TypedDraft.Paid -> {
-            true
+            methods.size in TypedLimits.PAYMENT_METHODS_MIN..TypedLimits.PAYMENT_METHODS_MAX &&
+                methods.distinct().size == methods.size &&
+                fits(note, TypedLimits.NOTE)
         }
 
         is TypedDraft.Condition -> {
-            fits(note, TypedLimits.NOTE)
+            isValidConditionAbout(about) && fits(note, TypedLimits.NOTE)
         }
 
-        is TypedDraft.Review -> {
-            rating in 1..5 && fits(text, TypedLimits.REVIEW_TEXT)
+        is TypedDraft.Rating -> {
+            rating in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS &&
+                fits(text, TypedLimits.RATING_TEXT)
         }
 
-        is TypedDraft.Access -> {
-            (entrance != null || toilet != null || optionalText(note.orEmpty()) != null) && fits(note, TypedLimits.NOTE)
+        is TypedDraft.Facts -> {
+            tags.size in TypedLimits.FACTS_TAGS_MIN..TypedLimits.FACTS_TAGS_MAX &&
+                tags.all { (k, v) ->
+                    isValidOsmTagKey(k) &&
+                        hasNoDisallowedControl(v) &&
+                        codePointCount(frozenTrim(v)) in 1..TypedLimits.TAG_VALUE_MAX &&
+                        frozenTrim(v).isNotEmpty()
+                } &&
+                fits(note, TypedLimits.NOTE)
         }
 
         is TypedDraft.Found -> {
-            codePointCount(frozenTrim(taxon)) in 1..TypedLimits.NAME &&
-                fits(common, TypedLimits.NAME) &&
-                (count == null || count in 1..TypedLimits.COUNT_MAX)
+            hasNoDisallowedControl(scientificName) &&
+                codePointCount(frozenTrim(scientificName)) in 1..TypedLimits.NAME &&
+                fits(vernacularName, TypedLimits.NAME) &&
+                (count == null || count in 1..TypedLimits.COUNT_MAX) &&
+                (eventDate == null || isValidEventDate(frozenTrim(eventDate))) &&
+                (embed == null || normalizeWikidataUrl(embed) != null || isValidHttpUrl(embed)) &&
+                fits(note, TypedLimits.NOTE)
         }
     }
 
 private fun fits(
     text: String?,
     max: Int,
-): Boolean = text == null || codePointCount(frozenTrim(text)) <= max
+): Boolean = text == null || (hasNoDisallowedControl(text) && codePointCount(frozenTrim(text)) <= max)
 
 /** The draft as sent: its texts trimmed, a blank one as none. */
 fun TypedDraft.trimmed(): TypedDraft =
     when (this) {
-        is TypedDraft.Paid -> this
-        is TypedDraft.Condition -> copy(note = note?.let(::optionalText))
-        is TypedDraft.Review -> copy(text = text?.let(::optionalText))
-        is TypedDraft.Access -> copy(note = note?.let(::optionalText))
-        is TypedDraft.Found -> copy(taxon = frozenTrim(taxon), common = common?.let(::optionalText))
-    }
-
-/** One line saying what a typed post says, for the user's own rows and messages ("Paid with Lightning"). */
-fun TypedDraft.summary(): String =
-    when (this) {
         is TypedDraft.Paid -> {
-            "Paid with " + how.title
+            copy(methods = methods.distinct(), note = note?.let(::optionalText))
         }
 
         is TypedDraft.Condition -> {
-            "${about.title}: ${state.title.lowercase()}" + (note?.let { " · $it" } ?: "")
+            copy(about = frozenTrim(about), note = note?.let(::optionalText))
         }
 
-        is TypedDraft.Review -> {
-            "★".repeat(rating) + "☆".repeat(5 - rating) + (text?.let { " · $it" } ?: "")
+        is TypedDraft.Rating -> {
+            copy(text = text?.let(::optionalText))
         }
 
-        is TypedDraft.Access -> {
-            listOfNotNull(
-                entrance?.title,
-                toilet?.let { if (it) "Accessible toilet" else "No accessible toilet" },
-                note,
-            ).joinToString(" · ")
+        is TypedDraft.Facts -> {
+            copy(
+                tags = tags.entries.associate { (k, v) -> k to frozenTrim(v) }.filterValues { it.isNotEmpty() },
+                note = note?.let(::optionalText),
+            )
         }
 
         is TypedDraft.Found -> {
-            (common?.let { "$it ($taxon)" } ?: taxon) + (count?.let { " · $it" } ?: "")
+            val cleanEmbed = embed?.let(::optionalText)?.let { normalizeWikidataUrl(it) ?: it }
+            copy(
+                scientificName = frozenTrim(scientificName),
+                vernacularName = vernacularName?.let(::optionalText),
+                eventDate = eventDate?.let(::optionalText),
+                embed = cleanEmbed,
+                note = note?.let(::optionalText),
+            )
+        }
+    }
+
+/** One line saying what a typed post says, for the user's own rows and messages. */
+fun TypedDraft.summary(): String =
+    when (this) {
+        is TypedDraft.Paid -> {
+            val howText = methods.joinToString(", ") { it.title }
+            val head = if (accepted) "Paid with $howText" else "Bitcoin refused ($howText)"
+            listOfNotNull(head, note).joinToString(" · ")
+        }
+
+        is TypedDraft.Condition -> {
+            "${conditionAboutTitle(about)}: ${state.title.lowercase()}" + (note?.let { " · $it" } ?: "")
+        }
+
+        is TypedDraft.Rating -> {
+            "★ ${ratingNumberText(rating)}" + (text?.let { " · $it" } ?: "")
+        }
+
+        is TypedDraft.Facts -> {
+            (tags.entries.map { (k, v) -> formatFactTag(k, v) } + listOfNotNull(note)).joinToString(" · ")
+        }
+
+        is TypedDraft.Found -> {
+            listOfNotNull(
+                vernacularName?.let { "$it ($scientificName)" } ?: scientificName,
+                count?.toString(),
+                note,
+            ).joinToString(" · ")
         }
     }
 
@@ -210,19 +699,8 @@ val PaidHow.title: String
     get() =
         when (this) {
             PaidHow.Lightning -> "Lightning"
+            PaidHow.LightningContactless -> "Lightning contactless"
             PaidHow.Onchain -> "On-chain"
-            PaidHow.Both -> "Lightning and on-chain"
-        }
-
-val ConditionAbout.title: String
-    get() =
-        when (this) {
-            ConditionAbout.Water -> "Water"
-            ConditionAbout.Toilet -> "Toilet"
-            ConditionAbout.Trail -> "Trail"
-            ConditionAbout.Bench -> "Bench"
-            ConditionAbout.Shelter -> "Shelter"
-            ConditionAbout.Other -> "Other"
         }
 
 val ConditionIs.title: String
@@ -233,14 +711,10 @@ val ConditionIs.title: String
             ConditionIs.Dirty -> "Dirty"
             ConditionIs.Broken -> "Broken"
             ConditionIs.Dry -> "Dry"
-        }
-
-val EntranceIs.title: String
-    get() =
-        when (this) {
-            EntranceIs.StepFree -> "Step-free entrance"
-            EntranceIs.Steps -> "Steps at the entrance"
-            EntranceIs.Ramp -> "Ramp at the entrance"
+            ConditionIs.Blocked -> "Blocked"
+            ConditionIs.Muddy -> "Muddy"
+            ConditionIs.Icy -> "Icy"
+            ConditionIs.Snow -> "Snow"
         }
 
 val TypedKind.title: String
@@ -248,8 +722,8 @@ val TypedKind.title: String
         when (this) {
             TypedKind.Paid -> "Paid here"
             TypedKind.Condition -> "Condition"
-            TypedKind.Review -> "Review"
-            TypedKind.Access -> "Access"
+            TypedKind.Rating -> "Rating"
+            TypedKind.Facts -> "Facts"
             TypedKind.Found -> "Found"
         }
 
