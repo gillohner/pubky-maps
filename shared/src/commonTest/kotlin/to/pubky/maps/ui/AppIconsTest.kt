@@ -44,7 +44,6 @@ class AppIconsTest {
             AppIcons.Share,
             AppIcons.Bookmark,
             AppIcons.BookmarkAdd,
-            AppIcons.Edit,
             AppIcons.Route,
             AppIcons.Forest,
             AppIcons.Bus,

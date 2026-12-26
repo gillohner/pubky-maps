@@ -255,6 +255,7 @@ object AppIcons {
                 "M240-720Zm480 480Z",
         )
     }
+
     val Flag: ImageVector by lazy {
         icon(
             "Flag",

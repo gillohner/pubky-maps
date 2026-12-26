@@ -221,17 +221,18 @@ class SavedRoutesController(
         }
     }
 
-    /** Restores a previously deleted [route] and its [gpxText]. */
-    fun restore(
+    /** Restores a previously deleted [route] and its [gpxText], reporting failures on [channel]. */
+    private fun restore(
         route: SavedRoute,
         gpxText: String,
+        channel: Channel<SavedRouteMessage>,
     ) {
         scope.launch {
             loadJob?.join()
             opMutex.withLock {
                 if (_state.value.routes.any { it.id == route.id }) return@withLock
                 if (!persistSaveLocked(route, gpxText)) {
-                    _screenMessages.trySend(SavedRouteMessage(SAVE_FAILED))
+                    channel.trySend(SavedRouteMessage(SAVE_FAILED))
                 }
             }
         }
@@ -318,7 +319,7 @@ class SavedRoutesController(
             return
         }
         _state.value = _state.value.copy(routes = _state.value.routes.filterNot { it.id == route.id })
-        val undo: (() -> Unit)? = backupText?.let { text -> { restore(route, text) } }
+        val undo: (() -> Unit)? = backupText?.let { text -> { restore(route, text, channel) } }
         channel.trySend(SavedRouteMessage("Removed “${route.name}”", undo = undo))
     }
 

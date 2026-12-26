@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -360,5 +361,55 @@ class SavedRoutesControllerTest {
                 ctrl.state.value.routes
                     .isEmpty(),
             )
+        }
+
+    @Test
+    fun failedUndoReportsErrorOnOriginatingStream() =
+        runTest(StandardTestDispatcher()) {
+            val store = MemoryStore()
+            val ctrl = controller(store)
+            ctrl.load()
+            runCurrent()
+
+            val mapMsgs = mutableListOf<SavedRouteMessage>()
+            val screenMsgs = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { ctrl.mapMessages.collect { mapMsgs += it } }
+            backgroundScope.launch { ctrl.screenMessages.collect { screenMsgs += it } }
+
+            // Undo started from map removal reports failure on mapMessages, not screenMessages.
+            val dir = planned()
+            ctrl.toggleSavePlannedRoute("Uetliberg", dir)
+            runCurrent()
+            ctrl.toggleSavePlannedRoute("Uetliberg", dir)
+            runCurrent()
+            val mapUndo = mapMsgs.last().undo!!
+            mapMsgs.clear()
+            screenMsgs.clear()
+
+            store.failSaves = true
+            mapUndo.invoke()
+            runCurrent()
+            assertEquals(listOf(SavedRoutesController.SAVE_FAILED), mapMsgs.map { it.text })
+            assertTrue(screenMsgs.isEmpty())
+
+            // Undo started from Routes screen deletion reports failure on screenMessages, not mapMessages.
+            store.failSaves = false
+            ctrl.toggleSavePlannedRoute("Uetliberg", dir)
+            runCurrent()
+            val id =
+                ctrl.state.value.routes
+                    .single()
+                    .id
+            ctrl.delete(id)
+            runCurrent()
+            val screenUndo = screenMsgs.last().undo!!
+            mapMsgs.clear()
+            screenMsgs.clear()
+
+            store.failSaves = true
+            screenUndo.invoke()
+            runCurrent()
+            assertEquals(listOf(SavedRoutesController.SAVE_FAILED), screenMsgs.map { it.text })
+            assertTrue(mapMsgs.isEmpty())
         }
 }

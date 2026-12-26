@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okio.ByteString.Companion.encodeUtf8
 import okio.FileSystem
 import okio.Path
 import okio.buffer
@@ -80,12 +81,21 @@ class FileSavedRoutesStore(
             require(isSafeId(route.id)) { "Invalid saved route id" }
             mutex.withLock {
                 val dir = directory()
+                // Read and validate the index (and size of the next index) before touching <id>.gpx on disk.
+                val current = readIndexLocked()
+                val hadGpx = current.any { it.id == route.id } || fileSystem.exists(dir / "${route.id}.gpx")
+                val next = (listOf(route.toRecord()) + current.filterNot { it.id == route.id }).sortedByDescending { it.savedAt }
+                val encodedIndex = encodeIndexLocked(next)
                 fileSystem.createDirectories(dir)
+                val gpxFile = dir / "${route.id}.gpx"
                 // Write the GPX file before updating index.json so the index never points to a missing file.
-                writeAtomic(dir / "${route.id}.gpx", gpxText)
-                val current = readIndexLocked().filterNot { it.id == route.id }
-                val next = (listOf(route.toRecord()) + current).sortedByDescending { it.savedAt }
-                writeIndexLocked(dir, next)
+                writeAtomic(gpxFile, gpxText)
+                try {
+                    writeAtomic(dir / INDEX_NAME, encodedIndex)
+                } catch (t: Throwable) {
+                    if (!hadGpx) runCatching { fileSystem.delete(gpxFile, mustExist = false) }
+                    throw t
+                }
             }
         }
 
@@ -128,11 +138,19 @@ class FileSavedRoutesStore(
         return json.decodeFromString<SavedRouteIndex>(text).routes
     }
 
+    private fun encodeIndexLocked(routes: List<SavedRouteRecord>): String {
+        val text = json.encodeToString(SavedRouteIndex(version = 1, routes = routes))
+        check(text.encodeUtf8().size <= MAX_INDEX_BYTES) {
+            "Saved routes index exceeds $MAX_INDEX_BYTES bytes"
+        }
+        return text
+    }
+
     private fun writeIndexLocked(
         dir: Path,
         routes: List<SavedRouteRecord>,
     ) {
-        writeAtomic(dir / INDEX_NAME, json.encodeToString(SavedRouteIndex(version = 1, routes = routes)))
+        writeAtomic(dir / INDEX_NAME, encodeIndexLocked(routes))
     }
 
     private fun writeAtomic(
@@ -140,8 +158,13 @@ class FileSavedRoutesStore(
         content: String,
     ) {
         val side = target.parent!! / "${target.name}.new"
-        fileSystem.sink(side).buffer().use { it.writeUtf8(content) }
-        fileSystem.atomicMove(side, target)
+        try {
+            fileSystem.sink(side).buffer().use { it.writeUtf8(content) }
+            fileSystem.atomicMove(side, target)
+        } catch (t: Throwable) {
+            runCatching { fileSystem.delete(side, mustExist = false) }
+            throw t
+        }
     }
 
     @Serializable

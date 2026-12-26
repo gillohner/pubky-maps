@@ -74,7 +74,7 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 
 | Stop | What shows |
 | --- | --- |
-| Lowest | The handle, the route's time and length ("5 min · 1.4 km"), when you get there if you leave now ("Arrive at 14:32"), **Start**, **Save** and **More**. About 108 dp over the navigation bar |
+| Lowest | The handle, the route's time and length ("5 min · 1.4 km"), when you get there if you leave now ("Arrive at 14:32"), **Start**, **Keep route** and **More**. About 108 dp over the navigation bar |
 | Half | Half the room under the route panel: the steps |
 | Full | Its top 8 dp under the route panel, or the end of a short list |
 

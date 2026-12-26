@@ -160,6 +160,38 @@ class SavedRoutesTest {
     }
 
     @Test
+    fun trackPreviewLinesCapsTotalVerticesAcrossManySegments() {
+        val fiveThousandSegments =
+            List(5_000) { i ->
+                val baseLat = 47.0 + i * 0.0001
+                val baseLon = 8.0 + i * 0.0001
+                listOf(GeoPoint(baseLat, baseLon), GeoPoint(baseLat + 0.00005, baseLon + 0.00005))
+            }
+        val manyPreview = trackPreviewLines(Track(name = "Many", lines = fiveThousandSegments))
+        val totalMany = manyPreview.sumOf { it.size }
+        assertTrue(totalMany in 2..MAX_PREVIEW_POINTS, "expected <= $MAX_PREVIEW_POINTS points, got $totalMany")
+        assertTrue(manyPreview.all { it.size >= 2 })
+        assertEquals(fiveThousandSegments.first().first(), manyPreview.first().first())
+        assertEquals(fiveThousandSegments.last().last(), manyPreview.last().last())
+
+        val mixed =
+            List(23) { i ->
+                listOf(GeoPoint(47.0 + i * 0.001, 8.0), GeoPoint(47.0 + i * 0.001 + 0.0005, 8.0))
+            } + listOf(List(100) { j -> GeoPoint(47.1 + j * 0.001, 8.1) })
+        val mixedPreview = trackPreviewLines(Track(name = "Mixed", lines = mixed))
+        assertTrue(mixedPreview.sumOf { it.size } <= MAX_PREVIEW_POINTS)
+        assertTrue(mixedPreview.all { it.size >= 2 })
+
+        val fiveTens = List(5) { s -> List(10) { p -> GeoPoint(47.0 + s * 0.01, 8.0 + p * 0.001) } }
+        val fiveTensPreview = trackPreviewLines(Track(name = "FiveTens", lines = fiveTens))
+        assertEquals(MAX_PREVIEW_POINTS, fiveTensPreview.sumOf { it.size })
+        assertTrue(fiveTensPreview.all { it.size >= 2 })
+
+        assertTrue(trackPreviewLines(Track(name = "TinyBudget", lines = fiveTens), maxPoints = 1).isEmpty())
+        assertTrue(trackPreviewLines(Track(name = "SinglePoint", lines = listOf(listOf(zurich)))).isEmpty())
+    }
+
+    @Test
     fun miniMapProjectionHandlesDegenerateSinglePointAndPreservesNorthUp() {
         val single = projectMiniMap(emptyList(), listOf(zurich))
         assertEquals(listOf(0.5f to 0.5f), single.waypoints)

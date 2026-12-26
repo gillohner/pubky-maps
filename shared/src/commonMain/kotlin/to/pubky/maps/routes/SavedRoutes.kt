@@ -123,12 +123,14 @@ fun fallbackGpxForTrack(track: OpenTrack): String {
     }
 }
 
+private fun GeoPoint.isValidPreviewPoint(): Boolean = lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
+
 /** Downsamples [points] to at most [maxPoints] finite coordinates while always preserving the start and end. */
 fun downsamplePreviewPoints(
     points: List<GeoPoint>,
     maxPoints: Int = MAX_PREVIEW_POINTS,
 ): List<GeoPoint> {
-    val valid = points.filter { it.lat.isFinite() && it.lon.isFinite() && it.lat in -90.0..90.0 && it.lon in -180.0..180.0 }
+    val valid = points.filter { it.isValidPreviewPoint() }
     if (maxPoints <= 0) return emptyList()
     if (valid.size <= maxPoints) return valid
     if (maxPoints == 1) return listOf(valid.first())
@@ -139,19 +141,60 @@ fun downsamplePreviewPoints(
     }
 }
 
-/** Builds proportional preview polylines for each non-empty segment of [track] within [maxPoints] total vertices. */
+/**
+ * Builds proportional preview polylines for the non-empty segments of [track] while keeping the
+ * combined vertex count across all segments at or below [maxPoints].
+ */
 fun trackPreviewLines(
     track: Track,
     maxPoints: Int = MAX_PREVIEW_POINTS,
 ): List<List<GeoPoint>> {
-    val segments = track.lines.filter { it.size >= 2 }
+    if (maxPoints < 2) return emptyList()
+    val segments =
+        track.lines
+            .map { seg -> seg.filter { it.isValidPreviewPoint() } }
+            .filter { it.size >= 2 }
     if (segments.isEmpty()) return emptyList()
-    val total = segments.sumOf { it.size }.coerceAtLeast(1)
-    if (total <= maxPoints) return segments.map { downsamplePreviewPoints(it, it.size) }
-    return segments.map { seg ->
-        val share = ((seg.size.toLong() * maxPoints) / total).toInt().coerceAtLeast(2)
-        downsamplePreviewPoints(seg, share)
+    val total = segments.sumOf { it.size }
+    if (total <= maxPoints) return segments
+
+    val maxSegments = maxPoints / 2
+    val chosen =
+        if (segments.size <= maxSegments) {
+            segments
+        } else if (maxSegments == 1) {
+            listOf(segments.first())
+        } else {
+            val last = segments.lastIndex
+            List(maxSegments) { i ->
+                val index = (i.toLong() * last / (maxSegments - 1)).toInt()
+                segments[index]
+            }
+        }
+
+    val shares = IntArray(chosen.size) { 2 }
+    var remaining = maxPoints - 2 * chosen.size
+    val extraNeeded = chosen.sumOf { it.size - 2 }
+    if (remaining > 0 && extraNeeded > 0) {
+        if (extraNeeded <= remaining) {
+            for (i in chosen.indices) shares[i] = chosen[i].size
+        } else {
+            val budget = remaining
+            for (i in chosen.indices) {
+                val extra = ((chosen[i].size - 2).toLong() * budget / extraNeeded).toInt().coerceAtMost(chosen[i].size - 2)
+                shares[i] += extra
+                remaining -= extra
+            }
+            for (i in chosen.indices) {
+                if (remaining == 0) break
+                if (shares[i] < chosen[i].size) {
+                    shares[i] += 1
+                    remaining -= 1
+                }
+            }
+        }
     }
+    return chosen.mapIndexed { i, seg -> downsamplePreviewPoints(seg, shares[i]) }
 }
 
 /** Builds a [SavedRoute] metadata record from a found planned route ([directions]). Returns null when no route line exists. */
