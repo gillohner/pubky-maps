@@ -412,7 +412,10 @@ def check_suite_parts(suite_text, yml_text, ci_scripts):
 
     # Any emulator-*.sh or sign-in-probe.py in scripts/ci/ not wired into another android.yml job
     # (like region-pack's emulator-region-pack.sh and emulator-regions.sh) belongs to the smoke suite.
-    other_jobs_text = yml_text.replace(smoke_job, "")
+    # A script a comment names is not run: only the other jobs' own lines count.
+    other_jobs_text = "\n".join(
+        line for line in yml_text.replace(smoke_job, "").splitlines() if not line.lstrip().startswith("#")
+    )
     all_scripts = suite_parts.get("all", [])
     discovered = sorted(
         name for name in ci_scripts
@@ -461,6 +464,12 @@ expect(any("emulator-offline.sh is in multiple emulator-smoke matrix parts" in p
 expect(any("emulator-extra.sh is not run by emulator-suite.sh" in p and "emulator-extra.sh is in no emulator-smoke matrix part" in p
            for p in ["; ".join(check_suite_parts(suite_text, yml, [*ci_script_names, "emulator-extra.sh"]))]),
        "suite part guard passed an untracked emulator-extra.sh script")
+expect(any("emulator-extra.sh is in no emulator-smoke matrix part" in p
+           for p in check_suite_parts(suite_text, "# scripts/ci/emulator-extra.sh\n" + yml, [*ci_script_names, "emulator-extra.sh"])),
+       "suite part guard passed an emulator-extra.sh that only a comment of android.yml names")
+gone = "\n".join(line for line in suite_text.splitlines() if "/emulator-offline.sh" not in line)
+expect(any("emulator-offline.sh is in no emulator-smoke matrix part" in p for p in check_suite_parts(gone, yml, ci_script_names)),
+       "suite part guard passed a suite that runs emulator-offline.sh nowhere")
 broken_ff = yml.replace("      fail-fast: false\n", "", 1)
 expect(any("fail-fast: false" in p for p in check_suite_parts(suite_text, broken_ff, ci_script_names)),
        "suite part guard passed missing fail-fast: false")
