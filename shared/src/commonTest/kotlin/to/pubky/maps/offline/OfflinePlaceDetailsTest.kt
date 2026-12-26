@@ -31,6 +31,8 @@ import to.pubky.maps.schedulerClock
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.registerTestSearchAssets
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -50,6 +52,11 @@ import kotlin.time.Duration.Companion.seconds
  */
 class OverpassDetailsTest {
     private val zurich = AreaBounds(west = 8.51, south = 47.36, east = 8.56, north = 47.39)
+
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
 
     @Test
     fun theQueryAsksForTheNamedElementsWithADetailAsCsvOfThoseTagsEndingWithTheEndLine() {

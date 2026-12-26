@@ -5,6 +5,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DeparturesApi
@@ -29,6 +30,7 @@ import to.pubky.maps.routing.HttpRouting
 import to.pubky.maps.routing.HttpTransitRouting
 import to.pubky.maps.routing.routingHttpClient
 import to.pubky.maps.routing.transitHttpClient
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.searchHttpClient
@@ -106,6 +108,7 @@ fun androidPlaceServices(
     overpassFallback: ServerFallback = ServerFallback(backOffOnFailure = true),
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
+    scope.launch { CountryLanguages.ensureLoaded() }
     val client = searchHttpClient(appVersion)
     val data =
         HttpPlaceData(

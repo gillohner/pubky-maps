@@ -51,6 +51,7 @@ import to.pubky.maps.place.isWheelchairPlaceKind
 import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.place.veganFromFacts
 import to.pubky.maps.place.wheelchairFromFacts
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
@@ -258,6 +259,7 @@ class OverpassPlaceDetails(
 ) : PlaceDetailsSource {
     override suspend fun detailsIn(bounds: AreaBounds): SourceAnswer<List<ElementDetails>> {
         val tileBox = tileBounds(bounds)
+        CountryLanguages.ensureLoaded()
         val orderedServers =
             ServerDefaults.overpassServersForBox(
                 servers(),

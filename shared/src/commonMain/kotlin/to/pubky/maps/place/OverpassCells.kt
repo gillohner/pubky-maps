@@ -20,6 +20,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.submitFormLimited
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.UnmappedRegionException
@@ -132,6 +133,7 @@ internal suspend fun <T> fetchOverpassCell(
     timeoutSeconds: Int,
     parse: (String) -> OverpassCellAnswer<T>?,
 ): SourceAnswer<List<T>> {
+    CountryLanguages.ensureLoaded()
     val orderedServers = ServerDefaults.overpassServersForBox(servers, box)
     var unmapped = 0
     val answer =
@@ -229,6 +231,7 @@ internal class OverpassCellLayer<P : Any>(
     private class CellFailure(
         val times: Int,
         val at: Instant,
+        val retryNow: Boolean = false,
     )
 
     // A flow for its value only: [detailsOf] reads it from another thread.
@@ -271,7 +274,11 @@ internal class OverpassCellLayer<P : Any>(
             showFailures()
             return false
         }
-        retried.forEach(failedAt::remove)
+        // Keep each cell's failure count until a fetch succeeds so failed retries keep the outage notice up.
+        for (cell in retried) {
+            val prev = failedAt[cell] ?: continue
+            failedAt[cell] = CellFailure(times = prev.times, at = prev.at, retryNow = true)
+        }
         // Still missing until the answer: the notice stays and is told again by the answer.
         if (job?.isActive == true) {
             pendingTryAgain = true
@@ -424,8 +431,18 @@ internal class OverpassCellLayer<P : Any>(
 
     private suspend fun loadAndAskMissing() {
         val checkedDisk = HashSet<GridCell>()
-        loadFromDisk(checkedDisk)
-        if (online) askMissing(checkedDisk)
+        while (true) {
+            loadFromDisk(checkedDisk)
+            if (online) {
+                askMissing(checkedDisk)
+                return
+            }
+            val now = clock.now()
+            val hasUnchecked =
+                diskCache != null &&
+                    inView.any { freshKept(it, now) == null && it !in checkedDisk }
+            if (!hasUnchecked) return
+        }
     }
 
     /** The cells in view that need asking, one at a time, until none is left; the view may move meanwhile. */
@@ -441,7 +458,7 @@ internal class OverpassCellLayer<P : Any>(
                 inView.firstOrNull { cell ->
                     val held = freshKept(cell, now)
                     val failed = failedAt[cell]
-                    held == null && (failed == null || now - failed.at >= cellBackoff(failed))
+                    held == null && (failed == null || failed.retryNow || now - failed.at >= cellBackoff(failed))
                 }
             if (cell == null) {
                 showFailures()
@@ -482,12 +499,17 @@ internal class OverpassCellLayer<P : Any>(
                 SourceAnswer.Unreachable -> {
                     if (shown && online) {
                         val prev = failedAt[cell]
-                        failedAt[cell] = CellFailure(times = (prev?.times ?: 0) + 1, at = clock.now())
+                        failedAt[cell] = CellFailure(times = (prev?.times ?: 0) + 1, at = clock.now(), retryNow = false)
                         consecutiveFailures++
                     }
                     showFailures(justFailed = true)
                     loadFromDisk(checkedDisk)
-                    if (!pendingTryAgain) return
+                    if (!pendingTryAgain) {
+                        failedAt.entries.forEach { (k, v) ->
+                            if (v.retryNow) failedAt[k] = CellFailure(times = v.times, at = v.at, retryNow = false)
+                        }
+                        return
+                    }
                 }
             }
         }

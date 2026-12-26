@@ -28,8 +28,10 @@ import to.pubky.maps.map.veganPinFeatures
 import to.pubky.maps.map.veganPlaceOfPin
 import to.pubky.maps.schedulerClock
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.registerTestSearchAssets
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -46,6 +48,11 @@ import kotlin.time.Duration.Companion.minutes
 class VeganPlacesTest {
     private val answer = FileSystem.SYSTEM.read("src/commonTest/fixtures/overpass/vegan-zurich-cell.tsv".toPath()) { readUtf8() }
     private val cell = GridCell(546, 3031)
+
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
 
     @Test
     fun theQueryAsksForNamedPlacesWithDietVeganAndTheRoadProbe() {

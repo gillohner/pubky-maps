@@ -43,6 +43,7 @@ import to.pubky.maps.links.MapLinks
 import to.pubky.maps.map.LastMapViewStore
 import to.pubky.maps.map.androidLastMapViewStore
 import to.pubky.maps.net.OfflineMode
+import to.pubky.maps.net.PhoneConnection
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.SqlOfflineDetails
 import to.pubky.maps.offline.SqlOfflinePlaceIndex
@@ -138,7 +139,11 @@ class PubkyMapsApplication : Application() {
     private val pinakesShapes = PinakesCardShapes()
 
     /** Shared Overpass cooldown/backoff across layers, category search and offline area details. */
-    private val overpassFallback = ServerFallback(backOffOnFailure = true)
+    private val overpassFallback =
+        ServerFallback(
+            backOffOnFailure = true,
+            hasNetwork = { PhoneConnection.connected(this).value },
+        )
 
     /**
      * Search and the recent searches, kept while the process lives (rotation keeps the results).
@@ -377,8 +382,14 @@ class PubkyMapsApplication : Application() {
         regions.start()
         followRegionDownloads(this, regions.downloads.state, scope)
         // Writes and notes that wait for a connection are sent as soon as the phone has one: the
-        // homeserver is tried again first (writes wait for it), then the outbox, and the notes.
-        getSystemService(ConnectivityManager::class.java)?.let { registerNetworkReturns(it, ::sendWaitingNow) }
+        // homeserver is tried again first (writes wait for it), then the outbox, and the notes;
+        // transient Overpass error cooldowns from the outage clear at the same time.
+        getSystemService(ConnectivityManager::class.java)?.let {
+            registerNetworkReturns(it) {
+                sendWaitingNow()
+                scope.launch { overpassFallback.clearErrorCooldowns() }
+            }
+        }
     }
 }
 

@@ -27,6 +27,7 @@ import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.ResponseSizeLimit
 import to.pubky.maps.net.getLimited
+import to.pubky.maps.net.isOfflineMode
 import to.pubky.maps.net.postLimited
 import to.pubky.maps.net.readLimitedText
 import to.pubky.maps.offline.OfflinePlace
@@ -93,6 +94,9 @@ interface PlaceSearch {
                 view = box,
             ),
         )
+
+    /** Clears transient Overpass error cooldowns on user search (429 limits stay). */
+    suspend fun resetOverpassErrors() {}
 }
 
 /** A server answered, but not with a usable answer. */
@@ -136,6 +140,10 @@ class HttpPlaceSearch(
         box: GeoBox,
         centre: GeoPoint,
     ): SourceAnswer<List<OfflinePlace>> = overpassCategorySearch.searchCorridor(category, bands, box, centre)
+
+    override suspend fun resetOverpassErrors() {
+        overpassFallback.clearErrorCooldowns()
+    }
 
     override suspend fun photon(
         query: String,
@@ -374,6 +382,7 @@ internal open class UnmappedRegionException(
 class ServerFallback(
     private val clock: Clock = Clock.System,
     private val backOffOnFailure: Boolean = false,
+    private val hasNetwork: () -> Boolean = { true },
 ) {
     private val mutex = Mutex()
     private val rateLimitUntil = HashMap<String, Instant>()
@@ -418,8 +427,9 @@ class ServerFallback(
             }
             ServerAttempt.Failed
         } catch (e: Exception) {
-            // No connection, timeout, unreadable answer: the next server.
-            if (backOffOnFailure) coolDownError(server)
+            // No connection, Offline mode, timeout, unreadable answer: the next server.
+            // Do not penalize servers when Offline mode blocked the request or the phone has no network.
+            if (backOffOnFailure && !e.isOfflineMode() && hasNetwork()) coolDownError(server)
             ServerAttempt.Failed
         }
     }

@@ -26,9 +26,11 @@ import to.pubky.maps.map.wheelchairPinFeatures
 import to.pubky.maps.map.wheelchairPlaceOfPin
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.registerTestSearchAssets
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.coroutines.CoroutineContext
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -52,6 +54,11 @@ class WheelchairPlacesTest {
     private val answer = FileSystem.SYSTEM.read("src/commonTest/fixtures/overpass/wheelchair-zurich-cell.tsv".toPath()) { readUtf8() }
     private val cell = WheelchairCell(546, 3031)
     private val server = "https://ovp.dresel.systems/api/interpreter"
+
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
 
     @Test
     fun aCellIsASixtyFourthOfADegree() {
@@ -822,6 +829,132 @@ class WheelchairPlacesTest {
                 busyLayer.state.value.places
                     .map { it.name }
                     .toSet(),
+            )
+        }
+
+    @Test
+    fun tryAgainWhileServerStillDownKeepsOutageNoticeUp() =
+        runTest {
+            val health = ServiceHealth()
+            val clock = MovableClock(Instant.parse("2026-12-26T04:00:00Z"))
+            val cachedCell = WheelchairCell(cell.x + 1, cell.y)
+            val failingCell = cell
+            var allowSucceed = false
+            val layer =
+                WheelchairLayer(
+                    source = { _, box ->
+                        val target = cellsOf(box).first()
+                        when {
+                            target == cachedCell -> SourceAnswer.Answered(listOf(placeIn(cachedCell, "Cached East")), server)
+                            allowSucceed -> SourceAnswer.Answered(listOf(placeIn(failingCell, "Recovered West")), server)
+                            else -> SourceAnswer.Unreachable
+                        }
+                    },
+                    scope = backgroundScope,
+                    health = health,
+                    clock = clock,
+                )
+
+            // Two failures on failingCell trigger the outage notice (minFailuresForNotice = 2).
+            layer.onCameraIdle(failingCell.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertFalse(layer.state.value.unreachable)
+
+            clock.at += 1.minutes
+            layer.onCameraIdle(failingCell.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertTrue(layer.state.value.unreachable)
+            assertTrue(ServicePart.Wheelchair in health.missing.value)
+
+            // Pan over cachedCell (resets consecutiveFailures = 0), then back to failingCell.
+            layer.onCameraIdle(cachedCell.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertFalse(layer.state.value.unreachable)
+
+            layer.onCameraIdle(failingCell.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertTrue(layer.state.value.unreachable)
+            assertTrue(ServicePart.Wheelchair in health.missing.value)
+
+            // Tapping Try again while the server still fails must keep the outage notice up.
+            health.tryAgain()
+            runCurrent()
+            assertTrue(layer.state.value.unreachable)
+            assertTrue(ServicePart.Wheelchair in health.missing.value)
+
+            // Once the server answers, Try again clears the notice.
+            allowSucceed = true
+            health.tryAgain()
+            runCurrent()
+            assertFalse(layer.state.value.unreachable)
+            assertFalse(ServicePart.Wheelchair in health.missing.value)
+            assertEquals(
+                listOf("Recovered West"),
+                layer.state.value.places
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun offlinePanDuringDiskReadLoadsNewlyPannedCell() =
+        runTest {
+            val cellA = cell
+            val cellB = WheelchairCell(cell.x + 1, cell.y)
+            val queued = ArrayDeque<Runnable>()
+            val heldIo =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        queued += block
+                    }
+                }
+            val readCells = mutableListOf<GridCell>()
+            val diskCache =
+                object : OverpassCellCache<WheelchairPlace> {
+                    override fun read(cell: GridCell): CachedCell<WheelchairPlace>? {
+                        readCells += cell
+                        return when (cell) {
+                            cellA -> CachedCell(listOf(placeIn(cellA, "Disk A")), Instant.parse("2026-12-26T03:00:00Z"))
+                            cellB -> CachedCell(listOf(placeIn(cellB, "Disk B")), Instant.parse("2026-12-26T03:00:00Z"))
+                            else -> null
+                        }
+                    }
+
+                    override fun write(
+                        cell: GridCell,
+                        places: List<WheelchairPlace>,
+                        fetchedAt: Instant,
+                        cutoff: Instant,
+                    ) {}
+                }
+            val layer =
+                WheelchairLayer(
+                    source = { _, _ -> SourceAnswer.Unreachable },
+                    scope = backgroundScope,
+                    clock = MovableClock(Instant.parse("2026-12-26T04:00:00Z")),
+                    diskCache = diskCache,
+                    io = heldIo,
+                )
+
+            // Start an offline disk read on cellA; pan to cellB while cellA's disk read is queued on IO.
+            layer.onCameraIdle(cellA.inner(), zoom = 16.0, servers = listOf(server), online = false)
+            runCurrent()
+            assertEquals(1, queued.size)
+
+            layer.onCameraIdle(cellB.inner(), zoom = 16.0, servers = listOf(server), online = false)
+            runCurrent()
+
+            while (queued.isNotEmpty()) {
+                queued.removeFirst().run()
+                runCurrent()
+            }
+            assertEquals(listOf(cellA, cellB), readCells)
+            assertEquals(
+                listOf("Disk B"),
+                layer.state.value.places
+                    .map { it.name },
             )
         }
 
