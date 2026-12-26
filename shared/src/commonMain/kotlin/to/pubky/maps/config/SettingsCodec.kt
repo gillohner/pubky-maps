@@ -10,13 +10,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** The settings file's format version. Raise it, and add a migration, whenever a stored field changes meaning. */
-const val SETTINGS_SCHEMA_VERSION = 2
+const val SETTINGS_SCHEMA_VERSION = 3
 
 /**
  * Default migrations applied on read when opening older settings files.
  *
  * v1 -> v2: renames the old global `followLocalRules` key to `mushroomPickingBans` so an old `off`
  * choice stays off for mushroom picking only and never disables future local-rule switches.
+ * v2 -> v3: carries a saved `trail_conditions` choice over into `hiking` after trail conditions
+ * merged into the Hiking layer.
  */
 internal val DEFAULT_SETTINGS_MIGRATIONS: Map<Int, SettingsMigration> =
     mapOf(
@@ -28,6 +30,26 @@ internal val DEFAULT_SETTINGS_MIGRATIONS: Map<Int, SettingsMigration> =
                     JsonObject(cleaned + ("mushroomPickingBans" to legacy))
                 } else {
                     JsonObject(cleaned)
+                }
+            },
+        2 to
+            SettingsMigration { document ->
+                val details = document["mapDetails"] as? JsonObject ?: return@SettingsMigration document
+                if ("trail_conditions" !in details) return@SettingsMigration document
+                val legacy = details["trail_conditions"]
+                val cleaned = details - "trail_conditions"
+                val wasOn = (legacy as? JsonPrimitive)?.let { it.isString.not() && it.content == "true" } == true
+                val hikingOn = (cleaned["hiking"] as? JsonPrimitive)?.let { it.isString.not() && it.content == "true" } == true
+                val nextDetails =
+                    if (wasOn && !hikingOn) {
+                        JsonObject(cleaned + ("hiking" to JsonPrimitive(true)))
+                    } else {
+                        JsonObject(cleaned)
+                    }
+                if (nextDetails.isEmpty()) {
+                    JsonObject(document - "mapDetails")
+                } else {
+                    JsonObject(document + ("mapDetails" to nextDetails))
                 }
             },
     )
@@ -247,12 +269,16 @@ private fun StoredSettings.toSettings(): AppSettings {
         zoomButtons ?: false,
         offlineMode ?: false,
         mapType?.let { MapType.fromKey(it) } ?: MapType.Default,
-        mapDetails.entries
-            .mapNotNull { (key, on) ->
-                MapDetail.fromKey(key)?.takeIf { it != MapDetail.StreetPhotos && on != it.onByDefault }?.let {
-                    it to
-                        on
+        buildMap {
+            for ((key, on) in mapDetails) {
+                val detail = MapDetail.fromKey(key) ?: continue
+                if (detail != MapDetail.StreetPhotos && on != detail.onByDefault) {
+                    put(detail, on)
                 }
-            }.toMap(),
+            }
+            if (mapDetails["trail_conditions"] == true) {
+                put(MapDetail.Hiking, true)
+            }
+        },
     )
 }

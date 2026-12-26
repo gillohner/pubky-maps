@@ -184,9 +184,4 @@ class ThemeContrastTest {
             }
         }
     }
-
-    @Test
-    fun trailConditionsToggleIconMeetsAaOnLayerColor() {
-        assertTrue(contrast(Color.White, MapColors.TrailConditionsLayer) >= 4.5)
-    }
 }

@@ -204,6 +204,19 @@ class ForagingForecastTest {
     }
 
     @Test
+    fun foragingSeasonFollowsHemisphereMonths() {
+        // Northern Hemisphere (Lucerne): March–November is in season; December–February is winter.
+        for (month in 3..11) assertTrue(isForagingSeason(47.05, month), "north month $month")
+        for (month in listOf(12, 1, 2)) assertFalse(isForagingSeason(47.05, month), "north month $month")
+
+        // Southern Hemisphere (Sydney): shifted by 6 months (June–August winter, December summer).
+        assertTrue(isForagingSeason(-33.86, 12))
+        assertFalse(isForagingSeason(-33.86, 7))
+        assertFalse(isForagingSeason(-33.86, 8))
+        assertTrue(isForagingSeason(-33.86, 9))
+    }
+
+    @Test
     fun parseRejectsErrorsCaptivePortalsAndMismatchedCounts() {
         val multiJson = "[${zurichFixture.trim()}, ${zurichFixture.trim()}]"
         val twoCells = listOf(zurichCell, ForagingCell(474, 85))

@@ -137,17 +137,12 @@ fun detailStatus(
             streetPhotosStatus(zoom, signals.streetPhotos, signals.streetPhotosDrawn)
         }
 
-        MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking -> {
+        MapDetail.Transit, MapDetail.Cycling -> {
             tileOverlayStatus(detail.service, zoom, signals)
         }
 
-        MapDetail.TrailConditions -> {
-            trailConditionsStatus(
-                zoom = zoom,
-                view = view,
-                state = signals.trailConditions,
-                held = signals.isHeld(detail),
-            )
+        MapDetail.Hiking -> {
+            hikingStatus(zoom, signals)
         }
 
         MapDetail.Bitcoin -> {
@@ -278,21 +273,20 @@ private fun tileOverlayStatus(
     }
 }
 
-private fun trailConditionsStatus(
+private fun hikingStatus(
     zoom: Double,
-    view: GeoBox?,
-    state: TrailConditionsLayerState?,
-    held: Boolean = false,
-): MapDetailStatus? {
-    if (zoom < TrailConditionsLayer.MIN_ZOOM) return MapDetailStatus.TooFarOut(TrailConditionsLayer.MIN_ZOOM)
-    val places = state?.takeIf { !it.zoomedOut }?.places.orEmpty()
-    val inView = if (view == null) places else places.filter { trailOverlaps(it, view) }
-    if (inView.isNotEmpty()) return MapDetailStatus.Drawn
-    if (state?.loading == true) return MapDetailStatus.Loading
-    if (held && (state == null || state.zoomedOut)) return null
-    if (state == null || state.zoomedOut) return MapDetailStatus.Loading
-    if (state.unreachable || state.hasFailedCellInView) return MapDetailStatus.Unreachable
-    return MapDetailStatus.Empty(nearestGeoPoint(view, places) { it.center })
+    signals: MapDetailStatusSignals,
+): MapDetailStatus {
+    val tileStatus = tileOverlayStatus(Service.Hiking, zoom, signals)
+    if (tileStatus == MapDetailStatus.Drawn) return MapDetailStatus.Drawn
+    val trails = signals.trailConditions
+    if (zoom >= TrailConditionsLayer.MIN_ZOOM && trails != null && !trails.zoomedOut) {
+        val view = signals.view
+        val inView = if (view == null) trails.places else trails.places.filter { trailOverlaps(it, view) }
+        if (inView.isNotEmpty()) return MapDetailStatus.Drawn
+        if (tileStatus == MapDetailStatus.Unreachable && trails.loading) return MapDetailStatus.Loading
+    }
+    return tileStatus
 }
 
 private fun trailOverlaps(
@@ -442,7 +436,6 @@ internal fun MapDetail.nearestTargetZoom(currentZoom: Double): Double =
     when (this) {
         MapDetail.PubkyPlaces -> max(currentZoom, MapPlacesLayer.MIN_ZOOM + 2.0)
         MapDetail.Bookmarks, MapDetail.Bitcoin -> max(currentZoom, BitcoinLayer.MIN_OSM_ZOOM + 1.0)
-        MapDetail.TrailConditions -> max(currentZoom, TrailConditionsLayer.MIN_ZOOM + 0.1)
         MapDetail.Wheelchair -> max(currentZoom, WheelchairLayer.MIN_ZOOM + 0.1)
         MapDetail.Vegan -> max(currentZoom, VeganLayer.MIN_ZOOM + 0.1)
         MapDetail.Outdoor -> max(currentZoom, OUTDOOR_MIN_ZOOM + 0.1)
@@ -459,7 +452,6 @@ internal val MapDetail.servicePart: ServicePart?
             MapDetail.Bookmarks -> null
             MapDetail.StreetPhotos -> ServicePart.StreetPhotos
             MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking -> ServicePart.MapLayers
-            MapDetail.TrailConditions -> ServicePart.TrailConditions
             MapDetail.Bitcoin -> ServicePart.Bitcoin
             MapDetail.Outdoor -> null
             MapDetail.Wheelchair -> ServicePart.Wheelchair
@@ -481,7 +473,6 @@ private fun MapDetail.phrase(): String =
         MapDetail.Transit -> "transit"
         MapDetail.Cycling -> "cycling routes"
         MapDetail.Hiking -> "hiking trails"
-        MapDetail.TrailConditions -> "trail conditions"
         MapDetail.Bitcoin -> "bitcoin places"
         MapDetail.Outdoor -> "outdoor essentials"
         MapDetail.Wheelchair -> "wheelchair access"

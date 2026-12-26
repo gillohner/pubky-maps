@@ -62,7 +62,6 @@ import to.pubky.maps.map.FORAGING_LAYER_NOTE
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
-import to.pubky.maps.map.OFFLINE_MODE_SUMMARY
 import to.pubky.maps.place.CellRegionLookup
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingForecast
@@ -78,10 +77,11 @@ import to.pubky.maps.ui.SHEET_HANDLE
 import kotlin.time.Instant
 
 /**
- * The map's Layers panel: a Layers button above my location opens a panel at the bottom with the
- * **Map type** (three little maps, one picked) and the **Map details** (one toggle per layer); Back, a
- * tap on the shaded map or the handle's Close closes it. Without a connection or in Offline mode what
- * needs one is greyed out with one line why; a layer whose servers do not answer is named with Try again.
+ * The map's layers, as Google Maps' Layers sheet: a panel at the bottom over a shaded map (a tap on
+ * the shade, Back or TalkBack's Close on its handle closes it) with **Map type** (three little maps,
+ * one picked) and **On the map** / **Highlight places** (one toggle per layer); Back, a tap on the
+ * shaded map or the handle's Close closes it. Without a connection or in Offline mode what needs one
+ * is greyed out with one line why; a layer whose servers do not answer is named with Try again.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -94,7 +94,7 @@ class MapLayersTest {
     private var type by mutableStateOf(MapType.Default)
     private var details by mutableStateOf(MapLayerChoice.DEFAULT_DETAILS)
     private var usable by mutableStateOf(true)
-    private var offlineMode by mutableStateOf<Boolean?>(false)
+    private var foragingInSeason by mutableStateOf(false)
     private var unreachable by mutableStateOf(emptyList<String>())
     private var bitcoinNeedsList by mutableStateOf(false)
     private val changes = mutableListOf<String>()
@@ -134,11 +134,7 @@ class MapLayersTest {
                                 unreachable = unreachable,
                                 onRetry = { retries++ },
                                 bitcoinNeedsList = bitcoinNeedsList,
-                                offlineMode = offlineMode,
-                                onOfflineModeChange = {
-                                    offlineMode = it
-                                    usable = !it
-                                },
+                                foragingInSeason = foragingInSeason,
                             )
                         } else {
                             null
@@ -179,15 +175,46 @@ class MapLayersTest {
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         openLayers()
         compose.onNodeWithText("Map type").assertIsDisplayed()
-        compose.onNodeWithText("Map details").assertIsDisplayed()
-        // Offline mode, three map types and one toggle per layer: 10. Before, 2 (Offline mode and the
-        // street-level photos switch), counted by the same rule on main (the handle is not in the pane).
+        compose.onNodeWithText("On the map").assertIsDisplayed()
+        compose.onNodeWithText("Highlight places").assertIsDisplayed()
+        compose.onNodeWithText("Offline mode").assertDoesNotExist()
+        compose.onNodeWithText("Trail conditions").assertDoesNotExist()
+        compose.onNodeWithText("Foraging").assertDoesNotExist()
+        val visibleDetails = MapDetail.entries.filter { it != MapDetail.Foraging }
         assertEquals(
-            listOf("Offline mode, $OFFLINE_MODE_SUMMARY", "Default", "Terrain", "Satellite") + MapDetail.entries.map { it.title },
+            listOf("Default", "Terrain", "Satellite") + visibleDetails.map { it.title },
             tapTargets(),
         )
         for (name in listOf("Default", "Terrain", "Satellite")) mapType(name).assertTouchTargetAtLeast48Dp()
-        for (layer in MapDetail.entries) detail(layer.title).assertTouchTargetAtLeast48Dp()
+        for (layer in visibleDetails) detail(layer.title).assertTouchTargetAtLeast48Dp()
+    }
+
+    @Test
+    fun foragingShowsOnlyInSeasonOrWhenAlreadyOn() {
+        show()
+        openLayers()
+        detail("Foraging").assertDoesNotExist()
+
+        foragingInSeason = true
+        compose.waitForIdle()
+        detail("Foraging").assertIsDisplayed().assertIsOff()
+
+        foragingInSeason = false
+        compose.waitForIdle()
+        detail("Foraging").assertDoesNotExist()
+
+        closeByTheHandle()
+        details = details + MapDetail.Foraging
+        openLayers()
+        detail("Foraging").assertIsDisplayed().assertIsOn()
+
+        // Turning Foraging off while out of season keeps its tile in the open panel until closed so
+        // an accidental tap can be undone (and UI tests can verify the off state), then hides on reopen.
+        detail("Foraging").performClick()
+        detail("Foraging").assertIsDisplayed().assertIsOff()
+        closeByTheHandle()
+        openLayers()
+        detail("Foraging").assertDoesNotExist()
     }
 
     @Test
@@ -217,10 +244,9 @@ class MapLayersTest {
                 "Cycling",
                 "Hiking",
                 "Bitcoin",
-                "Outdoor essentials",
-                "Wheelchair access",
                 "Vegan",
-                "Foraging",
+                "Wheelchair access",
+                "Outdoor essentials",
             )
         for (name in off) {
             detail(name).assertIsOff()
@@ -241,7 +267,8 @@ class MapLayersTest {
         detail("Hiking").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers")).assertIsDisplayed()
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Map type")).assertIsDisplayed()
-        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Map details")).assertIsDisplayed()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("On the map")).assertIsDisplayed()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Highlight places")).assertIsDisplayed()
         // Its handle closes it, for TalkBack too.
         assertTrue(handleActions().contains("Close"))
         // As under a modal sheet, the map's controls behind the shade are out of TalkBack's reach.
@@ -277,15 +304,17 @@ class MapLayersTest {
         details = details + MapDetail.Hiking + MapDetail.Bitcoin
         show()
         openLayers()
+        compose.onNodeWithText("Offline mode").assertDoesNotExist()
         compose.onNodeWithText("Greyed-out layers need a connection.").assertDoesNotExist()
-        compose.onNode(isToggleable() and hasText("Offline mode")).performClick()
+        usable = false
+        compose.waitForIdle()
         compose.onNodeWithText("Greyed-out layers need a connection.").assertIsDisplayed()
         // TalkBack hears the kept choice and why it is greyed out.
         mapType("Terrain").assertIsNotEnabled().assert(stateIs("Selected, needs a connection"))
         mapType("Satellite").assertIsNotEnabled().assert(stateIs("Not selected, needs a connection"))
         mapType("Default").assertIsEnabled()
         detail("Hiking").assertIsNotEnabled().assert(stateIs("On, needs a connection"))
-        for (name in listOf("Street view", "Transit", "Cycling", "Trail conditions", "Foraging")) {
+        for (name in listOf("Street view", "Transit", "Cycling")) {
             detail(name).assertIsNotEnabled().assert(stateIs("Off, needs a connection"))
         }
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.
@@ -293,11 +322,10 @@ class MapLayersTest {
         detail("Bookmarks").assertIsEnabled()
         // And the places that take bitcoin, drawn from BTC Map's copy on the phone.
         detail("Bitcoin").assertIsEnabled().assertIsOn()
-        // And the water taps and toilets, drawn from the base map's tiles the regions hold.
-        detail("Outdoor essentials").assertIsEnabled().assertIsOff()
-        // And wheelchair access and vegan places, drawn from the regions' and areas' kept place details.
-        detail("Wheelchair access").assertIsEnabled().assertIsOff()
+        // And wheelchair access, vegan places and outdoor essentials, drawn from the regions' and areas' kept data.
         detail("Vegan").assertIsEnabled().assertIsOff()
+        detail("Wheelchair access").assertIsEnabled().assertIsOff()
+        detail("Outdoor essentials").assertIsEnabled().assertIsOff()
         captureScreenRoboImage("screenshots/map-layers-offline-greyed-phone-light.png")
         detail("Hiking").performClick()
         assertEquals(emptyList<String>(), changes)
@@ -307,7 +335,6 @@ class MapLayersTest {
     fun bitcoinOnWithNoListOnThePhoneAndNoConnectionSaysWhyTheMapShowsNone() {
         details = details + MapDetail.Bitcoin
         usable = false
-        offlineMode = true
         show()
         openLayers()
         compose.onNodeWithText("The Bitcoin layer needs a connection once to get its places.").assertDoesNotExist()
@@ -462,7 +489,6 @@ class MapLayersTest {
     @Test
     @Config(qualifiers = "+night")
     fun theLayersGreyedOutPhoneDark() {
-        offlineMode = true
         usable = false
         someChosen()
         show()
@@ -495,7 +521,7 @@ class MapLayersTest {
         unreachable = listOf("the hiking layer")
         show()
         openLayers()
-        for (layer in MapDetail.entries) detail(layer.title).assertExists()
+        for (layer in MapDetail.entries.filter { it != MapDetail.Foraging }) detail(layer.title).assertExists()
         captureScreenRoboImage("screenshots/map-layers-large-font-phone-light.png")
         // No text of the panel is cut or ellipsized: each wraps to the lines it needs and every line fits its box.
         val texts =

@@ -920,11 +920,48 @@ class MapLayerStatusTest {
             assertEquals(MapDetailStatus.Unreachable, detailStatus(MapDetail.Foraging, forestFailedSignals))
         }
 
+    @Test
+    fun hikingStatusCountsBothWaymarkedTrailsAndSacScaleTrailConditions() {
+        val point = GeoPoint(47.05, 8.31)
+        val trail = TrailWay(OsmId(OsmType.Way, 1), listOf(point, GeoPoint(47.051, 8.311)), "T", SacScale.Hiking)
+        val server = ServerDefaults.lists[Service.Hiking].first()
+
+        // Waymarked Trails drawn at zoom 12 -> Hiking is Drawn (never TooFarOut for sac_scale z14).
+        val tilesAtZ12 =
+            MapDetailStatusSignals(
+                choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Hiking), usable = true),
+                zoom = 12.0,
+                view = lucerneView,
+                tileStates = mapOf(Service.Hiking to TileLayerState.Shown(server)),
+            )
+        assertEquals(MapDetailStatus.Drawn, detailStatus(MapDetail.Hiking, tilesAtZ12))
+
+        // Waymarked Trails unreachable, but sac_scale trails drawn at z14+ -> Hiking is Drawn.
+        val trailsOnlyAtZ15 =
+            MapDetailStatusSignals(
+                choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Hiking), usable = true),
+                zoom = 15.0,
+                view = lucerneView,
+                tileStates = mapOf(Service.Hiking to TileLayerState.Unreachable),
+                trailConditions = CellLayerState(places = listOf(trail), zoomedOut = false),
+            )
+        assertEquals(MapDetailStatus.Drawn, detailStatus(MapDetail.Hiking, trailsOnlyAtZ15))
+
+        // Waymarked Trails unreachable and Overpass still loading at z14+ -> Loading.
+        val loadingTrails =
+            trailsOnlyAtZ15.copy(trailConditions = CellLayerState(places = emptyList(), zoomedOut = false, loading = true))
+        assertEquals(MapDetailStatus.Loading, detailStatus(MapDetail.Hiking, loadingTrails))
+
+        // Both unreachable / empty -> Unreachable.
+        val bothDown =
+            trailsOnlyAtZ15.copy(trailConditions = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true))
+        assertEquals(MapDetailStatus.Unreachable, detailStatus(MapDetail.Hiking, bothDown))
+    }
+
     private fun minZoomOf(detail: MapDetail): Double =
         when (detail) {
             MapDetail.PubkyPlaces -> MapPlacesLayer.MIN_ZOOM
             MapDetail.StreetPhotos -> STREET_PHOTO_GRID_ZOOM.toDouble()
-            MapDetail.TrailConditions -> TrailConditionsLayer.MIN_ZOOM
             MapDetail.Outdoor -> OUTDOOR_MIN_ZOOM
             MapDetail.Wheelchair -> WheelchairLayer.MIN_ZOOM
             MapDetail.Vegan -> VeganLayer.MIN_ZOOM

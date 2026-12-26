@@ -63,7 +63,7 @@ SETTINGS = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,0][1080,
         node("Zoom buttons", "android.widget.TextView", "to.pubky.maps", "[42,2370][388,2400]"))))))
 # Simplified layers panel dump with "Street view" off: emulator-smoke.sh reads this switch with checked_of.
 LAYERS = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,900][1080,2400]", children=(
-    node("Map details", "android.widget.TextView", "to.pubky.maps", "[42,1300][350,1360]")
+    node("On the map", "android.widget.TextView", "to.pubky.maps", "[42,1300][350,1360]")
     + node("", "android.view.View", "to.pubky.maps", "[720,1400][1038,1620]", "true", "false", children=(
         node("Street view", "android.widget.TextView", "to.pubky.maps", "[740,1540][1018,1600]"))))))
 WAIT_CENTRE = "540 1359"

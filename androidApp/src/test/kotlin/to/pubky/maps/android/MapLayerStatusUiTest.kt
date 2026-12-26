@@ -62,10 +62,10 @@ class MapLayerStatusUiTest {
         setOf(
             MapDetail.PubkyPlaces,
             MapDetail.Bookmarks,
+            MapDetail.Hiking,
             MapDetail.Wheelchair,
             MapDetail.Vegan,
             MapDetail.Bitcoin,
-            MapDetail.TrailConditions,
         ),
     )
     private var usable by mutableStateOf(true)
@@ -108,7 +108,7 @@ class MapLayerStatusUiTest {
                 MapDetail.Wheelchair to MapDetailStatus.TooFarOut(16.0),
                 MapDetail.Vegan to MapDetailStatus.Loading,
                 MapDetail.Bitcoin to MapDetailStatus.Empty(GeoPoint(47.37, 8.54)),
-                MapDetail.TrailConditions to MapDetailStatus.Unreachable,
+                MapDetail.Hiking to MapDetailStatus.Unreachable,
             )
         show()
         compose.onNodeWithContentDescription("Map layers").performClick()
@@ -133,9 +133,9 @@ class MapLayerStatusUiTest {
             .performScrollTo()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, no bitcoin places here"))
         compose
-            .onNode(isToggleable() and hasText("Trail conditions"))
+            .onNode(isToggleable() and hasText("Hiking"))
             .performScrollTo()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, can't reach trail conditions"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, can't reach map layers"))
         captureScreenRoboImage("screenshots/map-layers-status-phone-light.png")
     }
 
@@ -147,7 +147,7 @@ class MapLayerStatusUiTest {
                 MapDetail.Wheelchair to MapDetailStatus.TooFarOut(16.0),
                 MapDetail.Vegan to MapDetailStatus.Loading,
                 MapDetail.Bitcoin to MapDetailStatus.Empty(GeoPoint(47.37, 8.54)),
-                MapDetail.TrailConditions to MapDetailStatus.Unreachable,
+                MapDetail.Hiking to MapDetailStatus.Unreachable,
             )
         show(dark = true)
         compose.onNodeWithContentDescription("Map layers").performClick()
@@ -163,7 +163,7 @@ class MapLayerStatusUiTest {
                 MapDetail.Wheelchair to MapDetailStatus.TooFarOut(16.0),
                 MapDetail.Vegan to MapDetailStatus.Loading,
                 MapDetail.Bitcoin to MapDetailStatus.Empty(),
-                MapDetail.TrailConditions to MapDetailStatus.Unreachable,
+                MapDetail.Hiking to MapDetailStatus.Unreachable,
             )
         show(fontScale = 2f)
         compose.onNodeWithContentDescription("Map layers").performClick()
@@ -314,7 +314,7 @@ class MapLayerStatusUiTest {
                 MapDetail.Wheelchair to MapDetailStatus.TooFarOut(16.0),
                 MapDetail.Vegan to MapDetailStatus.Loading,
                 MapDetail.Bitcoin to MapDetailStatus.Empty(GeoPoint(47.37, 8.54)),
-                MapDetail.TrailConditions to MapDetailStatus.Unreachable,
+                MapDetail.Hiking to MapDetailStatus.Unreachable,
             )
         show()
         compose.onNodeWithContentDescription("Map layers").performClick()
@@ -334,7 +334,7 @@ class MapLayerStatusUiTest {
                 MapDetail.Wheelchair to MapDetailStatus.TooFarOut(16.0),
                 MapDetail.Vegan to MapDetailStatus.Loading,
                 MapDetail.Bitcoin to MapDetailStatus.Empty(GeoPoint(47.37, 8.54)),
-                MapDetail.TrailConditions to MapDetailStatus.Unreachable,
+                MapDetail.Hiking to MapDetailStatus.Unreachable,
             )
         show(dark = true)
         compose.onNodeWithContentDescription("Map layers").performClick()

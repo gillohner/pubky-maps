@@ -28,11 +28,19 @@ enum class MapType(
     }
 }
 
+/** Which section of the Layers panel a [MapDetail] toggle belongs to. */
+enum class MapDetailSection(
+    val title: String,
+) {
+    OnTheMap("On the map"),
+    HighlightPlaces("Highlight places"),
+}
+
 /**
- * What the map can draw over its base look, each switched on or off in the Layers panel, as Google
- * Maps' "Map details". The panel lists every entry in this order, so a new layer is a new entry here
- * (with its look in `map/MapLayers.kt` and what it draws on the map), never a new screen. [key] names
- * it in the settings file and never changes.
+ * What the map can draw over its base look, each switched on or off in the Layers panel under
+ * **On the map** or **Highlight places**. The panel lists every entry in its [section] in this
+ * order, so a new layer is a new entry here (with its look in `map/MapLayers.kt` and what it draws
+ * on the map), never a new screen. [key] names it in the settings file and never changes.
  */
 enum class MapDetail(
     val key: String,
@@ -47,51 +55,128 @@ enum class MapDetail(
     val service: Service?,
     /** Drawn only with a connection and Offline mode off. */
     val needsConnection: Boolean,
+    /** Section of the Layers panel where this toggle appears. */
+    val section: MapDetailSection,
 ) {
     /** The places people referenced on Pubky; kept for the offline regions and areas too. */
-    PubkyPlaces("pubky_places", "Pubky places", onByDefault = true, service = null, needsConnection = false),
+    PubkyPlaces(
+        "pubky_places",
+        "Pubky places",
+        onByDefault = true,
+        service = null,
+        needsConnection = false,
+        section = MapDetailSection.OnTheMap,
+    ),
 
     /** The user's own bookmarked places, from the phone. */
-    Bookmarks("bookmarks", "Bookmarks", onByDefault = true, service = null, needsConnection = false),
+    Bookmarks(
+        "bookmarks",
+        "Bookmarks",
+        onByDefault = true,
+        service = null,
+        needsConnection = false,
+        section = MapDetailSection.OnTheMap,
+    ),
 
     /** Street view: where Panoramax has photos of the streets, a tap opening them (its own server list, Panoramax). */
-    StreetPhotos("street_photos", "Street view", onByDefault = false, service = Service.Panoramax, needsConnection = true),
+    StreetPhotos(
+        "street_photos",
+        "Street view",
+        onByDefault = false,
+        service = Service.Panoramax,
+        needsConnection = true,
+        section = MapDetailSection.OnTheMap,
+    ),
 
     /** Railways, trams, subways and their stations (OpenRailwayMap). */
-    Transit("transit", "Transit", onByDefault = false, service = Service.Transit, needsConnection = true),
+    Transit(
+        "transit",
+        "Transit",
+        onByDefault = false,
+        service = Service.Transit,
+        needsConnection = true,
+        section = MapDetailSection.OnTheMap,
+    ),
 
     /** Signed cycle routes (Waymarked Trails). */
-    Cycling("cycling", "Cycling", onByDefault = false, service = Service.Cycling, needsConnection = true),
+    Cycling(
+        "cycling",
+        "Cycling",
+        onByDefault = false,
+        service = Service.Cycling,
+        needsConnection = true,
+        section = MapDetailSection.OnTheMap,
+    ),
 
-    /** Signed hiking trails (Waymarked Trails). */
-    Hiking("hiking", "Hiking", onByDefault = false, service = Service.Hiking, needsConnection = true),
-
-    /** Trail difficulty and surface conditions (`sac_scale`, `trail_visibility`, `surface`) from Overpass online. */
-    TrailConditions("trail_conditions", "Trail conditions", onByDefault = false, service = Service.Overpass, needsConnection = true),
+    /** Signed hiking trails (Waymarked Trails) and mountain trail difficulty/surface (`sac_scale` from Overpass at zoom 14+). */
+    Hiking(
+        "hiking",
+        "Hiking",
+        onByDefault = false,
+        service = Service.Hiking,
+        needsConnection = true,
+        section = MapDetailSection.OnTheMap,
+    ),
 
     /** Places that take bitcoin (BTC Map, plus OpenStreetMap places in kept regions and areas): drawn in Offline mode too. */
-    Bitcoin("bitcoin", "Bitcoin", onByDefault = false, service = Service.BtcMap, needsConnection = false),
-
-    /** Drinking water, toilets, shelters and picnic sites, from the base map's own tiles (no server of its own). */
-    Outdoor("outdoor", "Outdoor essentials", onByDefault = false, service = null, needsConnection = false),
-
-    /**
-     * How wheelchair users get into the places in view: from OpenStreetMap's `wheelchair` through
-     * Overpass online, and from the downloaded regions' and custom areas' kept details offline.
-     */
-    Wheelchair("wheelchair", "Wheelchair access", onByDefault = false, service = Service.Overpass, needsConnection = false),
+    Bitcoin(
+        "bitcoin",
+        "Bitcoin",
+        onByDefault = false,
+        service = Service.BtcMap,
+        needsConnection = false,
+        section = MapDetailSection.HighlightPlaces,
+    ),
 
     /**
      * Places that cater for vegans (`diet:vegan=only`, `yes`, `limited`): through Overpass online,
      * and from the downloaded regions' and custom areas' kept details offline.
      */
-    Vegan("vegan", "Vegan", onByDefault = false, service = Service.Overpass, needsConnection = false),
+    Vegan(
+        "vegan",
+        "Vegan",
+        onByDefault = false,
+        service = Service.Overpass,
+        needsConnection = false,
+        section = MapDetailSection.HighlightPlaces,
+    ),
+
+    /**
+     * How wheelchair users get into the places in view: from OpenStreetMap's `wheelchair` through
+     * Overpass online, and from the downloaded regions' and custom areas' kept details offline.
+     */
+    Wheelchair(
+        "wheelchair",
+        "Wheelchair access",
+        onByDefault = false,
+        service = Service.Overpass,
+        needsConnection = false,
+        section = MapDetailSection.HighlightPlaces,
+    ),
+
+    /** Drinking water, toilets, shelters and picnic sites, from the base map's own tiles (no server of its own). */
+    Outdoor(
+        "outdoor",
+        "Outdoor essentials",
+        onByDefault = false,
+        service = null,
+        needsConnection = false,
+        section = MapDetailSection.HighlightPlaces,
+    ),
 
     /**
      * Mushroom and foraging fruiting forecast from the last 14 days of rain and temperature
-     * (Open-Meteo, per 0.1° grid cell) and species season.
+     * (Open-Meteo, per 0.1° grid cell) and species season. Shown in the panel only in season until
+     * the Nature theme exists.
      */
-    Foraging("foraging", "Foraging", onByDefault = false, service = Service.OpenMeteo, needsConnection = true),
+    Foraging(
+        "foraging",
+        "Foraging",
+        onByDefault = false,
+        service = Service.OpenMeteo,
+        needsConnection = true,
+        section = MapDetailSection.HighlightPlaces,
+    ),
     ;
 
     companion object {

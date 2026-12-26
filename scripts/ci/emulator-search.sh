@@ -584,7 +584,8 @@ layer_switch "Vegan" false
 
 # Foraging: over Zürich cell (473, 85) centre (47.35, 8.55) at zoom 14, turning Foraging on asks
 # Open-Meteo for the 14-day history and Overpass for forest leaf types, drawing both the cell's
-# badge and the forest badges; tapping the cell badge opens the Foraging forecast sheet.
+# badge and the forest badges; tapping the cell badge opens the Foraging forecast sheet. In Northern
+# winter (Dec–Feb) Foraging is hidden in Zürich's panel and shown in the Southern Hemisphere (Sydney).
 xy=$(wait_for "Search" 10) || fail "no search bar for Foraging"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
@@ -601,7 +602,34 @@ foraging_spots() {
 }
 foraging_spots foraging-before > "$out/foraging-before.txt" || fail "png_spots could not read foraging-before.png"
 before=$(head -1 "$out/foraging-before.txt")
-layer_switch "Foraging" true
+xy=$(wait_for "Map layers" 15) || fail "no Map layers button for Foraging"
+tap_to "$xy" "Map layers" "On the map" 10 > /dev/null || fail "the layers panel did not open for Foraging"
+dump_layers=$(dump_ui "foraging-layers") || exit 1
+if centre_of "$dump_layers" "Foraging" > /dev/null; then
+    adb shell input keyevent KEYCODE_BACK
+    wait_gone "On the map" 5 || fail "Back did not close the layers panel"
+    layer_switch "Foraging" true
+else
+    adb shell input keyevent KEYCODE_BACK
+    wait_gone "On the map" 5 || fail "Back did not close the layers panel"
+    xy=$(wait_for "Search" 10) || fail "no search bar for Sydney Foraging"
+    tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open for Sydney Foraging"
+    sleep 1
+    adb shell input text "'geo:-33.86,151.21?z=14'"
+    adb shell input keyevent KEYCODE_ENTER
+    wait_for "Coordinates" 15 > /dev/null || fail "Sydney geo link did not open a card"
+    adb shell input keyevent KEYCODE_BACK
+    wait_for "Search" 10 > /dev/null || fail "no search bar after Sydney coordinates"
+    layer_switch "Foraging" true
+    xy=$(wait_for "Search" 10) || fail "no search bar returning to Zürich"
+    tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open returning to Zürich"
+    sleep 1
+    adb shell input text "'geo:47.35,8.55?z=14'"
+    adb shell input keyevent KEYCODE_ENTER
+    wait_for "Coordinates" 15 > /dev/null || fail "Foraging cell geo link did not open a card on return"
+    adb shell input keyevent KEYCODE_BACK
+    wait_for "Search" 10 > /dev/null || fail "no search bar after returning to Zürich"
+fi
 for take in 1 2 3 4 5 6; do
     sleep 2
     screenshot foraging
@@ -672,17 +700,17 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from Foraging forecast did not return to the map"
 layer_switch "Foraging" false
 
-# Trail conditions: over Uetliberg cell (543, 3030) at zoom 14, turning Trail conditions on asks
+# Trail conditions (part of Hiking): over Uetliberg cell (543, 3030) at zoom 14, turning Hiking on asks
 # Overpass for sac_scale ways and draws yellow/red/blue trail lines; tapping a line opens its
 # OpenStreetMap way page with the SAC difficulty in Details.
-xy=$(wait_for "Search" 10) || fail "no search bar for Trail conditions"
+xy=$(wait_for "Search" 10) || fail "no search bar for Hiking trail conditions"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text "'geo:47.35,8.49?z=14'"
 adb shell input keyevent KEYCODE_ENTER
-wait_for "Coordinates" 15 > /dev/null || fail "Trail conditions geo link did not open a card"
+wait_for "Coordinates" 15 > /dev/null || fail "Hiking trail conditions geo link did not open a card"
 adb shell input keyevent KEYCODE_BACK
-wait_for "Search" 10 > /dev/null || fail "no search bar after Trail conditions coordinates"
+wait_for "Search" 10 > /dev/null || fail "no search bar after Hiking trail conditions coordinates"
 sleep 5
 screenshot trails-before
 trail_spots() {
@@ -693,7 +721,7 @@ trail_spots() {
 }
 trail_spots trails-before > "$out/trails-before.txt" || fail "png_spots could not read trails-before.png"
 before=$(head -1 "$out/trails-before.txt")
-layer_switch "Trail conditions" true
+layer_switch "Hiking" true
 for take in 1 2 3 4 5 6; do
     sleep 2
     screenshot trails
@@ -753,7 +781,7 @@ screenshot trail-card
 check_alive "trail card"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from the trail place did not return to the map"
-layer_switch "Trail conditions" false
+layer_switch "Hiking" false
 
 check_alive "end"
 

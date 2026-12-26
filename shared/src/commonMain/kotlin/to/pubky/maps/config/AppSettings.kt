@@ -194,7 +194,7 @@ data class AppSettings(
     val zoomButtons: Boolean = false,
     /**
      * Offline mode: the app uses only what is on the phone (no map, search, places or routing
-     * requests); switched on Offline maps, the map's Layers sheet and its offline icon's sheet.
+     * requests); switched on Offline maps and the map's offline icon's sheet.
      */
     val offlineMode: Boolean = false,
     /** The map's base look, picked in the Layers panel; the base map alone until the user picks another. */

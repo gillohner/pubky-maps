@@ -41,8 +41,8 @@ private const val TABLET_DARK = "w1280dp-h800dp-night-mdpi"
 
 /**
  * The map in Offline mode or without a connection (phone and tablet, light and dark): the offline
- * icon and "Search offline" in the search bar, each notice of the region in view, the offline
- * icon's sheet and the Layers sheet's Offline mode row. The map is a flat placeholder.
+ * icon and "Search offline" in the search bar, each notice of the region in view, and the offline
+ * icon's sheet. The map is a flat placeholder.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -59,11 +59,7 @@ class MapOfflineScreenshotTest {
     ) = PlaceholderMap(
         attribution = ServerDefaults.regionsAttribution,
         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-        layers =
-            MapLayersUi(MapLayerChoice.atStart(usable = false), offlineMode = offlineMode, onOfflineModeChange = {
-                calls +=
-                    "mode $it"
-            }),
+        layers = MapLayersUi(MapLayerChoice.atStart(usable = false)),
         // Out of Offline mode, the phone has no connection: the map looks the same.
         controls = MapControlsUi(connected = offlineMode),
         regions =
@@ -205,35 +201,5 @@ class MapOfflineScreenshotTest {
         compose.onNodeWithText("Offline maps").performClick()
         compose.onNodeWithText("Download Zürich · 180 MB").performClick()
         assertEquals(listOf("mode false", "offline maps", "tap"), calls)
-    }
-
-    /** The Layers panel, open, with the Offline mode row first (where the regions are). */
-    private fun layersPanel(name: String) {
-        compose.setContent { PubkyMapsTheme { Map(null, offlineMode = false) } }
-        compose.onNodeWithContentDescription("Map layers", substring = true).performClick()
-        compose.onNodeWithText("Offline mode").assertExists()
-        captureScreenRoboImage("screenshots/$name.png")
-    }
-
-    @Test
-    @Config(qualifiers = PHONE_DARK)
-    fun layersPanelPhoneDark() = layersPanel("map-layers-offline-mode-phone-dark")
-
-    @Test
-    @Config(qualifiers = TABLET_LIGHT)
-    fun layersPanelTabletLight() = layersPanel("map-layers-offline-mode-tablet-light")
-
-    @Test
-    @Config(qualifiers = TABLET_DARK)
-    fun layersPanelTabletDark() = layersPanel("map-layers-offline-mode-tablet-dark")
-
-    @Test
-    @Config(qualifiers = PHONE_LIGHT)
-    fun theLayersSheetHasTheSwitch() {
-        compose.setContent { PubkyMapsTheme { Map(null, offlineMode = false) } }
-        compose.onNodeWithContentDescription("Map layers", substring = true).performClick()
-        compose.onNodeWithText("Offline mode").performClick()
-        captureScreenRoboImage("screenshots/map-layers-offline-mode-phone-light.png")
-        assertEquals(listOf("mode true"), calls)
     }
 }

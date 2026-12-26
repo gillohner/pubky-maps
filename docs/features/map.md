@@ -222,8 +222,7 @@ page, guidance or the area picker. It opens **Map layers**, a
 sheet of one height at the bottom (a panel at most 640 wide on a wide screen), as Google Maps' Layers
 sheet:
 
-1. **Offline mode** ([Offline maps](offline.md#offline-mode)).
-2. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
+1. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
    **Terrain** shades the hills over the base map's fills, buildings, roads and bridges, under
    the labels after them (thin border lines that sit after street names in a dark style may cross
    over Terrain). **Satellite** draws national
@@ -264,13 +263,18 @@ sheet:
    streets from zoom 15), borders, white labels with a dark halo for places, streets and water,
    POI icons and names, and Pubky places, Bookmarks and route lines on top (the same in light and
    dark themes; restored when switched off).
-3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
+2. **On the map**: one toggle per layer, four to a row on a phone (fewer at a large font).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
-   **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
-   **Hiking** (signed hiking trails), **Trail conditions** (mountain trail difficulty from
-   `sac_scale`), **Bitcoin** (places that take bitcoin), **Outdoor
-   essentials** (drinking water, toilets, shelters and picnic sites), **Wheelchair access**,
-   **Vegan** and **Foraging** (mushroom fruiting forecast) are off until you turn them on.
+   **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes), and
+   **Hiking** (signed hiking trails and mountain trail difficulty from `sac_scale` at zoom 14+) are
+   off until you turn them on.
+3. **Highlight places**: **Bitcoin** (places that take bitcoin), **Vegan**, **Wheelchair access**,
+   and **Outdoor essentials** (drinking water, toilets, shelters and picnic sites), off until you
+   turn them on. Until the Nature theme exists, **Foraging** (mushroom fruiting forecast) also
+   appears here when foraging is in season at the map's hemisphere (March–November in the
+   Northern Hemisphere, September–May in the Southern Hemisphere) or while it is switched on.
+   Offline mode is in Settings → Offline maps and behind the search bar's offline icon rather than
+   in this panel.
 
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
@@ -279,16 +283,17 @@ sheet:
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 19 | Transit layer: OpenRailwayMap |
-| Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
-| Trail conditions | Yellow (T0–T1), red (T2–T3) and blue (T4–T6) trail lines from zoom 14 ([below](#trail-conditions)) | Place details and map layers: Overpass online |
+| Cycling | Tiles at 90 % opacity, to zoom 18 | Cycling layer: Waymarked Trails |
+| Hiking | Tiles at 90 % opacity to zoom 18, plus yellow (T0–T1), red (T2–T3) and blue (T4–T6) `sac_scale` trail lines from zoom 14 ([below](#hiking)) | Hiking layer: Waymarked Trails, and Place details and map layers: Overpass online |
 | Bitcoin | Small amber dots below zoom 16 (from zoom 14 for kept regions and areas, plus cluster dots to zoom 14), amber badges from zoom 16 ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
-| Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
-| Wheelchair access | Green, yellow and red dots from zoom 14, badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Vegan | Dark green, green and yellow dots from zoom 14, badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
-| Foraging | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
+| Wheelchair access | Green, yellow and red dots from zoom 14, badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
+| Foraging (in season) | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
 
-- The choice is kept in the settings, and the map opens with it the next time. Switching on a layer
-  keeps the panel open and asks or checks the map behind it at once.
+- The choice is kept in the settings, and the map opens with it the next time (an older saved
+  Trail conditions choice carries over to Hiking). Switching on a layer keeps the panel open and
+  asks or checks the map behind it at once.
 - When an active layer draws nothing in the current view, its tile in the panel shows why ("Zoom in",
   "Loading…", "None here", "Needs connection", or "Can't reach"), and TalkBack announces the full
   reason. On the map, at most one chip for the layer switched on last says why ("Zoom in to see
@@ -298,24 +303,24 @@ sheet:
   away, or when the app starts again. While the map settles, the panel tile and chip keep what
   they showed instead of flashing "Loading".
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
-  servers](settings-and-servers.md)); Terrain, Transit, Cycling, Hiking, Trail conditions and
-  Street view all draw above every fill, building, road and bridge of the base map (and Transit,
-  Cycling, Hiking, Trail conditions and Street view over Satellite too) and under the street and
+  servers](settings-and-servers.md)); Terrain, Transit, Cycling, Hiking (including its `sac_scale`
+  trail lines) and Street view all draw above every fill, building, road and bridge of the base map
+  (and Transit, Cycling, Hiking and Street view over Satellite too) and under the street and
   place names after them (labels a dark style puts lower, such as water names, stay readable
   through them, and thin border lines that follow street names may cross over an overlay), in both
   light and dark themes. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
   Wheelchair access and Vegan from Overpass online or from your regions and areas offline (below),
-  Trail conditions from Overpass online from zoom 14, and Foraging from Open-Meteo online from zoom
-  10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows in **Map data**
-  while it is drawn. A layer that is off asks nothing. Pubky places off also stops asking Pinakes
-  for the places in view.
+  Hiking's `sac_scale` trail lines from Overpass online from zoom 14, and Foraging from Open-Meteo
+  online from zoom 10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows
+  in **Map data** while it is drawn. A layer that is off asks nothing. Pubky places off also stops
+  asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
   photos", Bitcoin "Can't reach the Bitcoin layer", Wheelchair access "Can't reach wheelchair
-  access", Vegan "Can't reach the vegan layer", Trail conditions "Can't reach trail conditions" and
-  Foraging "Can't reach the foraging forecast") until a server answers or the layer is
-  switched off. Each raster and elevation server carries its own pixel tile size, zoom range, and
+  access", Vegan "Can't reach the vegan layer", Hiking's Overpass trail lines "Can't reach trail
+  conditions" and Foraging "Can't reach the foraging forecast") until a server answers or the layer
+  is switched off. Each raster and elevation server carries its own pixel tile size, zoom range, and
   (where bounded) coverage boxes: on 2x+ phone screens, `512 px` Mapterhorn
   elevation tiles declare `256 dp` and `256 px` AWS/Satellite imagery declare `128 dp` so
   MapLibre draws sharply (at the cost of four times the tiles for `256 px` Satellite/AWS sources,
@@ -324,7 +329,7 @@ sheet:
   a BTC Map list on the phone it keeps drawing that one, and with kept OpenStreetMap places in
   view it still draws those while reporting that BTC Map could not be reached.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
-  Street view, Transit, Cycling, Hiking, Trail conditions, Foraging) is greyed out, asks nothing and
+  Street view, Transit, Cycling, Hiking, Foraging) is greyed out, asks nothing and
   is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
@@ -338,8 +343,8 @@ sheet:
   layer's colour, its icon turning white with a cross-fade and a scale from 0.8. New tiles fade in
   over 300 ms. With animations removed every change shows at once and tiles do not fade.
 - TalkBack reads a map type as a radio button and a detail as a switch, the panel by its title,
-  "Map type" and "Map details" as headings, a greyed-out layer with its choice and why ("On, needs a
-  connection"), and the
+  "Map type", "On the map" and "Highlight places" as headings, a greyed-out layer with its choice
+  and why ("On, needs a connection"), and the
   line of layers it cannot reach as it appears.
 
 ### Bitcoin
@@ -441,23 +446,25 @@ zoom 16, named places that cater for vegans as OpenStreetMap says it (`diet:vega
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map.
 
-### Trail conditions
+### Hiking
 
-Turn on **Trail conditions** to see, from zoom 14, hiking paths rated with OpenStreetMap's
-Swiss Alpine Club difficulty scale (`sac_scale`): yellow for strolling and T1 hiking paths, red for
-T2–T3 mountain trails, and blue for T4–T6 alpine routes, drawn above base-map roads and fills and
-under labels, routes and pins.
+Turn on **Hiking** to see signed hiking trails (Waymarked Trails tiles to zoom 18) and, from zoom
+14, hiking paths rated with OpenStreetMap's Swiss Alpine Club difficulty scale (`sac_scale`):
+yellow for strolling and T1 hiking paths, red for T2–T3 mountain trails, and blue for T4–T6 alpine
+routes, drawn above base-map roads and fills and under labels, routes and pins.
 
-- Online with Offline mode off, the layer asks Overpass (`Place details and map layers`) per 1/64°
-  grid cell in view (nearest the centre first, up to 9 cells, kept 7 days in up to 128 memory cells
-  and 256 shared disk cells), serialized through one shared Overpass queue so concurrent Overpass
-  layers never send duplicate simultaneous queries. In Offline mode or without a connection it is
-  greyed out and asks nothing.
-- **Map data** credits OpenStreetMap while the trail lines are drawn.
-- Tapping a trail opens its OpenStreetMap page at that point, showing its difficulty grade,
+- Online with Offline mode off, from zoom 14 the layer also asks Overpass (`Place details and map
+  layers`) per 1/64° grid cell in view (nearest the centre first, up to 9 cells, kept 7 days in up
+  to 128 memory cells and 256 shared disk cells), serialized through one shared Overpass queue so
+  concurrent Overpass layers never send duplicate simultaneous queries. In Offline mode or without
+  a connection, Hiking is greyed out and asks nothing.
+- **Map data** credits Waymarked Trails while its tiles draw and OpenStreetMap while `sac_scale`
+  trail lines are drawn.
+- Tapping a trail line opens its OpenStreetMap page at that point, showing its difficulty grade,
   trail visibility and surface under Details when tagged.
-- When no server answers for a cell in view online, the map's notice says "Can't reach trail
-  conditions" and the panel says "Can't reach trail conditions" with **Try again**.
+- When no Waymarked Trails server answers, the panel says "Can't reach the hiking layer"; when
+  Waymarked Trails draws and Overpass trail conditions fail for a cell in view online, the map's
+  notice and the panel say "Can't reach trail conditions" with **Try again**.
 
 ### Foraging
 

@@ -165,6 +165,7 @@ import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.isForagingSeason
 import to.pubky.maps.place.isTransitStop
 import to.pubky.maps.place.placeActionPoint
 import to.pubky.maps.place.placePageNow
@@ -639,10 +640,8 @@ fun MapRoute(
             layerChoice = layerChoice,
             currentStyleUrl = fallback.current?.url,
             foraging = foraging,
-            offlineMode = regions.offlineMode,
-            hasRegionsSetting = regions.regions != null,
+            foragingInSeason = isForagingSeason(rest?.lat ?: startView?.lat ?: 0.0),
             layers = layers,
-            onOfflineModeChange = regions.onOfflineModeChange,
         )
     // Pins while search is open; the picked result also when its card shows.
     val searchPins by rememberUpdatedState(searchState?.takeIf { it.mode != SearchMode.Idle })
@@ -3211,10 +3210,8 @@ private fun rememberMapDetailLayers(
     layerChoice: MapLayerChoice,
     currentStyleUrl: String?,
     foraging: ForagingMapState,
-    offlineMode: Boolean,
-    hasRegionsSetting: Boolean,
+    foragingInSeason: Boolean,
     layers: MapLayerConfig,
-    onOfflineModeChange: (Boolean) -> Unit,
 ): MapDetailLayers {
     val shownDetails = layerChoice.shownDetails
     val streetPhotosLayer = MapDetail.StreetPhotos in shownDetails
@@ -3289,11 +3286,11 @@ private fun rememberMapDetailLayers(
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
-    val trailConditionsOn = MapDetail.TrailConditions in shownDetails
-    LaunchedEffect(trailConditionsLayer, trailConditionsOn) { if (!trailConditionsOn) trailConditionsLayer?.hide() }
+    val hikingOn = MapDetail.Hiking in shownDetails
+    LaunchedEffect(trailConditionsLayer, hikingOn) { if (!hikingOn) trailConditionsLayer?.hide() }
     val trailWays =
         rememberUpdatedState(
-            trailConditionsState?.takeIf { trailConditionsOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
+            trailConditionsState?.takeIf { hikingOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
         )
 
     val tileLayers = places?.tileLayers
@@ -3331,7 +3328,7 @@ private fun rememberMapDetailLayers(
                         bitcoinDrawn = bitcoinDrawn,
                         wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                         veganUnreachable = veganOn && veganState?.unreachable == true,
-                        trailConditionsUnreachable = trailConditionsOn && trailConditionsState?.unreachable == true,
+                        hikingTrailsDrawn = trailWays.value != null,
                         foragingUnreachable =
                             foraging.on && foraging.cellsState.value == null && foraging.unreachable,
                     ),
@@ -3345,7 +3342,7 @@ private fun rememberMapDetailLayers(
                         bitcoinUnreachable = bitcoinUnreachable,
                         wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                         veganUnreachable = veganOn && veganState?.unreachable == true,
-                        trailConditionsUnreachable = trailConditionsOn && trailConditionsState?.unreachable == true,
+                        trailConditionsUnreachable = hikingOn && trailConditionsState?.unreachable == true,
                         foragingUnreachable = foraging.on && foraging.anyLayerUnreachable,
                     ),
                 onRetry = {
@@ -3361,8 +3358,7 @@ private fun rememberMapDetailLayers(
                     for (service in tileServices) tileLayers.retry(service, servers[service])
                 },
                 bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
-                offlineMode = offlineMode.takeIf { hasRegionsSetting },
-                onOfflineModeChange = onOfflineModeChange,
+                foragingInSeason = foragingInSeason,
             )
         } else {
             null
@@ -3404,11 +3400,12 @@ private fun rememberMapDetailLayers(
                     photoLayer?.show(panoramaxServers)
                 }
 
-                MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking -> {
+                MapDetail.Transit, MapDetail.Cycling -> {
                     detail.service?.let { service -> tileLayers?.retry(service, servers[service]) }
                 }
 
-                MapDetail.TrailConditions -> {
+                MapDetail.Hiking -> {
+                    tileLayers?.retry(Service.Hiking, servers[Service.Hiking])
                     trailConditionsLayer?.tryAgain()
                 }
 
@@ -3469,7 +3466,7 @@ private fun DetailLayersIdleEffects(
         OverpassLayerIdle(mapState, overpassServers, online, layerHeld, veganLayer, veganLayer::onCameraIdle)
     }
     val trailConditionsLayer = places?.trailConditions
-    if (trailConditionsLayer != null && MapDetail.TrailConditions in shownDetails) {
+    if (trailConditionsLayer != null && MapDetail.Hiking in shownDetails) {
         OverpassLayerIdle(
             mapState,
             overpassServers,

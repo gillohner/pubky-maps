@@ -61,7 +61,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | Mangrove | Which publicly known named place (OpenStreetMap, Photon, Pinakes, Overture with a stored `place.uri`, or a web link with a Pinakes card) you open, when fetched (off in Offline mode; cached reviews stay on the phone; dropped pins, typed coordinates, foraging grid cells, uncarded `geo:` links, uncarded web links and Overture places without a stored `place.uri` never ask) |
 | Booking.com, Tripadvisor, Google Maps (**Look it up on**) | Nothing before a tap; tapping opens the place's link or a search for its name and town in your browser or installed app, with no affiliate codes |
 | Nexus | The places you open; which places are in your downloaded areas |
-| Overpass | Which areas you keep; the kind of place you search for and the part of the map around it; online with the Wheelchair access or Vegan layer on (from zoom 16), or Trail conditions or Foraging forest leaf types on (from zoom 14), the map's view (widened to a 1/64° grid) |
+| Overpass | Which areas you keep; the kind of place you search for and the part of the map around it; online, from zoom 14, with the Wheelchair access, Vegan, Hiking (`sac_scale` trail conditions) or Foraging (forest leaf types) layer on, the map's view (widened to a 1/64° grid) |
 | Offline regions (and the servers its list names) | That you opened Offline maps, at most once a day, and which regions you download and update |
 | Valhalla | The start and end of each route |
 | Transit routes (Transitous) and, in Switzerland, Departures (`/v1/connections`) | The start and end coordinates and the chosen departure or arrival time of each public transport search |

@@ -17,8 +17,8 @@ places, the OpenStreetMap details of those places, and the Pubky places in it wi
 - Update a region when a newer build of it is out; on Wi-Fi it updates by itself.
 - Tap a region or an area on the phone to see it on the map.
 - **Custom area**, the page's last row, frames a small area on the map.
-- Switch **Offline mode** on: on Offline maps, in the map's Layers sheet, or in the sheet of the
-  offline icon in the search bar.
+- Switch **Offline mode** on: on Offline maps, or in the sheet of the offline icon in the search
+  bar.
 - In Offline mode or without a connection, see the map of your regions at every zoom, and
   "Download Zürich · 180 MB" where the map shows a region that is not on the phone.
 - Search a downloaded region without a connection: places, streets, addresses by street and
@@ -34,8 +34,8 @@ places, the OpenStreetMap details of those places, and the Pubky places in it wi
 ## Offline mode
 
 Offline mode is a switch, off by default: "Use only what is on this phone: the map, search and
-place details of your regions." It is one setting in three places: the first row of Offline maps,
-a row of the map's Layers sheet, and the sheet of the offline icon.
+place details of your regions." It is one setting in two places: the first row of Offline maps and
+the sheet of the offline icon.
 
 While it is on:
 
