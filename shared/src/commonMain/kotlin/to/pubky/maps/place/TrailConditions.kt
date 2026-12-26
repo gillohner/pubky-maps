@@ -143,13 +143,13 @@ fun interface TrailConditionsSource {
 class OverpassTrailConditions(
     private val client: HttpClient,
     clock: Clock = Clock.System,
-    private val fallback: ServerFallback = ServerFallback(clock),
+    private val fallback: ServerFallback = ServerFallback(clock, backOffOnFailure = true),
 ) : TrailConditionsSource {
     override suspend fun trailsIn(
         servers: List<String>,
         box: GeoBox,
     ): SourceAnswer<List<TrailWay>> =
-        fetchOverpassCell(client, fallback, servers, overpassTrailsQuery(box), QUERY_TIMEOUT_S) { text ->
+        fetchOverpassCell(client, fallback, servers, box, overpassTrailsQuery(box), QUERY_TIMEOUT_S) { text ->
             parseOverpassTrails(text)
         }
 }
@@ -159,20 +159,48 @@ typealias TrailConditionsLayerState = CellLayerState<TrailWay>
 
 /**
  * Runs the map's trail conditions layer: asks Overpass per 1/64° cell at [MIN_ZOOM] or closer
- * online and caches up to [MAX_CELLS] cells for a day in memory. Kept trails also supply
- * [detailsOf] when a tapped trail's card lacks OpenStreetMap details. Call it on the main thread.
+ * online and caches up to [MAX_CELLS] cells for [maxAge] in memory and optional [diskCache]. Kept
+ * trails also supply [detailsOf] when a tapped trail's card lacks OpenStreetMap details. Call it on
+ * the main thread.
  */
-class TrailConditionsLayer(
+class TrailConditionsLayer internal constructor(
     private val source: TrailConditionsSource,
     scope: CoroutineScope,
     health: ServiceHealth? = null,
     clock: Clock = Clock.System,
-    maxAge: Duration = 1.days,
+    maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
     retryAfter: Duration = 1.minutes,
     maxCells: Int = MAX_CELLS,
+    diskCache: OverpassCellCache<TrailWay>? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
     requestMutex: Mutex? = null,
+    onTryAgain: (suspend () -> Unit)? = null,
 ) : KeptPlaceDetails {
+    constructor(
+        source: TrailConditionsSource,
+        scope: CoroutineScope,
+        health: ServiceHealth? = null,
+        clock: Clock = Clock.System,
+        maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
+        retryAfter: Duration = 1.minutes,
+        maxCells: Int = MAX_CELLS,
+        io: CoroutineDispatcher = Dispatchers.IO,
+        requestMutex: Mutex? = null,
+        onTryAgain: (suspend () -> Unit)? = null,
+    ) : this(
+        source = source,
+        scope = scope,
+        health = health,
+        clock = clock,
+        maxAge = maxAge,
+        retryAfter = retryAfter,
+        maxCells = maxCells,
+        diskCache = null,
+        io = io,
+        requestMutex = requestMutex,
+        onTryAgain = onTryAgain,
+    )
+
     private val runner =
         OverpassCellLayer(
             servicePart = ServicePart.TrailConditions,
@@ -185,12 +213,14 @@ class TrailConditionsLayer(
             maxCells = maxCells,
             minZoom = MIN_ZOOM,
             maxViewCells = MAX_VIEW_CELLS,
+            diskCache = diskCache,
             io = io,
             osmOf = TrailWay::osm,
             latOf = { it.center.lat },
             lonOf = { it.center.lon },
             detailFactsOf = TrailWay::toDetailFacts,
             requestMutex = requestMutex,
+            onTryAgain = onTryAgain,
         )
 
     val state: StateFlow<TrailConditionsLayerState> get() = runner.state

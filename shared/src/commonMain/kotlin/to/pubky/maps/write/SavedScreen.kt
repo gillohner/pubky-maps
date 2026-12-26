@@ -1,13 +1,21 @@
 package to.pubky.maps.write
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,18 +23,26 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,10 +52,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,8 +72,10 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.rememberShareCooldown
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.ListRow
@@ -65,6 +89,7 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.makeRoom
 
 /** A bookmark or a collection entry on the Bookmarks page: the place as stored, its name when known. */
@@ -77,6 +102,10 @@ data class SavedRow(
     val point: GeoPoint? = null,
     /** What and where it is ("Café · Napfgasse 4, 8001 Zürich"), told under its name; null when not known. */
     val summary: String? = null,
+    /** Epoch ms when saved on this phone (or first seen after sign-in); 0 when unknown. */
+    val savedAt: Long = 0L,
+    /** Saved from the page of a point of its own (a dropped pin, typed coordinates): see [OwnData.pointPlaces]. */
+    val pointPage: Boolean = false,
 )
 
 /** What the Bookmarks page shows. */
@@ -104,6 +133,8 @@ data class SavedScreenState(
     val keptChoices: List<Kept> = Kept.entries.toList(),
     /** Default storage choice when creating a collection from Bookmarks. */
     val defaultKept: Kept = Kept.Private,
+    /** Reference point (the user's position or last map centre) for Nearest sort in Bookmarks. */
+    val referencePoint: GeoPoint? = null,
 )
 
 /**
@@ -117,6 +148,7 @@ data class SavedScreenState(
  * Bookmarked places or the open collection to another app as a GPX file ([bookmarksGpx],
  * [collectionGpx]); null where the app cannot share files.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SavedScreen(
     state: SavedScreenState,
@@ -130,6 +162,9 @@ fun SavedScreen(
     onDeleteList: ((list: OwnList) -> Unit)? = null,
     onShowOnMap: ((list: OwnList) -> Unit)? = null,
     onUpdateList: ((list: OwnList, revision: CollectionRevision) -> Unit)? = null,
+    onRemoveMany: ((List<BookmarkActionTarget>, (Boolean) -> Unit) -> Unit)? = null,
+    onAddManyToList: ((List<WriteTarget>, OwnList, (Boolean) -> Unit) -> Unit)? = null,
+    onCreateListWithPlaces: ((List<WriteTarget>, name: String, description: String, kept: Kept, (Boolean) -> Unit) -> Unit)? = null,
     initialBookmarks: Boolean = false,
     initialCollection: String? = null,
     onMissingCollection: () -> Unit = onBack,
@@ -143,6 +178,14 @@ fun SavedScreen(
     var focusNewRow by remember { mutableStateOf(false) }
     var confirmDeleteUri by rememberSaveable { mutableStateOf<String?>(null) }
     var editingListUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var bookmarkSort by rememberSaveable { mutableStateOf(BookmarkSort.Newest) }
+    var bookmarkKindFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var bookmarkQuery by rememberSaveable { mutableStateOf("") }
+    var selectingBookmarks by rememberSaveable { mutableStateOf(false) }
+    var selectedBookmarkKeys by rememberSaveable(stateSaver = BookmarkKeySetSaver) { mutableStateOf(emptySet()) }
+    var pickingCollectionForBookmarks by rememberSaveable { mutableStateOf(false) }
+    var newCollectionForSelection by rememberSaveable { mutableStateOf(false) }
+    var batchSubmitting by remember { mutableStateOf(false) }
     // Read from the state each time, so the page shows the collection as it changes. A collection
     // missing from it is forgotten once all the collections are known without it (removed on another
     // device, none left, signed out); until then it is kept, as a screen restored after Android
@@ -155,6 +198,19 @@ fun SavedScreen(
         openList
             ?.let { uri -> state.lists.firstOrNull { it.uri == uri } }
             ?.takeUnless { retaken && it.kept != Kept.Phone }
+    val canManageBookmarks = onRemoveMany != null || onAddManyToList != null
+    val availableBookmarkKinds = remember(state.places) { bookmarkKinds(state.places) }
+    val shownBookmarks =
+        remember(state.places, bookmarkSort, bookmarkKindFilter, bookmarkQuery, state.referencePoint, state.points) {
+            filterAndSortBookmarks(
+                places = state.places,
+                sort = bookmarkSort,
+                kindFilter = bookmarkKindFilter,
+                query = bookmarkQuery,
+                referencePoint = state.referencePoint,
+                points = state.points,
+            )
+        }
     LaunchedEffect(open, state.listsKnown, state.take) {
         when {
             open == null && (state.listsKnown || retaken) && openedDirectly && initialCollection != null -> {
@@ -183,9 +239,52 @@ fun SavedScreen(
     LaunchedEffect(onUpdateList) {
         if (onUpdateList == null) editingListUri = null
     }
-    SystemBack(enabled = !openedDirectly && (open != null || bookmarksOpen)) {
-        openList = null
-        bookmarksOpen = false
+    LaunchedEffect(availableBookmarkKinds, bookmarkKindFilter) {
+        if (bookmarkKindFilter != null && (availableBookmarkKinds.size < 2 || bookmarkKindFilter !in availableBookmarkKinds)) {
+            bookmarkKindFilter = null
+        }
+    }
+    LaunchedEffect(state.places, bookmarksOpen, open) {
+        val valid = state.places.map { BookmarkKey(it.place, it.kept) }.toSet()
+        if (selectedBookmarkKeys.any { it !in valid }) selectedBookmarkKeys = selectedBookmarkKeys intersect valid
+        if (selectedBookmarkKeys.isEmpty()) {
+            pickingCollectionForBookmarks = false
+            newCollectionForSelection = false
+        }
+        if (!bookmarksOpen || open != null || state.places.isEmpty() || !canManageBookmarks) {
+            selectingBookmarks = false
+            selectedBookmarkKeys = emptySet()
+            pickingCollectionForBookmarks = false
+            newCollectionForSelection = false
+        }
+    }
+    LaunchedEffect(bookmarkSort, state.referencePoint) {
+        if (bookmarkSort == BookmarkSort.Nearest && state.referencePoint == null) {
+            bookmarkSort = BookmarkSort.Newest
+        }
+    }
+    val resetSelection = {
+        batchSubmitting = false
+        selectingBookmarks = false
+        selectedBookmarkKeys = emptySet()
+        pickingCollectionForBookmarks = false
+        newCollectionForSelection = false
+    }
+    SystemBack(enabled = pickingCollectionForBookmarks || selectingBookmarks || (!openedDirectly && (open != null || bookmarksOpen))) {
+        when {
+            pickingCollectionForBookmarks -> {
+                pickingCollectionForBookmarks = false
+            }
+
+            selectingBookmarks -> {
+                resetSelection()
+            }
+
+            else -> {
+                openList = null
+                bookmarksOpen = false
+            }
+        }
     }
     // Here, not in the overview, which leaves while a page is open: back finds it where it was.
     val overviewScroll = rememberLazyListState()
@@ -196,6 +295,7 @@ fun SavedScreen(
     }
     val openCollection = { uri: String ->
         bookmarksOpen = false
+        resetSelection()
         openList = uri
         openFor = state.take
     }
@@ -220,7 +320,7 @@ fun SavedScreen(
                 { collectionGpx(open, state) }
             }
 
-            open == null && bookmarksOpen && state.places.any { it.point != null } -> {
+            open == null && bookmarksOpen && !selectingBookmarks && state.places.any { it.point != null } -> {
                 { bookmarksGpx(state.places) }
             }
 
@@ -241,6 +341,41 @@ fun SavedScreen(
             },
             onDismiss = { confirmDeleteUri = null },
         )
+    }
+    val selectedItems =
+        remember(state.places, state.points, selectedBookmarkKeys) {
+            state.places
+                .filter { BookmarkKey(it.place, it.kept) in selectedBookmarkKeys }
+                .map { row ->
+                    BookmarkActionTarget(
+                        kept = row.kept,
+                        target =
+                            WriteTarget(
+                                uri = row.place,
+                                name = row.name ?: state.names[row.place],
+                                point = row.point ?: state.points[row.place] ?: geoLinkPoint(row.place),
+                                pointPage = row.pointPage,
+                            ),
+                        savedAt = row.savedAt,
+                    )
+                }
+        }
+    if (newCollectionForSelection && pickingCollectionForBookmarks && onCreateListWithPlaces != null) {
+        NewCollectionPage(
+            keptChoices = state.keptChoices,
+            defaultKept = state.defaultKept,
+            placeCount = selectedItems.map { it.target.uri }.distinct().size,
+            submitting = batchSubmitting,
+            onCreate = { name, description, kept ->
+                batchSubmitting = true
+                onCreateListWithPlaces(selectedItems.map { it.target }, name, description, kept) { accepted ->
+                    batchSubmitting = false
+                    if (accepted) resetSelection()
+                }
+            },
+            onClose = { newCollectionForSelection = false },
+        )
+        return
     }
     if (newCollectionOpen && onCreateList != null) {
         NewCollectionPage(
@@ -271,6 +406,7 @@ fun SavedScreen(
         )
         return
     }
+    val inBookmarksPage = open == null && bookmarksOpen
     Scaffold(
         snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
@@ -280,30 +416,84 @@ fun SavedScreen(
                 maxWidth = PageWidth,
                 title = {
                     PageBarTitle(
-                        open?.name
-                            ?: when {
-                                openedDirectly && initialCollection != null -> "Collection"
-                                bookmarksOpen -> BOOKMARKED_PLACES
-                                else -> "Bookmarks"
-                            },
+                        when {
+                            pickingCollectionForBookmarks -> {
+                                val n = selectedItems.size
+                                if (n == 1) "Add 1 place to collection" else "Add $n places to collection"
+                            }
+
+                            inBookmarksPage && selectingBookmarks -> {
+                                if (selectedBookmarkKeys.isEmpty()) "Select bookmarks" else "${selectedBookmarkKeys.size} selected"
+                            }
+
+                            else -> {
+                                open?.name
+                                    ?: when {
+                                        openedDirectly && initialCollection != null -> "Collection"
+                                        bookmarksOpen -> BOOKMARKED_PLACES
+                                        else -> "Bookmarks"
+                                    }
+                            }
+                        },
                         modifier = Modifier.semantics { heading() },
                     )
                 },
                 navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            when {
-                                openedDirectly -> onBack()
-                                open != null -> openList = null
-                                bookmarksOpen -> bookmarksOpen = false
-                                else -> onBack()
+                    when {
+                        pickingCollectionForBookmarks -> {
+                            IconButton(onClick = { pickingCollectionForBookmarks = false }) {
+                                Icon(AppIcons.ArrowBack, contentDescription = "Back")
                             }
-                        },
-                    ) {
-                        Icon(AppIcons.ArrowBack, contentDescription = "Back")
+                        }
+
+                        inBookmarksPage && selectingBookmarks -> {
+                            IconButton(onClick = resetSelection) {
+                                Icon(AppIcons.Close, contentDescription = "Cancel selection")
+                            }
+                        }
+
+                        else -> {
+                            IconButton(
+                                onClick = {
+                                    when {
+                                        openedDirectly -> onBack()
+                                        open != null -> openList = null
+                                        bookmarksOpen -> bookmarksOpen = false
+                                        else -> onBack()
+                                    }
+                                },
+                            ) {
+                                Icon(AppIcons.ArrowBack, contentDescription = "Back")
+                            }
+                        }
                     }
                 },
                 actions = {
+                    if (pickingCollectionForBookmarks) return@PageBar
+                    if (inBookmarksPage && selectingBookmarks) {
+                        val visibleKeys = shownBookmarks.map { BookmarkKey(it.row.place, it.row.kept) }.toSet()
+                        val allVisibleSelected = visibleKeys.isNotEmpty() && visibleKeys.all { it in selectedBookmarkKeys }
+                        if (visibleKeys.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    selectedBookmarkKeys =
+                                        if (allVisibleSelected) {
+                                            selectedBookmarkKeys - visibleKeys
+                                        } else {
+                                            selectedBookmarkKeys + visibleKeys
+                                        }
+                                },
+                            ) {
+                                Text(if (allVisibleSelected) "Clear" else "Select all")
+                            }
+                        }
+                        return@PageBar
+                    }
+                    if (inBookmarksPage && canManageBookmarks && state.places.isNotEmpty()) {
+                        TextButton(onClick = { selectingBookmarks = true }) {
+                            Text("Select")
+                        }
+                    }
                     // The file icon, as OsmAnd and CoMaps export a favourites group as a file
                     // from its list: the places for another map app, a watch or a GPS unit. Only on the
                     // Bookmarked places page and a collection's, and only when a place has a point: a
@@ -345,9 +535,47 @@ fun SavedScreen(
                 },
             )
         },
+        bottomBar = {
+            if (inBookmarksPage && selectingBookmarks && !pickingCollectionForBookmarks && selectedItems.isNotEmpty()) {
+                BookmarksSelectionBar(
+                    enabled = !batchSubmitting,
+                    onAddToCollection =
+                        onAddManyToList?.let {
+                            { pickingCollectionForBookmarks = true }
+                        },
+                    onRemove =
+                        onRemoveMany?.let { remove ->
+                            {
+                                batchSubmitting = true
+                                remove(selectedItems) { accepted ->
+                                    batchSubmitting = false
+                                    if (accepted) resetSelection()
+                                }
+                            }
+                        },
+                )
+            }
+        },
     ) { barsPadding ->
         PageColumnBox(barsPadding) { padding ->
             when {
+                pickingCollectionForBookmarks && onAddManyToList != null -> {
+                    AddBookmarksToCollectionPage(
+                        state = state,
+                        selectedPlaces = selectedItems.map { it.target.uri }.toSet(),
+                        submitting = batchSubmitting,
+                        padding = padding,
+                        onSelectList = { list ->
+                            batchSubmitting = true
+                            onAddManyToList(selectedItems.map { it.target }, list) { accepted ->
+                                batchSubmitting = false
+                                if (accepted) resetSelection()
+                            }
+                        },
+                        onNewList = onCreateListWithPlaces?.let { { newCollectionForSelection = true } },
+                    )
+                }
+
                 open != null -> {
                     CollectionPage(
                         open,
@@ -368,7 +596,30 @@ fun SavedScreen(
                 }
 
                 bookmarksOpen -> {
-                    BookmarkedPlacesPage(state, padding, onOpen)
+                    BookmarkedPlacesPage(
+                        state = state,
+                        shown = shownBookmarks,
+                        kinds = availableBookmarkKinds,
+                        sort = bookmarkSort,
+                        onSortChange = { bookmarkSort = it },
+                        kindFilter = bookmarkKindFilter,
+                        onKindFilterChange = { bookmarkKindFilter = it },
+                        query = bookmarkQuery,
+                        onQueryChange = { bookmarkQuery = it },
+                        selecting = selectingBookmarks,
+                        selectedKeys = selectedBookmarkKeys,
+                        canSelect = canManageBookmarks,
+                        onToggleSelect = { key ->
+                            selectedBookmarkKeys =
+                                if (key in selectedBookmarkKeys) selectedBookmarkKeys - key else selectedBookmarkKeys + key
+                        },
+                        onStartSelect = { key ->
+                            selectingBookmarks = true
+                            selectedBookmarkKeys = selectedBookmarkKeys + key
+                        },
+                        padding = padding,
+                        onOpen = onOpen,
+                    )
                 }
 
                 else -> {
@@ -399,6 +650,20 @@ private fun retaken(
     openFor: AccountTake?,
     now: AccountTake?,
 ): Boolean = now != null && openFor != null && openFor.run == now.run && openFor != now
+
+/** [BookmarkKey] set in saved state: flat list of place and kept name pairs. */
+private val BookmarkKeySetSaver =
+    listSaver<Set<BookmarkKey>, String>(
+        save = { keys -> keys.flatMap { listOf(it.place, it.kept.name) } },
+        restore = { raw ->
+            raw
+                .chunked(2)
+                .mapNotNull { pair ->
+                    if (pair.size != 2) return@mapNotNull null
+                    Kept.entries.firstOrNull { it.name == pair[1] }?.let { kept -> BookmarkKey(pair[0], kept) }
+                }.toSet()
+        },
+    )
 
 /** [AccountTake] in saved state: not saved when null. */
 private val AccountTakeSaver =
@@ -521,28 +786,297 @@ internal fun bookmarksFacts(places: List<SavedRow>): String {
     return if (pending == 0) total else "$total · $pending not sent yet"
 }
 
-/** The bookmarked places, each with what and where it is, how it is kept and whether it waits to be sent. */
+/** The bookmarked places, with sort (Newest, Nearest, Name), kind and text filters, and multi-select. */
 @Composable
 private fun BookmarkedPlacesPage(
     state: SavedScreenState,
+    shown: List<BookmarkRowItem>,
+    kinds: List<String>,
+    sort: BookmarkSort,
+    onSortChange: (BookmarkSort) -> Unit,
+    kindFilter: String?,
+    onKindFilterChange: (String?) -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    selecting: Boolean,
+    selectedKeys: Set<BookmarkKey>,
+    canSelect: Boolean,
+    onToggleSelect: (BookmarkKey) -> Unit,
+    onStartSelect: (BookmarkKey) -> Unit,
     padding: PaddingValues,
     onOpen: (place: String, name: String?) -> Unit,
 ) {
-    val placesToTellApart = rowsToTellApart(state.places.map { RowText(it.place, it.name, it.summary) })
-    val points = state.places.mapNotNull { row -> row.point?.let { row.place to it } }.toMap()
+    val placesToTellApart = remember(state.places) { rowsToTellApart(state.places.map { RowText(it.place, it.name, it.summary) }) }
     val kept = pageKept(state.places.map { it.kept })
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    val distanceUnit = currentDistanceUnit
     LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         // Removed on another device while the page is open: the page stays and says how to add one.
         if (state.places.isEmpty()) {
             item(key = "places-empty") { PageIntro(NO_BOOKMARKS_HINT) }
+            return@LazyColumn
+        }
+        item(key = "bookmarks-controls") {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+                modifier = Modifier.padding(top = Space.xs, bottom = Space.xs),
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text("Filter bookmarks") },
+                    leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
+                    trailingIcon =
+                        if (query.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { onQueryChange("") }) {
+                                    Icon(AppIcons.Close, contentDescription = "Clear filter")
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Space.lg),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = Space.lg),
+                ) {
+                    Box {
+                        FilterChip(
+                            selected = sort != BookmarkSort.Newest,
+                            onClick = { sortMenuOpen = true },
+                            label = { Text("Sort: ${sort.label}") },
+                            trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                        )
+                        AppDropdownMenu(
+                            expanded = sortMenuOpen,
+                            onDismissRequest = { sortMenuOpen = false },
+                        ) {
+                            BookmarkSort.entries.forEach { option ->
+                                val enabled = option != BookmarkSort.Nearest || state.referencePoint != null
+                                DropdownMenuItem(
+                                    text = {
+                                        if (option == BookmarkSort.Nearest && state.referencePoint == null) {
+                                            Text("${option.label} (no location yet)")
+                                        } else {
+                                            Text(option.label)
+                                        }
+                                    },
+                                    enabled = enabled,
+                                    leadingIcon =
+                                        if (sort == option) {
+                                            { Icon(AppIcons.Check, contentDescription = null) }
+                                        } else {
+                                            null
+                                        },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        onSortChange(option)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (kinds.size >= 2) {
+                        kinds.forEach { kind ->
+                            val picked = kindFilter == kind
+                            FilterChip(
+                                selected = picked,
+                                onClick = { onKindFilterChange(if (picked) null else kind) },
+                                label = { Text(kind) },
+                            )
+                        }
+                    }
+                }
+            }
         }
         if (kept != null) item(key = "kept") { KeptPageLine(kept, state.places.any { it.kept != kept }) }
-        items(state.places, key = { "place:${it.kept}:${it.place}" }) { row ->
-            val where =
-                whereText(row.place, row.point ?: points[row.place])
-                    .takeIf { RowText(row.place, row.name, row.summary).key() in placesToTellApart }
-            PlaceRow(row, savedLine(row.summary, where), row.kept.takeIf { it != kept }, onOpen)
+        if (shown.isEmpty()) {
+            item(key = "filter-empty") {
+                Column(modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.md)) {
+                    Text("No bookmarks match your filter.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(
+                        onClick = {
+                            onQueryChange("")
+                            onKindFilterChange(null)
+                        },
+                    ) {
+                        Text("Clear filters")
+                    }
+                }
+            }
+        } else {
+            items(shown, key = { "place:${it.row.kept}:${it.row.place}" }) { item ->
+                val row = item.row
+                val key = BookmarkKey(row.place, row.kept)
+                val where =
+                    whereText(row.place, item.point)
+                        .takeIf { RowText(row.place, row.name, row.summary).key() in placesToTellApart }
+                val distance =
+                    if (sort == BookmarkSort.Nearest) {
+                        item.distanceMeters?.let { formatDistance(it, distanceUnit) }
+                    } else {
+                        null
+                    }
+                val line = listOfNotNull(distance, savedLine(row.summary, where)).joinToString(" · ").ifEmpty { null }
+                PlaceRow(
+                    row = row,
+                    line = line,
+                    kept = row.kept.takeIf { it != kept },
+                    selecting = selecting,
+                    selected = key in selectedKeys,
+                    canSelect = canSelect,
+                    onToggleSelect = { onToggleSelect(key) },
+                    onStartSelect = { onStartSelect(key) },
+                    onOpen = onOpen,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BookmarksSelectionBar(
+    enabled: Boolean = true,
+    onAddToCollection: (() -> Unit)?,
+    onRemove: (() -> Unit)?,
+) {
+    Surface(tonalElevation = 3.dp) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+                modifier =
+                    Modifier
+                        .widthIn(max = PageWidth)
+                        .fillMaxWidth()
+                        .padding(horizontal = Space.lg, vertical = Space.sm),
+            ) {
+                if (onAddToCollection != null) {
+                    FilledTonalButton(onClick = onAddToCollection, enabled = enabled) {
+                        LabelIcon(AppIcons.AddToList)
+                        Spacer(Modifier.width(Space.xs))
+                        Text("Add to collection")
+                    }
+                }
+                if (onRemove != null) {
+                    OutlinedButton(
+                        onClick = onRemove,
+                        enabled = enabled,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        LabelIcon(AppIcons.Delete)
+                        Spacer(Modifier.width(Space.xs))
+                        Text("Remove")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddBookmarksToCollectionPage(
+    state: SavedScreenState,
+    selectedPlaces: Set<String>,
+    submitting: Boolean,
+    padding: PaddingValues,
+    onSelectList: (OwnList) -> Unit,
+    onNewList: (() -> Unit)?,
+) {
+    val visibleLists = state.lists.filter { state.signedIn || it.kept == Kept.Phone }
+    val listsKept = pageKept(visibleLists.map { it.kept })
+    val canCreateNew = selectedPlaces.size <= OwnList.MAX_LIST_ITEMS
+    LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
+        if (onNewList != null) {
+            item(key = "new-collection") {
+                NewCollectionRow(
+                    takeFocus = false,
+                    onFocusTaken = {},
+                    onOpen = onNewList,
+                    enabled = canCreateNew && !submitting,
+                    summary =
+                        if (!canCreateNew) {
+                            "A collection holds at most ${OwnList.MAX_LIST_ITEMS} places (${selectedPlaces.size} selected)."
+                        } else {
+                            null
+                        },
+                )
+            }
+        }
+        if (visibleLists.isEmpty()) {
+            item(key = "no-lists") {
+                PageIntro(
+                    if (onNewList != null) {
+                        "No collections yet. Create one above."
+                    } else {
+                        "No collections yet."
+                    },
+                )
+            }
+        }
+        if (listsKept != null) {
+            item(key = "lists-kept") { KeptPageLine(listsKept, visibleLists.any { it.kept != listsKept }) }
+        }
+        items(visibleLists, key = { "pick:${it.uri}" }) { list ->
+            val room = (OwnList.MAX_LIST_ITEMS - list.items.size - list.otherItems).coerceAtLeast(0)
+            val existing = list.items.toSet()
+            val toAddCount = selectedPlaces.count { it !in existing }
+            val fits = !list.full && toAddCount <= room
+            val enabled = fits && !submitting
+            ListRow(
+                title = list.name,
+                summary = null,
+                end = RowEnd.None,
+                icon = AppIcons.SavedList,
+                onClick =
+                    if (enabled) {
+                        { onSelectList(list) }
+                    } else {
+                        null
+                    },
+                onClickLabel = "Add to ${list.name}",
+                titleMaxLines = ROW_LINES,
+                enabled = enabled,
+                supporting = {
+                    Column {
+                        list.description?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        if (list.full) {
+                            val fullText =
+                                if (list.otherItems > 0) {
+                                    "Full: ${list.placesText} and ${list.otherItemsText}"
+                                } else {
+                                    "Full: ${list.items.size} of ${OwnList.MAX_LIST_ITEMS} places"
+                                }
+                            RowFacts(fullText, list.kept.takeIf { it != listsKept }, list.pending)
+                        } else {
+                            val roomText =
+                                when {
+                                    !fits && room == 1 -> "only room for 1 more"
+                                    !fits -> "only room for $room more"
+                                    room == 1 -> "room for 1 more"
+                                    else -> "room for $room more"
+                                }
+                            RowFacts("${list.placesText} · $roomText", list.kept.takeIf { it != listsKept }, list.pending)
+                        }
+                    }
+                },
+            )
         }
     }
 }
@@ -705,13 +1239,53 @@ private fun DeleteCollectionDialog(
  * A bookmarked place: its name, what and where it is, and a mark only where it differs from the page:
  * kept elsewhere than the page's line says ([kept], null when as the page says), or not sent yet.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaceRow(
     row: SavedRow,
     line: String?,
     kept: Kept?,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    canSelect: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onStartSelect: () -> Unit = {},
     onOpen: (place: String, name: String?) -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
+    val interactionModifier =
+        when {
+            selecting -> {
+                Modifier.toggleable(
+                    value = selected,
+                    role = Role.Checkbox,
+                    onValueChange = { onToggleSelect() },
+                )
+            }
+
+            canSelect -> {
+                Modifier
+                    .combinedClickable(
+                        onClick = { onOpen(row.place, row.name) },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onStartSelect()
+                        },
+                    ).semantics {
+                        customActions =
+                            listOf(
+                                CustomAccessibilityAction("Select") {
+                                    onStartSelect()
+                                    true
+                                },
+                            )
+                    }
+            }
+
+            else -> {
+                Modifier.clickable { onOpen(row.place, row.name) }
+            }
+        }
     ListItem(
         headlineContent = { Text(row.name ?: placeText(row.place), maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
         supportingContent =
@@ -726,8 +1300,13 @@ private fun PlaceRow(
             } else {
                 null
             },
-        leadingContent = { Icon(AppIcons.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        modifier = Modifier.clickable { onOpen(row.place, row.name) },
+        leadingContent =
+            if (selecting) {
+                { Checkbox(checked = selected, onCheckedChange = null) }
+            } else {
+                { Icon(AppIcons.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            },
+        modifier = interactionModifier,
     )
 }
 

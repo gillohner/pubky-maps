@@ -20,6 +20,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -208,6 +209,15 @@ class StreetViewerTest {
         compose.onNodeWithText("Panoramax, CC BY-SA 4.0").performClick()
         compose.onNodeWithContentDescription("Report").performClick()
         assertEquals(listOf("https://creativecommons.org/licenses/by-sa/4.0/", "https://x.test/#focus=pic&pic=p5"), opened)
+    }
+
+    @Test
+    fun aBlankLicenceFallsBackToPanoramaxCredit() {
+        val current = Street.state()
+        state = current.copy(photo = Street.photo(5).copy(licence = "   ", licenceUrl = null))
+        show()
+        compose.onNodeWithText("Panoramax").assertExists()
+        compose.onAllNodesWithText("Panoramax,    ").assertCountEquals(0)
     }
 
     @Test

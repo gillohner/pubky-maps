@@ -79,7 +79,7 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
   [Pubky social](docs/features/pubky-social.md), [You](docs/features/you.md), [Directions](docs/features/directions.md),
   [Public transport](docs/features/transit.md), [Departures](docs/features/departures.md),
   [Street-level photos](docs/features/street-level-photos.md),
-  [Map notes](docs/features/map-notes.md), [Map links](docs/features/map-links.md),
+  [Map notes](docs/features/map-notes.md), [OpenStreetMap account](docs/features/osm-account.md), [Map links](docs/features/map-links.md),
   [Tracks](docs/features/tracks.md),
   [Settings and servers](docs/features/settings-and-servers.md),
   [Privacy](docs/features/privacy.md), [Updates](docs/features/updates.md),

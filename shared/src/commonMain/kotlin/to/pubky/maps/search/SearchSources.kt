@@ -27,6 +27,7 @@ import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.ResponseSizeLimit
 import to.pubky.maps.net.getLimited
+import to.pubky.maps.net.isOfflineMode
 import to.pubky.maps.net.postLimited
 import to.pubky.maps.net.readLimitedText
 import to.pubky.maps.offline.OfflinePlace
@@ -93,6 +94,9 @@ interface PlaceSearch {
                 view = box,
             ),
         )
+
+    /** Clears transient Overpass error cooldowns on user search (429 limits stay). */
+    suspend fun resetOverpassErrors() {}
 }
 
 /** A server answered, but not with a usable answer. */
@@ -117,7 +121,7 @@ class HttpPlaceSearch(
     private val language: () -> String,
     private val clock: Clock = Clock.System,
     private val overpassServers: () -> List<String> = { emptyList() },
-    private val overpassFallback: ServerFallback = ServerFallback(clock),
+    private val overpassFallback: ServerFallback = ServerFallback(clock, backOffOnFailure = true),
     private val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesFor(area.centre, language()) },
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : PlaceSearch {
@@ -136,6 +140,10 @@ class HttpPlaceSearch(
         box: GeoBox,
         centre: GeoPoint,
     ): SourceAnswer<List<OfflinePlace>> = overpassCategorySearch.searchCorridor(category, bands, box, centre)
+
+    override suspend fun resetOverpassErrors() {
+        overpassFallback.clearErrorCooldowns()
+    }
 
     override suspend fun photon(
         query: String,
@@ -359,14 +367,27 @@ sealed interface ServerAttempt<out T> {
 }
 
 /**
- * Tries a list of servers in order. Remembers which servers asked to be left alone (HTTP 429) and
- * until when; shared by the searches of one source.
+ * Marker for an empty/unmapped regional Overpass response that should hand over to the next server
+ * without triggering error backoff for the server.
+ */
+internal open class UnmappedRegionException(
+    message: String,
+) : Exception(message)
+
+/**
+ * Tries a list of servers in order. Remembers which servers asked to be left alone (HTTP 429) and,
+ * when [backOffOnFailure] is true, backs off exponentially on server/network errors (5xx, timeouts,
+ * cut-off responses) until they succeed or cooldown expires; shared by the requests of one source.
  */
 class ServerFallback(
     private val clock: Clock = Clock.System,
+    private val backOffOnFailure: Boolean = false,
+    private val hasNetwork: () -> Boolean = { true },
 ) {
     private val mutex = Mutex()
-    private val coolingUntil = HashMap<String, Instant>()
+    private val rateLimitUntil = HashMap<String, Instant>()
+    private val errorCoolingUntil = HashMap<String, Instant>()
+    private val consecutiveErrors = HashMap<String, Int>()
 
     suspend fun <T> first(
         servers: List<String>,
@@ -384,40 +405,84 @@ class ServerFallback(
         return SourceAnswer.Unreachable
     }
 
-    /** Tries [server] once unless it is cooling down after a 429 response. */
+    /** Tries [server] once unless it is cooling down after a 429 or (when [backOffOnFailure]) error. */
     suspend fun <T> attempt(
         server: String,
         fetch: suspend () -> T,
     ): ServerAttempt<T> {
         if (isCooling(server)) return ServerAttempt.Skipped
         return try {
-            ServerAttempt.Answered(fetch())
+            val value = fetch()
+            clearFailure(server)
+            ServerAttempt.Answered(value)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: UnmappedRegionException) {
+            ServerAttempt.Failed
         } catch (e: SearchHttpException) {
-            if (e.status == HttpStatusCode.TooManyRequests.value) coolDown(server, e.retryAfter ?: DEFAULT_COOL_DOWN)
+            if (e.status == HttpStatusCode.TooManyRequests.value) {
+                coolDownRateLimit(server, e.retryAfter ?: DEFAULT_COOL_DOWN)
+            } else if (backOffOnFailure) {
+                coolDownError(server)
+            }
             ServerAttempt.Failed
         } catch (e: Exception) {
-            // No connection, timeout, unreadable answer: the next server.
+            // No connection, Offline mode, timeout, unreadable answer: the next server.
+            // Do not penalize servers when Offline mode blocked the request or the phone has no network.
+            if (backOffOnFailure && !e.isOfflineMode() && hasNetwork()) coolDownError(server)
             ServerAttempt.Failed
         }
     }
 
+    /** Clears transient error cooldowns on explicit user retry while keeping explicit 429 Retry-After limits. */
+    suspend fun clearErrorCooldowns() =
+        mutex.withLock {
+            errorCoolingUntil.clear()
+            consecutiveErrors.clear()
+        }
+
     private suspend fun isCooling(server: String): Boolean =
         mutex.withLock {
-            val until = coolingUntil[server] ?: return@withLock false
-            if (clock.now() < until) return@withLock true
-            coolingUntil.remove(server)
+            val now = clock.now()
+            val rateUntil = rateLimitUntil[server]
+            if (rateUntil != null) {
+                if (now < rateUntil) return@withLock true
+                rateLimitUntil.remove(server)
+            }
+            val errUntil = errorCoolingUntil[server]
+            if (errUntil != null) {
+                if (now < errUntil) return@withLock true
+                errorCoolingUntil.remove(server)
+            }
             false
         }
 
-    private suspend fun coolDown(
+    private suspend fun clearFailure(server: String) =
+        mutex.withLock {
+            rateLimitUntil.remove(server)
+            errorCoolingUntil.remove(server)
+            consecutiveErrors.remove(server)
+        }
+
+    private suspend fun coolDownRateLimit(
         server: String,
         duration: Duration,
-    ) = mutex.withLock { coolingUntil[server] = clock.now() + duration.coerceIn(Duration.ZERO, MAX_COOL_DOWN) }
+    ) = mutex.withLock {
+        rateLimitUntil[server] = clock.now() + duration.coerceIn(Duration.ZERO, MAX_COOL_DOWN)
+    }
+
+    private suspend fun coolDownError(server: String) =
+        mutex.withLock {
+            val count = (consecutiveErrors[server] ?: 0) + 1
+            consecutiveErrors[server] = count
+            val factor = 1 shl (count - 1).coerceAtMost(4)
+            val delay = (INITIAL_ERROR_COOL_DOWN * factor).coerceAtMost(MAX_COOL_DOWN)
+            errorCoolingUntil[server] = clock.now() + delay
+        }
 
     private companion object {
         val DEFAULT_COOL_DOWN = 60.seconds
+        val INITIAL_ERROR_COOL_DOWN = 30.seconds
         val MAX_COOL_DOWN = 600.seconds
     }
 }

@@ -3,6 +3,7 @@ package to.pubky.maps.android.update
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -72,11 +73,12 @@ class AndroidUpdatePlatform(
 
     override fun canInstallPackages(): Boolean = app.packageManager.canRequestPackageInstalls()
 
+    override fun installerUri(file: File): Uri = FileProvider.getUriForFile(app, "${app.packageName}.updates", file)
+
     override fun launchInstaller(
         activity: Activity,
-        file: File,
+        uri: Uri,
     ) {
-        val uri = FileProvider.getUriForFile(app, "${app.packageName}.updates", file)
         activity.startActivity(
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, APK_MIME)

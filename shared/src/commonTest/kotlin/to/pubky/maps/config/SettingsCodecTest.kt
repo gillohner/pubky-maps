@@ -386,4 +386,31 @@ class SettingsCodecTest {
             upgraded.servers[Service.Departures].map { it.departuresApi },
         )
     }
+
+    @Test
+    fun osmServersKeepBuiltInAndCustomOAuthClientIdsAcrossRoundTrip() {
+        val withDev =
+            (
+                AppSettings().withServerAdded(
+                    Service.OsmApi,
+                    ServerDefaults.OSM_DEV_SERVER_URL,
+                    "OSM Dev",
+                ) as AppSettings.AddServerResult.Added
+            ).settings
+        val withCustom =
+            (
+                withDev.withServerAdded(
+                    Service.OsmApi,
+                    "https://osm.example.org",
+                    "Custom OSM",
+                    oauthClientId = "custom-client-id",
+                ) as AppSettings.AddServerResult.Added
+            ).settings
+        val roundTripped = codec.decode(codec.encode(withCustom))
+        assertEquals(withCustom, roundTripped)
+        assertEquals(
+            listOf(ServerDefaults.OSM_LIVE_CLIENT_ID, ServerDefaults.OSM_DEV_CLIENT_ID, "custom-client-id"),
+            roundTripped.servers[Service.OsmApi].map { it.oauthClientId },
+        )
+    }
 }

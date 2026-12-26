@@ -93,6 +93,25 @@ class SqlWriteStoreTest {
     }
 
     @Test
+    fun theOutboxDecodesLegacySaveAndCreateListWithoutNewFields() {
+        val db = accountDb()
+        val queries = CacheDatabase(db).cacheQueries
+        queries.putOutbox("""{"type":"save","place":"geo:47.1,8.5"}""")
+        queries.putOutbox(
+            """{"type":"list_create","place":"geo:47.1,8.5","name":"Walks","private":true,"path":"/priv/social/v1/posts/1/1.json","uri":"pubky://x/1","json":"{}"}""",
+        )
+        val store = SqlWriteStore(db)
+        val queued = store.queue()
+        assertEquals(2, queued.size)
+        val save = queued[0].op as WriteOp.Save
+        assertEquals("geo:47.1,8.5", save.place)
+        assertEquals(0L, save.savedAt)
+        val create = queued[1].op as WriteOp.CreateList
+        assertEquals(listOf("geo:47.1,8.5"), create.items)
+        assertEquals(emptyList(), create.places)
+    }
+
+    @Test
     fun listsAreReplacedPerRoot() {
         val store = SqlWriteStore(accountDb())
         store.replaceLists(private = false, listOf(list))
@@ -239,7 +258,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
             "INSERT INTO account VALUES ('$USER', 'Ada', 7)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(7L, CacheDatabase.Schema.version)
+        assertEquals(8L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 1, CacheDatabase.Schema.version)
 

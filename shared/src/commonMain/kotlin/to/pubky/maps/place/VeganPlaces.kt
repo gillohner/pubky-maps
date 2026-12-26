@@ -146,13 +146,13 @@ fun interface VeganSource {
 class OverpassVegan(
     private val client: HttpClient,
     clock: Clock = Clock.System,
-    private val fallback: ServerFallback = ServerFallback(clock),
+    private val fallback: ServerFallback = ServerFallback(clock, backOffOnFailure = true),
 ) : VeganSource {
     override suspend fun placesIn(
         servers: List<String>,
         box: GeoBox,
     ): SourceAnswer<List<VeganPlace>> =
-        fetchOverpassCell(client, fallback, servers, overpassVeganQuery(box), QUERY_TIMEOUT_S) { text ->
+        fetchOverpassCell(client, fallback, servers, box, overpassVeganQuery(box), QUERY_TIMEOUT_S) { text ->
             parseOverpassVegan(text, box)
         }
 }
@@ -166,18 +166,47 @@ typealias VeganLayerState = CellLayerState<VeganPlace>
  * answer [detailsOf], so the page of a place tapped on the layer says its vegan options when its
  * card has no OpenStreetMap details. Call it on the main thread.
  */
-class VeganLayer(
+class VeganLayer internal constructor(
     private val source: VeganSource,
     scope: CoroutineScope,
     health: ServiceHealth? = null,
     clock: Clock = Clock.System,
-    maxAge: Duration = 1.days,
+    maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
     retryAfter: Duration = 1.minutes,
     maxCells: Int = MAX_CELLS,
     private val offline: KeptVeganPlaces? = null,
+    diskCache: OverpassCellCache<VeganPlace>? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
     requestMutex: Mutex? = null,
+    onTryAgain: (suspend () -> Unit)? = null,
 ) : KeptPlaceDetails {
+    constructor(
+        source: VeganSource,
+        scope: CoroutineScope,
+        health: ServiceHealth? = null,
+        clock: Clock = Clock.System,
+        maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
+        retryAfter: Duration = 1.minutes,
+        maxCells: Int = MAX_CELLS,
+        offline: KeptVeganPlaces? = null,
+        io: CoroutineDispatcher = Dispatchers.IO,
+        requestMutex: Mutex? = null,
+        onTryAgain: (suspend () -> Unit)? = null,
+    ) : this(
+        source = source,
+        scope = scope,
+        health = health,
+        clock = clock,
+        maxAge = maxAge,
+        retryAfter = retryAfter,
+        maxCells = maxCells,
+        offline = offline,
+        diskCache = null,
+        io = io,
+        requestMutex = requestMutex,
+        onTryAgain = onTryAgain,
+    )
+
     private val runner =
         OverpassCellLayer(
             servicePart = ServicePart.Vegan,
@@ -190,13 +219,16 @@ class VeganLayer(
             maxCells = maxCells,
             minZoom = MIN_ZOOM,
             maxViewCells = MAX_VIEW_CELLS,
+            minFailuresForNotice = 2,
             offline = offline?.let { kept -> { box -> kept.veganIn(box) } },
+            diskCache = diskCache,
             io = io,
             osmOf = VeganPlace::osm,
             latOf = VeganPlace::lat,
             lonOf = VeganPlace::lon,
             detailFactsOf = { mapOf("diet:vegan" to it.vegan.tag) },
             requestMutex = requestMutex,
+            onTryAgain = onTryAgain,
         )
 
     val state: StateFlow<VeganLayerState> get() = runner.state

@@ -401,4 +401,61 @@ class AlongRouteSearchTest {
                     .map { it.result.place.title },
             )
         }
+
+    @Test
+    fun pickTileClearsOverpassErrorCooldownsWithoutDropping429() =
+        runTest {
+            var resetCalls = 0
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(emptyList(), "overpass")
+
+                    override suspend fun resetOverpassErrors() {
+                        resetCalls++
+                    }
+                }
+            val straightRoute =
+                Route(
+                    points = listOf(start, mid, end),
+                    seconds = 180.0,
+                    meters = 2_000.0,
+                )
+            val dirs =
+                Directions(
+                    placeUri = "osm:relation/3768127",
+                    place = end,
+                    mode = TravelMode.Car,
+                    position = start,
+                    status = RouteStatus.Found(straightRoute, "https://valhalla.test"),
+                )
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch),
+                    detourSeconds = { emptyList() },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Coffee, dirs)
+            advanceUntilIdle()
+            assertEquals(1, resetCalls)
+        }
 }

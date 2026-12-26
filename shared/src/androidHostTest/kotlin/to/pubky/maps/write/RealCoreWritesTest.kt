@@ -278,6 +278,36 @@ class RealCoreWritesTest {
     }
 
     @Test
+    fun editListManyThroughRealCoreAddsAndRemoves30PlacesInOneEditVersion() {
+        val created = buildCollection(AUTHOR, "Spots", null, listOf(CollectionItem(PLACE, "Keep")))
+        val batch = (1..30).map { "https://www.openstreetmap.org/node/$it" }
+        val added =
+            editCollection(
+                AUTHOR,
+                created.id,
+                created.editId!!,
+                created.json,
+                CollectionEdit.AddMany(batch),
+            )!!
+        val afterAdd = json(json(added.json)["content"]!!.jsonPrimitive.content)["items"]!!.jsonArray
+        assertEquals(31, afterAdd.size)
+        assertEquals(PLACE, afterAdd[0].jsonObject["uri"]!!.jsonPrimitive.content)
+        assertEquals("Keep", afterAdd[0].jsonObject["note"]!!.jsonPrimitive.content)
+
+        val removed =
+            editCollection(
+                AUTHOR,
+                created.id,
+                added.editId!!,
+                added.json,
+                CollectionEdit.RemoveMany(batch),
+            )!!
+        val afterRemove = json(json(removed.json)["content"]!!.jsonPrimitive.content)["items"]!!.jsonArray
+        assertEquals(1, afterRemove.size)
+        assertEquals(PLACE, afterRemove[0].jsonObject["uri"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun writesWithoutASessionAskForTheSignIn() =
         runBlocking {
             val writes = core().let { core -> UniffiPubkyWrites { core } }

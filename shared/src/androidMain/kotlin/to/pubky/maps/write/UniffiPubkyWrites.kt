@@ -120,6 +120,16 @@ class UniffiPubkyWrites(
         return mapped { core().editCollection(id, edit, private).toOwnList() }
     }
 
+    override suspend fun editListMany(
+        listUri: String,
+        places: List<String>,
+        remove: Boolean,
+    ): OwnList {
+        val (private, id) = listAddress(listUri) ?: throw CoreFailure.Other("not a collection: $listUri")
+        val edit = if (remove) CollectionEdit.RemoveMany(places) else CollectionEdit.AddMany(places)
+        return mapped { core().editCollection(id, edit, private).toOwnList() }
+    }
+
     override suspend fun reviseList(
         listUri: String,
         revision: CollectionRevision,

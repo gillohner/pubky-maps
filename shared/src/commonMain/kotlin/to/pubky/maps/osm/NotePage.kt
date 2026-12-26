@@ -2,12 +2,16 @@ package to.pubky.maps.osm
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,8 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -26,7 +32,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
 import to.pubky.maps.write.WritePage
@@ -45,6 +53,10 @@ fun notSentText(answer: NoteAnswer): String =
 
         NoteAnswer.Failed -> {
             "Not sent: the server had a problem. Send it again later."
+        }
+
+        NoteAnswer.Unauthorized -> {
+            "Your OpenStreetMap sign-in ended. Sign in again in Settings, or tap Send to send without an account."
         }
 
         NoteAnswer.Sent, NoteAnswer.Unreachable -> {
@@ -77,6 +89,9 @@ fun NotePage(
     send: NoteSend?,
     onSend: () -> Unit,
     onClose: () -> Unit,
+    osmUser: OsmUser? = null,
+    stayAnonymous: Boolean = false,
+    onStayAnonymousChange: (Boolean) -> Unit = {},
 ) {
     val sending = send == NoteSend.Sending
     WritePage(
@@ -106,11 +121,42 @@ fun NotePage(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 KeptBadge(Kept.Public)
+                val whoText =
+                    if (osmUser != null && !stayAnonymous) {
+                        "Anyone can read it on OpenStreetMap, under your name (${osmUser.displayName}) for good, at ${target.whereText()}."
+                    } else {
+                        "Anyone can read it on OpenStreetMap. It goes without your name, at ${target.whereText()}."
+                    }
                 Text(
-                    "Anyone can read it on OpenStreetMap. It goes without your name, at ${target.whereText()}.",
+                    whoText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (osmUser != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = TouchTarget)
+                                .toggleable(
+                                    value = stayAnonymous,
+                                    enabled = !sending,
+                                    role = Role.Switch,
+                                    onValueChange = onStayAnonymousChange,
+                                ),
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = Space.md)) {
+                            Text("Stay anonymous", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Send without your OpenStreetMap account",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = stayAnonymous, enabled = !sending, onCheckedChange = null)
+                    }
+                }
             }
             val left = noteCharactersLeft(target, text)
             OutlinedTextField(
@@ -211,9 +257,11 @@ fun NoteRoute(
     notes: NoteController,
     target: NoteTarget,
     onClose: () -> Unit,
+    osmUser: OsmUser? = null,
 ) {
     val pageId = rememberSaveable { Random.nextLong().toULong().toString(36) }
     var text by rememberSaveable { mutableStateOf("") }
+    var stayAnonymous by rememberSaveable { mutableStateOf(false) }
     var seen by rememberSaveable { mutableStateOf<SeenSend?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     val sends by notes.sends.collectAsStateWithLifecycle()
@@ -230,11 +278,14 @@ fun NoteRoute(
         onTextChange = { text = it },
         send = shownSend(live, seen),
         onSend = {
-            notes.send(pageId, target, text)
+            notes.send(pageId, target, text, signedIn = osmUser != null && !stayAnonymous)
             // Kept before the first frame, so a state saved before the controller's answer is seen still has it.
             notes.sends.value[pageId]?.let { seen = it.seen() }
             attempt++
         },
         onClose = close,
+        osmUser = osmUser,
+        stayAnonymous = stayAnonymous,
+        onStayAnonymousChange = { stayAnonymous = it },
     )
 }

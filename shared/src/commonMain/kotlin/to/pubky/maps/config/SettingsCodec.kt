@@ -106,6 +106,7 @@ private data class StoredServer(
     val url: String,
     val attribution: List<StoredLink> = emptyList(),
     val kind: String? = null,
+    val clientId: String? = null,
 )
 
 /** The file format. Maps are keyed by the stable keys of [Service], [DataKind] and [OpenInApp]. */
@@ -154,6 +155,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
                             entry.url,
                             entry.attribution.map { StoredLink(it.label, it.url, it.chipLabel) },
                             entry.departuresApi?.key,
+                            entry.oauthClientId,
                         )
                     }
                 },
@@ -193,6 +195,14 @@ private fun StoredSettings.toSettings(): AppSettings {
                                 } else {
                                     null
                                 }
+                            val oauthClientId =
+                                if (service == Service.OsmApi) {
+                                    server.clientId?.trim()?.ifEmpty { null }
+                                        ?: builtIn?.oauthClientId
+                                        ?: ServerDefaults.defaultOsmOAuthClientId(url.url)
+                                } else {
+                                    null
+                                }
                             ServerEntry(
                                 name = server.name.ifBlank { url.host },
                                 url = url.url,
@@ -207,6 +217,7 @@ private fun StoredSettings.toSettings(): AppSettings {
                                         },
                                 tile = builtIn?.tile,
                                 departuresApi = departuresApi,
+                                oauthClientId = oauthClientId,
                             )
                         }.distinctBy { it.url }
                 if (list.isEmpty() || list == defaults) null else service to list

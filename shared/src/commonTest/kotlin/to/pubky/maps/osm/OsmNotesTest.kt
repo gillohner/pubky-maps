@@ -32,6 +32,7 @@ class OsmNotesTest {
     private class Sent(
         val line: String,
         val form: Map<String, String>,
+        val auth: String? = null,
     )
 
     private val sent = ArrayList<Sent>()
@@ -39,6 +40,8 @@ class OsmNotesTest {
     /** Serves by host: "ok" takes the note, the others as named. */
     private fun notes(
         servers: List<String>,
+        auth: suspend () -> OsmNoteAuth? = { null },
+        onUnauthorized: (String) -> Unit = {},
         behaviour: (host: String) -> String = { "ok" },
     ): HttpOsmNotes {
         val engine =
@@ -50,9 +53,16 @@ class OsmNotesTest {
                         val (k, v) = pair.split("=", limit = 2)
                         k.decodeURLQueryComponent(plusIsSpace = true) to v.decodeURLQueryComponent(plusIsSpace = true)
                     }
-                sent += Sent("${request.method.value} ${request.url} ${request.headers[HttpHeaders.UserAgent]}", form)
+                sent +=
+                    Sent(
+                        "${request.method.value} ${request.url} ${request.headers[HttpHeaders.UserAgent]}",
+                        form,
+                        request.headers[HttpHeaders.Authorization],
+                    )
                 when (behaviour(request.url.host)) {
                     "ok" -> respond("""{"type":"Feature","properties":{"id":4711}}""", HttpStatusCode.OK, json)
+                    "redirect" -> respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://other.invalid/"))
+                    "401" -> respond("", HttpStatusCode.Unauthorized)
                     "refused" -> respond("", HttpStatusCode.BadRequest, headersOf("Error", "Text is too long"))
                     "notFound" -> respond("<html>Not Found</html>", HttpStatusCode.NotFound)
                     "page" -> respond("<html>Welcome</html>", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html"))
@@ -66,7 +76,7 @@ class OsmNotesTest {
                 }
             }
         val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }
-        return HttpOsmNotes(client) { servers }
+        return HttpOsmNotes(client, { servers }, auth = auth, onUnauthorized = onUnauthorized)
     }
 
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -233,6 +243,65 @@ class OsmNotesTest {
         assertEquals(listOf("https://api.openstreetmap.org"), ServerDefaults.lists[Service.OsmApi].map { it.url })
         assertEquals("https://api.openstreetmap.org/api/0.6/notes.json", osmNotesUrl("https://api.openstreetmap.org"))
     }
+
+    @Test
+    fun signedInNotesSendBearerOnlyToMatchingServerAndHandleRevokedToken() =
+        runTest {
+            val rejected = ArrayList<String>()
+            val devUrl = ServerDefaults.OSM_DEV_SERVER_URL
+            val auth = OsmNoteAuth(devUrl, "secret-osm-token")
+            val api =
+                notes(
+                    servers = listOf("https://other.osm.test", devUrl),
+                    auth = { auth },
+                    onUnauthorized = { rejected += it },
+                ) { host ->
+                    if (host == "master.apis.dev.openstreetmap.org") "ok" else "ok"
+                }
+
+            assertEquals(NoteAnswer.Sent, api.create(schober, "With account", signedIn = true))
+            assertEquals(1, sent.size)
+            assertTrue(sent.single().line.startsWith("POST $devUrl/api/0.6/notes.json"))
+            assertEquals("Bearer secret-osm-token", sent.single().auth)
+
+            // Staying anonymous sends no Authorization header even when signed in.
+            sent.clear()
+            assertEquals(NoteAnswer.Sent, api.create(schober, "Anonymous", signedIn = false))
+            assertNull(sent.single().auth)
+
+            // A 401 notifies onUnauthorized and returns Unauthorized.
+            sent.clear()
+            val revokedApi =
+                notes(
+                    servers = listOf(devUrl),
+                    auth = { auth },
+                    onUnauthorized = { rejected += it },
+                ) { "401" }
+            assertEquals(NoteAnswer.Unauthorized, revokedApi.create(schober, "Revoked", signedIn = true))
+            assertEquals(listOf("secret-osm-token"), rejected)
+
+            // A signed-in note never sends its token when the signed-in server is not in the list.
+            sent.clear()
+            val mismatchApi =
+                notes(
+                    servers = listOf("https://other.osm.test"),
+                    auth = { auth },
+                ) { "ok" }
+            val refused = mismatchApi.create(schober, "Wrong server", signedIn = true)
+            assertTrue(refused is NoteAnswer.Refused)
+            assertEquals(0, sent.size)
+
+            // A 3xx redirect counts as not reached (Unreachable) for signed-in notes and hands over for anonymous ones.
+            sent.clear()
+            val redirectSignedIn = notes(listOf(devUrl), auth = { auth }) { "redirect" }
+            assertEquals(NoteAnswer.Unreachable, redirectSignedIn.create(schober, "Redirect", signedIn = true))
+            assertEquals(1, sent.size)
+
+            sent.clear()
+            val redirectFallback = notes(listOf("https://a.test", "https://b.test")) { if (it == "a.test") "redirect" else "ok" }
+            assertEquals(NoteAnswer.Sent, redirectFallback.create(pin, "Redirect fallback"))
+            assertEquals(2, sent.size)
+        }
 
     @Test
     fun anElementGoesThroughAPagesRouteAsOneWord() {

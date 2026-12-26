@@ -11,13 +11,19 @@ import to.pubky.maps.links.IncomingLinks
 import to.pubky.maps.links.InstalledApps
 import to.pubky.maps.links.OpenInAction
 
-/** Pubky Ring's return links: `pubkymaps://auth/{success|error|cancel}?nonce=…`. */
+/** App return links: `pubkymaps://auth/...` (Pubky Ring) and `pubkymaps://osm?...` (OpenStreetMap). */
 private const val RING_RETURN_SCHEME = "pubkymaps"
+private const val OSM_RETURN_HOST = "osm"
 
 /** What an intent that reached the app is for. */
 sealed interface IncomingIntent {
     /** Pubky Ring sent the user back from a sign-in. */
     data class RingReturn(
+        val url: String,
+    ) : IncomingIntent
+
+    /** OpenStreetMap sent the user back from OAuth 2 sign-in. */
+    data class OsmReturn(
         val url: String,
     ) : IncomingIntent
 
@@ -41,7 +47,13 @@ private val GPX_TYPES = setOf("application/gpx+xml", "application/gpx", "applica
  */
 fun Intent.incoming(): IncomingIntent? {
     if (flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
-    data?.takeIf { it.scheme == RING_RETURN_SCHEME }?.let { return IncomingIntent.RingReturn(it.toString()) }
+    data?.takeIf { it.scheme == RING_RETURN_SCHEME }?.let { uri ->
+        return if (uri.host == OSM_RETURN_HOST) {
+            IncomingIntent.OsmReturn(uri.toString())
+        } else {
+            IncomingIntent.RingReturn(uri.toString())
+        }
+    }
     trackFileUri()?.let { return IncomingIntent.TrackFile(it) }
     return mapLinkText()?.let(IncomingIntent::MapLink)
 }

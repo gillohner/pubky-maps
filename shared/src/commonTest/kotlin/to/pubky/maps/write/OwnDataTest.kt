@@ -84,7 +84,7 @@ class OwnDataTest {
             listOf(
                 // By name, else by link.
                 SavedEntry(GOOGLE, Kept.Private, null, pending = true),
-                SavedEntry("geo:1,2", Kept.Phone, "Lake", point = GeoPoint(1.0, 2.0)),
+                SavedEntry("geo:1,2", Kept.Phone, "Lake", point = GeoPoint(1.0, 2.0), savedAt = 5L),
                 SavedEntry(OSM, Kept.Private, "Schober"),
             ),
             own.saved,

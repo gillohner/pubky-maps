@@ -1,9 +1,11 @@
 package to.pubky.maps.place
 
 import android.content.Context
+import androidx.sqlite.db.SupportSQLiteDatabase
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DeparturesApi
@@ -16,16 +18,19 @@ import to.pubky.maps.map.StyleIcons
 import to.pubky.maps.map.TileLayers
 import to.pubky.maps.offline.KeptPubkyPlaces
 import to.pubky.maps.offline.LocalMapFiles
+import to.pubky.maps.osm.OsmNoteAuth
 import to.pubky.maps.osm.SqlNoteOutbox
 import to.pubky.maps.osm.db.NoteOutboxDatabase
 import to.pubky.maps.osm.osmHttpClient
 import to.pubky.maps.osm.settingsNoteController
+import to.pubky.maps.place.db.OverpassCacheDatabase
 import to.pubky.maps.place.db.PlaceCacheDatabase
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.HttpRouting
 import to.pubky.maps.routing.HttpTransitRouting
 import to.pubky.maps.routing.routingHttpClient
 import to.pubky.maps.routing.transitHttpClient
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.searchHttpClient
@@ -95,8 +100,15 @@ fun androidPlaceServices(
     findOverturePlace: (suspend (uri: String) -> PlaceRef?)? = null,
     /** Optional URL rewrite used only by benchmark builds to probe fixture tiles behind built-in entries. */
     tileUrlRewrite: ((String) -> String?)? = null,
+    /** Current OpenStreetMap OAuth 2 bearer credentials for signed-in notes, if any. */
+    osmAuth: suspend () -> OsmNoteAuth? = { null },
+    /** Notifies the OpenStreetMap account controller when a token is rejected with 401. */
+    onOsmUnauthorized: (String) -> Unit = {},
+    /** Shared Overpass fallback across map layers, category search and offline details. */
+    overpassFallback: ServerFallback = ServerFallback(backOffOnFailure = true),
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
+    scope.launch { CountryLanguages.ensureLoaded() }
     val client = searchHttpClient(appVersion)
     val data =
         HttpPlaceData(
@@ -126,14 +138,29 @@ fun androidPlaceServices(
             )
         }
     val overpassMutex = Mutex()
-    val overpassFallback = ServerFallback()
+    val overpassCache =
+        SqlOverpassCellStore(
+            AndroidSqliteDriver(
+                schema = OverpassCacheDatabase.Schema,
+                context = context,
+                name = File(context.noBackupFilesDir, "overpass-cache.db").path,
+                callback =
+                    object : AndroidSqliteDriver.Callback(OverpassCacheDatabase.Schema) {
+                        override fun onConfigure(db: SupportSQLiteDatabase) {
+                            db.enableWriteAheadLogging()
+                        }
+                    },
+            ),
+        )
     val wheelchair =
         WheelchairLayer(
             OverpassWheelchair(client, fallback = overpassFallback),
             main,
             health,
             offline = wheelchairOffline,
+            diskCache = overpassCache.wheelchair(),
             requestMutex = overpassMutex,
+            onTryAgain = overpassFallback::clearErrorCooldowns,
         )
     val vegan =
         VeganLayer(
@@ -141,14 +168,18 @@ fun androidPlaceServices(
             main,
             health,
             offline = veganOffline,
+            diskCache = overpassCache.vegan(),
             requestMutex = overpassMutex,
+            onTryAgain = overpassFallback::clearErrorCooldowns,
         )
     val trailConditions =
         TrailConditionsLayer(
             OverpassTrailConditions(client, fallback = overpassFallback),
             main,
             health,
+            diskCache = overpassCache.trailConditions(),
             requestMutex = overpassMutex,
+            onTryAgain = overpassFallback::clearErrorCooldowns,
         )
     val foraging = ForagingLayer(HttpOpenMeteo(client), main, health, regionSource = HttpForagingRegionSource(client))
     val foragingForests =
@@ -156,7 +187,9 @@ fun androidPlaceServices(
             OverpassForagingForests(client, fallback = overpassFallback),
             main,
             health,
+            diskCache = overpassCache.foragingForests(),
             requestMutex = overpassMutex,
+            onTryAgain = overpassFallback::clearErrorCooldowns,
         )
     val foragingFinds =
         ForagingFindLayer(
@@ -228,6 +261,8 @@ fun androidPlaceServices(
                         AndroidSqliteDriver(NoteOutboxDatabase.Schema, context, File(context.noBackupFilesDir, "note-outbox.db").path),
                     ),
                 io = Dispatchers.IO,
+                osmAuth = osmAuth,
+                onOsmUnauthorized = onOsmUnauthorized,
             ),
         styleIcons = StyleIcons(client, localMapFiles),
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),

@@ -15,6 +15,8 @@ data class CachedTag(
 data class CachedBookmark(
     val path: String,
     val place: String,
+    /** Epoch ms when saved on this phone (or first seen after sign-in); 0 when unknown. */
+    val savedAt: Long = 0L,
 )
 
 /**
@@ -69,7 +71,7 @@ class SqlAccountCache(
             name = account.name,
             refreshedAt = account.refreshed_at,
             tags = queries.tags { path, place, label, createdAt -> CachedTag(path, place, label, createdAt) }.executeAsList(),
-            bookmarks = queries.bookmarks { path, place -> CachedBookmark(path, place) }.executeAsList(),
+            bookmarks = queries.bookmarks { path, place, savedAt -> CachedBookmark(path, place, savedAt) }.executeAsList(),
             otherTags = queries.otherTags().executeAsList().associate { it.path to it.place },
         )
     }
@@ -94,7 +96,7 @@ class SqlAccountCache(
             queries.deleteBookmarks()
             queries.putAccount(account.publicKey, account.name, account.refreshedAt)
             account.tags.forEach { queries.putTag(it.path, it.place, it.label, it.createdAt) }
-            account.bookmarks.forEach { queries.putBookmark(it.path, it.place) }
+            account.bookmarks.forEach { queries.putBookmark(it.path, it.place, it.savedAt) }
             if (otherTagsChanged) {
                 queries.deleteOtherTags()
                 account.otherTags.forEach { (path, place) -> queries.putOtherTag(path, place) }

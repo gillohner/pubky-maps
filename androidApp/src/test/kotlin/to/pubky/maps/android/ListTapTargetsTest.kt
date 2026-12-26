@@ -154,6 +154,9 @@ class ListTapTargetsTest {
                     onRemoveFromList = { _, _, _ -> },
                     onDeleteList = {},
                     onUpdateList = { _, _ -> },
+                    onRemoveMany = { _, onDone -> onDone(true) },
+                    onAddManyToList = { _, _, onDone -> onDone(true) },
+                    onCreateListWithPlaces = { _, _, _, _, onDone -> onDone(true) },
                 )
             }
         val overviewBadges = badges()
@@ -168,10 +171,11 @@ class ListTapTargetsTest {
         // The page's line says once where its rows are kept; a row is marked only where it differs.
         assertEquals(2, overviewBadges)
         assertEquals(3, bookmarkedBadges)
-        // Back, Bookmarked places, New collection, two collections; Back and the five places;
+        // Back, Bookmarked places, New collection, two collections;
+        // Back, Select, Filter field, Sort chip, two kind chips (Café, Park), and the five places;
         // Back, Edit collection, Delete collection, the place row and its Remove icon.
         assertEquals(5, overview)
-        assertEquals(6, bookmarked)
+        assertEquals(11, bookmarked)
         assertEquals(5, collection)
     }
 

@@ -36,6 +36,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
@@ -307,13 +308,20 @@ class ForagingForestsTest {
             assertEquals(1, forestLayer.forestsInCell(foragingCell).size)
             assertNotNull(weatherLayer.forecastOf(foragingCell))
 
-            // Panning back within 1 day uses the cache; after 24 hours it refreshes.
+            // Panning back within 7 days uses the cache; after 7 days it refreshes.
             forestLayer.onCameraIdle(view, 14.0, listOf("https://overpass.example"), online = true)
             runCurrent()
             assertEquals(1, forestCalls)
 
-            advanceTimeBy(24.hours)
+            // First failed cell does not falsely trip ServicePart.Foraging; second failure does.
+            advanceTimeBy(7.days + 1.hours)
             forestFails = true
+            forestLayer.onCameraIdle(view, 14.0, listOf("https://overpass.example"), online = true)
+            runCurrent()
+            assertFalse(forestLayer.state.value.unreachable)
+            assertFalse(ServicePart.Foraging in health.missing.value)
+
+            advanceTimeBy(2.minutes)
             forestLayer.onCameraIdle(view, 14.0, listOf("https://overpass.example"), online = true)
             runCurrent()
             assertTrue(forestLayer.state.value.unreachable)
@@ -332,9 +340,12 @@ class ForagingForestsTest {
             assertFalse(forestLayer.state.value.unreachable)
             assertFalse(ServicePart.Foraging in health.missing.value)
 
-            // Direct tryAgain() after a failure and hide() clear outage and state.
-            advanceTimeBy(24.hours)
+            // Direct tryAgain() after two failures and hide() clear outage and state.
+            advanceTimeBy(7.days + 1.hours)
             forestFails = true
+            forestLayer.onCameraIdle(view, 14.0, listOf("https://overpass.example"), online = true)
+            runCurrent()
+            advanceTimeBy(2.minutes)
             forestLayer.onCameraIdle(view, 14.0, listOf("https://overpass.example"), online = true)
             runCurrent()
             assertTrue(forestLayer.state.value.unreachable)

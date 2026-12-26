@@ -19,6 +19,7 @@ import to.pubky.maps.osm.NoteAnswer
 import to.pubky.maps.osm.NotePage
 import to.pubky.maps.osm.NoteSend
 import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.osm.OsmUser
 import to.pubky.maps.osm.noteCharactersLeft
 
 /**
@@ -135,5 +136,33 @@ class NoteScreenshotTest {
     fun pointPhoneLight() =
         capture("note-point", Device.Phone, dark = false) {
             NotePage(NoteTarget(GeoPoint(47.37689, 8.54169)), "", onTextChange = {}, send = null, onSend = {}, onClose = {})
+        }
+
+    @Test
+    fun signedInPhoneLight() =
+        capture("note-signed-in", Device.Phone, dark = false) {
+            NotePage(
+                target = schober,
+                text = "Closed for good since October, the shop is empty.",
+                onTextChange = {},
+                send = null,
+                onSend = {},
+                onClose = {},
+                osmUser = OsmUser(1L, "AdaMapper"),
+            )
+        }
+
+    @Test
+    fun signedInPhoneDark() =
+        capture("note-signed-in", Device.Phone, dark = true) {
+            NotePage(
+                target = schober,
+                text = "Closed for good since October, the shop is empty.",
+                onTextChange = {},
+                send = null,
+                onSend = {},
+                onClose = {},
+                osmUser = OsmUser(1L, "AdaMapper"),
+            )
         }
 }

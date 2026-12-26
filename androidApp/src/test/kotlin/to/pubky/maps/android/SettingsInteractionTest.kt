@@ -147,6 +147,25 @@ class SettingsInteractionTest {
         compose.onNodeWithText("Reset to defaults").assertExists()
     }
 
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun osmApiServerAssignsDevClientIdByDefault() {
+        openAddServerAndType(ServerDefaults.OSM_DEV_SERVER_URL, Service.OsmApi)
+        assertEquals(ServerDefaults.OSM_DEV_CLIENT_ID, settings.servers[Service.OsmApi].last().oauthClientId)
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun osmApiServerAcceptsExplicitOAuthClientId() {
+        show { onUpdate ->
+            AddServerScreen(Service.OsmApi, settings, onUpdate, onDone = {})
+        }
+        compose.onNode(hasSetTextAction() and hasText("https://")).performTextReplacement("https://osm.example.org")
+        compose.onNodeWithText("OAuth client ID (optional)").performTextReplacement("my-client-id")
+        compose.onNodeWithText("Add").performClick()
+        assertEquals("my-client-id", settings.servers[Service.OsmApi].last().oauthClientId)
+    }
+
     // Add a Pinakes server: the address is asked whether it is a Pinakes first.
 
     private val pinakes = "https://pinakes.example.org"

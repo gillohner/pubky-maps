@@ -25,7 +25,9 @@ CREATE TABLE other_tag (
 
 CREATE TABLE bookmark (
     path TEXT NOT NULL PRIMARY KEY,
-    place TEXT NOT NULL
+    place TEXT NOT NULL,
+    -- epoch milliseconds when saved on this phone or first seen after sign-in; 0 when unknown.
+    saved_at INTEGER NOT NULL DEFAULT 0
 );
 
 -- The web pages the user bookmarked, tagged or collected that Pinakes answered are no place, with when
@@ -83,7 +85,7 @@ bookmarks:
 SELECT * FROM bookmark ORDER BY place;
 
 putBookmark:
-INSERT OR REPLACE INTO bookmark(path, place) VALUES (?, ?);
+INSERT OR REPLACE INTO bookmark(path, place, saved_at) VALUES (?, ?, ?);
 
 deleteAccounts:
 DELETE FROM account;

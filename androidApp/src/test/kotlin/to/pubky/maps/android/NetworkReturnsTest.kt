@@ -393,6 +393,12 @@ class NetworkReturnsTest {
                             remove: Boolean,
                         ) = OwnList("", Kept.Private, "", emptyList(), true)
 
+                        override suspend fun editListMany(
+                            listUri: String,
+                            places: List<String>,
+                            remove: Boolean,
+                        ) = OwnList("", Kept.Private, "", emptyList(), true)
+
                         override suspend fun reviseList(
                             listUri: String,
                             revision: CollectionRevision,

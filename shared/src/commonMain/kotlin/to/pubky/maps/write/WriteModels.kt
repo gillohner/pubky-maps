@@ -252,6 +252,7 @@ sealed interface WriteOp {
     @SerialName("save")
     data class Save(
         override val place: String,
+        val savedAt: Long = 0L,
     ) : WriteOp
 
     @Serializable
@@ -260,7 +261,7 @@ sealed interface WriteOp {
         override val place: String,
     ) : WriteOp
 
-    /** A new list holding [place] (empty string when created without a place), built when the user made it. */
+    /** A new list holding [places] (or [place] for single-place queued writes; empty when created empty). */
     @Serializable
     @SerialName("list_create")
     data class CreateList(
@@ -272,12 +273,32 @@ sealed interface WriteOp {
         val json: String,
         /** The list's description, also inside [json]; here for the list shown before the homeserver has it. */
         val description: String? = null,
-    ) : WriteOp
+        /** Places added at creation when the user creates a collection from several bookmarks. */
+        val places: List<String> = emptyList(),
+    ) : WriteOp {
+        val items: List<String>
+            get() =
+                when {
+                    places.isNotEmpty() -> places
+                    place.isNotEmpty() -> listOf(place)
+                    else -> emptyList()
+                }
+    }
 
     @Serializable
     @SerialName("list_edit")
     data class EditList(
         override val place: String,
+        val list: String,
+        val remove: Boolean,
+    ) : WriteOp
+
+    /** Adds or removes several [places] from [list] in one collection version. */
+    @Serializable
+    @SerialName("list_edit_many")
+    data class EditListMany(
+        override val place: String = "",
+        val places: List<String>,
         val list: String,
         val remove: Boolean,
     ) : WriteOp
@@ -322,6 +343,13 @@ data class WriteTarget(
     val summary: String? = null,
     /** [summary] was taken while Pinakes could not be reached and no card was kept ([KeptSummary.partial]). */
     val summaryPartial: Boolean = false,
+)
+
+/** A bookmarked place selected for a batch action (such as removing several bookmarks). */
+data class BookmarkActionTarget(
+    val kept: Kept,
+    val target: WriteTarget,
+    val savedAt: Long = 0L,
 )
 
 /** What the user wanted to do when the app asked them to sign in first. */

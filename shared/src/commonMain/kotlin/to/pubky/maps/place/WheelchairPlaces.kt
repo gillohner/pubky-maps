@@ -189,13 +189,13 @@ fun interface WheelchairSource {
 class OverpassWheelchair(
     private val client: HttpClient,
     clock: Clock = Clock.System,
-    private val fallback: ServerFallback = ServerFallback(clock),
+    private val fallback: ServerFallback = ServerFallback(clock, backOffOnFailure = true),
 ) : WheelchairSource {
     override suspend fun placesIn(
         servers: List<String>,
         box: GeoBox,
     ): SourceAnswer<List<WheelchairPlace>> =
-        fetchOverpassCell(client, fallback, servers, overpassWheelchairQuery(box), QUERY_TIMEOUT_S) { text ->
+        fetchOverpassCell(client, fallback, servers, box, overpassWheelchairQuery(box), QUERY_TIMEOUT_S) { text ->
             parseOverpassWheelchair(text, box)
         }
 }
@@ -207,27 +207,57 @@ typealias WheelchairLayerState = CellLayerState<WheelchairPlace>
  * Runs the map's wheelchair access layer. When the camera rests at [MIN_ZOOM] or closer with a
  * connection (`online`), the grid cells in view ([cellsOf]) that the phone does not hold are asked
  * of Overpass one at a time, the one nearest the centre first; each answer is drawn as it comes and
- * kept while the app runs (up to [maxCells] cells, each for [maxAge]), so panning back asks nothing.
- * Without a connection or in Offline mode, and while Overpass has not answered a cell yet, the
- * layer draws the wheelchair places kept on the phone ([offline]: downloaded regions and custom
- * offline areas), asking no server and reporting no outage. A cell no server answered online is not
- * asked again for [retryAfter] (or until Try again), and the layer names the outage in [health]
- * while a cell in view has no answer. The places kept also answer [detailsOf], so the page of a
- * place tapped on the layer says its wheelchair access when its card has no OpenStreetMap details.
- * Call it on the main thread.
+ * kept in memory (up to [maxCells] cells, each for [maxAge]) and optional [diskCache], so panning
+ * back or restarting asks nothing. Without a connection or in Offline mode, and while Overpass has
+ * not answered a cell yet, the layer draws cached cells and the wheelchair places kept on the phone
+ * ([offline]: downloaded regions and custom offline areas), asking no server and reporting no outage.
+ * A cell no server answered online backs off exponentially starting at [retryAfter] (until Try
+ * again), and the layer names the outage in [health] after two failed cells in a row while a cell
+ * in view has no answer. The places kept also answer [detailsOf], so the page of a place tapped on
+ * the layer says its wheelchair access when its card has no OpenStreetMap details. Call it on the
+ * main thread.
  */
-class WheelchairLayer(
+class WheelchairLayer internal constructor(
     private val source: WheelchairSource,
     scope: CoroutineScope,
     health: ServiceHealth? = null,
     clock: Clock = Clock.System,
-    maxAge: Duration = 1.days,
+    maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
     retryAfter: Duration = 1.minutes,
     maxCells: Int = MAX_CELLS,
     private val offline: KeptWheelchairPlaces? = null,
+    diskCache: OverpassCellCache<WheelchairPlace>? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
     requestMutex: Mutex? = null,
+    onTryAgain: (suspend () -> Unit)? = null,
 ) : KeptPlaceDetails {
+    constructor(
+        source: WheelchairSource,
+        scope: CoroutineScope,
+        health: ServiceHealth? = null,
+        clock: Clock = Clock.System,
+        maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
+        retryAfter: Duration = 1.minutes,
+        maxCells: Int = MAX_CELLS,
+        offline: KeptWheelchairPlaces? = null,
+        io: CoroutineDispatcher = Dispatchers.IO,
+        requestMutex: Mutex? = null,
+        onTryAgain: (suspend () -> Unit)? = null,
+    ) : this(
+        source = source,
+        scope = scope,
+        health = health,
+        clock = clock,
+        maxAge = maxAge,
+        retryAfter = retryAfter,
+        maxCells = maxCells,
+        offline = offline,
+        diskCache = null,
+        io = io,
+        requestMutex = requestMutex,
+        onTryAgain = onTryAgain,
+    )
+
     private val runner =
         OverpassCellLayer(
             servicePart = ServicePart.Wheelchair,
@@ -240,13 +270,16 @@ class WheelchairLayer(
             maxCells = maxCells,
             minZoom = MIN_ZOOM,
             maxViewCells = MAX_VIEW_CELLS,
+            minFailuresForNotice = 2,
             offline = offline?.let { kept -> { box -> kept.wheelchairIn(box) } },
+            diskCache = diskCache,
             io = io,
             osmOf = WheelchairPlace::osm,
             latOf = WheelchairPlace::lat,
             lonOf = WheelchairPlace::lon,
             detailFactsOf = { mapOf("wheelchair" to it.access.tag) },
             requestMutex = requestMutex,
+            onTryAgain = onTryAgain,
         )
 
     val state: StateFlow<WheelchairLayerState> get() = runner.state

@@ -19,6 +19,7 @@ import to.pubky.maps.BuildConfig
 import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
+import to.pubky.maps.account.EncryptedFileSecretStore
 import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.androidWebPagePlaces
 import to.pubky.maps.account.coreServersForTheRun
@@ -28,9 +29,11 @@ import to.pubky.maps.android.crypto.Ed25519Verifier
 import to.pubky.maps.android.tracks.AndroidTrackReader
 import to.pubky.maps.android.update.startUpdater
 import to.pubky.maps.cache.SqlNotPlacePages
+import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.InMemoryServerConfigRepository
 import to.pubky.maps.config.RUN_SETTINGS_WAIT
 import to.pubky.maps.config.ServerConfigRepository
+import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.androidSettingsRepository
 import to.pubky.maps.config.registerBundledAssets
@@ -40,6 +43,7 @@ import to.pubky.maps.links.MapLinks
 import to.pubky.maps.map.LastMapViewStore
 import to.pubky.maps.map.androidLastMapViewStore
 import to.pubky.maps.net.OfflineMode
+import to.pubky.maps.net.PhoneConnection
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.SqlOfflineDetails
 import to.pubky.maps.offline.SqlOfflinePlaceIndex
@@ -59,12 +63,16 @@ import to.pubky.maps.offline.startOfflinePlaceDetails
 import to.pubky.maps.offline.startOfflinePlaceIndexer
 import to.pubky.maps.offline.startOfflinePubkyPlaces
 import to.pubky.maps.osm.NoteController
+import to.pubky.maps.osm.OsmAccountController
+import to.pubky.maps.osm.OsmAccountUi
+import to.pubky.maps.osm.osmAuthClient
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.TypedPostsInputs
 import to.pubky.maps.place.androidPlaceServices
 import to.pubky.maps.search.PinakesCardShapes
 import to.pubky.maps.search.SearchServices
+import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.androidSearchServices
 import to.pubky.maps.search.openingHours
 import to.pubky.maps.status.ServiceHealth
@@ -130,6 +138,13 @@ class PubkyMapsApplication : Application() {
      */
     private val pinakesShapes = PinakesCardShapes()
 
+    /** Shared Overpass cooldown/backoff across layers, category search and offline area details. */
+    private val overpassFallback =
+        ServerFallback(
+            backOffOnFailure = true,
+            hasNetwork = { PhoneConnection.connected(this).value },
+        )
+
     /**
      * Search and the recent searches, kept while the process lives (rotation keeps the results).
      * Pinakes ranks what the signed-in user's follows referenced higher.
@@ -145,6 +160,7 @@ class PubkyMapsApplication : Application() {
             offline = offlineSources,
             hours = offlineSources.openingHours(),
             pinakesShapes = pinakesShapes,
+            overpassFallback = overpassFallback,
         )
     }
 
@@ -180,6 +196,9 @@ class PubkyMapsApplication : Application() {
             core = core::get,
             findOverturePlace = offlineSources::overturePlace,
             tileUrlRewrite = benchmarkSatelliteRewrite(this),
+            osmAuth = { osmAccount.controller.currentAuth() },
+            onOsmUnauthorized = { token -> osmAccount.controller.onTokenRejected(token) },
+            overpassFallback = overpassFallback,
         )
     }
 
@@ -227,6 +246,12 @@ class PubkyMapsApplication : Application() {
     lateinit var account: AccountUi
         private set
 
+    /** Optional OpenStreetMap OAuth 2 sign-in for map notes (and later OSM updates). */
+    lateinit var osmAccount: OsmAccountUi
+        private set
+
+    private val secrets: EncryptedFileSecretStore by lazy { androidSecretStore(this) }
+
     /** Set once [offlineMaps] exists; MapLibre's threads read it for every request. */
     @Volatile
     private var offlineStarted: OfflineMaps? = null
@@ -241,7 +266,15 @@ class PubkyMapsApplication : Application() {
             offlineStarted = it
             startOfflinePubkyPlaces(this, scope, it, places.data, offlinePubky)
             startOfflinePlaceIndexer(this, scope, it, offlinePlaces)
-            startOfflinePlaceDetails(this, scope, it, settingsRepository.settings, BuildConfig.VERSION_NAME, offlineDetails)
+            startOfflinePlaceDetails(
+                this,
+                scope,
+                it,
+                settingsRepository.settings,
+                BuildConfig.VERSION_NAME,
+                offlineDetails,
+                overpassFallback = overpassFallback,
+            )
         }
     }
 
@@ -315,6 +348,19 @@ class PubkyMapsApplication : Application() {
                 typedPosts = { settingsRepository.settings.value?.typedPosts == true },
                 // Read at each tap; settings are read long before anyone reaches the Account page.
                 passportOrigin = { passportOrigin(settingsRepository.settings.value) },
+                secrets = secrets,
+            )
+        val osmController =
+            OsmAccountController(
+                authClient = osmAuthClient(BuildConfig.VERSION_NAME),
+                secrets = secrets,
+                scope = scope,
+                io = Dispatchers.IO,
+            ).also { it.start() }
+        osmAccount =
+            OsmAccountUi(
+                controller = osmController,
+                activeServer = { (settingsRepository.settings.value ?: AppSettings()).servers[Service.OsmApi].first() },
             )
         writes =
             androidWriteController(
@@ -336,8 +382,14 @@ class PubkyMapsApplication : Application() {
         regions.start()
         followRegionDownloads(this, regions.downloads.state, scope)
         // Writes and notes that wait for a connection are sent as soon as the phone has one: the
-        // homeserver is tried again first (writes wait for it), then the outbox, and the notes.
-        getSystemService(ConnectivityManager::class.java)?.let { registerNetworkReturns(it, ::sendWaitingNow) }
+        // homeserver is tried again first (writes wait for it), then the outbox, and the notes;
+        // transient Overpass error cooldowns from the outage clear at the same time.
+        getSystemService(ConnectivityManager::class.java)?.let {
+            registerNetworkReturns(it) {
+                sendWaitingNow()
+                scope.launch { overpassFallback.clearErrorCooldowns() }
+            }
+        }
     }
 }
 

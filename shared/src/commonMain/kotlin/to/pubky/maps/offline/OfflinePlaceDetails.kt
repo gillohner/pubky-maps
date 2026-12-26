@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.net.OfflineModeGate
@@ -50,9 +51,11 @@ import to.pubky.maps.place.isWheelchairPlaceKind
 import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.place.veganFromFacts
 import to.pubky.maps.place.wheelchairFromFacts
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.UnmappedRegionException
 import to.pubky.maps.search.readSearchTextOrThrow
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
@@ -252,18 +255,23 @@ class OverpassPlaceDetails(
     private val client: HttpClient,
     private val servers: () -> List<String>,
     clock: Clock = Clock.System,
+    private val fallback: ServerFallback = ServerFallback(clock, backOffOnFailure = true),
 ) : PlaceDetailsSource {
-    private val fallback = ServerFallback(clock)
-
     override suspend fun detailsIn(bounds: AreaBounds): SourceAnswer<List<ElementDetails>> {
-        val servers = servers()
+        val tileBox = tileBounds(bounds)
+        CountryLanguages.ensureLoaded()
+        val orderedServers =
+            ServerDefaults.overpassServersForBox(
+                servers(),
+                GeoBox(tileBox.west, tileBox.south, tileBox.east, tileBox.north),
+            )
         var empty = 0
         val answer =
-            fallback.first(servers) { server ->
+            fallback.first(orderedServers) { server ->
                 val text =
                     client.submitFormLimited(
                         server,
-                        parameters { append("data", overpassDetailsQuery(tileBounds(bounds))) },
+                        parameters { append("data", overpassDetailsQuery(tileBox)) },
                         ResponseLimits.OVERPASS_AREA_BYTES,
                     ) { response ->
                         response.readSearchTextOrThrow(ResponseLimits.OVERPASS_AREA_BYTES)
@@ -276,7 +284,9 @@ class OverpassPlaceDetails(
                 details
             }
         // Every server answered, none with an element: the area has no details.
-        if (answer == SourceAnswer.Unreachable && empty == servers.size) return SourceAnswer.Answered(emptyList(), servers.last())
+        if (answer == SourceAnswer.Unreachable && orderedServers.isNotEmpty() && empty == orderedServers.size) {
+            return SourceAnswer.Answered(emptyList(), orderedServers.last())
+        }
         return answer
     }
 }
@@ -285,7 +295,7 @@ class OverpassPlaceDetails(
 private class OverpassCutOff : Exception("The Overpass answer was cut off")
 
 /** A whole Overpass answer with no element: the next server may cover the area. */
-private class OverpassEmpty : Exception("The Overpass answer has no element")
+private class OverpassEmpty : UnmappedRegionException("The Overpass answer has no element")
 
 /** The first cell of the line the query ends with: a complete answer has it last. */
 private const val END_LINE = "end"

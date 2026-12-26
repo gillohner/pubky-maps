@@ -197,9 +197,9 @@ private fun parsePanoramaxFeature(
     val assets = feature["assets"] as? JsonObject
     val thumbnail =
         ((assets?.get("thumb") as? JsonObject)?.string("href") ?: properties.string("geovisio:thumbnail"))
-            ?.takeIf(::isWebAddress)
+            ?.let(::httpLink)
             ?: return null
-    val photo = (assets?.get("sd") as? JsonObject)?.string("href")?.takeIf(::isWebAddress) ?: thumbnail
+    val photo = (assets?.get("sd") as? JsonObject)?.string("href")?.let(::httpLink) ?: thumbnail
     val links = (feature["links"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
     val via = links.firstOrNull { it.string("rel") == "via" }?.string("href")?.let(::originOf)
     val viewer = via ?: origin ?: return null
@@ -232,8 +232,8 @@ private fun parsePanoramaxFeature(
         viewerUrl = "$viewer/#focus=pic&pic=$id",
         author = (producer ?: properties.string("geovisio:producer"))?.trim()?.takeIf { it.isNotEmpty() },
         taken = properties.string("datetime")?.let(::monthOf),
-        licence = properties.string("license"),
-        licenceUrl = links.firstOrNull { it.string("rel") == "license" }?.string("href")?.takeIf(::isWebAddress),
+        licence = properties.string("license")?.trim()?.takeIf { it.isNotEmpty() },
+        licenceUrl = links.firstOrNull { it.string("rel") == "license" }?.string("href")?.let(::httpLink),
         photoUrl = photo,
         // Without its larger copy a 360° photo has only its thumbnail, a crop of its front: shown flat.
         panorama = photo != thumbnail && orientation?.number("field_of_view") == 360.0,
@@ -269,6 +269,9 @@ fun licenceName(licence: String): String {
     val cc = Regex("""CC-([A-Z-]+)-(\d+(?:\.\d+)?)""").matchEntire(licence) ?: return licence
     return "CC ${cc.groupValues[1]} ${cc.groupValues[2]}"
 }
+
+/** Formatted [licenceName] for non-blank [licence] tags, or null when absent or blank. */
+internal fun licenceLabel(licence: String?): String? = licence?.trim()?.takeIf { it.isNotEmpty() }?.let(::licenceName)
 
 /** The place whose street-level photos are shown, and what Panoramax answered for it. */
 data class StreetPhotosState(
@@ -380,15 +383,14 @@ internal fun monthOf(datetime: String): String? {
     return "$month ${match.groupValues[1]}"
 }
 
-/** An http or https address: what the page may load or open, never a file or an app's own scheme. */
-private fun isWebAddress(url: String): Boolean = url.startsWith("https://") || url.startsWith("http://")
-
-/** The scheme, host and port of a web address; null for anything else. */
-internal fun originOf(url: String): String? =
-    runCatching { Url(url) }
+/** The scheme, host and port of a valid web address; null for anything else. */
+internal fun originOf(url: String): String? {
+    val clean = httpLink(url) ?: return null
+    return runCatching { Url(clean) }
         .getOrNull()
-        ?.takeIf { isWebAddress(url) && it.host.isNotEmpty() }
+        ?.takeIf { it.host.isNotEmpty() }
         ?.let { URLBuilder(protocol = it.protocol, host = it.host, port = it.specifiedPort).buildString().trimEnd('/') }
+}
 
 private fun JsonObject.string(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull
 

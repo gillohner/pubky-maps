@@ -40,6 +40,8 @@ import to.pubky.maps.config.SynonymHosts
 import to.pubky.maps.config.ThemeChoice
 import to.pubky.maps.map.MapDataPanel
 import to.pubky.maps.map.MapDataUi
+import to.pubky.maps.osm.OsmAccountSettingsRow
+import to.pubky.maps.osm.OsmAccountState
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.RadioRow
@@ -91,6 +93,8 @@ fun SettingsScreen(
     onInstallUpdate: () -> Unit = {},
     account: AccountState? = null,
     onOpenAccount: () -> Unit = {},
+    osmAccount: OsmAccountState? = null,
+    onOpenOsmAccount: () -> Unit = {},
     recentSearchCount: Int? = null,
     onClearRecentSearches: () -> Unit = {},
     offlineMaps: String? = null,
@@ -152,9 +156,10 @@ fun SettingsScreen(
                         )
                     }
                 }
-                if (account != null) {
-                    item { SectionHeader("Account") }
-                    item { AccountSettingsRow(state = account, onOpen = onOpenAccount) }
+                if (account != null || osmAccount != null) {
+                    item { SectionHeader(if (osmAccount != null) "Accounts" else "Account") }
+                    if (account != null) item { AccountSettingsRow(state = account, onOpen = onOpenAccount) }
+                    if (osmAccount != null) item { OsmAccountSettingsRow(state = osmAccount, onOpen = onOpenOsmAccount) }
                 }
                 item { SectionHeader("Map") }
                 item {

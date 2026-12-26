@@ -89,7 +89,7 @@ internal class AccountLoader(
             val last = known?.takeIf { it.publicKey == publicKey }
             val profile = async { profileMeta(publicKey) }
             val tags = async { tags(last) }
-            val bookmarks = async { bookmarks() }
+            val bookmarks = async { bookmarks(last, startedAt) }
             val meta = profile.await()
             val avatar = resolveAvatar(publicKey, meta.image)
             val read = tags.await()
@@ -298,10 +298,18 @@ internal class AccountLoader(
         val complete: Boolean,
     )
 
-    private suspend fun bookmarks(): List<CachedBookmark> =
-        pages(MAX_ITEMS) { core.listBookmarks(it) }
-            .map { CachedBookmark(path = it.path, place = it.place) }
-            .sortedBy { it.place }
+    private suspend fun bookmarks(
+        last: CachedAccount?,
+        startedAt: Long,
+    ): List<CachedBookmark> {
+        val previous = last?.bookmarks?.associateBy({ it.path }, { it.savedAt }).orEmpty()
+        val synced = last?.refreshedAt != null
+        return pages(MAX_ITEMS) { core.listBookmarks(it) }
+            .map {
+                val savedAt = previous[it.path] ?: if (synced) startedAt else 0L
+                CachedBookmark(path = it.path, place = it.place, savedAt = savedAt)
+            }.sortedBy { it.place }
+    }
 
     /** The items of a listing, at most [max] of them. */
     private suspend fun <T> pages(

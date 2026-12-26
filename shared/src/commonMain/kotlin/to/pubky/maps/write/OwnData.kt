@@ -28,6 +28,8 @@ data class SavedEntry(
     val pointPage: Boolean = false,
     /** What and where it is ("Café · Napfgasse 4, 8001 Zürich"), as its page said; null when this phone does not know. */
     val summary: String? = null,
+    /** Epoch ms when saved on this phone (or first seen after sign-in); 0 when unknown. */
+    val savedAt: Long = 0L,
 )
 
 /** A post or photo written on this phone, until the place page's next load from Nexus has it. */
@@ -225,7 +227,14 @@ internal fun ownData(
     phone.saved.forEach {
         val place = normalize(it.place)
         saved["phone|$place"] =
-            SavedEntry(place, Kept.Phone, it.name, point = it.point ?: geoLinkPoint(it.place), summary = it.summary)
+            SavedEntry(
+                place = place,
+                kept = Kept.Phone,
+                name = it.name,
+                point = it.point ?: geoLinkPoint(it.place),
+                summary = it.summary,
+                savedAt = it.savedAt,
+            )
     }
     phone.lists.forEach {
         ownLists[it.uri] =
@@ -243,7 +252,14 @@ internal fun ownData(
         cached.bookmarks.forEach { bookmark ->
             val place = normalize(bookmark.place)
             saved["home|$place"] =
-                SavedEntry(place, Kept.Private, named[place], point = pointOf(place, points), summary = summaries[place])
+                SavedEntry(
+                    place = place,
+                    kept = Kept.Private,
+                    name = named[place],
+                    point = pointOf(place, points),
+                    summary = summaries[place],
+                    savedAt = bookmark.savedAt,
+                )
         }
         lists.forEach {
             ownLists[it.uri] =
@@ -287,7 +303,7 @@ internal fun ownData(
                 }
 
                 // Lists sent are stored as the homeserver returned them (in [lists]).
-                op is WriteOp.CreateList || op is WriteOp.EditList || op is WriteOp.ReviseList -> {}
+                op is WriteOp.CreateList || op is WriteOp.EditList || op is WriteOp.EditListMany || op is WriteOp.ReviseList -> {}
 
                 !reflected -> {
                     apply(op, pending = false, tags, saved, ownLists, named, points, summaries, normalize)
@@ -382,7 +398,15 @@ private fun apply(
 
         is WriteOp.Save -> {
             saved["home|$place"] =
-                SavedEntry(place, Kept.Private, named[place], pending, pointOf(place, points), summary = summaries[place])
+                SavedEntry(
+                    place = place,
+                    kept = Kept.Private,
+                    name = named[place],
+                    pending = pending,
+                    point = pointOf(place, points),
+                    summary = summaries[place],
+                    savedAt = op.savedAt,
+                )
         }
 
         is WriteOp.Unsave -> {
@@ -395,7 +419,7 @@ private fun apply(
                     op.uri,
                     if (op.private) Kept.Private else Kept.Public,
                     op.name,
-                    if (op.place.isEmpty()) emptyList() else listOf(place),
+                    op.items.map(normalize),
                     pending = pending,
                     description = op.description,
                 )
@@ -405,6 +429,15 @@ private fun apply(
             val list = lists[op.list] ?: return
             val items = if (op.remove) list.items.filterNot { normalize(it) == place } else (list.items + place).distinct()
             val notes = if (op.remove) list.notes - place else list.notes
+            lists[op.list] = list.copy(items = items, notes = notes, pending = list.pending || pending)
+        }
+
+        is WriteOp.EditListMany -> {
+            val list = lists[op.list] ?: return
+            val targets = op.places.map(normalize)
+            val targetSet = targets.toSet()
+            val items = if (op.remove) list.items.filterNot { normalize(it) in targetSet } else (list.items + targets).distinct()
+            val notes = if (op.remove) list.notes - targetSet else list.notes
             lists[op.list] = list.copy(items = items, notes = notes, pending = list.pending || pending)
         }
 

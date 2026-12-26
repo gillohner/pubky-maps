@@ -98,8 +98,8 @@ internal val Service.description: String
             }
 
             Service.OsmApi -> {
-                "OpenStreetMap API servers: the map problems you report, as public notes without your name. " +
-                    "They learn each note and where it is."
+                "OpenStreetMap API servers: the map problems you report as notes (anonymous unless you sign in to " +
+                    "OpenStreetMap and leave Stay anonymous off). They learn each note and where it is."
             }
 
             Service.Panoramax -> {

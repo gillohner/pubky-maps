@@ -66,8 +66,9 @@ made is in [docs/decisions/](decisions/README.md).
 
 ## What it does not do
 
-- **No OpenStreetMap editing.** A map problem goes out as an anonymous note
-  ([Map notes](features/map-notes.md)).
+- **No OpenStreetMap editing.** A map problem goes out as a note—anonymously by default, or
+  under your OpenStreetMap account when signed in ([Map notes](features/map-notes.md),
+  [OpenStreetMap account](features/osm-account.md)).
 - **No live location sharing and no location history.**
 - **No analytics or crash reporting.** What each server learns is listed in
   [Privacy](features/privacy.md#what-servers-learn).

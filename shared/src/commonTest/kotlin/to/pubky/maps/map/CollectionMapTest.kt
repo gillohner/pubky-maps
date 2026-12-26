@@ -2,7 +2,9 @@ package to.pubky.maps.map
 
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.links.GeoPoint
@@ -242,5 +244,21 @@ class CollectionMapTest {
                 openCardPoint = schober to point,
             ),
         )
+    }
+
+    @Test
+    fun collectionFitPaddingClearsSearchBarSafeAreaNoticeAndTopPin() {
+        val phone = collectionFitPadding(DpSize(412.dp, 915.dp), safeTop = 48.dp)
+        assertTrue(phone.top >= 48.dp + 16.dp + 56.dp + 28.dp)
+
+        val withNotice = collectionFitPadding(DpSize(412.dp, 915.dp), roomTop = 180.dp, safeTop = 48.dp)
+        assertTrue(withNotice.top >= 180.dp + 28.dp)
+
+        val tablet = collectionFitPadding(DpSize(1280.dp, 800.dp), safeTop = 32.dp)
+        assertTrue(tablet.left > 300.dp)
+        assertTrue(tablet.top >= 32.dp + 16.dp + 56.dp + 28.dp)
+
+        val shortPhone = collectionFitPadding(DpSize(412.dp, 480.dp), safeTop = 48.dp)
+        assertTrue(shortPhone.top + shortPhone.bottom < 480.dp)
     }
 }

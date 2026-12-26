@@ -1154,6 +1154,7 @@ class SearchController(
         // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone.
         val pinakesOnly = current.asksPinakesOnly(text)
         val category = if (pinakesOnly) null else searchCategoryOf(text, languagesFor(area))
+        if (category != null) search.resetOverpassErrors()
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
         val photonAnswers =
             SourceAnswers<PhotonPlace>(

@@ -34,6 +34,7 @@ import to.pubky.maps.osm.NotePage
 import to.pubky.maps.osm.NoteRoute
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.osm.OsmNotes
+import to.pubky.maps.osm.OsmUser
 import to.pubky.maps.osm.WaitingNote
 import to.pubky.maps.osm.noteCharactersLeft
 import to.pubky.maps.place.PlacePageActions
@@ -58,12 +59,20 @@ class NotePageTest {
         private val hold: CompletableDeferred<Unit>? = null,
     ) : OsmNotes {
         val sent = ArrayList<Pair<NoteTarget, String>>()
+        val signedIns = ArrayList<Boolean>()
 
         override suspend fun create(
             target: NoteTarget,
             text: String,
+        ): NoteAnswer = create(target, text, signedIn = false)
+
+        override suspend fun create(
+            target: NoteTarget,
+            text: String,
+            signedIn: Boolean,
         ): NoteAnswer {
             sent += target to text
+            signedIns += signedIn
             hold?.await()
             return answer
         }
@@ -364,5 +373,42 @@ class NotePageTest {
     fun aPlacePageWithoutNotesHasNoReportButton() {
         compose.setContent { PubkyMapsTheme { PlacePanel(page, context, actions(null)) } }
         compose.onNodeWithText("Report a map problem").assertDoesNotExist()
+    }
+
+    @Test
+    fun signedInNotePageLetsUserStayAnonymous() {
+        val notes = FakeNotes(NoteAnswer.Sent)
+        val osmUser = OsmUser(1L, "AdaMapper")
+        compose.setContent {
+            PubkyMapsTheme {
+                NoteRoute(NoteController(notes, CoroutineScope(Dispatchers.Unconfined)), schober, onClose = {}, osmUser = osmUser)
+            }
+        }
+        compose
+            .onNodeWithText("Anyone can read it on OpenStreetMap, under your name (AdaMapper) for good, at 47.3722, 8.5446.")
+            .assertExists()
+        compose.onNodeWithText("Stay anonymous").performClick()
+        compose
+            .onNodeWithText("Anyone can read it on OpenStreetMap. It goes without your name, at 47.3722, 8.5446.")
+            .assertExists()
+        compose.onNodeWithText("What is wrong or missing?").performTextInput("Closed.")
+        compose.onNodeWithText("Send").performClick()
+        assertEquals(listOf(false), notes.signedIns)
+    }
+
+    @Test
+    fun signedInNotePageSendsUnderAccountByDefault() {
+        val signedNotes = FakeNotes(NoteAnswer.Sent)
+        val signedInController = NoteController(signedNotes, CoroutineScope(Dispatchers.Unconfined))
+        compose.setContent {
+            PubkyMapsTheme {
+                NoteRoute(signedInController, schober, onClose = {}, osmUser = OsmUser(1L, "AdaMapper"))
+            }
+        }
+        compose.onNodeWithText("What is wrong or missing?").performTextInput("New hours.")
+        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithText("Thank you, your note is on the map").assertExists()
+        assertEquals(listOf(true), signedNotes.signedIns)
+        assertEquals(listOf(schober to "New hours."), signedNotes.sent)
     }
 }

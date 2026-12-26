@@ -1,0 +1,412 @@
+package to.pubky.maps.osm
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import to.pubky.maps.account.SecretStore
+import to.pubky.maps.config.ServerEntry
+import kotlin.concurrent.Volatile
+
+/** What the UI shows for the user's OpenStreetMap account. Never holds the OAuth access token. */
+sealed interface OsmAccountState {
+    /** Reading any saved OpenStreetMap sign-in from the phone. */
+    data object Loading : OsmAccountState
+
+    /** Not signed in. [notice] says why the last sign-in or sign-out needs attention. */
+    data class SignedOut(
+        val notice: String? = null,
+    ) : OsmAccountState
+
+    /** Waiting for the user to approve OAuth 2 in the browser tab. */
+    data class SigningIn(
+        val authorizeUrl: String,
+        val serverName: String,
+        val serverUrl: String,
+    ) : OsmAccountState {
+        override fun toString(): String = "SigningIn(authorizeUrl=<redacted>, serverName=$serverName, serverUrl=$serverUrl)"
+    }
+
+    /** Signed in on [serverUrl] as [user]. */
+    data class SignedIn(
+        val user: OsmUser,
+        val serverName: String,
+        val serverUrl: String,
+        val refreshing: Boolean = false,
+        val signingOut: Boolean = false,
+    ) : OsmAccountState
+}
+
+/** Bearer credentials used by [HttpOsmNotes] for a matching [serverUrl]; [toString] is redacted. */
+data class OsmNoteAuth(
+    val serverUrl: String,
+    val accessToken: String,
+) {
+    override fun toString(): String = "OsmNoteAuth(serverUrl=$serverUrl, accessToken=<redacted>)"
+}
+
+private const val OSM_SESSION_ENDED = "Your OpenStreetMap sign-in ended. Please sign in again."
+private const val OSM_NOT_REVOKED =
+    "Signed out on this phone. The sign-in could not be revoked on OpenStreetMap; you can revoke it in your OpenStreetMap account settings."
+private const val OSM_FALLBACK_NAME = "OpenStreetMap user"
+
+/**
+ * Manages the optional OpenStreetMap OAuth 2 sign-in: PKCE S256 in a browser tab, token exchange,
+ * encrypted storage in [SecretStore], user profile details, and revocation on sign-out.
+ *
+ * State changes run in order on a single queue so callbacks, sign-out and 401 token rejections never
+ * interleave. Access tokens stay inside the controller and [SecretStore]; [state] never exposes them.
+ */
+class OsmAccountController(
+    private val authClient: OsmAuthClient,
+    private val secrets: SecretStore,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher = Dispatchers.Default,
+    private val createVerifier: () -> String = ::generatePkceVerifier,
+    private val createState: () -> String = ::generateOAuthState,
+) {
+    private val mutableState = MutableStateFlow<OsmAccountState>(OsmAccountState.Loading)
+    val state: StateFlow<OsmAccountState> = mutableState.asStateFlow()
+
+    private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val restored = CompletableDeferred<Unit>()
+
+    @Volatile
+    private var credentials: OsmCredentials? = null
+    private var pending: PendingOsmSignIn? = null
+
+    init {
+        scope.launch {
+            for (action in actions) {
+                try {
+                    action()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") e: Exception,
+                ) {
+                    handleFailure(e)
+                }
+            }
+        }
+    }
+
+    /** Restores any saved OpenStreetMap session or pending OAuth flow from [SecretStore]. */
+    fun start() {
+        enqueue {
+            try {
+                val savedSession = io { secrets.read(SecretStore.OSM_SESSION) }?.let(::decodeOsmCredentials)
+                if (savedSession != null) {
+                    credentials = savedSession
+                    pending = null
+                    io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+                    mutableState.value =
+                        OsmAccountState.SignedIn(
+                            user = savedSession.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
+                            serverName = savedSession.serverName,
+                            serverUrl = savedSession.serverUrl,
+                        )
+                    restored.complete(Unit)
+                    if (savedSession.user == null) {
+                        refreshStoredUser(savedSession)
+                    }
+                    return@enqueue
+                }
+                val savedPending = io { secrets.read(SecretStore.OSM_PENDING_SIGN_IN) }?.let(::decodePendingOsmSignIn)
+                if (savedPending != null) {
+                    pending = savedPending
+                    val url = authorizeUrl(savedPending)
+                    mutableState.value = OsmAccountState.SigningIn(url, savedPending.serverName, savedPending.serverUrl)
+                } else {
+                    mutableState.value = OsmAccountState.SignedOut()
+                }
+            } finally {
+                if (!restored.isCompleted) restored.complete(Unit)
+            }
+        }
+    }
+
+    /** Starts an OAuth 2 PKCE flow for [server] and returns the authorize URL, or null when unconfigured. */
+    suspend fun signIn(server: ServerEntry): String? {
+        val clientId = server.oauthClientId?.trim()?.ifEmpty { null } ?: return null
+        val result = CompletableDeferred<String?>()
+        enqueue {
+            try {
+                restored.await()
+                if (credentials != null) return@enqueue
+                val running = pending
+                if (running != null) {
+                    val url = authorizeUrl(running)
+                    mutableState.value = OsmAccountState.SigningIn(url, running.serverName, running.serverUrl)
+                    result.complete(url)
+                    return@enqueue
+                }
+                val verifier = createVerifier()
+                val stateNonce = createState()
+                val flow = PendingOsmSignIn(server.url, server.name, clientId, stateNonce, verifier)
+                io { secrets.write(SecretStore.OSM_PENDING_SIGN_IN, encodePendingOsmSignIn(flow)) }
+                pending = flow
+                val url = authorizeUrl(flow)
+                mutableState.value = OsmAccountState.SigningIn(url, server.name, server.url)
+                result.complete(url)
+            } finally {
+                if (!result.isCompleted) result.complete(null)
+            }
+        }
+        return result.await()
+    }
+
+    /** Cancels a running sign-in flow and clears its saved PKCE verifier. */
+    fun cancelSignIn() {
+        enqueue {
+            pending = null
+            io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+            if (credentials == null) mutableState.value = OsmAccountState.SignedOut()
+        }
+    }
+
+    /**
+     * Completes or rejects the `pubkymaps://osm?...` OAuth 2 callback. Calls [onMatched] only when
+     * the link carries the `state` of the running sign-in flow; stray, incomplete, or mismatched
+     * callbacks leave any running flow untouched.
+     */
+    fun onCallback(
+        url: String,
+        onMatched: () -> Unit = {},
+    ) {
+        enqueue {
+            restored.await()
+            val currentCredentials = credentials
+            val flow = pending ?: io { secrets.read(SecretStore.OSM_PENDING_SIGN_IN) }?.let(::decodePendingOsmSignIn)
+            if (currentCredentials != null || flow == null) return@enqueue
+            when (val parsed = parseOsmCallback(url)) {
+                is OsmCallback.Error -> {
+                    if (parsed.state != flow.state) return@enqueue
+                    onMatched()
+                    pending = null
+                    io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+                    val message =
+                        if (parsed.error == "access_denied") {
+                            "Sign-in was cancelled."
+                        } else {
+                            "OpenStreetMap did not complete the sign-in."
+                        }
+                    mutableState.value = OsmAccountState.SignedOut(message)
+                }
+
+                OsmCallback.Invalid -> {}
+
+                is OsmCallback.Code -> {
+                    if (parsed.state != flow.state) return@enqueue
+                    onMatched()
+                    pending = null
+                    io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+                    val tokenResult =
+                        withContext(io) {
+                            authClient.exchangeCode(flow.serverUrl, flow.clientId, parsed.code, flow.codeVerifier)
+                        }
+                    when (tokenResult) {
+                        is OsmTokenResult.Token -> {
+                            val userResult =
+                                withContext(io) { authClient.fetchUser(flow.serverUrl, tokenResult.accessToken) }
+                            if (userResult == OsmUserResult.Unauthorized) {
+                                mutableState.value = OsmAccountState.SignedOut(OSM_SESSION_ENDED)
+                                return@enqueue
+                            }
+                            val user = (userResult as? OsmUserResult.User)?.user
+                            val stored =
+                                OsmCredentials(
+                                    serverUrl = flow.serverUrl,
+                                    serverName = flow.serverName,
+                                    clientId = flow.clientId,
+                                    accessToken = tokenResult.accessToken,
+                                    user = user,
+                                )
+                            io { secrets.write(SecretStore.OSM_SESSION, encodeOsmCredentials(stored)) }
+                            credentials = stored
+                            mutableState.value =
+                                OsmAccountState.SignedIn(
+                                    user = user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
+                                    serverName = stored.serverName,
+                                    serverUrl = stored.serverUrl,
+                                )
+                        }
+
+                        is OsmTokenResult.Refused -> {
+                            mutableState.value =
+                                OsmAccountState.SignedOut("OpenStreetMap could not complete the sign-in: ${tokenResult.reason}.")
+                        }
+
+                        OsmTokenResult.Unreachable -> {
+                            mutableState.value =
+                                OsmAccountState.SignedOut(
+                                    "Could not reach OpenStreetMap to finish signing in. Check your connection and try again.",
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Refreshes the signed-in user's OpenStreetMap profile name and detects revoked tokens. */
+    fun refresh() {
+        enqueue {
+            val current = credentials ?: return@enqueue
+            val shown = mutableState.value as? OsmAccountState.SignedIn ?: return@enqueue
+            if (shown.signingOut || shown.refreshing) return@enqueue
+            mutableState.value = shown.copy(refreshing = true)
+            refreshStoredUser(current)
+        }
+    }
+
+    /** Revokes the OAuth 2 token (best effort), clears [SecretStore], and runs [afterSignedOut]. */
+    fun signOut(afterSignedOut: () -> Unit = {}) {
+        enqueue {
+            val current = credentials
+            if (current == null) {
+                pending = null
+                io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+                afterSignedOut()
+                mutableState.value = OsmAccountState.SignedOut()
+                return@enqueue
+            }
+            mutableState.value =
+                OsmAccountState.SignedIn(
+                    user = current.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
+                    serverName = current.serverName,
+                    serverUrl = current.serverUrl,
+                    signingOut = true,
+                )
+            val revoked =
+                withContext(io) {
+                    authClient.revokeToken(current.serverUrl, current.clientId, current.accessToken)
+                }
+            credentials = null
+            pending = null
+            io {
+                secrets.delete(SecretStore.OSM_SESSION)
+                secrets.delete(SecretStore.OSM_PENDING_SIGN_IN)
+            }
+            afterSignedOut()
+            mutableState.value = OsmAccountState.SignedOut(notice = if (revoked) null else OSM_NOT_REVOKED)
+        }
+    }
+
+    /** Returns the current bearer credentials once startup restore has finished, or null when signed out. */
+    suspend fun currentAuth(): OsmNoteAuth? {
+        restored.await()
+        val active = credentials ?: return null
+        val shown = mutableState.value as? OsmAccountState.SignedIn
+        if (shown?.signingOut == true) return null
+        return OsmNoteAuth(active.serverUrl, active.accessToken)
+    }
+
+    /** Clears the stored session if [rejectedToken] matches the active session (e.g. HTTP 401 from OSM). */
+    fun onTokenRejected(rejectedToken: String) {
+        enqueue {
+            val current = credentials ?: return@enqueue
+            if (current.accessToken != rejectedToken) return@enqueue
+            credentials = null
+            io { secrets.delete(SecretStore.OSM_SESSION) }
+            mutableState.value = OsmAccountState.SignedOut(OSM_SESSION_ENDED)
+        }
+    }
+
+    private suspend fun refreshStoredUser(current: OsmCredentials) {
+        val result = withContext(io) { authClient.fetchUser(current.serverUrl, current.accessToken) }
+        if (credentials?.accessToken != current.accessToken) return
+        when (result) {
+            is OsmUserResult.User -> {
+                val updated = current.copy(user = result.user)
+                io { secrets.write(SecretStore.OSM_SESSION, encodeOsmCredentials(updated)) }
+                credentials = updated
+                mutableState.value = OsmAccountState.SignedIn(result.user, updated.serverName, updated.serverUrl)
+            }
+
+            OsmUserResult.Unauthorized -> {
+                credentials = null
+                io { secrets.delete(SecretStore.OSM_SESSION) }
+                mutableState.value = OsmAccountState.SignedOut(OSM_SESSION_ENDED)
+            }
+
+            OsmUserResult.Failed, OsmUserResult.Unreachable -> {
+                mutableState.value =
+                    OsmAccountState.SignedIn(
+                        user = current.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
+                        serverName = current.serverName,
+                        serverUrl = current.serverUrl,
+                    )
+            }
+        }
+    }
+
+    private fun handleFailure(e: Exception) {
+        val what = e::class.simpleName ?: "error"
+        when (state.value) {
+            OsmAccountState.Loading -> {
+                restored.complete(Unit)
+                mutableState.value = OsmAccountState.SignedOut("Saved OpenStreetMap sign-in could not be read ($what).")
+            }
+
+            is OsmAccountState.SigningIn, is OsmAccountState.SignedOut -> {
+                pending = null
+                mutableState.value = OsmAccountState.SignedOut("OpenStreetMap sign-in could not be saved ($what).")
+            }
+
+            is OsmAccountState.SignedIn -> {
+                val current = credentials
+                if (current == null) {
+                    mutableState.value = OsmAccountState.SignedOut()
+                } else {
+                    mutableState.value =
+                        OsmAccountState.SignedIn(
+                            user = current.user ?: OsmUser(displayName = OSM_FALLBACK_NAME),
+                            serverName = current.serverName,
+                            serverUrl = current.serverUrl,
+                        )
+                }
+            }
+        }
+    }
+
+    private fun authorizeUrl(flow: PendingOsmSignIn): String =
+        osmAuthorizeUrl(
+            serverUrl = flow.serverUrl,
+            clientId = flow.clientId,
+            state = flow.state,
+            codeChallenge = pkceS256Challenge(flow.codeVerifier),
+        )
+
+    private fun enqueue(action: suspend () -> Unit) {
+        actions.trySend(action)
+    }
+
+    private suspend fun <T> io(block: suspend () -> T): T = withContext(io) { block() }
+}
+
+/** UI holder for OpenStreetMap sign-in, including bringing the OSM account page back on callback. */
+class OsmAccountUi(
+    val controller: OsmAccountController,
+    val activeServer: () -> ServerEntry,
+) {
+    private val show = MutableStateFlow(false)
+
+    /** True after `pubkymaps://osm` returns to the app if the screen was left behind. */
+    val showAccount: StateFlow<Boolean> = show.asStateFlow()
+
+    fun onCallback(url: String) {
+        controller.onCallback(url) { show.value = true }
+    }
+
+    fun accountShown() {
+        show.value = false
+    }
+}

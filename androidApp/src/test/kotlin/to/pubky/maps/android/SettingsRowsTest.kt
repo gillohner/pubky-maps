@@ -31,6 +31,8 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.AppInfo
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.osm.OsmAccountState
+import to.pubky.maps.osm.OsmUser
 import to.pubky.maps.settings.SettingsScreen
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.update.UpdateChannel
@@ -53,7 +55,10 @@ class SettingsRowsTest {
     private val opened = mutableListOf<String>()
 
     @Composable
-    private fun Settings(recentSearches: Int = 12) {
+    private fun Settings(
+        recentSearches: Int = 12,
+        osmAccount: OsmAccountState? = null,
+    ) {
         PubkyMapsTheme {
             SettingsScreen(
                 appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
@@ -73,6 +78,8 @@ class SettingsRowsTest {
                         dialog = null,
                     ),
                 account = AccountState.SignedOut(),
+                osmAccount = osmAccount,
+                onOpenOsmAccount = { opened += "osm account" },
                 recentSearchCount = recentSearches,
                 offlineMaps = "2 areas on this phone",
                 onOpenOfflineMaps = { opened += "offline maps" },
@@ -92,6 +99,17 @@ class SettingsRowsTest {
         compose.setContent { Settings() }
         val titles = compose.onAllNodes(isHeading()).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].joinToString() }
         assertEquals(listOf("Account", "Map", "Privacy", "Local rules", "Servers", "About"), titles)
+    }
+
+    @Test
+    fun accountsGroupIncludesOpenStreetMapWhenProvided() {
+        compose.setContent {
+            Settings(osmAccount = OsmAccountState.SignedIn(OsmUser(1L, "AdaMapper"), "OpenStreetMap", "https://api.openstreetmap.org"))
+        }
+        val titles = compose.onAllNodes(isHeading()).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].joinToString() }
+        assertEquals(listOf("Accounts", "Map", "Privacy", "Local rules", "Servers", "About"), titles)
+        compose.onNodeWithText("AdaMapper").performClick()
+        assertEquals(listOf("osm account"), opened)
     }
 
     @Test

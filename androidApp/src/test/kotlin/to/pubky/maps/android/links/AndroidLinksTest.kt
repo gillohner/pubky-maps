@@ -47,6 +47,12 @@ class AndroidLinksTest {
     fun ringReturnsGoToTheAccountAndMapLinksToTheMap() {
         val ring = Intent(Intent.ACTION_VIEW, Uri.parse("pubkymaps://auth/success?nonce=abc"))
         assertEquals(IncomingIntent.RingReturn("pubkymaps://auth/success?nonce=abc"), ring.incoming())
+        val osm = Intent(Intent.ACTION_VIEW, Uri.parse("pubkymaps://osm?code=c1&state=s1"))
+        assertEquals(IncomingIntent.OsmReturn("pubkymaps://osm?code=c1&state=s1"), osm.incoming())
+        assertTrue(
+            "manifest handles pubkymaps://osm",
+            appTakes(osm.addCategory(Intent.CATEGORY_DEFAULT).addCategory(Intent.CATEGORY_BROWSABLE)),
+        )
         val link = Intent(Intent.ACTION_VIEW, Uri.parse("geo:47.37,8.54"))
         assertEquals(IncomingIntent.MapLink("geo:47.37,8.54"), link.incoming())
         // Reopened from Recents, the task replays the intent that started it: already handled.

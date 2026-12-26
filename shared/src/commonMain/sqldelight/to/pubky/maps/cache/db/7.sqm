@@ -1,0 +1,3 @@
+-- Version 8: remember when each bookmark was saved on this phone or discovered after sign-in, for Newest sort.
+
+ALTER TABLE bookmark ADD COLUMN saved_at INTEGER NOT NULL DEFAULT 0;

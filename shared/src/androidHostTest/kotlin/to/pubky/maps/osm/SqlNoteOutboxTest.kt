@@ -32,20 +32,64 @@ class SqlNoteOutboxTest {
         val schober = NoteTarget(GeoPoint(47.3722, 8.5446), "Conditorei Schober", OsmId(OsmType.Way, 270803095))
         val pin = NoteTarget(GeoPoint(-33.8568, 151.2153))
         open(create = true).apply {
-            put(WaitingNote("b", pin, "A bench is missing here.", 20))
-            put(WaitingNote("a", schober, "Closed for good.", 10))
+            put(WaitingNote("b", pin, "A bench is missing here.", 20, signedIn = true))
+            put(WaitingNote("a", schober, "Closed for good.", 10, signedIn = false))
             put(WaitingNote("c", schober, "Gone.", 30))
             delete("c")
             setOnItsWay("b", true)
         }
         assertEquals(
             listOf(
-                WaitingNote("a", schober, "Closed for good.", 10),
-                WaitingNote("b", pin, "A bench is missing here.", 20, onItsWay = true),
+                WaitingNote("a", schober, "Closed for good.", 10, signedIn = false),
+                WaitingNote("b", pin, "A bench is missing here.", 20, onItsWay = true, signedIn = true),
             ),
             open(create = false).waiting(),
         )
         open(create = false).setOnItsWay("b", false)
         assertEquals(listOf(false, false), open(create = false).waiting().map { it.onItsWay })
+        open(create = false).apply {
+            put(WaitingNote("d", pin, "In flight signed-in note.", 40, signedIn = true))
+            deleteSignedIn(exceptId = "d")
+        }
+        assertEquals(listOf("a", "d"), open(create = false).waiting().map { it.id })
+        open(create = false).deleteSignedIn()
+        assertEquals(listOf("a"), open(create = false).waiting().map { it.id })
+    }
+
+    @Test
+    fun v1DatabaseMigratesToV2KeepingExistingNotesAsAnonymous() {
+        val dbFile = File(dir, "legacy-note-outbox.db")
+        val legacyDriver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        legacyDriver.execute(
+            null,
+            """
+            CREATE TABLE waiting_note (
+                id TEXT NOT NULL PRIMARY KEY,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                name TEXT,
+                osm TEXT,
+                body TEXT NOT NULL,
+                written_at INTEGER NOT NULL,
+                on_its_way INTEGER NOT NULL DEFAULT 0
+            );
+            """.trimIndent(),
+            0,
+        )
+        legacyDriver.execute(
+            null,
+            "INSERT INTO waiting_note(id, lat, lon, name, osm, body, written_at, on_its_way) VALUES ('v1', 47.37, 8.54, 'Café', NULL, 'Old', 100, 0);",
+            0,
+        )
+        legacyDriver.execute(null, "PRAGMA user_version = 1;", 0)
+        legacyDriver.close()
+
+        val upgradedDriver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        NoteOutboxDatabase.Schema.migrate(upgradedDriver, 1, NoteOutboxDatabase.Schema.version)
+        val outbox = SqlNoteOutbox(upgradedDriver)
+        val migrated = outbox.waiting().single()
+        assertEquals("v1", migrated.id)
+        assertEquals(false, migrated.signedIn)
+        upgradedDriver.close()
     }
 }

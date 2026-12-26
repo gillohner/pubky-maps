@@ -101,6 +101,11 @@ private val BaselineSaver: Saver<CollectionBaseline, Any> =
                     add(k)
                     add(v)
                 }
+                add(b.names.size)
+                b.names.forEach { (k, v) ->
+                    add(k)
+                    add(v)
+                }
             }
         },
         restore = { raw ->
@@ -118,7 +123,16 @@ private val BaselineSaver: Saver<CollectionBaseline, Any> =
                         put(k, v)
                     }
                 }
-            CollectionBaseline(name, description, items, notes)
+            val nameCount = raw[i++] as Int
+            val names =
+                buildMap {
+                    repeat(nameCount) {
+                        val k = raw[i++] as String
+                        val v = raw[i++] as String
+                        put(k, v)
+                    }
+                }
+            CollectionBaseline(name, description, items, notes, names)
         },
     )
 
@@ -128,6 +142,7 @@ internal data class CollectionBaseline(
     val description: String?,
     val items: List<String>,
     val notes: Map<String, String>,
+    val names: Map<String, String> = emptyMap(),
 )
 
 /** Builds the minimal [CollectionRevision] between [baseline] and the editor's current state. */
@@ -174,19 +189,23 @@ internal fun EditCollectionPage(
         rememberSaveable(list.uri, stateSaver = BaselineSaver) {
             mutableStateOf(
                 CollectionBaseline(
-                    name = list.name,
-                    description = list.description,
+                    name = listName(list.name) ?: list.name,
+                    description = listDescription(list.description),
                     items = list.items,
-                    notes = list.notes,
+                    notes = list.notes.mapValues { listItemNote(it.value).orEmpty() }.filterValues { it.isNotEmpty() },
+                    names =
+                        list.items
+                            .mapNotNull { place -> (list.names[place] ?: state.names[place])?.let { place to it } }
+                            .toMap(),
                 ),
             )
         }.value
-    var name by rememberSaveable(list.uri) { mutableStateOf(baseline.name) }
-    var description by rememberSaveable(list.uri) { mutableStateOf(baseline.description.orEmpty()) }
+    var name by rememberSaveable(list.uri) { mutableStateOf(list.name) }
+    var description by rememberSaveable(list.uri) { mutableStateOf(list.description.orEmpty()) }
     var entries by rememberSaveable(list.uri, stateSaver = EntriesSaver) {
         mutableStateOf(
             baseline.items.mapIndexed { index, place ->
-                EditCollectionEntry(id = index, place = place, note = baseline.notes[place])
+                EditCollectionEntry(id = index, place = place, note = list.notes[place])
             },
         )
     }
@@ -202,10 +221,14 @@ internal fun EditCollectionPage(
     }
     SystemBack(onBack = closeRequested)
 
-    val names = remember(list.items, list.names, state.names) { list.items.associateWith { list.names[it] ?: state.names[it] } }
+    val entryPlaces = remember(entries) { entries.map { it.place } }
+    val names =
+        remember(entryPlaces, list.names, state.names, baseline.names) {
+            entryPlaces.associateWith { list.names[it] ?: state.names[it] ?: baseline.names[it] }
+        }
     val entriesToTellApart =
-        remember(list.items, names, state.summaries) {
-            rowsToTellApart(list.items.map { RowText(it, names[it], state.summaries[it]) })
+        remember(entryPlaces, names, state.summaries) {
+            rowsToTellApart(entryPlaces.map { RowText(it, names[it], state.summaries[it]) })
         }
 
     val editingEntry = editingNoteId?.let { id -> entries.firstOrNull { it.id == id } }

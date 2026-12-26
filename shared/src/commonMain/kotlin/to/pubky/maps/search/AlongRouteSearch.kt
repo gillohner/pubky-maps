@@ -230,6 +230,7 @@ class AlongRouteController(
                         CountryLanguages.ensureLoaded(sources.io)
                         searchCategoryOf(query, sources.languagesFor(area))
                     }
+                if (category != null) sources.placeSearch.resetOverpassErrors()
                 val viewer = sources.viewer()
                 val fetched =
                     coroutineScope {

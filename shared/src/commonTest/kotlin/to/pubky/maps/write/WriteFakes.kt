@@ -1,6 +1,7 @@
 package to.pubky.maps.write
 
 import kotlinx.coroutines.CompletableDeferred
+import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.account.PageAnswer
 import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.cache.CachedBookmark
@@ -159,9 +160,14 @@ class FakePubkyWrites : PubkyWrites {
         call("editList($listUri, $place, remove=$remove)")
         val list = scans.values.flatMap { it.lists }.first { it.uri == listUri }
         val norm = normalize(place)
-        val items = if (remove) list.items - norm else list.items + norm
+        val items = if (remove) list.items.filterNot { normalize(it) == norm } else (list.items + norm).distinct()
         val notes = if (remove) list.notes - norm else list.notes
-        return list.copy(items = items, notes = notes)
+        val updated = list.copy(items = items, notes = notes)
+        scans =
+            scans.mapValues { (_, scan) ->
+                scan.copy(lists = scan.lists.map { if (it.uri == listUri) updated else it })
+            }
+        return updated
     }
 
     override suspend fun reviseList(
@@ -173,7 +179,40 @@ class FakePubkyWrites : PubkyWrites {
                 "order=${revision.order}, notes=${revision.notes})",
         )
         val list = scans.values.flatMap { it.lists }.first { it.uri == listUri }
-        return list.withRevision(revision, ::normalize)
+        val updated = list.withRevision(revision, ::normalize)
+        scans =
+            scans.mapValues { (_, scan) ->
+                scan.copy(lists = scan.lists.map { if (it.uri == listUri) updated else it })
+            }
+        return updated
+    }
+
+    override suspend fun editListMany(
+        listUri: String,
+        places: List<String>,
+        remove: Boolean,
+    ): OwnList {
+        call("editListMany($listUri, count=${places.size}, remove=$remove)")
+        val list = scans.values.flatMap { it.lists }.first { it.uri == listUri }
+        val normalized = places.map(::normalize)
+        val targetSet = normalized.toSet()
+        val items =
+            if (remove) {
+                list.items.filterNot { normalize(it) in targetSet }
+            } else {
+                val existing = list.items.map(::normalize).toSet()
+                val toAdd = normalized.distinct().filter { it !in existing }
+                val room = (OwnList.MAX_LIST_ITEMS - list.items.size - list.otherItems).coerceAtLeast(0)
+                if (toAdd.size > room) throw CoreFailure.Other("a collection holds at most ${OwnList.MAX_LIST_ITEMS} places")
+                (list.items + toAdd).distinct()
+            }
+        val notes = if (remove) list.notes.filterKeys { normalize(it) !in targetSet } else list.notes
+        val updated = list.copy(items = items, notes = notes)
+        scans =
+            scans.mapValues { (_, scan) ->
+                scan.copy(lists = scan.lists.map { if (it.uri == listUri) updated else it })
+            }
+        return updated
     }
 
     override suspend fun deleteList(listUri: String) {

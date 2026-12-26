@@ -144,6 +144,12 @@ class NotesWaitingTest {
     }
 
     @Test
+    fun signedInWaitingNoteSaysItUsesTheUsersAccount() {
+        show(NotesWaiting(listOf(schober.copy(signedIn = true))))
+        compose.onNodeWithText("Written 27 Nov, 14:02 · under your OpenStreetMap account · waits for a connection").assertExists()
+    }
+
+    @Test
     fun aNoteOnItsWayCannotBeDeleted() {
         show(NotesWaiting(listOf(schober, pin), sending = "a"))
         compose.onNodeWithContentDescription("Delete the note about Conditorei Schober").assertDoesNotExist()

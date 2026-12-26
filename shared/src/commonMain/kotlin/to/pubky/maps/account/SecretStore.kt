@@ -20,5 +20,11 @@ interface SecretStore {
 
         /** A running sign-in's state, only while it runs. */
         const val PENDING_SIGN_IN = "pending-sign-in"
+
+        /** The OpenStreetMap OAuth 2 session, while signed in. */
+        const val OSM_SESSION = "osm-session"
+
+        /** A running OpenStreetMap OAuth 2 PKCE sign-in, only while it runs. */
+        const val OSM_PENDING_SIGN_IN = "osm-pending-sign-in"
     }
 }

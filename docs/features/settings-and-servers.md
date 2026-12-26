@@ -12,7 +12,8 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 
 | Group | Row | What it does | Details |
 | --- | --- | --- | --- |
-| Account | Your name, or **Sign in with Pubky Ring** | Sign in with Pubky Ring or Pubky Passport, see Profile and homeserver status, refresh or sign out ([You](you.md) holds your Bookmarks, Collections, Posts and Tags) | [Pubky social](pubky-social.md#the-account-page) |
+| Accounts | Your name, or **Sign in with Pubky Ring** | Sign in with Pubky Ring or Pubky Passport, see Profile and homeserver status, refresh or sign out ([You](you.md) holds your Bookmarks, Collections, Posts and Tags) | [Pubky social](pubky-social.md#the-account-page) |
+| Accounts | **OpenStreetMap** (or your OpenStreetMap name) | Optional: sign in with OpenStreetMap (OAuth 2) to put your name on map notes, or sign out | [OpenStreetMap account](osm-account.md) |
 | Map | Theme | Same as the phone, Light or Dark (a dialog) | [Map](#map) |
 | Map | Distance | Automatic (from the phone's region), Kilometres or Miles (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
@@ -137,7 +138,7 @@ for those reads, and the next server of the list is asked. A server whose info h
 empty reads none and is skipped. When no server of the list
 reads them, the page asks nothing and shows no card.
 
-Servers of the other lists are added as typed. An address added to a list of the Layers panel's
+Servers of the other lists are added as typed (Map notes servers also accept an optional OAuth client ID; built-in OpenStreetMap servers use their own ID). An address added to a list of the Layers panel's
 tiles must have `{z}`, `{x}` and `{y}`, or `{bbox-epsg-3857}`, in it ("A tile address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it."); it is
 credited by its host, and the Transit, Cycling and Hiking ones by OpenStreetMap too. Servers run by
 Synonym are marked: on Server lists a service that uses one has a Synonym badge right after its
@@ -156,17 +157,17 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Place pages, the map's Pubky places | Pinakes, Nexus, Wikipedia, Wikivoyage, Mangrove reviews | Pinakes and Nexus in order; Wikipedia fetches place introductions, Wikivoyage travel guides for towns, districts, sights and airports, and Mangrove read-only open reviews on page open, all off in Offline mode |
 | Foraging local rules | Photon | When a foraging cell is tapped online, `/reverse` is asked once per session for that 0.1° cell centre's country and state/canton |
 | Offline areas' place details | Place details and map layers (Overpass) | The same way |
-| Search for a kind of place | Place details and map layers (Overpass) | The same way for the kind of place and the part of the map around it (preferring global servers outside Europe, cached 5 min) |
-| The Layers panel's [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) and [Trail conditions](map.md#trail-conditions) | Place details and map layers (Overpass) | Online, the same way for each cell in view (Trail conditions from zoom 14, serialized across layers); a server with no map of the cell hands over too; none answering is said in the panel with Try again, and Wheelchair access and Vegan fall back to kept regions and areas offline without asking |
+| Search for a kind of place | Place details and map layers (Overpass) | The same way for the kind of place and the part of the map around it (choosing the matching continent endpoint on `dresel.systems`, backing off on errors, cached 1 h) |
+| The Layers panel's [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) and [Trail conditions](map.md#trail-conditions) | Place details and map layers (Overpass) | Online, the same way for each cell in view (Trail conditions from zoom 14, serialized across layers, kept 7 days in memory and on disk); a server with no map of the cell hands over too; repeated cell failures are named in the panel with Try again (badge layers wait for two failed cells before showing a notice), and Wheelchair access and Vegan fall back to kept regions and areas offline without asking |
 | Offline regions | Offline regions | Every server is asked; the newest signed list wins. A region's files are asked for beside each address first (a mirror), then where the list names them |
 | Directions | Routes (Valhalla), [Transit routes](transit.md), [Departures](departures.md) | Valhalla routes by car, bike and on foot in order; Transit routes plans public transport trips (with Departures enriching Swiss trips with occupancy and fallback platforms/delays) and caches answers for two minutes |
-| Map notes | OpenStreetMap API | The same way |
+| Map notes | OpenStreetMap API | Anonymous notes fall back across the list in order; signed-in notes go only to the OpenStreetMap server you signed in on (see [Map notes](map-notes.md)) |
 | A place page's street-level photos | Panoramax | The same way |
 | A stop's [departures](departures.md) | Departures | Each server is marked as Transport API (Switzerland; skipped outside the Swiss box) or Transitous / MOTIS (worldwide); when Transport API fails or has no stop in its border box, later MOTIS servers are asked; adding a Departures server picks its server type |
 | The [Layers panel](map.md#layers)'s Terrain, Transit, Cycling and Hiking | Terrain map, Transit layer, Cycling layer, Hiking layer | While the layer is on: the first server that serves a tile (zoom 2 over Europe) draws it for the rest of the run, or until its list changes; none answering is said in the panel with Try again |
 | The [Layers panel](map.md#layers)'s Satellite | Satellite map | Bounded regional and national aerial entries draw inside their boxes (from zoom 12, or 14 in Veneto and 16 in Hesse: IGN France, Flanders, all 16 German states, Veneto, South Tyrol, Lombardy, Finland MML, Stockholm, Gothenburg, basemap.at, swisstopo, PDOK, PNOA, Poland, Japan GSI, ACT Canberra, New South Wales, Queensland, Melbourne, Tasmania, Toronto, São Paulo, Rio de Janeiro, Curitiba, USGS) over the first global server answering zoom 2 (Sentinel-2); no request leaves the phone for a regional source outside its box, and if the global layer fails or is removed, regional sources are probed inside their own boxes |
 | The Layers panel's Bitcoin | Bitcoin layer | When the map shows the layer online and the list on the phone is a day old: the first server that answers with a list of places; none answering, with no list on the phone yet, is said in the panel with Try again |
-| The [Layers panel](map.md#foraging)'s Foraging | Foraging forecast, Place details and map layers (Overpass) | Online from zoom 10 with Offline mode off: Open-Meteo is asked once per batch of uncached 0.1° cell centres in view (up to 96), kept 6 hours; from zoom 14, Overpass is asked per 1/64° cell for forest `leaf_type`, kept 1 day; none answering is said in the panel with Try again |
+| The [Layers panel](map.md#foraging)'s Foraging | Foraging forecast, Place details and map layers (Overpass) | Online from zoom 10 with Offline mode off: Open-Meteo is asked once per batch of uncached 0.1° cell centres in view (up to 96), kept 6 hours; from zoom 14, Overpass is asked per 1/64° cell for forest `leaf_type`, kept 7 days; repeated failures are said in the panel with Try again |
 
 The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they are fixed per
 build and not part of your settings (see [Updates](updates.md)).

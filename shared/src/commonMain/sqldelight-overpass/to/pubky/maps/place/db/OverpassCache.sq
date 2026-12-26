@@ -1,0 +1,31 @@
+-- Cached Overpass grid cells for map layers (Wheelchair access, Vegan, Trail conditions, Foraging
+-- forests), kept in the no-backup folder so they survive app restarts and reduce Overpass queries.
+
+CREATE TABLE overpass_cell (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    layer TEXT NOT NULL,
+    cell_x INTEGER NOT NULL,
+    cell_y INTEGER NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    UNIQUE (layer, cell_x, cell_y)
+);
+
+CREATE INDEX overpass_cell_fetched ON overpass_cell(fetched_at);
+
+readCell:
+SELECT fetched_at, payload
+FROM overpass_cell
+WHERE layer = ? AND cell_x = ? AND cell_y = ?;
+
+upsertCell:
+INSERT OR REPLACE INTO overpass_cell(layer, cell_x, cell_y, fetched_at, payload)
+VALUES (?, ?, ?, ?, ?);
+
+deleteExpired:
+DELETE FROM overpass_cell
+WHERE fetched_at < ?;
+
+keepNewest:
+DELETE FROM overpass_cell
+WHERE id NOT IN (SELECT id FROM overpass_cell ORDER BY fetched_at DESC LIMIT ?);

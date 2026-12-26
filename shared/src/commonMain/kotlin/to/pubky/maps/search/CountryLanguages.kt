@@ -3,6 +3,8 @@ package to.pubky.maps.search
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.BoundaryPolygon
@@ -25,6 +27,8 @@ internal object CountryLanguages {
         val polygons: List<BoundaryPolygon>,
     )
 
+    private val loadMutex = Mutex()
+
     @Volatile
     private var loaded: List<Country>? = null
 
@@ -36,11 +40,25 @@ internal object CountryLanguages {
 
     suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) {
         if (loaded != null) return
-        withContext(io) { countries() }
+        loadMutex.withLock {
+            if (loaded != null) return
+            val parsed = withContext(io) { readSearchAssetText(ASSET_NAME)?.let(::parse) }
+            if (parsed != null) loaded = parsed
+        }
     }
 
     /** ISO 3166-1 alpha-2 country code for [point], or null over open ocean. */
     fun countryCodeOf(point: GeoPoint): String? = findCountry(point)?.code
+
+    /** ISO 3166-1 alpha-2 country code for [point] when polygons are already loaded, or null. */
+    fun countryCodeIfLoaded(point: GeoPoint): String? {
+        val all = loaded ?: return null
+        return findContainingOrNearest(all, point.lon, point.lat) { it.polygons }?.code
+    }
+
+    internal fun clearLoadedForTest() {
+        loaded = null
+    }
 
     /**
      * Ordered language codes to match category words in:

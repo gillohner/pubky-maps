@@ -24,10 +24,13 @@ import to.pubky.maps.map.mapCreditsOf
 import to.pubky.maps.map.wheelchairBadgeLayers
 import to.pubky.maps.map.wheelchairPinFeatures
 import to.pubky.maps.map.wheelchairPlaceOfPin
+import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.registerTestSearchAssets
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.coroutines.CoroutineContext
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -38,6 +41,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -50,6 +54,11 @@ class WheelchairPlacesTest {
     private val answer = FileSystem.SYSTEM.read("src/commonTest/fixtures/overpass/wheelchair-zurich-cell.tsv".toPath()) { readUtf8() }
     private val cell = WheelchairCell(546, 3031)
     private val server = "https://ovp.dresel.systems/api/interpreter"
+
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
 
     @Test
     fun aCellIsASixtyFourthOfADegree() {
@@ -269,24 +278,36 @@ class WheelchairPlacesTest {
         }
 
     @Test
-    fun aCellNoServerAnsweredIsNamedOnTheMapAndAskedAgainOnlyAfterAMinuteOrTryAgain() =
+    fun aSingleFailedCellDoesNotShowTheNoticeAndASecondFailureBacksOffUntilTryAgain() =
         runTest {
             val health = ServiceHealth()
             val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
             val run = LayerRun(this, health = health, clock = clock, answer = SourceAnswer.Unreachable)
+            // First failed cell: recorded, no map notice yet for a badge layer.
             run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
             runCurrent()
-            assertTrue(run.layer.state.value.unreachable)
-            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
-            // The next rest of the camera within the minute asks nothing.
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+            // Rest within the first minute asks nothing.
             run.layer.onCameraIdle(enge, zoom = 16.2, servers = listOf(server))
             runCurrent()
             assertEquals(1, run.source.asked.size)
+            // Second failed cell (1 minute later): now the outage shows, and next backoff doubles to 2 minutes.
+            clock.at += 1.minutes
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(2, run.source.asked.size)
+            assertTrue(run.layer.state.value.unreachable)
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+            clock.at += 1.minutes
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(2, run.source.asked.size)
             // Try again asks at once; an answer takes the notice back.
             run.source.answer = SourceAnswer.Answered(listOf(placeIn(cell, "Enge")), server)
             health.tryAgain()
             runCurrent()
-            assertEquals(2, run.source.asked.size)
+            assertEquals(3, run.source.asked.size)
             assertFalse(run.layer.state.value.unreachable)
             assertEquals(emptySet(), health.missing.value)
             assertEquals(
@@ -300,13 +321,18 @@ class WheelchairPlacesTest {
     fun aTryAgainThatFailsAgainSaysSoAtOnce() =
         runTest {
             val health = ServiceHealth()
-            val run = LayerRun(this, health = health, answer = SourceAnswer.Unreachable)
+            val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
+            val run = LayerRun(this, health = health, clock = clock, answer = SourceAnswer.Unreachable)
             run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
             runCurrent()
+            clock.at += 1.minutes
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
             health.tryAgain()
             assertEquals(setOf(ServicePart.Wheelchair), health.retrying.value)
             runCurrent()
-            assertEquals(2, run.source.asked.size)
+            assertEquals(3, run.source.asked.size)
             // The chip's list does not wait on "Trying again…": the part failed again.
             assertEquals(emptySet(), health.retrying.value)
             assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
@@ -317,7 +343,11 @@ class WheelchairPlacesTest {
     fun theOutageIsTakenBackWhenNoCellInViewIsMissing() =
         runTest {
             val health = ServiceHealth()
-            val run = LayerRun(this, health = health, answer = SourceAnswer.Unreachable)
+            val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
+            val run = LayerRun(this, health = health, clock = clock, answer = SourceAnswer.Unreachable)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            clock.at += 1.minutes
             run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
             runCurrent()
             assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
@@ -326,11 +356,11 @@ class WheelchairPlacesTest {
             assertFalse(run.layer.state.value.unreachable)
             assertEquals(emptySet(), health.missing.value)
             assertFalse(run.layer.tryAgain())
-            // Back in, within the minute: the failed cell is missing again, and said so.
+            // Back in, within the backoff: the failed cell is missing again, and said so.
             run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
             assertTrue(run.layer.state.value.unreachable)
             assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
-            assertEquals(1, run.source.asked.size)
+            assertEquals(2, run.source.asked.size)
             // Over a kept cell elsewhere, nothing is missing.
             val east = WheelchairCell(547, 3031)
             run.source.answer = SourceAnswer.Answered(listOf(placeIn(east, "Seefeld")), server)
@@ -389,13 +419,13 @@ class WheelchairPlacesTest {
         }
 
     @Test
-    fun aKeptCellIsAskedAgainAfterADay() =
+    fun aKeptCellIsAskedAgainAfterSevenDays() =
         runTest {
             val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
             val run = LayerRun(this, clock = clock)
             run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
             runCurrent()
-            clock.at += 23.minutes * 60
+            clock.at += 6.days
             run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
             runCurrent()
             assertEquals(1, run.source.asked.size)
@@ -409,7 +439,11 @@ class WheelchairPlacesTest {
     fun turnedOffTheLayerDrawsNothingTakesItsLineBackAndKeepsItsCells() =
         runTest {
             val health = ServiceHealth()
-            val run = LayerRun(this, health = health, answer = SourceAnswer.Unreachable)
+            val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
+            val run = LayerRun(this, health = health, clock = clock, answer = SourceAnswer.Unreachable)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            clock.at += 1.minutes
             run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
             runCurrent()
             assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
@@ -426,7 +460,7 @@ class WheelchairPlacesTest {
             run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
             runCurrent()
             // The cell was kept: drawn again without a request.
-            assertEquals(2, run.source.asked.size)
+            assertEquals(3, run.source.asked.size)
             assertEquals(
                 listOf("Enge"),
                 run.layer.state.value.places
@@ -529,6 +563,7 @@ class WheelchairPlacesTest {
     fun keptOfflinePlacesShowWhileOverpassFailsAndOverpassReplacesThemWhenOnline() =
         runTest {
             val health = ServiceHealth()
+            val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
             val east = WheelchairCell(547, 3031)
             val view = GeoBox(west = 8.535, south = 47.362, east = 8.552, north = 47.368)
             val offlineList = listOf(placeIn(cell, "Region Enge"), placeIn(east, "Region Seefeld"))
@@ -536,10 +571,11 @@ class WheelchairPlacesTest {
                 LayerRun(
                     this,
                     health = health,
+                    clock = clock,
                     answer = SourceAnswer.Unreachable,
                     offline = KeptWheelchairPlaces { offlineList },
                 )
-            // Online with Overpass down: kept offline places draw, and the online outage is named.
+            // First failed cell alone: kept offline places draw, no map notice yet.
             run.layer.onCameraIdle(view, zoom = 16.0, servers = listOf(server), online = true)
             runCurrent()
             assertEquals(
@@ -547,6 +583,13 @@ class WheelchairPlacesTest {
                 run.layer.state.value.places
                     .map { it.name },
             )
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+
+            // Second failed cell (next minute): outage is named while kept offline places stay drawn.
+            clock.at += 1.minutes
+            run.layer.onCameraIdle(view, zoom = 16.0, servers = listOf(server), online = true)
+            runCurrent()
             assertTrue(run.layer.state.value.unreachable)
             assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
 
@@ -561,7 +604,8 @@ class WheelchairPlacesTest {
                     .map { it.name },
             )
 
-            // Back online with Overpass answering Enge and failing on Seefeld: Live Enge replaces Region Enge, Seefeld keeps offline fallback.
+            // Back online with Overpass answering Enge and failing once on Seefeld:
+            // Live Enge replaces Region Enge, Seefeld keeps offline fallback, no notice after one failed cell.
             run.source.byCell[cell] = SourceAnswer.Answered(listOf(placeIn(cell, "Live Enge")), server)
             run.source.byCell[east] = SourceAnswer.Unreachable
             run.layer.onCameraIdle(view, zoom = 16.0, servers = listOf(server), online = true)
@@ -571,9 +615,15 @@ class WheelchairPlacesTest {
                 run.layer.state.value.places
                     .map { it.name },
             )
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+
+            // A second failure on Seefeld shows the notice, then Seefeld answering clears it.
+            clock.at += 1.minutes
+            run.layer.onCameraIdle(view, zoom = 16.0, servers = listOf(server), online = true)
+            runCurrent()
             assertTrue(run.layer.state.value.unreachable)
 
-            // Seefeld answers: outage clears.
             run.source.byCell[east] = SourceAnswer.Answered(listOf(placeIn(east, "Live Seefeld")), server)
             health.tryAgain()
             runCurrent()
@@ -611,6 +661,301 @@ class WheelchairPlacesTest {
             while (queued.isNotEmpty()) queued.removeFirst().run()
             runCurrent()
             assertEquals(WheelchairLayerState(), run.layer.state.value)
+        }
+
+    @Test
+    fun overpassUsesContinentEndpointOutsideEuropeAndBacksOffOn5xxErrors() =
+        runTest {
+            val clock = MovableClock(Instant.parse("2026-12-26T04:00:00Z"))
+            val fallback = ServerFallback(clock, backOffOnFailure = true)
+            val hits = mutableListOf<String>()
+            val tokyoCell = gridCellOf(35.68, 139.65)
+            val emptyProbe = "probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n"
+            val tokyoOk =
+                "node\t99\t${tokyoCell.box.south + 0.002}\t${tokyoCell.box.west + 0.002}\tTokyo Cafe\t\tyes\n" +
+                    "probe\t1\t\t\t120\t\t\nend\t2\t\t\t\t\t\n"
+            val engine =
+                MockEngine { request ->
+                    hits += request.url.encodedPath
+                    when (request.url.host) {
+                        "ovp.dresel.systems" -> {
+                            if (request.url.encodedPath == "/api-as/interpreter") {
+                                respondError(HttpStatusCode.GatewayTimeout)
+                            } else {
+                                respond(emptyProbe)
+                            }
+                        }
+
+                        "overpass-api.de" -> {
+                            respond(tokyoOk)
+                        }
+
+                        else -> {
+                            respondError(HttpStatusCode.BadGateway)
+                        }
+                    }
+                }
+            val source = OverpassWheelchair(HttpClient(engine), clock, fallback)
+            val servers = ServerDefaults.lists[to.pubky.maps.config.Service.Overpass].map { it.url }
+
+            // First call: selects /api-as/interpreter (not Europe /api/), backs off 504 for 30 s, falls back to overpass-api.de.
+            val first = assertIs<SourceAnswer.Answered<List<WheelchairPlace>>>(source.placesIn(servers, tokyoCell.box))
+            assertEquals("Tokyo Cafe", first.value.single().name)
+            assertEquals(listOf("/api-as/interpreter", "/api/interpreter"), hits)
+
+            // Second call 10 s later skips backed-off /api-as/interpreter and goes straight to overpass-api.de.
+            clock.at += 10.seconds
+            hits.clear()
+            source.placesIn(servers, tokyoCell.box)
+            assertEquals(listOf("/api/interpreter"), hits)
+
+            // User-triggered clearErrorCooldowns allows retrying /api-as/interpreter immediately.
+            fallback.clearErrorCooldowns()
+            hits.clear()
+            source.placesIn(servers, tokyoCell.box)
+            assertEquals(listOf("/api-as/interpreter", "/api/interpreter"), hits)
+
+            // Unmapped empty answer does not trigger error backoff.
+            val unmappedEngine = MockEngine { respond(emptyProbe) }
+            val unmappedFallback = ServerFallback(clock, backOffOnFailure = true)
+            val oceanCell = gridCellOf(-77.85, 166.67)
+            val s = OverpassWheelchair(HttpClient(unmappedEngine), clock, unmappedFallback)
+            assertIs<SourceAnswer.Answered<List<WheelchairPlace>>>(s.placesIn(listOf(server), oceanCell.box))
+            val hits2 = mutableListOf<String>()
+            val s2 =
+                OverpassWheelchair(
+                    HttpClient(
+                        MockEngine { req ->
+                            hits2 += req.url.host
+                            respond(emptyProbe)
+                        },
+                    ),
+                    clock,
+                    unmappedFallback,
+                )
+            s2.placesIn(listOf(server), oceanCell.box)
+            assertEquals(listOf("ovp.dresel.systems"), hits2)
+        }
+
+    @Test
+    fun zoomingOutResetsFailureStreakAndTryAgainRunsCallbackWhenBusy() =
+        runTest {
+            val health = ServiceHealth()
+            val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
+            val cellA = cell
+            val cellB = WheelchairCell(cell.x + 1, cell.y)
+            val heldB = CompletableDeferred<SourceAnswer<List<WheelchairPlace>>>()
+            var tryAgainCalls = 0
+            var askCountA = 0
+            val layer =
+                WheelchairLayer(
+                    source = { _, box ->
+                        when (cellsOf(box).first()) {
+                            cellA -> {
+                                askCountA++
+                                if (askCountA == 1) {
+                                    SourceAnswer.Unreachable
+                                } else {
+                                    SourceAnswer.Answered(listOf(placeIn(cellA, "Recovered A")), server)
+                                }
+                            }
+
+                            else -> {
+                                heldB.await()
+                            }
+                        }
+                    },
+                    scope = backgroundScope,
+                    health = health,
+                    clock = clock,
+                    onTryAgain = { tryAgainCalls++ },
+                )
+
+            // One failure in A leaves no outage notice yet.
+            layer.onCameraIdle(cellA.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertFalse(layer.state.value.unreachable)
+            assertEquals(1, askCountA)
+
+            // Zooming out resets consecutiveFailures, so another isolated failure on B still does not notify.
+            layer.onCameraIdle(cellA.inner(), zoom = 14.0, servers = listOf(server))
+            runCurrent()
+            val eastBox = cellB.inner()
+            layer.onCameraIdle(eastBox, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            heldB.complete(SourceAnswer.Unreachable)
+            runCurrent()
+            assertFalse(layer.state.value.unreachable)
+
+            // Back on A (failed earlier, now in 1m backoff); a pan puts B in-flight while user taps Try again.
+            val busy = CompletableDeferred<SourceAnswer<List<WheelchairPlace>>>()
+            var stage = 0
+            val busyLayer =
+                WheelchairLayer(
+                    source = { _, box ->
+                        when (cellsOf(box).first()) {
+                            cellA -> {
+                                stage++
+                                if (stage == 1) {
+                                    SourceAnswer.Unreachable
+                                } else {
+                                    SourceAnswer.Answered(listOf(placeIn(cellA, "Retried A")), server)
+                                }
+                            }
+
+                            else -> {
+                                busy.await()
+                            }
+                        }
+                    },
+                    scope = backgroundScope,
+                    health = health,
+                    clock = clock,
+                    onTryAgain = { tryAgainCalls++ },
+                )
+            val viewBoth = GeoBox(cellA.box.west + 0.002, cellA.box.south + 0.002, cellB.box.east - 0.002, cellA.box.north - 0.002)
+            busyLayer.onCameraIdle(cellA.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            // Move to view holding A (in backoff) and B (starts fetching and suspends).
+            busyLayer.onCameraIdle(viewBoth, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            // User taps Try again while B is still in flight; onTryAgain must still run and A must be retried.
+            assertTrue(busyLayer.tryAgain())
+            busy.complete(SourceAnswer.Answered(listOf(placeIn(cellB, "Live B")), server))
+            runCurrent()
+            assertEquals(1, tryAgainCalls)
+            assertEquals(
+                setOf("Live B", "Retried A"),
+                busyLayer.state.value.places
+                    .map { it.name }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun tryAgainWhileServerStillDownKeepsOutageNoticeUp() =
+        runTest {
+            val health = ServiceHealth()
+            val clock = MovableClock(Instant.parse("2026-12-26T04:00:00Z"))
+            val cachedCell = WheelchairCell(cell.x + 1, cell.y)
+            val failingCell = cell
+            var allowSucceed = false
+            val layer =
+                WheelchairLayer(
+                    source = { _, box ->
+                        val target = cellsOf(box).first()
+                        when {
+                            target == cachedCell -> SourceAnswer.Answered(listOf(placeIn(cachedCell, "Cached East")), server)
+                            allowSucceed -> SourceAnswer.Answered(listOf(placeIn(failingCell, "Recovered West")), server)
+                            else -> SourceAnswer.Unreachable
+                        }
+                    },
+                    scope = backgroundScope,
+                    health = health,
+                    clock = clock,
+                )
+
+            // Two failures on failingCell trigger the outage notice (minFailuresForNotice = 2).
+            layer.onCameraIdle(failingCell.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertFalse(layer.state.value.unreachable)
+
+            clock.at += 1.minutes
+            layer.onCameraIdle(failingCell.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertTrue(layer.state.value.unreachable)
+            assertTrue(ServicePart.Wheelchair in health.missing.value)
+
+            // Pan over cachedCell (resets consecutiveFailures = 0), then back to failingCell.
+            layer.onCameraIdle(cachedCell.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertFalse(layer.state.value.unreachable)
+
+            layer.onCameraIdle(failingCell.inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertTrue(layer.state.value.unreachable)
+            assertTrue(ServicePart.Wheelchair in health.missing.value)
+
+            // Tapping Try again while the server still fails must keep the outage notice up.
+            health.tryAgain()
+            runCurrent()
+            assertTrue(layer.state.value.unreachable)
+            assertTrue(ServicePart.Wheelchair in health.missing.value)
+
+            // Once the server answers, Try again clears the notice.
+            allowSucceed = true
+            health.tryAgain()
+            runCurrent()
+            assertFalse(layer.state.value.unreachable)
+            assertFalse(ServicePart.Wheelchair in health.missing.value)
+            assertEquals(
+                listOf("Recovered West"),
+                layer.state.value.places
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun offlinePanDuringDiskReadLoadsNewlyPannedCell() =
+        runTest {
+            val cellA = cell
+            val cellB = WheelchairCell(cell.x + 1, cell.y)
+            val queued = ArrayDeque<Runnable>()
+            val heldIo =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        queued += block
+                    }
+                }
+            val readCells = mutableListOf<GridCell>()
+            val diskCache =
+                object : OverpassCellCache<WheelchairPlace> {
+                    override fun read(cell: GridCell): CachedCell<WheelchairPlace>? {
+                        readCells += cell
+                        return when (cell) {
+                            cellA -> CachedCell(listOf(placeIn(cellA, "Disk A")), Instant.parse("2026-12-26T03:00:00Z"))
+                            cellB -> CachedCell(listOf(placeIn(cellB, "Disk B")), Instant.parse("2026-12-26T03:00:00Z"))
+                            else -> null
+                        }
+                    }
+
+                    override fun write(
+                        cell: GridCell,
+                        places: List<WheelchairPlace>,
+                        fetchedAt: Instant,
+                        cutoff: Instant,
+                    ) {}
+                }
+            val layer =
+                WheelchairLayer(
+                    source = { _, _ -> SourceAnswer.Unreachable },
+                    scope = backgroundScope,
+                    clock = MovableClock(Instant.parse("2026-12-26T04:00:00Z")),
+                    diskCache = diskCache,
+                    io = heldIo,
+                )
+
+            // Start an offline disk read on cellA; pan to cellB while cellA's disk read is queued on IO.
+            layer.onCameraIdle(cellA.inner(), zoom = 16.0, servers = listOf(server), online = false)
+            runCurrent()
+            assertEquals(1, queued.size)
+
+            layer.onCameraIdle(cellB.inner(), zoom = 16.0, servers = listOf(server), online = false)
+            runCurrent()
+
+            while (queued.isNotEmpty()) {
+                queued.removeFirst().run()
+                runCurrent()
+            }
+            assertEquals(listOf(cellA, cellB), readCells)
+            assertEquals(
+                listOf("Disk B"),
+                layer.state.value.places
+                    .map { it.name },
+            )
         }
 
     /** A view inside the cell (546, 3031), as a phone at zoom 16 over Enge. */

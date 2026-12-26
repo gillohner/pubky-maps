@@ -34,14 +34,22 @@ class NoteControllerTest {
         vararg answers: NoteAnswer,
     ) : OsmNotes {
         val texts = ArrayList<String>()
+        val signedIns = ArrayList<Boolean>()
         var hold: CompletableDeferred<Unit>? = null
         private val left = answers.toMutableList()
 
         override suspend fun create(
             target: NoteTarget,
             text: String,
+        ): NoteAnswer = create(target, text, signedIn = false)
+
+        override suspend fun create(
+            target: NoteTarget,
+            text: String,
+            signedIn: Boolean,
         ): NoteAnswer {
             texts += text
+            signedIns += signedIn
             hold?.await()
             return left.removeAt(0)
         }
@@ -92,6 +100,11 @@ class NoteControllerTest {
             marks += id to onItsWay
             val i = notes.indexOfFirst { it.id == id }
             if (i >= 0) notes[i] = notes[i].copy(onItsWay = onItsWay)
+        }
+
+        override fun deleteSignedIn(exceptId: String?) {
+            if (failDelete) error("disk full")
+            notes.removeAll { it.signedIn && it.id != exceptId }
         }
     }
 
@@ -609,5 +622,65 @@ class NoteControllerTest {
             runCurrent()
             assertEquals(emptyList(), outbox.notes)
             assertEquals(false, controller.waiting.value)
+        }
+
+    @Test
+    fun signedInWaitingNotesKeepTheirFlagAndLeaveOnSignOutWhileAnonymousOnesStay() =
+        runTest {
+            val notes = FakeNotes(NoteAnswer.Unreachable, NoteAnswer.Unreachable, NoteAnswer.Sent)
+            val outbox = FakeOutbox()
+            val controller = controller(notes, outbox)
+            runCurrent()
+            controller.send("anon", target, "Anonymous note", signedIn = false)
+            controller.send("osm", target, "Signed-in note", signedIn = true)
+            runCurrent()
+
+            assertEquals(listOf(false, true), outbox.notes.map { it.signedIn })
+            assertEquals(listOf(false, true), notes.signedIns)
+
+            controller.dropSignedInWaiting()
+            runCurrent()
+
+            assertEquals(listOf("anon"), outbox.notes.map { it.id })
+            assertEquals(null, controller.sends.value["osm"])
+            assertEquals(NoteSend.Waiting, controller.sends.value["anon"])
+
+            controller.flush()
+            runCurrent()
+            assertEquals(listOf(false, true, false), notes.signedIns)
+            assertEquals(emptyList(), outbox.notes)
+        }
+
+    @Test
+    fun dropSignedInWaitingKeepsInFlightTryingNoteInOutboxAndMemory() =
+        runTest {
+            val notes = FakeNotes(NoteAnswer.Sent, NoteAnswer.Unreachable)
+            val held = CompletableDeferred<Unit>()
+            val outbox =
+                FakeOutbox(
+                    waiting("trying-osm", "In flight.", 10).copy(signedIn = true),
+                    waiting("idle-osm", "Idle signed-in.", 20).copy(signedIn = true),
+                    waiting("anon", "Anonymous.", 30).copy(signedIn = false),
+                )
+            notes.hold = held
+            val controller = controller(notes, outbox)
+            runCurrent()
+
+            controller.dropSignedInWaiting()
+            runCurrent()
+
+            assertEquals(listOf("trying-osm", "anon"), outbox.notes.map { it.id })
+            assertEquals(
+                listOf("trying-osm", "anon"),
+                controller.notesWaiting.value!!
+                    .notes
+                    .map { it.id },
+            )
+
+            notes.hold = null
+            held.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("anon"), outbox.notes.map { it.id })
         }
 }

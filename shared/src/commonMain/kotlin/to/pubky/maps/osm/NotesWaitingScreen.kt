@@ -120,8 +120,13 @@ private fun WaitingNoteRow(
         supportingContent = {
             Column {
                 Text(note.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                val suffix =
+                    buildString {
+                        if (note.signedIn) append("under your OpenStreetMap account · ")
+                        append("waits for a connection")
+                    }
                 Text(
-                    if (sending) "Sending…" else "Written $written · waits for a connection",
+                    if (sending) "Sending…" else "Written $written · $suffix",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),

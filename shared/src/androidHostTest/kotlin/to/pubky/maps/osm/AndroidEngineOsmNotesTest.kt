@@ -10,6 +10,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -134,6 +135,44 @@ class AndroidEngineOsmNotesTest {
             tookNote.await(ANSWER_WAIT_MS, TimeUnit.MILLISECONDS),
             "the silent server never got the note, so the wait proved nothing",
         )
+    }
+
+    @Test
+    fun osmHttpClientDoesNotFollowRedirectsWithBearerTokenAndTreats3xxAsUnreachable() {
+        val targetHits = AtomicInteger(0)
+        val target = HttpServer.create(InetSocketAddress(loopback, 0), 0)
+        target.createContext("/") { exchange ->
+            targetHits.incrementAndGet()
+            exchange.requestBody.readBytes()
+            val body = """{"type":"Feature","properties":{"id":99}}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        target.start()
+        closeAfter.add(AutoCloseable { target.stop(0) })
+
+        val redirector = HttpServer.create(InetSocketAddress(loopback, 0), 0)
+        redirector.createContext("/") { exchange ->
+            exchange.requestBody.readBytes()
+            val location = "http://${loopback.hostAddress}:${target.address.port}${exchange.requestURI.rawPath}"
+            exchange.responseHeaders.add("Location", location)
+            exchange.sendResponseHeaders(307, -1)
+            exchange.close()
+        }
+        redirector.start()
+        closeAfter.add(AutoCloseable { redirector.stop(0) })
+
+        val redirectUrl = url(redirector.address.port)
+        val client = osmHttpClient("test", connectTimeoutMs = 500, requestTimeoutMs = ANSWER_WAIT_MS).also(closeAfter::add)
+        val notesApi = HttpOsmNotes(client, { listOf(redirectUrl) }, auth = { OsmNoteAuth(redirectUrl, "secret-token") })
+        val authApi = HttpOsmAuthClient(client)
+
+        runBlocking {
+            assertEquals(NoteAnswer.Unreachable, notesApi.create(pin, NOTE, signedIn = true))
+            assertEquals(OsmUserResult.Unreachable, authApi.fetchUser(redirectUrl, "secret-token"))
+            assertEquals(OsmTokenResult.Unreachable, authApi.exchangeCode(redirectUrl, "cid", "code", "verifier"))
+        }
+        assertEquals(0, targetHits.get())
     }
 }
 

@@ -99,8 +99,9 @@ enum class DeparturesApi(
 
 /**
  * One server of a [Service]: its address, a name to show, (for map styles, overlays and departures)
- * the credits for what it draws, (for raster/terrain tile layers) its [RasterTileSpec], and (for
- * [Service.Departures]) which timetable API it speaks.
+ * the credits for what it draws, (for raster/terrain tile layers) its [RasterTileSpec], (for
+ * [Service.Departures]) which timetable API it speaks, and (for [Service.OsmApi]) its public OAuth 2
+ * client ID ([oauthClientId], null when OAuth sign-in is not configured for a custom server).
  */
 data class ServerEntry(
     val name: String,
@@ -108,6 +109,7 @@ data class ServerEntry(
     val attribution: List<AttributionLink> = emptyList(),
     val tile: RasterTileSpec? = null,
     val departuresApi: DeparturesApi? = null,
+    val oauthClientId: String? = null,
 )
 
 /** Fallback [RasterTileSpec] when a [ServerEntry] omits [ServerEntry.tile] (e.g. a user-added server). */

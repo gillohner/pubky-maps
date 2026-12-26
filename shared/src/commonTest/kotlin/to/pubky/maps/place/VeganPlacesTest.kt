@@ -11,6 +11,7 @@ import io.ktor.http.decodeURLQueryComponent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
@@ -27,14 +28,17 @@ import to.pubky.maps.map.veganPinFeatures
 import to.pubky.maps.map.veganPlaceOfPin
 import to.pubky.maps.schedulerClock
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.registerTestSearchAssets
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * The map's vegan layer. `fixtures/overpass/vegan-zurich-cell.tsv` is the recorded Overpass answer
@@ -44,6 +48,11 @@ import kotlin.test.assertTrue
 class VeganPlacesTest {
     private val answer = FileSystem.SYSTEM.read("src/commonTest/fixtures/overpass/vegan-zurich-cell.tsv".toPath()) { readUtf8() }
     private val cell = GridCell(546, 3031)
+
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
 
     @Test
     fun theQueryAsksForNamedPlacesWithDietVeganAndTheRoadProbe() {
@@ -191,24 +200,76 @@ class VeganPlacesTest {
                 ),
             )
 
-            // Failed cell reports ServicePart.Vegan and keeps offline places; Try again recovers it.
+            // First failed cell alone does not show the map notice; second failed cell triggers ServicePart.Vegan, and Try again recovers it.
             val east = GridCell(547, 3031)
+            val west = GridCell(545, 3031)
             source.answer = SourceAnswer.Unreachable
             layer.onCameraIdle(east.inner(), zoom = 16.0, servers = listOf("https://ovp.example"), online = true)
+            runCurrent()
+            assertEquals(emptySet(), health.missing.value)
+            assertEquals(false, layer.state.value.unreachable)
+
+            layer.onCameraIdle(west.inner(), zoom = 16.0, servers = listOf("https://ovp.example"), online = true)
             runCurrent()
             assertEquals(setOf(ServicePart.Vegan), health.missing.value)
             assertEquals(true, layer.state.value.unreachable)
 
-            val eastOnline = VeganPlace(OsmId(OsmType.Node, 777), 47.367, 8.55, "East Vegan", Vegan.Yes)
-            source.answer = SourceAnswer.Answered(listOf(eastOnline), "https://ovp.example")
+            val westOnline = VeganPlace(OsmId(OsmType.Node, 777), 47.367, 8.52, "West Vegan", Vegan.Yes)
+            source.answer = SourceAnswer.Answered(listOf(westOnline), "https://ovp.example")
             health.tryAgain()
             runCurrent()
             assertEquals(emptySet(), health.missing.value)
-            assertEquals(listOf(eastOnline), layer.state.value.places)
+            assertEquals(listOf(westOnline), layer.state.value.places)
 
             // Hide clears state and stops asking.
             layer.hide()
             assertEquals(VeganLayerState(), layer.state.value)
+        }
+
+    @Test
+    fun overpassVeganRoutesSaoPauloToSouthAmericaEndpointAndBacksOffOn502() =
+        runTest {
+            val clock = schedulerClock()
+            val fallback =
+                to.pubky.maps.search
+                    .ServerFallback(clock, backOffOnFailure = true)
+            val saoPauloCell = gridCellOf(-23.5505, -46.6333)
+            val paths = mutableListOf<String>()
+            val spOk =
+                "node\t88\t${saoPauloCell.box.south + 0.002}\t${saoPauloCell.box.west + 0.002}\tSP Veg\tonly\n" +
+                    "probe\t1\t\t\t100\t\nend\t2\t\t\t\t\n"
+            val engine =
+                MockEngine { req ->
+                    paths += "${req.url.host}${req.url.encodedPath}"
+                    when {
+                        req.url.host == "ovp.dresel.systems" && req.url.encodedPath == "/api-sa/interpreter" -> {
+                            respondError(HttpStatusCode.BadGateway)
+                        }
+
+                        req.url.host == "overpass-api.de" -> {
+                            respond(spOk)
+                        }
+
+                        else -> {
+                            respondError(HttpStatusCode.ServiceUnavailable)
+                        }
+                    }
+                }
+            val source = OverpassVegan(HttpClient(engine), clock, fallback)
+            val servers = ServerDefaults.lists[to.pubky.maps.config.Service.Overpass].map { it.url }
+
+            val first = assertIs<SourceAnswer.Answered<List<VeganPlace>>>(source.placesIn(servers, saoPauloCell.box))
+            assertEquals("SP Veg", first.value.single().name)
+            assertEquals(
+                listOf("ovp.dresel.systems/api-sa/interpreter", "overpass-api.de/api/interpreter"),
+                paths,
+            )
+
+            // Within 30 s cooldown after 502, ovp.dresel.systems/api-sa is skipped.
+            advanceTimeBy(1.minutes / 2 - kotlin.time.Duration.parse("5s"))
+            paths.clear()
+            source.placesIn(servers, saoPauloCell.box)
+            assertEquals(listOf("overpass-api.de/api/interpreter"), paths)
         }
 
     @Test

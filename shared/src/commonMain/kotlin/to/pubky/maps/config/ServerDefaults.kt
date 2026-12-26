@@ -1,6 +1,8 @@
 package to.pubky.maps.config
 
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.search.CountryLanguages
 
 /** The servers the app starts with. Every default server address lives here. */
 object ServerDefaults {
@@ -434,6 +436,36 @@ object ServerDefaults {
     const val CC_BY_SA_4_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
     const val CC_BY_SA_3_URL = "https://creativecommons.org/licenses/by-sa/3.0/"
 
+    /**
+     * Public OAuth 2 client IDs for OpenStreetMap's own API servers (PKCE, no client secret; each ID
+     * works only on its server).
+     */
+    const val OSM_LIVE_CLIENT_ID = "RekpK3d1Th9I494tRPyKZKbXcgsDNaMZTbHHaxAwfjg"
+    const val OSM_DEV_CLIENT_ID = "VqpR6kQpEWdqhCzsNwhK9Q4fJdLl1BZBgu94LIBq-DM"
+    const val OSM_DEV_SERVER_URL = "https://master.apis.dev.openstreetmap.org"
+
+    /** Built-in OAuth 2 client ID for [serverUrl] when it is an official OpenStreetMap API server. */
+    fun defaultOsmOAuthClientId(serverUrl: String): String? =
+        when (ServerUrl.hostOf(serverUrl)) {
+            "api.openstreetmap.org", "www.openstreetmap.org" -> OSM_LIVE_CLIENT_ID
+            "master.apis.dev.openstreetmap.org", "api06.dev.openstreetmap.org" -> OSM_DEV_CLIENT_ID
+            else -> null
+        }
+
+    /**
+     * Base URL holding OpenStreetMap's OAuth 2 endpoints (`/oauth2/authorize`, `/oauth2/token`,
+     * `/oauth2/revoke`) for [apiServerUrl]: `api.openstreetmap.org` redirects `/oauth2/` requests to
+     * `www.openstreetmap.org`, which would turn POST requests into GETs if followed as a 301.
+     */
+    fun osmOAuthBaseUrl(apiServerUrl: String): String {
+        val trimmed = apiServerUrl.trimEnd('/')
+        return if (ServerUrl.hostOf(trimmed) == "api.openstreetmap.org") {
+            "https://www.openstreetmap.org"
+        } else {
+            trimmed
+        }
+    }
+
     val lists =
         ServerLists(
             mapOf(
@@ -486,12 +518,13 @@ object ServerDefaults {
                 Service.Mangrove to listOf(ServerEntry("Mangrove", MANGROVE_DEFAULT_URL)),
                 Service.Nexus to
                     listOf(ServerEntry("Nexus (development)", "https://8080--main--pubky-staging--gil.coder.riginode.xyz")),
-                // Public Overpass instances that need no key. dresel.systems' default endpoint holds
-                // Europe only (fast for the Swiss and German areas the app starts with); elsewhere its
-                // empty answer hands over to the next server. FOSSGIS and private.coffee hold the planet.
+                // Public Overpass instances that need no key. dresel.systems serves separate databases
+                // per Geofabrik continent extract (/api/, /api-na/, /api-ca/, /api-sa/, /api-af/,
+                // /api-as/, /api-oc/); [overpassServersForBox] chooses the matching continent
+                // endpoint for each query box, falling back to global FOSSGIS and private.coffee.
                 Service.Overpass to
                     listOf(
-                        ServerEntry("Overpass Europe (dresel.systems)", "https://ovp.dresel.systems/api/interpreter"),
+                        ServerEntry("Overpass (dresel.systems)", DRESEL_EUROPE_OVERPASS_URL),
                         ServerEntry("Overpass (FOSSGIS)", "https://overpass-api.de/api/interpreter"),
                         ServerEntry("Overpass (private.coffee)", "https://overpass.private.coffee/api/interpreter"),
                     ),
@@ -507,10 +540,11 @@ object ServerDefaults {
                 Service.PublicTransport to
                     listOf(ServerEntry("Transitous (MOTIS)", "https://api.transitous.org", listOf(transitous, openStreetMap))),
                 // The OpenStreetMap API, for notes about map problems: it takes a note without an
-                // account (shown as anonymous), asks apps for a User-Agent of their own and modest use
+                // account (shown as anonymous) or with an OAuth 2 token under the user's account,
+                // asks apps for a User-Agent of their own and modest use
                 // (operations.osmfoundation.org/policies/api). There is one OSM database, so no
                 // fallback holds the same notes; the list lets a user point the app elsewhere.
-                Service.OsmApi to listOf(ServerEntry("OpenStreetMap", "https://api.openstreetmap.org")),
+                Service.OsmApi to listOf(ServerEntry("OpenStreetMap", "https://api.openstreetmap.org", oauthClientId = OSM_LIVE_CLIENT_ID)),
                 // Street-level photos: Panoramax is a federation of keyless open instances (photos under
                 // CC BY-SA 4.0 or Etalab 2.0, credited on the page). Its federation index searches every
                 // instance; the two largest instances answer for their own photos when it is down.
@@ -1451,4 +1485,335 @@ object ServerDefaults {
         )
 
     val config = ServerConfig(updateFeeds = updateFeeds)
+
+    private const val DRESEL_EUROPE_OVERPASS_URL = "https://ovp.dresel.systems/api/interpreter"
+    private const val DRESEL_NORTH_AMERICA_OVERPASS_URL = "https://ovp.dresel.systems/api-na/interpreter"
+    private const val DRESEL_CENTRAL_AMERICA_OVERPASS_URL = "https://ovp.dresel.systems/api-ca/interpreter"
+    private const val DRESEL_SOUTH_AMERICA_OVERPASS_URL = "https://ovp.dresel.systems/api-sa/interpreter"
+    private const val DRESEL_AFRICA_OVERPASS_URL = "https://ovp.dresel.systems/api-af/interpreter"
+    private const val DRESEL_ASIA_OVERPASS_URL = "https://ovp.dresel.systems/api-as/interpreter"
+    private const val DRESEL_OCEANIA_OVERPASS_URL = "https://ovp.dresel.systems/api-oc/interpreter"
+
+    /**
+     * ISO 3166-1 alpha-2 country code to Geofabrik continent extract served by `ovp.dresel.systems`,
+     * measured live against each endpoint for every country polygon in `countries.tsv.gz`.
+     * Multi-continent codes (`RU`, `FR`, `ES`, `NL`) split by coordinates in [overpassContinentUrlsFor].
+     */
+    internal val countryOverpassContinents: Map<String, String> =
+        mapOf(
+            "AD" to DRESEL_EUROPE_OVERPASS_URL,
+            "AL" to DRESEL_EUROPE_OVERPASS_URL,
+            "AT" to DRESEL_EUROPE_OVERPASS_URL,
+            "AX" to DRESEL_EUROPE_OVERPASS_URL,
+            "BA" to DRESEL_EUROPE_OVERPASS_URL,
+            "BE" to DRESEL_EUROPE_OVERPASS_URL,
+            "BG" to DRESEL_EUROPE_OVERPASS_URL,
+            "BY" to DRESEL_EUROPE_OVERPASS_URL,
+            "CH" to DRESEL_EUROPE_OVERPASS_URL,
+            "CY" to DRESEL_EUROPE_OVERPASS_URL,
+            "CZ" to DRESEL_EUROPE_OVERPASS_URL,
+            "DE" to DRESEL_EUROPE_OVERPASS_URL,
+            "DK" to DRESEL_EUROPE_OVERPASS_URL,
+            "EE" to DRESEL_EUROPE_OVERPASS_URL,
+            "ES" to DRESEL_EUROPE_OVERPASS_URL,
+            "FI" to DRESEL_EUROPE_OVERPASS_URL,
+            "FR" to DRESEL_EUROPE_OVERPASS_URL,
+            "GB" to DRESEL_EUROPE_OVERPASS_URL,
+            "GG" to DRESEL_EUROPE_OVERPASS_URL,
+            "GR" to DRESEL_EUROPE_OVERPASS_URL,
+            "HR" to DRESEL_EUROPE_OVERPASS_URL,
+            "HU" to DRESEL_EUROPE_OVERPASS_URL,
+            "IE" to DRESEL_EUROPE_OVERPASS_URL,
+            "IM" to DRESEL_EUROPE_OVERPASS_URL,
+            "IS" to DRESEL_EUROPE_OVERPASS_URL,
+            "IT" to DRESEL_EUROPE_OVERPASS_URL,
+            "JE" to DRESEL_EUROPE_OVERPASS_URL,
+            "LI" to DRESEL_EUROPE_OVERPASS_URL,
+            "LT" to DRESEL_EUROPE_OVERPASS_URL,
+            "LU" to DRESEL_EUROPE_OVERPASS_URL,
+            "LV" to DRESEL_EUROPE_OVERPASS_URL,
+            "MC" to DRESEL_EUROPE_OVERPASS_URL,
+            "MD" to DRESEL_EUROPE_OVERPASS_URL,
+            "ME" to DRESEL_EUROPE_OVERPASS_URL,
+            "MK" to DRESEL_EUROPE_OVERPASS_URL,
+            "MT" to DRESEL_EUROPE_OVERPASS_URL,
+            "NL" to DRESEL_EUROPE_OVERPASS_URL,
+            "NO" to DRESEL_EUROPE_OVERPASS_URL,
+            "PL" to DRESEL_EUROPE_OVERPASS_URL,
+            "PT" to DRESEL_EUROPE_OVERPASS_URL,
+            "RO" to DRESEL_EUROPE_OVERPASS_URL,
+            "RS" to DRESEL_EUROPE_OVERPASS_URL,
+            "RU" to DRESEL_EUROPE_OVERPASS_URL,
+            "SE" to DRESEL_EUROPE_OVERPASS_URL,
+            "SI" to DRESEL_EUROPE_OVERPASS_URL,
+            "SK" to DRESEL_EUROPE_OVERPASS_URL,
+            "SM" to DRESEL_EUROPE_OVERPASS_URL,
+            "TR" to DRESEL_EUROPE_OVERPASS_URL,
+            "UA" to DRESEL_EUROPE_OVERPASS_URL,
+            "VA" to DRESEL_EUROPE_OVERPASS_URL,
+            "XK" to DRESEL_EUROPE_OVERPASS_URL,
+            "BM" to DRESEL_NORTH_AMERICA_OVERPASS_URL,
+            "CA" to DRESEL_NORTH_AMERICA_OVERPASS_URL,
+            "GL" to DRESEL_NORTH_AMERICA_OVERPASS_URL,
+            "MX" to DRESEL_NORTH_AMERICA_OVERPASS_URL,
+            "PM" to DRESEL_NORTH_AMERICA_OVERPASS_URL,
+            "US" to DRESEL_NORTH_AMERICA_OVERPASS_URL,
+            "AG" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "AI" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "AW" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "BB" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "BL" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "BS" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "BZ" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "CR" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "CU" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "CW" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "DM" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "DO" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "GD" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "GT" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "HN" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "HT" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "JM" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "KN" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "KY" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "LC" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "MF" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "MS" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "NI" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "PA" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "PR" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "SV" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "SX" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "TC" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "TT" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "VC" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "VG" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "VI" to DRESEL_CENTRAL_AMERICA_OVERPASS_URL,
+            "AR" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "BO" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "BR" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "CL" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "CO" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "EC" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "FK" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "GY" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "PE" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "PY" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "SR" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "UY" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "VE" to DRESEL_SOUTH_AMERICA_OVERPASS_URL,
+            "AO" to DRESEL_AFRICA_OVERPASS_URL,
+            "BF" to DRESEL_AFRICA_OVERPASS_URL,
+            "BI" to DRESEL_AFRICA_OVERPASS_URL,
+            "BJ" to DRESEL_AFRICA_OVERPASS_URL,
+            "BW" to DRESEL_AFRICA_OVERPASS_URL,
+            "CF" to DRESEL_AFRICA_OVERPASS_URL,
+            "CG" to DRESEL_AFRICA_OVERPASS_URL,
+            "CI" to DRESEL_AFRICA_OVERPASS_URL,
+            "CM" to DRESEL_AFRICA_OVERPASS_URL,
+            "CV" to DRESEL_AFRICA_OVERPASS_URL,
+            "DJ" to DRESEL_AFRICA_OVERPASS_URL,
+            "DZ" to DRESEL_AFRICA_OVERPASS_URL,
+            "EG" to DRESEL_AFRICA_OVERPASS_URL,
+            "EH" to DRESEL_AFRICA_OVERPASS_URL,
+            "ER" to DRESEL_AFRICA_OVERPASS_URL,
+            "ET" to DRESEL_AFRICA_OVERPASS_URL,
+            "GA" to DRESEL_AFRICA_OVERPASS_URL,
+            "GH" to DRESEL_AFRICA_OVERPASS_URL,
+            "GM" to DRESEL_AFRICA_OVERPASS_URL,
+            "GN" to DRESEL_AFRICA_OVERPASS_URL,
+            "GQ" to DRESEL_AFRICA_OVERPASS_URL,
+            "GW" to DRESEL_AFRICA_OVERPASS_URL,
+            "KE" to DRESEL_AFRICA_OVERPASS_URL,
+            "KM" to DRESEL_AFRICA_OVERPASS_URL,
+            "LR" to DRESEL_AFRICA_OVERPASS_URL,
+            "LS" to DRESEL_AFRICA_OVERPASS_URL,
+            "LY" to DRESEL_AFRICA_OVERPASS_URL,
+            "MA" to DRESEL_AFRICA_OVERPASS_URL,
+            "MG" to DRESEL_AFRICA_OVERPASS_URL,
+            "ML" to DRESEL_AFRICA_OVERPASS_URL,
+            "MR" to DRESEL_AFRICA_OVERPASS_URL,
+            "MU" to DRESEL_AFRICA_OVERPASS_URL,
+            "MW" to DRESEL_AFRICA_OVERPASS_URL,
+            "MZ" to DRESEL_AFRICA_OVERPASS_URL,
+            "NA" to DRESEL_AFRICA_OVERPASS_URL,
+            "NE" to DRESEL_AFRICA_OVERPASS_URL,
+            "NG" to DRESEL_AFRICA_OVERPASS_URL,
+            "RW" to DRESEL_AFRICA_OVERPASS_URL,
+            "SC" to DRESEL_AFRICA_OVERPASS_URL,
+            "SD" to DRESEL_AFRICA_OVERPASS_URL,
+            "SH" to DRESEL_AFRICA_OVERPASS_URL,
+            "SL" to DRESEL_AFRICA_OVERPASS_URL,
+            "SN" to DRESEL_AFRICA_OVERPASS_URL,
+            "SO" to DRESEL_AFRICA_OVERPASS_URL,
+            "SS" to DRESEL_AFRICA_OVERPASS_URL,
+            "ST" to DRESEL_AFRICA_OVERPASS_URL,
+            "SZ" to DRESEL_AFRICA_OVERPASS_URL,
+            "TD" to DRESEL_AFRICA_OVERPASS_URL,
+            "TG" to DRESEL_AFRICA_OVERPASS_URL,
+            "TN" to DRESEL_AFRICA_OVERPASS_URL,
+            "TZ" to DRESEL_AFRICA_OVERPASS_URL,
+            "UG" to DRESEL_AFRICA_OVERPASS_URL,
+            "ZA" to DRESEL_AFRICA_OVERPASS_URL,
+            "ZM" to DRESEL_AFRICA_OVERPASS_URL,
+            "ZW" to DRESEL_AFRICA_OVERPASS_URL,
+            "AE" to DRESEL_ASIA_OVERPASS_URL,
+            "AF" to DRESEL_ASIA_OVERPASS_URL,
+            "AM" to DRESEL_ASIA_OVERPASS_URL,
+            "BD" to DRESEL_ASIA_OVERPASS_URL,
+            "BH" to DRESEL_ASIA_OVERPASS_URL,
+            "BN" to DRESEL_ASIA_OVERPASS_URL,
+            "BT" to DRESEL_ASIA_OVERPASS_URL,
+            "CN" to DRESEL_ASIA_OVERPASS_URL,
+            "GE" to DRESEL_ASIA_OVERPASS_URL,
+            "HK" to DRESEL_ASIA_OVERPASS_URL,
+            "ID" to DRESEL_ASIA_OVERPASS_URL,
+            "IL" to DRESEL_ASIA_OVERPASS_URL,
+            "IN" to DRESEL_ASIA_OVERPASS_URL,
+            "IO" to DRESEL_ASIA_OVERPASS_URL,
+            "IQ" to DRESEL_ASIA_OVERPASS_URL,
+            "IR" to DRESEL_ASIA_OVERPASS_URL,
+            "JO" to DRESEL_ASIA_OVERPASS_URL,
+            "JP" to DRESEL_ASIA_OVERPASS_URL,
+            "KG" to DRESEL_ASIA_OVERPASS_URL,
+            "KP" to DRESEL_ASIA_OVERPASS_URL,
+            "KR" to DRESEL_ASIA_OVERPASS_URL,
+            "KW" to DRESEL_ASIA_OVERPASS_URL,
+            "KZ" to DRESEL_ASIA_OVERPASS_URL,
+            "LB" to DRESEL_ASIA_OVERPASS_URL,
+            "LK" to DRESEL_ASIA_OVERPASS_URL,
+            "MN" to DRESEL_ASIA_OVERPASS_URL,
+            "MO" to DRESEL_ASIA_OVERPASS_URL,
+            "MV" to DRESEL_ASIA_OVERPASS_URL,
+            "MY" to DRESEL_ASIA_OVERPASS_URL,
+            "NP" to DRESEL_ASIA_OVERPASS_URL,
+            "OM" to DRESEL_ASIA_OVERPASS_URL,
+            "PH" to DRESEL_ASIA_OVERPASS_URL,
+            "PK" to DRESEL_ASIA_OVERPASS_URL,
+            "PS" to DRESEL_ASIA_OVERPASS_URL,
+            "QA" to DRESEL_ASIA_OVERPASS_URL,
+            "SA" to DRESEL_ASIA_OVERPASS_URL,
+            "SG" to DRESEL_ASIA_OVERPASS_URL,
+            "SY" to DRESEL_ASIA_OVERPASS_URL,
+            "TH" to DRESEL_ASIA_OVERPASS_URL,
+            "TJ" to DRESEL_ASIA_OVERPASS_URL,
+            "TM" to DRESEL_ASIA_OVERPASS_URL,
+            "TW" to DRESEL_ASIA_OVERPASS_URL,
+            "UZ" to DRESEL_ASIA_OVERPASS_URL,
+            "VN" to DRESEL_ASIA_OVERPASS_URL,
+            "YE" to DRESEL_ASIA_OVERPASS_URL,
+            "AS" to DRESEL_OCEANIA_OVERPASS_URL,
+            "AU" to DRESEL_OCEANIA_OVERPASS_URL,
+            "CK" to DRESEL_OCEANIA_OVERPASS_URL,
+            "FJ" to DRESEL_OCEANIA_OVERPASS_URL,
+            "FM" to DRESEL_OCEANIA_OVERPASS_URL,
+            "GU" to DRESEL_OCEANIA_OVERPASS_URL,
+            "KI" to DRESEL_OCEANIA_OVERPASS_URL,
+            "MH" to DRESEL_OCEANIA_OVERPASS_URL,
+            "MP" to DRESEL_OCEANIA_OVERPASS_URL,
+            "NC" to DRESEL_OCEANIA_OVERPASS_URL,
+            "NF" to DRESEL_OCEANIA_OVERPASS_URL,
+            "NR" to DRESEL_OCEANIA_OVERPASS_URL,
+            "NU" to DRESEL_OCEANIA_OVERPASS_URL,
+            "NZ" to DRESEL_OCEANIA_OVERPASS_URL,
+            "PF" to DRESEL_OCEANIA_OVERPASS_URL,
+            "PG" to DRESEL_OCEANIA_OVERPASS_URL,
+            "PN" to DRESEL_OCEANIA_OVERPASS_URL,
+            "PW" to DRESEL_OCEANIA_OVERPASS_URL,
+            "SB" to DRESEL_OCEANIA_OVERPASS_URL,
+            "TF" to DRESEL_OCEANIA_OVERPASS_URL,
+            "TO" to DRESEL_OCEANIA_OVERPASS_URL,
+            "VU" to DRESEL_OCEANIA_OVERPASS_URL,
+            "WF" to DRESEL_OCEANIA_OVERPASS_URL,
+            "WS" to DRESEL_OCEANIA_OVERPASS_URL,
+        )
+
+    private fun overpassContinentUrlsFor(point: GeoPoint): List<String> {
+        val code = CountryLanguages.countryCodeIfLoaded(point) ?: return emptyList()
+        return when (code) {
+            "RU" -> {
+                // Geofabrik splits Russia roughly along 45.1E (Volga/Ural eastward and Chukotka < 0E in Asia, 39E..45.1E overlapping).
+                when {
+                    point.lon < 0.0 -> listOf(DRESEL_ASIA_OVERPASS_URL)
+                    point.lon < 39.0 -> listOf(DRESEL_EUROPE_OVERPASS_URL)
+                    point.lon < 45.1 -> listOf(DRESEL_EUROPE_OVERPASS_URL, DRESEL_ASIA_OVERPASS_URL)
+                    point.lon < 46.5 -> listOf(DRESEL_ASIA_OVERPASS_URL, DRESEL_EUROPE_OVERPASS_URL)
+                    else -> listOf(DRESEL_ASIA_OVERPASS_URL)
+                }
+            }
+
+            "FR" -> {
+                when {
+                    point.lon < -20.0 && point.lat < 10.0 -> listOf(DRESEL_SOUTH_AMERICA_OVERPASS_URL)
+                    point.lon < -20.0 -> listOf(DRESEL_CENTRAL_AMERICA_OVERPASS_URL)
+                    point.lon > 20.0 && point.lat < 0.0 -> listOf(DRESEL_AFRICA_OVERPASS_URL)
+                    else -> listOf(DRESEL_EUROPE_OVERPASS_URL)
+                }
+            }
+
+            "ES" -> {
+                if (point.lat < 33.0 && point.lon < -10.0) {
+                    listOf(DRESEL_AFRICA_OVERPASS_URL)
+                } else {
+                    listOf(DRESEL_EUROPE_OVERPASS_URL)
+                }
+            }
+
+            "NL" -> {
+                if (point.lat < 30.0) {
+                    listOf(DRESEL_CENTRAL_AMERICA_OVERPASS_URL)
+                } else {
+                    listOf(DRESEL_EUROPE_OVERPASS_URL)
+                }
+            }
+
+            else -> {
+                countryOverpassContinents[code]?.let(::listOf).orEmpty()
+            }
+        }
+    }
+
+    /**
+     * Resolves Overpass continent endpoints for [box] in [servers]'s order. When [servers] holds the
+     * built-in dresel.systems entry (`https://ovp.dresel.systems/api/interpreter`), replaces it in
+     * place with the matching Geofabrik continent endpoint(s) for [box]'s centre and corners
+     * (centre first, via [CountryLanguages.countryCodeIfLoaded]); over open sea or before the
+     * country polygons are loaded, defers it behind global servers.
+     */
+    fun overpassServersForBox(
+        servers: List<String>,
+        box: GeoBox,
+    ): List<String> {
+        val centreLat = ((box.south + box.north) / 2.0).coerceIn(-90.0, 90.0)
+        val centreLon = ((box.west + box.east) / 2.0).coerceIn(-180.0, 180.0)
+        val south = box.south.coerceIn(-90.0, 90.0)
+        val north = box.north.coerceIn(-90.0, 90.0)
+        val west = box.west.coerceIn(-180.0, 180.0)
+        val east = box.east.coerceIn(-180.0, 180.0)
+        val samples =
+            listOf(
+                GeoPoint(centreLat, centreLon),
+                GeoPoint(south, west),
+                GeoPoint(south, east),
+                GeoPoint(north, west),
+                GeoPoint(north, east),
+            )
+        val continentMatches = samples.flatMap(::overpassContinentUrlsFor).distinct()
+        val resolved = ArrayList<String>(servers.size + 1)
+        val deferred = ArrayList<String>(1)
+        for (server in servers) {
+            if (server.trimEnd('/').equals(DRESEL_EUROPE_OVERPASS_URL, ignoreCase = true)) {
+                if (continentMatches.isNotEmpty()) {
+                    resolved += continentMatches
+                } else {
+                    deferred += server
+                }
+            } else {
+                resolved += server
+            }
+        }
+        if (deferred.isNotEmpty()) resolved += deferred
+        return resolved.distinct()
+    }
 }

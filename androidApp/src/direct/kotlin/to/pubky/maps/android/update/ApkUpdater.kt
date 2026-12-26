@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import kotlinx.coroutines.CoroutineDispatcher
@@ -86,10 +87,13 @@ interface UpdatePlatform {
     /** Whether "Install unknown apps" is allowed for the app. */
     fun canInstallPackages(): Boolean
 
-    /** Opens Android's installer for [file] from [activity]. */
+    /** Builds the shareable `content://` URI for [file]; blocking disk lookup, call off the main thread. */
+    fun installerUri(file: File): Uri
+
+    /** Opens Android's installer for [uri] from [activity]. */
     fun launchInstaller(
         activity: Activity,
-        file: File,
+        uri: Uri,
     )
 
     /** Opens the "Install unknown apps" setting of the app. */
@@ -131,7 +135,7 @@ class ApkUpdater(
         }
     private val scope = CoroutineScope(SupervisorJob() + main + failures)
     private val prefs by lazy { app.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
-    private val updatesDir = File(app.cacheDir, "updates")
+    private val updatesDir by lazy { File(app.cacheDir, "updates") }
 
     private val mutableState =
         MutableStateFlow(
@@ -152,6 +156,7 @@ class ApkUpdater(
     /** The running check answers in a dialog ([checkNowInDialog]) while [UpdateDialog.Checking] shows. */
     private var answerInDialog = false
     private var downloadJob: Job? = null
+    private var handOffJob: Job? = null
     private var awaitingPermission = false
     private var handOffPending = false
     private var resumed: WeakReference<Activity> = WeakReference(null)
@@ -205,7 +210,7 @@ class ApkUpdater(
      * A check already running (the one at start) answers there too.
      */
     override fun checkNowInDialog() {
-        if (downloadJob?.isActive == true) return
+        if (downloadJob?.isActive == true || handOffJob?.isActive == true) return
         answerInDialog = true
         mutableState.update { it.copy(dialog = UpdateDialog.Checking) }
         check(automatic = false)
@@ -217,7 +222,7 @@ class ApkUpdater(
     }
 
     private fun check(automatic: Boolean) {
-        if (checkJob?.isActive == true || downloadJob?.isActive == true) return
+        if (checkJob?.isActive == true || downloadJob?.isActive == true || handOffJob?.isActive == true) return
         // The update found before stays ready (dot, card) while the check runs.
         mutableState.update { it.copy(status = UpdateStatus.Checking, ready = foundUpdate()) }
         checkJob =
@@ -349,22 +354,26 @@ class ApkUpdater(
         // needs a newer Android): Install or Try again then checks in the dialog, which says why,
         // instead of doing nothing.
         val feed = offered ?: return checkNowInDialog()
-        if (downloadJob?.isActive == true) return
+        if (downloadJob?.isActive == true || handOffJob?.isActive == true) return
         val update = AvailableUpdate.of(feed)
         markSeen(update)
         val ready = verified
-        if (ready != null && ready.second == feed && ready.first.exists()) {
-            mutableState.update { it.copy(dialog = null) }
-            handOff()
-            return
+        if (ready == null || ready.second != feed) {
+            mutableState.update { it.copy(dialog = UpdateDialog.Downloading(update, 0)) }
         }
-        mutableState.update { it.copy(dialog = UpdateDialog.Downloading(update, 0)) }
         // A cancelled download can still be winding down (a blocked read ends only at the read
         // timeout) and its clean-up deletes the part file, so the new one starts after it ended.
         val previous = downloadJob
         downloadJob =
             scope.launch {
                 previous?.join()
+                val currentReady = verified
+                if (currentReady != null && currentReady.second == feed && withContext(io) { currentReady.first.exists() }) {
+                    mutableState.update { it.copy(dialog = null) }
+                    handOff()
+                    return@launch
+                }
+                mutableState.update { it.copy(dialog = UpdateDialog.Downloading(update, 0)) }
                 val refusal = download(feed, update)
                 if (refusal != null) {
                     Log.w(TAG, "updates: not installed: ${refusal.reason}")
@@ -381,14 +390,15 @@ class ApkUpdater(
         feed: UpdateFeed,
         update: AvailableUpdate,
     ): Refusal? {
-        val file = File(updatesDir, "pubky-maps-${feed.versionCode}.apk")
-        val part = File(updatesDir, "${file.name}.part")
+        val dir = withContext(io) { updatesDir }
+        val file = File(dir, "pubky-maps-${feed.versionCode}.apk")
+        val part = File(dir, "${file.name}.part")
         verified = null
         var keep = false
         try {
             withContext(io) {
-                updatesDir.mkdirs()
-                updatesDir.listFiles()?.forEach { it.delete() }
+                dir.mkdirs()
+                dir.listFiles()?.forEach { it.delete() }
             }
             runInterruptible(io) {
                 platform.download(feed.apk.url, part, feed.apk.size) { bytes ->
@@ -460,6 +470,7 @@ class ApkUpdater(
      */
     private fun handOff() {
         val (file, feed) = verified ?: return
+        if (handOffJob?.isActive == true) return
         if (resumed.get() == null) {
             // The app is in the background: the installer opens when it comes back.
             handOffPending = true
@@ -469,29 +480,53 @@ class ApkUpdater(
             mutableState.update { it.copy(dialog = UpdateDialog.NeedsPermission(AvailableUpdate.of(feed))) }
             return
         }
-        scope.launch {
-            val problem = withContext(io) { if (file.exists()) checkApk(file, feed) else Refusal.retry("${file.name} is gone", NOT_SAVED) }
-            if (problem != null) {
-                verified = null
-                withContext(io) { file.delete() }
-                Log.w(TAG, "updates: not installed: ${problem.reason}")
-                mutableState.update { it.copy(dialog = problem.dialog) }
-                return@launch
+        handOffJob =
+            scope.launch {
+                val target =
+                    withContext(io) {
+                        if (!file.exists()) {
+                            HandOffTarget.Refused(Refusal.retry("${file.name} is gone", NOT_SAVED))
+                        } else {
+                            val check = checkApk(file, feed)
+                            if (check != null) {
+                                HandOffTarget.Refused(check)
+                            } else {
+                                try {
+                                    HandOffTarget.Ready(platform.installerUri(file))
+                                } catch (e: IllegalArgumentException) {
+                                    HandOffTarget.Refused(Refusal.retry(e.message ?: "no installer uri", NOT_SAVED))
+                                }
+                            }
+                        }
+                    }
+                val installerUri =
+                    when (target) {
+                        is HandOffTarget.Refused -> {
+                            verified = null
+                            withContext(io) { file.delete() }
+                            Log.w(TAG, "updates: not installed: ${target.refusal.reason}")
+                            mutableState.update { it.copy(dialog = target.refusal.dialog) }
+                            return@launch
+                        }
+
+                        is HandOffTarget.Ready -> {
+                            target.uri
+                        }
+                    }
+                val activity = resumed.get()
+                if (activity == null) {
+                    handOffPending = true
+                    return@launch
+                }
+                try {
+                    platform.launchInstaller(activity, installerUri)
+                    setPending(null)
+                    Log.i(TAG, "updates: ${file.name} checked again; handed to the installer")
+                } catch (e: ActivityNotFoundException) {
+                    Log.w(TAG, "updates: no installer", e)
+                    mutableState.update { it.copy(dialog = UpdateDialog.NotInstalled("This phone has no app installer for updates.")) }
+                }
             }
-            val activity = resumed.get()
-            if (activity == null) {
-                handOffPending = true
-                return@launch
-            }
-            try {
-                platform.launchInstaller(activity, file)
-                setPending(null)
-                Log.i(TAG, "updates: ${file.name} checked again; handed to the installer")
-            } catch (e: ActivityNotFoundException) {
-                Log.w(TAG, "updates: no installer", e)
-                mutableState.update { it.copy(dialog = UpdateDialog.NotInstalled("This phone has no app installer for updates.")) }
-            }
-        }
     }
 
     override fun openInstallPermissionSettings() {
@@ -517,7 +552,7 @@ class ApkUpdater(
     }
 
     override fun dismissDialog() {
-        if (state.value.dialog is UpdateDialog.Downloading) return
+        if (state.value.dialog is UpdateDialog.Downloading || downloadJob?.isActive == true || handOffJob?.isActive == true) return
         awaitingPermission = false
         setPending(null)
         mutableState.update { it.copy(dialog = null) }
@@ -550,6 +585,16 @@ class ApkUpdater(
             handOffPending = false
             handOff()
         }
+    }
+
+    private sealed interface HandOffTarget {
+        class Ready(
+            val uri: Uri,
+        ) : HandOffTarget
+
+        class Refused(
+            val refusal: Refusal,
+        ) : HandOffTarget
     }
 
     private data class Stored(

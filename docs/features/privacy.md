@@ -29,7 +29,7 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 
 - the map's last view (`map-view.json`);
 - recent searches (`recent-searches.json`; Settings → Privacy → Clear search history);
-- the session and a running sign-in, encrypted with an Android Keystore key;
+- the Pubky session, OpenStreetMap OAuth token, and a running sign-in, encrypted with an Android Keystore key;
 - what you chose to keep on the phone only (`phone-data.db`, kept at sign-out);
 - the GPX file of the track shown, until you close it (`open-track.txt`; see [Tracks](tracks.md));
 - the names, points and summaries of your Bookmarked places (never sent).
@@ -65,7 +65,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | Valhalla | The start and end of each route |
 | Transit routes (Transitous) and, in Switzerland, Departures (`/v1/connections`) | The start and end coordinates and the chosen departure or arrival time of each public transport search |
 | Departures | The point of each public transport stop opened (Opendata.ch only inside the Swiss box; Transitous / MOTIS worldwide), never your position; off in Offline mode |
-| OpenStreetMap API | The notes you send (public, anonymous) |
+| OpenStreetMap API | The notes you send (public, anonymous unless signed in to OpenStreetMap with Stay anonymous off), and `/api/0.6/user/details.json` at sign-in or Refresh |
 | Panoramax | The point of each place opened; with the layer on, the tiles the map shows |
 | BTC Map (Bitcoin layer on) | That the layer is on, when the map shows it online and the list on the phone is a day old (again after a failed try); nothing about where you are or look (the whole list comes to the phone) |
 | Open-Meteo (Foraging layer on) | Online from zoom 10 (off in Offline mode), the 0.1° grid cell centres (~11 km) in view, never your exact point or view |
