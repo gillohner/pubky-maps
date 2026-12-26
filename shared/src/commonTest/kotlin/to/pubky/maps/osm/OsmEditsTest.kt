@@ -1010,10 +1010,13 @@ class OsmEditsTest {
                     auth = { OsmNoteAuth("https://api.osm.test", "tok") },
                 )
             var readThrewCancellation = false
+            // The body starts before the caller has the response: only this says that the read is under way.
+            val reading = CompletableDeferred<Unit>()
             val readJob =
                 launch {
                     client.preparePut("https://api.osm.test/api/0.6/changeset/create").execute { response ->
                         try {
+                            reading.complete(Unit)
                             edits.readOsmError(response)
                         } catch (e: CancellationException) {
                             readThrewCancellation = true
@@ -1022,6 +1025,7 @@ class OsmEditsTest {
                     }
                 }
             bodyStarted.await()
+            reading.await()
             readJob.cancel()
             readJob.join()
             assertTrue(readThrewCancellation, "readOsmError swallowed CancellationException")
