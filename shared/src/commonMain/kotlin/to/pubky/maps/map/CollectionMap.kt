@@ -37,6 +37,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -44,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -77,45 +80,96 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.formatDistance
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LazySidePanel
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSheet
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.SheetFrame
 import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetStop
-import to.pubky.maps.ui.SidePanel
 import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.sidePanelWidth
+import to.pubky.maps.write.BOOKMARKED_PLACES
+import to.pubky.maps.write.BookmarkSort
+import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptLine
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.ROW_LINES
 import to.pubky.maps.write.RowText
 import to.pubky.maps.write.SUMMARY_LINES
+import to.pubky.maps.write.SavedRow
 import to.pubky.maps.write.collectionPointOf
+import to.pubky.maps.write.filterAndSortBookmarks
 import to.pubky.maps.write.placeText
 import to.pubky.maps.write.rowsToTellApart
 import to.pubky.maps.write.savedLine
 import to.pubky.maps.write.whereText
 
-/** Which collection the user asked to show on the map, with a unique [requestId] per Show-on-map tap. */
+/** Which filtered and sorted Bookmarks view the user asked to show on the map. */
+@Immutable
+data class BookmarksMapRequest(
+    val sort: BookmarkSort = BookmarkSort.Newest,
+    val kindFilter: String? = null,
+    val query: String = "",
+    val referencePoint: GeoPoint? = null,
+) {
+    companion object {
+        val Saver: Saver<BookmarksMapRequest?, Any> =
+            listSaver(
+                save = { req ->
+                    if (req == null) {
+                        emptyList()
+                    } else {
+                        listOf(
+                            req.sort.name,
+                            req.kindFilter ?: "",
+                            req.query,
+                            req.referencePoint?.lat?.toString() ?: "",
+                            req.referencePoint?.lon?.toString() ?: "",
+                        )
+                    }
+                },
+                restore = { raw ->
+                    if (raw.size != 5) {
+                        null
+                    } else {
+                        val sort = BookmarkSort.entries.firstOrNull { it.name == raw[0] } ?: BookmarkSort.Newest
+                        val kindFilter = raw[1].takeIf { it.isNotEmpty() }
+                        val query = raw[2]
+                        val lat = raw[3].toDoubleOrNull()?.takeIf { it.isFinite() }
+                        val lon = raw[4].toDoubleOrNull()?.takeIf { it.isFinite() }
+                        val point = if (lat != null && lon != null) GeoPoint(lat, lon) else null
+                        BookmarksMapRequest(sort = sort, kindFilter = kindFilter, query = query, referencePoint = point)
+                    }
+                },
+            )
+    }
+}
+
+/** Which collection or bookmarks view the user asked to show on the map, with a unique [requestId] per Show-on-map tap. */
 @Immutable
 data class CollectionMapConfig(
     val shownUri: String? = null,
+    val bookmarks: BookmarksMapRequest? = null,
     val requestId: Long = 0L,
     val onClose: () -> Unit = {},
-)
+) {
+    val isActive: Boolean get() = shownUri != null || bookmarks != null
+}
 
-/** One place of a collection shown on the map and in its sheet/panel. */
+/** One place of a collection or bookmarks view shown on the map and in its sheet/panel. */
 data class CollectionMapPlace(
     val place: String,
     val name: String,
@@ -132,6 +186,59 @@ data class ShownCollection(
     val placedCount: Int,
 )
 
+/** The live bookmarked places shown on the map: active filter/sort, places in order, and how many have a point. */
+data class ShownBookmarks(
+    val request: BookmarksMapRequest,
+    val places: List<CollectionMapPlace>,
+    val placedCount: Int,
+)
+
+/** Either a collection or bookmarked places shown on the map. */
+internal sealed interface ShownPlaceList {
+    val mapKey: String
+    val title: String
+    val countText: String
+    val places: List<CollectionMapPlace>
+    val placedCount: Int
+    val description: String?
+    val kept: Kept?
+    val otherItems: Int
+    val otherItemsText: String?
+    val closeDescription: String
+
+    data class Collection(
+        val shown: ShownCollection,
+    ) : ShownPlaceList {
+        override val mapKey: String get() = shown.list.uri
+        override val title: String get() = shown.list.name
+        override val countText: String get() = collectionMapCountText(shown)
+        override val places: List<CollectionMapPlace> get() = shown.places
+        override val placedCount: Int get() = shown.placedCount
+        override val description: String? get() = shown.list.description
+        override val kept: Kept get() = shown.list.kept
+        override val otherItems: Int get() = shown.list.otherItems
+        override val otherItemsText: String get() = shown.list.otherItemsText
+        override val closeDescription: String get() = "Close collection"
+    }
+
+    data class Bookmarks(
+        val shown: ShownBookmarks,
+    ) : ShownPlaceList {
+        override val mapKey: String get() = BOOKMARKS_MAP_KEY
+        override val title: String get() = BOOKMARKED_PLACES
+        override val countText: String get() = bookmarksMapCountText(shown)
+        override val places: List<CollectionMapPlace> get() = shown.places
+        override val placedCount: Int get() = shown.placedCount
+        override val description: String? get() = null
+        override val kept: Kept? get() = null
+        override val otherItems: Int get() = 0
+        override val otherItemsText: String? get() = null
+        override val closeDescription: String get() = "Close bookmarked places"
+    }
+}
+
+internal const val BOOKMARKS_MAP_KEY = "bookmarks-map"
+internal const val BOOKMARKS_MAP_LAYER_ID = "bookmarks-map-pins"
 internal const val COLLECTION_PIN_LAYER_PREFIX = "collection-pin-"
 const val NO_COLLECTION_LOCATION_TEXT = "No location on this phone"
 private const val PIN_NUMBER = "n"
@@ -188,6 +295,126 @@ internal fun collectionMapCountText(shown: ShownCollection): String =
     } else {
         "${shown.placedCount}\u00A0of\u00A0${shown.places.size} places on map"
     }
+
+/**
+ * Builds the [ShownBookmarks] for [request] from [own], preserving the filtered and sorted order
+ * and deduplicating places kept both on the phone and homeserver.
+ */
+internal fun shownBookmarksOf(
+    request: BookmarksMapRequest?,
+    own: OwnData,
+    distanceUnit: DistanceUnit = DistanceUnit.Kilometres,
+): ShownBookmarks? {
+    if (request == null) return null
+    val mergedPoints =
+        buildMap {
+            putAll(own.points)
+            own.saved.forEach { entry ->
+                val point = entry.point
+                if (point != null && entry.place !in this) put(entry.place, point)
+            }
+        }
+    val rows =
+        own.saved.map {
+            SavedRow(
+                it.place,
+                it.name ?: own.names[it.place],
+                it.kept,
+                it.pending,
+                it.point,
+                it.summary ?: own.summaries[it.place],
+                it.savedAt,
+                it.pointPage,
+            )
+        }
+    val filtered =
+        filterAndSortBookmarks(
+            places = rows,
+            sort = request.sort,
+            kindFilter = request.kindFilter,
+            query = request.query,
+            referencePoint = request.referencePoint,
+            points = mergedPoints,
+        ).distinctBy { it.row.place }
+    if (filtered.isEmpty()) return null
+    val entriesToTellApart = rowsToTellApart(filtered.map { RowText(it.row.place, it.row.name, it.row.summary) })
+    var placedCount = 0
+    val places =
+        filtered.map { item ->
+            val row = item.row
+            val point = item.point
+            if (point != null) placedCount += 1
+            val where = whereText(row.place, point).takeIf { RowText(row.place, row.name, row.summary).key() in entriesToTellApart }
+            val distance =
+                if (request.sort == BookmarkSort.Nearest) {
+                    item.distanceMeters?.let { formatDistance(it, distanceUnit) }
+                } else {
+                    null
+                }
+            val details = listOfNotNull(distance, savedLine(row.summary, where)).joinToString(" · ").ifEmpty { null }
+            CollectionMapPlace(
+                place = row.place,
+                name = row.name ?: placeText(row.place),
+                line = if (point == null) NO_COLLECTION_LOCATION_TEXT else details,
+                point = point,
+                number = null,
+                pointPage = row.pointPage || row.place in own.pointPlaces,
+            )
+        }
+    return ShownBookmarks(request = request, places = places, placedCount = placedCount)
+}
+
+/** Builds the active [ShownPlaceList] for [config] from [own]. */
+internal fun shownPlaceListOf(
+    config: CollectionMapConfig?,
+    own: OwnData,
+    distanceUnit: DistanceUnit = DistanceUnit.Kilometres,
+): ShownPlaceList? =
+    when {
+        config?.shownUri != null -> shownCollectionOf(config.shownUri, own)?.let(ShownPlaceList::Collection)
+        config?.bookmarks != null -> shownBookmarksOf(config.bookmarks, own, distanceUnit)?.let(ShownPlaceList::Bookmarks)
+        else -> null
+    }
+
+/** Count and active filter/sort line under the Bookmarked places header on the map. */
+internal fun bookmarksMapCountText(shown: ShownBookmarks): String {
+    val count =
+        if (shown.placedCount == shown.places.size) {
+            if (shown.places.size == 1) "1 place" else "${shown.places.size} places"
+        } else {
+            "${shown.placedCount}\u00A0of\u00A0${shown.places.size} places on map"
+        }
+    val filters =
+        listOfNotNull(
+            shown.request.kindFilter,
+            shown.request.query
+                .trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { "“$it”" },
+            shown.request.sort
+                .takeIf { it != BookmarkSort.Newest }
+                ?.label,
+        )
+    return if (filters.isEmpty()) count else (listOf(count) + filters).joinToString(" · ")
+}
+
+/** The map's bookmark badge features for [places] that have a location. */
+internal fun bookmarksPinFeatures(places: List<CollectionMapPlace>): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        places.mapNotNull { item ->
+            val point = item.point ?: return@mapNotNull null
+            Feature(
+                geometry = Point(Position(longitude = point.lon, latitude = point.lat)),
+                properties = JsonObject(mapOf(tapKeyProperty(item.place))),
+            )
+        },
+    )
+
+/** Finds the [CollectionMapPlace] whose bookmark badge was tapped from [properties]. */
+internal fun bookmarksPlaceOfPin(
+    properties: List<JsonObject?>,
+    places: List<CollectionMapPlace>,
+): CollectionMapPlace? = tappedItem(properties, places.filter { it.point != null }) { it.place }
 
 /** The map's numbered pin features for [places] that have a location. */
 internal fun collectionPinFeatures(places: List<CollectionMapPlace>): FeatureCollection<Point, JsonObject> =
@@ -295,6 +522,35 @@ internal fun CollectionPins(
     }
 }
 
+/** Draws all placed bookmarks on the map in one [SymbolLayer] using the purple bookmark badge. */
+@Composable
+internal fun BookmarksMapPins(
+    places: List<CollectionMapPlace>,
+    onSelect: (CollectionMapPlace) -> Unit,
+) {
+    val placed = remember(places) { places.filter { it.point != null } }
+    if (placed.isEmpty()) return
+    val features = remember(placed) { bookmarksPinFeatures(placed) }
+    val source = rememberGeoJsonSource(GeoJsonData.Features(features))
+    val painter = rememberVectorPainter(remember { savedPinIcon() })
+    SymbolLayer(
+        id = BOOKMARKS_MAP_LAYER_ID,
+        source = source,
+        iconImage = image(painter, SavedPinSize),
+        iconAllowOverlap = const(true),
+        iconIgnorePlacement = const(true),
+        onClick = { clicked ->
+            val tapped = bookmarksPlaceOfPin(clicked.map { it.properties }, placed)
+            if (tapped != null) {
+                onSelect(tapped)
+                ClickResult.Consume
+            } else {
+                ClickResult.Pass
+            }
+        },
+    )
+}
+
 /**
  * The phone bottom sheet showing a collection's places on the map: opens at half height, drags up
  * to full to browse long lists, lowers to header + first row (returning to the top of the list),
@@ -310,6 +566,49 @@ fun CollectionSheet(
     frame: SheetFrame,
     modifier: Modifier = Modifier,
 ) {
+    PlaceListSheet(
+        shown = ShownPlaceList.Collection(shown),
+        stop = stop,
+        onStopChange = onStopChange,
+        onClosed = onClosed,
+        onSelectPlace = onSelectPlace,
+        frame = frame,
+        modifier = modifier,
+    )
+}
+
+/** Phone bottom sheet showing the filtered/sorted bookmarked places on the map. */
+@Composable
+fun BookmarksSheet(
+    shown: ShownBookmarks,
+    stop: SheetStop,
+    onStopChange: (SheetStop) -> Unit,
+    onClosed: () -> Unit,
+    onSelectPlace: (CollectionMapPlace) -> Unit,
+    frame: SheetFrame,
+    modifier: Modifier = Modifier,
+) {
+    PlaceListSheet(
+        shown = ShownPlaceList.Bookmarks(shown),
+        stop = stop,
+        onStopChange = onStopChange,
+        onClosed = onClosed,
+        onSelectPlace = onSelectPlace,
+        frame = frame,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PlaceListSheet(
+    shown: ShownPlaceList,
+    stop: SheetStop,
+    onStopChange: (SheetStop) -> Unit,
+    onClosed: () -> Unit,
+    onSelectPlace: (CollectionMapPlace) -> Unit,
+    frame: SheetFrame,
+    modifier: Modifier = Modifier,
+) {
     val listState = rememberLazyListState()
     var restsAt by remember { mutableStateOf(SheetStop.Hidden) }
     LaunchedEffect(listState) { keepListStartAtLowest(listState) { restsAt == SheetStop.Lowest } }
@@ -317,7 +616,7 @@ fun CollectionSheet(
     val firstKey =
         if (shown.places.isNotEmpty()) {
             "item:0"
-        } else if (shown.list.description != null) {
+        } else if (shown.description != null) {
             "desc"
         } else {
             null
@@ -332,7 +631,7 @@ fun CollectionSheet(
     MapSheet(
         stop = stop,
         onStopChange = onStopChange,
-        paneTitle = shown.list.name,
+        paneTitle = shown.title,
         topSpace = frame.topSpace,
         bottomInset = frame.bottomInset,
         modifier = modifier,
@@ -347,21 +646,21 @@ fun CollectionSheet(
         onRestStop = { restsAt = it },
         listBody = true,
         lowestBody = firstRowEnd,
-        header = { CollectionMapHeader(shown, onClose = null) },
+        header = { PlaceListMapHeader(shown, onClose = null) },
         body = {
             val badgeSize = collectionBadgeSize()
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(bottom = Space.sm),
             ) {
-                shown.list.description?.let { desc ->
+                shown.description?.let { desc ->
                     item(key = "desc") { CollectionDescription(desc) }
                 }
                 itemsIndexed(shown.places, key = { index, _ -> "item:$index" }) { _, item ->
                     CollectionPlaceRow(item, badgeSize = badgeSize, onClick = { onSelectPlace(item) })
                 }
-                if (shown.list.otherItems > 0) {
-                    item(key = "others") { CollectionOtherItemsNote(shown.list) }
+                shown.otherItemsText?.takeIf { shown.otherItems > 0 }?.let { text ->
+                    item(key = "others") { CollectionOtherItemsNote(shown.otherItems, text) }
                 }
             }
         },
@@ -392,18 +691,51 @@ fun CollectionPanel(
     onSelectPlace: (CollectionMapPlace) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SidePanel(
-        title = shown.list.name,
+    PlaceListPanel(
+        shown = ShownPlaceList.Collection(shown),
+        onClose = onClose,
+        onSelectPlace = onSelectPlace,
         modifier = modifier,
-        header = { CollectionMapHeader(shown, onClose = onClose) },
+    )
+}
+
+/** Wide-screen side panel showing the filtered/sorted bookmarked places on the map, with Close in its header. */
+@Composable
+fun BookmarksPanel(
+    shown: ShownBookmarks,
+    onClose: () -> Unit,
+    onSelectPlace: (CollectionMapPlace) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    PlaceListPanel(
+        shown = ShownPlaceList.Bookmarks(shown),
+        onClose = onClose,
+        onSelectPlace = onSelectPlace,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PlaceListPanel(
+    shown: ShownPlaceList,
+    onClose: () -> Unit,
+    onSelectPlace: (CollectionMapPlace) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val badgeSize = collectionBadgeSize()
+    LazySidePanel(
+        title = shown.title,
+        modifier = modifier,
+        header = { PlaceListMapHeader(shown, onClose = onClose) },
     ) {
-        val badgeSize = collectionBadgeSize()
-        shown.list.description?.let { desc -> CollectionDescription(desc) }
-        shown.places.forEach { item ->
+        shown.description?.let { desc ->
+            item(key = "desc") { CollectionDescription(desc) }
+        }
+        itemsIndexed(shown.places, key = { index, _ -> "item:$index" }) { _, item ->
             CollectionPlaceRow(item, badgeSize = badgeSize, onClick = { onSelectPlace(item) })
         }
-        if (shown.list.otherItems > 0) {
-            CollectionOtherItemsNote(shown.list)
+        shown.otherItemsText?.takeIf { shown.otherItems > 0 }?.let { text ->
+            item(key = "others") { CollectionOtherItemsNote(shown.otherItems, text) }
         }
     }
 }
@@ -419,8 +751,8 @@ private fun CollectionDescription(description: String) {
 }
 
 @Composable
-private fun CollectionMapHeader(
-    shown: ShownCollection,
+private fun PlaceListMapHeader(
+    shown: ShownPlaceList,
     onClose: (() -> Unit)?,
 ) {
     Row(
@@ -436,29 +768,41 @@ private fun CollectionMapHeader(
     ) {
         Column(Modifier.weight(1f).padding(top = if (onClose != null) Space.sm else 0.dp)) {
             Text(
-                text = shown.list.name,
+                text = shown.title,
                 style = MaterialTheme.typography.headlineSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.size(Space.xs))
-            KeptLine(shown.list.kept) {
-                Text(collectionMapCountText(shown))
+            val kept = shown.kept
+            if (kept != null) {
+                KeptLine(kept) {
+                    Text(shown.countText)
+                }
+            } else {
+                Text(
+                    text = shown.countText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         if (onClose != null) {
             IconButton(onClick = onClose) {
-                Icon(AppIcons.Close, contentDescription = "Close collection")
+                Icon(AppIcons.Close, contentDescription = shown.closeDescription)
             }
         }
     }
 }
 
 @Composable
-private fun CollectionOtherItemsNote(list: OwnList) {
-    val why = if (list.otherItems == 1) "it is not a place" else "they are not places"
-    PageIntro("${list.otherItemsText} not shown: $why.")
+private fun CollectionOtherItemsNote(
+    otherItems: Int,
+    otherItemsText: String,
+) {
+    val why = if (otherItems == 1) "it is not a place" else "they are not places"
+    PageIntro("$otherItemsText not shown: $why.")
 }
 
 @Composable
@@ -482,7 +826,7 @@ private fun CollectionPlaceRow(
             .padding(horizontal = Space.lg, vertical = Space.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CollectionBadge(item.number, badgeSize)
+        CollectionBadge(item, badgeSize)
         Spacer(Modifier.width(Space.lg))
         Column(Modifier.weight(1f)) {
             Text(
@@ -506,39 +850,60 @@ private fun CollectionPlaceRow(
 
 @Composable
 private fun CollectionBadge(
-    number: Int?,
+    item: CollectionMapPlace,
     badgeSize: Dp,
 ) {
-    if (number != null) {
-        val label = number.toString()
-        val style =
-            if (label.length >= 3) {
-                MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-            } else {
-                MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+    when {
+        item.number != null -> {
+            val label = item.number.toString()
+            val style =
+                if (label.length >= 3) {
+                    MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                } else {
+                    MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                }
+            Box(
+                Modifier
+                    .defaultMinSize(minWidth = badgeSize, minHeight = badgeSize)
+                    .clip(CircleShape)
+                    .background(MapColors.Bookmark)
+                    .padding(horizontal = if (label.length >= 3) Space.xs else 0.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = style,
+                    color = Color.White,
+                    maxLines = 1,
+                )
             }
-        Box(
-            Modifier
-                .defaultMinSize(minWidth = badgeSize, minHeight = badgeSize)
-                .clip(CircleShape)
-                .background(MapColors.Bookmark)
-                .padding(horizontal = if (label.length >= 3) Space.xs else 0.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                style = style,
-                color = Color.White,
-                maxLines = 1,
-            )
         }
-    } else {
-        Box(Modifier.size(badgeSize), contentAlignment = Alignment.Center) {
-            Icon(
-                AppIcons.Place,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+
+        item.point != null -> {
+            Box(
+                Modifier
+                    .size(badgeSize)
+                    .clip(CircleShape)
+                    .background(MapColors.Bookmark),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    AppIcons.Bookmark,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(badgeSize * 0.58f),
+                )
+            }
+        }
+
+        else -> {
+            Box(Modifier.size(badgeSize), contentAlignment = Alignment.Center) {
+                Icon(
+                    AppIcons.Place,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -631,14 +996,14 @@ internal fun collectionFitPadding(
 }
 
 /**
- * Wires the collection map state, one-shot bounds fit, Back handling, and sheet/panel slot for [MapRoute],
- * keeping the register count out of [MapRoute].
+ * Wires the collection or bookmarks map state, one-shot bounds fit, Back handling, and sheet/panel
+ * slot for [MapRoute], keeping the register count out of [MapRoute].
  */
 @Composable
 internal fun rememberCollectionMapUi(
     config: CollectionMapConfig?,
     own: OwnData?,
-    shown: ShownCollection?,
+    shown: ShownPlaceList?,
     findOverturePlace: (suspend (uri: String) -> PlaceRef?)?,
     searchOpen: Boolean,
     linkedPlaceOpening: Boolean,
@@ -657,7 +1022,7 @@ internal fun rememberCollectionMapUi(
     latestRoomTop: () -> Dp = { 0.dp },
 ): PlacePageSlot? {
     val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-    return rememberCollectionMapSlot(
+    return rememberPlaceListMapSlot(
         config = config,
         own = own,
         shown = shown,
@@ -675,8 +1040,8 @@ internal fun rememberCollectionMapUi(
         showLinkedPlace = showLinkedPlace,
         onPinSelect = onPinSelect,
         awaitViewportSize = { snapshotFlow { mapState.viewport?.size }.filterNotNull().first() },
-        fitCollection = { current, size ->
-            val bounds = collectionFitBounds(current.places) ?: return@rememberCollectionMapSlot
+        fitList = { current, size ->
+            val bounds = collectionFitBounds(current.places) ?: return@rememberPlaceListMapSlot
             moves.toFit(bounds, CameraFit(fitPadding = collectionFitPadding(size, roomTop = latestRoomTop(), safeTop = safeTop)))
         },
     )
@@ -706,17 +1071,111 @@ fun rememberCollectionMapSlot(
     awaitViewportSize: suspend () -> DpSize,
     fitCollection: suspend (ShownCollection, DpSize) -> Unit,
     showLinkedPlace: ((PlaceRef) -> Int)? = null,
+): PlacePageSlot? =
+    rememberPlaceListMapSlot(
+        config = config,
+        own = own,
+        shown = shown?.let(ShownPlaceList::Collection),
+        findOverturePlace = findOverturePlace,
+        searchOpen = searchOpen,
+        linkedPlaceOpening = linkedPlaceOpening,
+        linkedPlaceGeneration = linkedPlaceGeneration,
+        latestLinkedPlaceGeneration = latestLinkedPlaceGeneration,
+        trackOpenedAt = trackOpenedAt,
+        mapTaken = mapTaken,
+        hasPlacePage = hasPlacePage,
+        onPrepareFit = onPrepareFit,
+        openTapped = openTapped,
+        openLinkedPlace = openLinkedPlace,
+        onPinSelect = onPinSelect,
+        awaitViewportSize = awaitViewportSize,
+        fitList = { list, size ->
+            if (list is ShownPlaceList.Collection) fitCollection(list.shown, size)
+        },
+        showLinkedPlace = showLinkedPlace,
+    )
+
+/** Builds the [PlacePageSlot] for a shown bookmarks view on the map. */
+@Composable
+fun rememberBookmarksMapSlot(
+    config: CollectionMapConfig?,
+    own: OwnData?,
+    shown: ShownBookmarks?,
+    findOverturePlace: (suspend (uri: String) -> PlaceRef?)?,
+    searchOpen: Boolean,
+    linkedPlaceOpening: Boolean,
+    linkedPlaceGeneration: Int,
+    latestLinkedPlaceGeneration: () -> Int,
+    trackOpenedAt: Long?,
+    mapTaken: Boolean,
+    hasPlacePage: Boolean,
+    onPrepareFit: () -> Unit,
+    openTapped: (PlaceRef) -> Unit,
+    openLinkedPlace: ((String) -> Int)?,
+    onPinSelect: ((CollectionMapPlace) -> Unit) -> Unit,
+    awaitViewportSize: suspend () -> DpSize,
+    fitBookmarks: suspend (ShownBookmarks, DpSize) -> Unit,
+    showLinkedPlace: ((PlaceRef) -> Int)? = null,
+): PlacePageSlot? =
+    rememberPlaceListMapSlot(
+        config = config,
+        own = own,
+        shown = shown?.let(ShownPlaceList::Bookmarks),
+        findOverturePlace = findOverturePlace,
+        searchOpen = searchOpen,
+        linkedPlaceOpening = linkedPlaceOpening,
+        linkedPlaceGeneration = linkedPlaceGeneration,
+        latestLinkedPlaceGeneration = latestLinkedPlaceGeneration,
+        trackOpenedAt = trackOpenedAt,
+        mapTaken = mapTaken,
+        hasPlacePage = hasPlacePage,
+        onPrepareFit = onPrepareFit,
+        openTapped = openTapped,
+        openLinkedPlace = openLinkedPlace,
+        onPinSelect = onPinSelect,
+        awaitViewportSize = awaitViewportSize,
+        fitList = { list, size ->
+            if (list is ShownPlaceList.Bookmarks) fitBookmarks(list.shown, size)
+        },
+        showLinkedPlace = showLinkedPlace,
+    )
+
+@Composable
+private fun rememberPlaceListMapSlot(
+    config: CollectionMapConfig?,
+    own: OwnData?,
+    shown: ShownPlaceList?,
+    findOverturePlace: (suspend (uri: String) -> PlaceRef?)?,
+    searchOpen: Boolean,
+    linkedPlaceOpening: Boolean,
+    linkedPlaceGeneration: Int,
+    latestLinkedPlaceGeneration: () -> Int,
+    trackOpenedAt: Long?,
+    mapTaken: Boolean,
+    hasPlacePage: Boolean,
+    onPrepareFit: () -> Unit,
+    openTapped: (PlaceRef) -> Unit,
+    openLinkedPlace: ((String) -> Int)?,
+    onPinSelect: ((CollectionMapPlace) -> Unit) -> Unit,
+    awaitViewportSize: suspend () -> DpSize,
+    fitList: suspend (ShownPlaceList, DpSize) -> Unit,
+    showLinkedPlace: ((PlaceRef) -> Int)? = null,
 ): PlacePageSlot? {
-    // Close if the collection disappeared once lists are known (deleted or signed out of a homeserver collection).
+    val active = config?.isActive == true
     val listsKnown = own?.listsKnown == true
-    LaunchedEffect(config?.shownUri, shown == null, listsKnown) {
-        if (config?.shownUri != null && shown == null && listsKnown) {
-            config.onClose()
-        }
+    val bookmarksKnown = own?.take != null || listsKnown
+    LaunchedEffect(config?.shownUri, config?.bookmarks, shown == null, listsKnown, bookmarksKnown) {
+        val gone =
+            when {
+                config?.shownUri != null -> shown == null && listsKnown
+                config?.bookmarks != null -> shown == null && bookmarksKnown
+                else -> false
+            }
+        if (gone) config?.onClose?.invoke()
     }
     var seenTrackAt by remember { mutableStateOf(trackOpenedAt) }
     LaunchedEffect(trackOpenedAt) {
-        if (trackOpenedAt != null && trackOpenedAt != seenTrackAt && config?.shownUri != null) {
+        if (trackOpenedAt != null && trackOpenedAt != seenTrackAt && active) {
             config.onClose()
         }
         seenTrackAt = trackOpenedAt
@@ -724,9 +1183,9 @@ fun rememberCollectionMapSlot(
     val scope: CoroutineScope = rememberCoroutineScope()
     var overtureJob by remember { mutableStateOf<Job?>(null) }
     var collectionLinkedGen by rememberSaveable { mutableStateOf<Int?>(null) }
-    LaunchedEffect(config?.shownUri) {
+    LaunchedEffect(config?.shownUri, config?.bookmarks) {
         overtureJob?.cancel()
-        if (config?.shownUri == null) collectionLinkedGen = null
+        if (!active) collectionLinkedGen = null
     }
     val linkedPlaceFromElsewhere =
         isExternalLinkedPlaceOpening(
@@ -735,7 +1194,7 @@ fun rememberCollectionMapSlot(
             collectionLinkedGeneration = collectionLinkedGen,
         )
     LaunchedEffect(searchOpen, linkedPlaceFromElsewhere) {
-        if ((searchOpen || linkedPlaceFromElsewhere) && config?.shownUri != null) {
+        if ((searchOpen || linkedPlaceFromElsewhere) && active) {
             config.onClose()
         }
     }
@@ -748,7 +1207,7 @@ fun rememberCollectionMapSlot(
         onPrepareFit()
         val size = awaitViewportSize()
         fittedRequestId = requestId
-        fitCollection(current, size)
+        fitList(current, size)
     }
     val visible = shown?.takeIf { !searchOpen && !linkedPlaceFromElsewhere && !mapTaken }
 
@@ -783,35 +1242,35 @@ fun rememberCollectionMapSlot(
         }
     }
     SideEffect { onPinSelect(onSelectPlace) }
-    val closeCollection = { config?.onClose?.invoke() ?: Unit }
-    var collectionStop by rememberSaveable(visible?.list?.uri, requestId) { mutableStateOf(SheetStop.Half) }
+    val closeList = { config?.onClose?.invoke() ?: Unit }
+    var sheetStop by rememberSaveable(visible?.mapKey, requestId) { mutableStateOf(SheetStop.Half) }
     var sheetShown by remember { mutableStateOf(false) }
     SystemBack(enabled = visible != null && !hasPlacePage) {
-        if (sheetShown) collectionStop = SheetStop.Hidden else closeCollection()
+        if (sheetShown) sheetStop = SheetStop.Hidden else closeList()
     }
     return visible?.takeIf { !hasPlacePage }?.let { open ->
         PlacePageSlot(
-            full = collectionStop == SheetStop.Full,
+            full = sheetStop == SheetStop.Full,
             sheet = { frame ->
                 DisposableEffect(Unit) {
                     sheetShown = true
                     onDispose { sheetShown = false }
                 }
-                key(open.list.uri, requestId) {
-                    CollectionSheet(
+                key(open.mapKey, requestId) {
+                    PlaceListSheet(
                         shown = open,
-                        stop = collectionStop,
-                        onStopChange = { collectionStop = it },
-                        onClosed = closeCollection,
+                        stop = sheetStop,
+                        onStopChange = { sheetStop = it },
+                        onClosed = closeList,
                         onSelectPlace = onSelectPlace,
                         frame = frame,
                     )
                 }
             },
             panel = { modifier ->
-                CollectionPanel(
+                PlaceListPanel(
                     shown = open,
-                    onClose = closeCollection,
+                    onClose = closeList,
                     onSelectPlace = onSelectPlace,
                     modifier = modifier,
                 )

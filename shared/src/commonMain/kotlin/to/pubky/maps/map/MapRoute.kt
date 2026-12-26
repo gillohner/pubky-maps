@@ -511,12 +511,16 @@ fun MapRoute(
     val saved = own?.saved.orEmpty()
     val bookmarksOn = MapDetail.Bookmarks in shownDetails
     val savedPins by rememberUpdatedState(remember(saved, bookmarksOn) { if (bookmarksOn) savedPins(saved) else emptyList() })
+    val distanceUnit = currentDistanceUnit
     val collectionData by rememberUpdatedState(
-        shownCollectionOf(
-            writes.collectionMap?.shownUri,
-            own ?: to.pubky.maps.write
-                .OwnData(),
-        ),
+        remember(writes.collectionMap, own, distanceUnit) {
+            shownPlaceListOf(
+                writes.collectionMap,
+                own ?: to.pubky.maps.write
+                    .OwnData(),
+                distanceUnit,
+            )
+        },
     )
     val onCollectionPinSelect = remember { mutableStateOf<(CollectionMapPlace) -> Unit>({}) }
     var clusterTarget by remember { mutableStateOf<Position?>(null) }

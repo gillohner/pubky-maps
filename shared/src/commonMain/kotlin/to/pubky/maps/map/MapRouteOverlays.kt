@@ -223,7 +223,7 @@ internal class MapStylePinState(
     val pubkyPlaces: List<MapPlace>,
     val shownDetails: List<MapDetail>,
     val savedPins: List<SavedEntry>,
-    val collectionData: ShownCollection?,
+    val collectionData: ShownPlaceList?,
     val onCollectionPinSelect: (CollectionMapPlace) -> Unit,
     val pinnedPoint: GeoPoint?,
     val grownPin: String?,
@@ -394,11 +394,12 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         }
     }
     // Above the Pubky places, under the opened place's pin (drawn on a saved place when it is opened).
-    val shownCollection = pins.collectionData
-    if (shownCollection != null) {
-        CollectionPins(shownCollection.places, onSelect = pins.onCollectionPinSelect)
+    when (val shownList = pins.collectionData) {
+        is ShownPlaceList.Collection -> CollectionPins(shownList.places, onSelect = pins.onCollectionPinSelect)
+        is ShownPlaceList.Bookmarks -> BookmarksMapPins(shownList.places, onSelect = pins.onCollectionPinSelect)
+        null -> Unit
     }
-    if (pins.savedPins.isNotEmpty() && shownCollection == null) {
+    if (pins.savedPins.isNotEmpty() && pins.collectionData == null) {
         SavedPins(
             pins.savedPins,
             onSelect = select@{ entry ->
@@ -581,7 +582,7 @@ internal class MapRouteMapState(
     val layerState: MapPlacesState?,
     val pubkyPlaces: List<MapPlace>,
     val own: OwnData?,
-    val collectionData: ShownCollection?,
+    val collectionData: ShownPlaceList?,
     val onCollectionPinSelect: MutableState<(CollectionMapPlace) -> Unit>,
     val foraging: ForagingMapState,
     val detailLayers: MapDetailLayers,
@@ -924,7 +925,7 @@ internal fun MapRouteOverlaysAndScreen(
             moves = map.moves,
             latestRoomTop = {
                 ui.uncoveredMapState.value
-                    ?.takeIf { shown == null && it.first == map.collectionData?.list?.uri }
+                    ?.takeIf { shown == null && it.first == map.collectionData?.mapKey }
                     ?.second
                     ?.top ?: 0.dp
             },
@@ -1074,7 +1075,7 @@ private fun MapRouteScreen(
         onUncoveredMap = { room ->
             ui.uncoveredMapState.value =
                 room?.let { r ->
-                    (session.shown?.place?.uri ?: map.collectionData?.list?.uri)?.let { it to r }
+                    (session.shown?.place?.uri ?: map.collectionData?.mapKey)?.let { it to r }
                 }
         },
         onSheetAtTop = { ui.sheetAtTopState.value = it },

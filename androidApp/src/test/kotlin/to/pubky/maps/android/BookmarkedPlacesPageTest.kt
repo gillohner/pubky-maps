@@ -90,6 +90,8 @@ class BookmarkedPlacesPageTest {
                     onOpen = { _, _ -> },
                     onBack = onBack,
                     onShareFile = onShareFile,
+                    // The page's Show on map button in the shots, as on the phone.
+                    onShowBookmarksOnMap = {},
                 )
             }
         }

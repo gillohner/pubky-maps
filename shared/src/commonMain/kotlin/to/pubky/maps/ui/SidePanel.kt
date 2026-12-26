@@ -4,8 +4,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +52,65 @@ fun SidePanel(
     header: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    SidePanelShell(title = title, modifier = modifier, header = header) { headerScrolls, measuredHeader ->
+        Column {
+            if (!headerScrolls) measuredHeader()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    // The page's last line keeps the margin a sheet's has over the navigation bar.
+                    .padding(bottom = Space.lg),
+            ) {
+                if (headerScrolls) measuredHeader()
+                key("body") { content() }
+            }
+        }
+    }
+}
+
+/**
+ * Virtualized [SidePanel] backed by a [LazyColumn] for long lists such as hundreds of bookmarks.
+ */
+@Composable
+fun LazySidePanel(
+    title: String,
+    modifier: Modifier = Modifier,
+    header: @Composable () -> Unit = {},
+    content: LazyListScope.() -> Unit,
+) {
+    SidePanelShell(title = title, modifier = modifier, header = header) { headerScrolls, measuredHeader ->
+        if (headerScrolls) {
+            LazyColumn(
+                Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = Space.lg),
+            ) {
+                item(key = "header") { measuredHeader() }
+                content()
+            }
+        } else {
+            Column {
+                measuredHeader()
+                LazyColumn(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    contentPadding = PaddingValues(bottom = Space.lg),
+                    content = content,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SidePanelShell(
+    title: String,
+    modifier: Modifier,
+    header: @Composable () -> Unit,
+    body: @Composable (headerScrolls: Boolean, measuredHeader: @Composable () -> Unit) -> Unit,
+) {
     Surface(
         modifier = modifier.semantics { paneTitle = title },
         shape = MaterialTheme.shapes.extraLarge,
@@ -69,20 +131,7 @@ fun SidePanel(
                 constraints.hasBoundedHeight &&
                     headerPx > 0 &&
                     headerPx > constraints.maxHeight * 0.5f
-            Column {
-                if (!headerScrolls) measuredHeader()
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        // The page's last line keeps the margin a sheet's has over the navigation bar.
-                        .padding(bottom = Space.lg),
-                ) {
-                    if (headerScrolls) measuredHeader()
-                    key("body") { content() }
-                }
-            }
+            body(headerScrolls, measuredHeader)
         }
     }
 }

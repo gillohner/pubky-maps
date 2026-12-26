@@ -238,6 +238,11 @@ The **Bookmarks** screen opens from the search page (or from **You**).
     known), or **Name**.
   - When bookmarks hold two or more kinds (such as **Café** and **Park**), kind chips filter the
     list by category; **Clear filters** resets both filters when nothing matches.
+  - When at least one shown bookmark has a known point on this phone (and outside multi-select),
+    **Show on map** frames the filtered and sorted bookmarks on the map with purple bookmark badges
+    and opens a sheet (side panel on a wide screen) listing them in the same order; tapping a pin
+    or row opens that place's page and closing it returns to the bookmarks on the map, while
+    generic bookmark badges stay hidden until the sheet closes.
   - **Select** in the top bar, a long press on a row, or the TalkBack **Select** action starts
     multi-select (with **Select all** / **Clear** in the bar and Back leaving selection mode). From
     the bottom bar, **Add to collection** shows how much room each collection has left, switches off

@@ -71,6 +71,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.BookmarksMapRequest
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
@@ -161,6 +162,7 @@ fun SavedScreen(
     onRemoveFromList: ((place: String, name: String?, list: OwnList) -> Unit)? = null,
     onDeleteList: ((list: OwnList) -> Unit)? = null,
     onShowOnMap: ((list: OwnList) -> Unit)? = null,
+    onShowBookmarksOnMap: ((BookmarksMapRequest) -> Unit)? = null,
     onUpdateList: ((list: OwnList, revision: CollectionRevision) -> Unit)? = null,
     onRemoveMany: ((List<BookmarkActionTarget>, (Boolean) -> Unit) -> Unit)? = null,
     onAddManyToList: ((List<WriteTarget>, OwnList, (Boolean) -> Unit) -> Unit)? = null,
@@ -619,6 +621,19 @@ fun SavedScreen(
                         },
                         padding = padding,
                         onOpen = onOpen,
+                        onShowOnMap =
+                            onShowBookmarksOnMap?.let { showOnMap ->
+                                {
+                                    showOnMap(
+                                        BookmarksMapRequest(
+                                            sort = bookmarkSort,
+                                            kindFilter = bookmarkKindFilter,
+                                            query = bookmarkQuery,
+                                            referencePoint = state.referencePoint,
+                                        ),
+                                    )
+                                }
+                            },
                     )
                 }
 
@@ -805,6 +820,7 @@ private fun BookmarkedPlacesPage(
     onStartSelect: (BookmarkKey) -> Unit,
     padding: PaddingValues,
     onOpen: (place: String, name: String?) -> Unit,
+    onShowOnMap: (() -> Unit)? = null,
 ) {
     val placesToTellApart = remember(state.places) { rowsToTellApart(state.places.map { RowText(it.place, it.name, it.summary) }) }
     val kept = pageKept(state.places.map { it.kept })
@@ -897,6 +913,17 @@ private fun BookmarkedPlacesPage(
                                 label = { Text(kind) },
                             )
                         }
+                    }
+                }
+                if (!selecting && onShowOnMap != null && shown.any { it.point != null }) {
+                    FilledTonalButton(
+                        onClick = onShowOnMap,
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                        modifier = Modifier.padding(horizontal = Space.lg),
+                    ) {
+                        LabelIcon(AppIcons.Place)
+                        Spacer(Modifier.width(Space.sm))
+                        Text("Show on map")
                     }
                 }
             }
