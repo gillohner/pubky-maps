@@ -2287,6 +2287,7 @@ private fun LookUpSection(
         FlowRow(
             modifier = Modifier.padding(horizontal = Space.lg),
             horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
         ) {
             links.forEach { link ->
                 OutlinedButton(

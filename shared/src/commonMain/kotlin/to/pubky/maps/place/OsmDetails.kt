@@ -361,7 +361,7 @@ internal fun hostCheckedLink(
             .substringBefore('#')
             .trim('/')
     if (!predicate(host, path)) return null
-    return if (hasHttpScheme) trimmed else "https://$trimmed"
+    return httpLink(if (hasHttpScheme) trimmed else "https://$trimmed")
 }
 
 internal fun isTripadvisorHost(host: String): Boolean {

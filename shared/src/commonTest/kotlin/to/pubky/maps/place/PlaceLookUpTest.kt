@@ -283,6 +283,9 @@ class PlaceLookUpTest {
         assertNull(OsmDetails.tripadvisorLink("javascript:alert(1)"))
         assertNull(OsmDetails.tripadvisorLink("https://www.tripadvisor.com/"))
         assertNull(OsmDetails.tripadvisorLink("no"))
+        assertNull(OsmDetails.tripadvisorLink("https://www.tripadvisor.com:99999/Hotel_Review-1"))
+        assertNull(bookingComLink("https://.booking.com/hotel/de/krone.html"))
+        assertEquals("https://www.booking.com/hotel/de/krone.html", bookingComLink("www.booking.com/hotel/de/krone.html"))
     }
 
     @Test

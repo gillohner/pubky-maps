@@ -178,7 +178,7 @@ internal fun placeLookUpLinks(
         }
 }
 
-/** Which [LookUpSite] an [AlsoOnLink] belongs to, verified on both site label and URI host. */
+/** Which [LookUpSite] an [AlsoOnLink] belongs to, by the host of its URI; the site label is not trusted. */
 internal fun lookUpSiteOf(link: AlsoOnLink): LookUpSite? {
     val uri = httpLink(link.uri) ?: return null
     return lookUpSiteOfUrl(uri)
@@ -343,7 +343,8 @@ internal fun bookingComLink(value: String): String? =
         path.isNotEmpty() && isBookingComHost(host)
     }
 
-private fun isBookingComHost(host: String): Boolean = host == "booking.com" || host.endsWith(".booking.com")
+private fun isBookingComHost(host: String): Boolean =
+    host == "booking.com" || (host.endsWith(".booking.com") && host.split('.').none { it.isEmpty() })
 
 private fun isGoogleMapsUrl(url: String): Boolean {
     val host = urlHost(url) ?: return false
