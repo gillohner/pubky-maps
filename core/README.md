@@ -4,10 +4,9 @@ The Rust core of Pubky Maps. It signs the user in with Pubky Ring, reads and wri
 homeserver, and builds the social objects the app writes about places: tags, reviews, photos,
 lists and saved places. Kotlin calls it through UniFFI (package `to.pubky.maps.core`).
 
-It bundles the `pubky` SDK (0.20), `pubky-social-specs` (1.0.0, without its own `pubky` client) and
-the workspace's `map-links` crate. Object ids, paths and validation come from the specs crate.
-Typed posts (experimental) come from the namespaced-posts fork of the specs, a second crate renamed
-`pubky-social-specs-maps` and pinned by commit; nothing else uses it.
+It bundles the `pubky` SDK (0.20), `pubky-social-specs` (v1.1 sub-spec draft, without its own
+`pubky` client), the workspace's `pubky-maps-specs` crate (`core/maps-specs`) and the workspace's
+`map-links` crate. Object ids, paths and validation come from the specs crates.
 
 ## API in short
 
@@ -96,21 +95,24 @@ Typed posts (experimental) come from the namespaced-posts fork of the specs, a s
   `buildCollection`, `buildList` with `private`, `buildBookmark`) return the same objects without
   the network, with their ids minted, so the app can queue them and `put` them later to the same
   path.
-- Typed posts (experimental, `maps` posts under `/pub/maps/v1/posts/`): `buildTypedPost(author,
-  place, draft)` builds one of the five kinds (`TypedPostDraft`: paid, condition, found, access,
-  review) about the place link (normalised as for tags), its id minted, for the outbox;
+- Typed posts (experimental): `buildTypedPost(author, place, draft)` builds one of the five
+  kinds (`TypedPostDraft`: `payment`, `condition`, `found`, `facts` under `/pub/maps/v1/posts/`,
+  plus `rating` under `/pub/social/v1/posts/` via `pubky-social-specs`) about the place link
+  (normalised as for tags), its id minted, for the outbox;
   `putTypedPost(path, json)` writes it, refused with `Validation` when the grant lacks
-  `/pub/maps/v1/posts/`; `deleteTypedPost(uri)` deletes every version of one of the user's posts;
-  `listTypedPosts(limit)` reads the user's newest (at most 500, at most 64 KiB each), newest first, each checked by the
-  specs (`readTypedPost(versionUri, bytes)` does the same for one stored version).
-  `foundSpotUri` gives the place link a find gets (the place's own link, only an OpenStreetMap
-  way or relation, its point rounded to about 1 km with `;u=1000`, or the exact point),
+  the matching folder permission; `deleteTypedPost(uri)` deletes every version of one of the user's
+  posts; `listTypedPosts(limit)` reads the user's newest (at most 500, at most 64 KiB each), newest
+  first, each checked by the specs (`readTypedPost(versionUri, bytes)` does the same for one stored
+  version, skipping old-format posts).
+  `foundSpotUri` gives the place link a find gets (the place's own link only for an OpenStreetMap
+  way or relation, its rounded point `geo:lat,lon` without `;u=`, or the exact point),
   `conditionDefaultLifetimeMs` a condition's default expiry, and `grantsTypedPosts(capabilities)`
-  whether a session may write them. `putTypedPost` also reads the path and body back as one valid
-  typed post of the user before writing.
+  whether a session may write `/pub/maps/v1/posts/`. `putTypedPost` also reads the path and body
+  back as one valid typed post of the user before writing.
   Other users' typed posts, read without a session: `listPublicTypedPosts(user, limit)` (newest
-  first), `readPublicTypedPost(versionUri)` (the newest version of the post an indexer names, from
-  its author's homeserver, only at an exact typed post address, at most 64 KiB), and
+  first across `/pub/maps/v1/posts/` and social `rating` posts under `/pub/social/v1/posts/`),
+  `readPublicTypedPost(versionUri)` (the newest version of the post an indexer names, from its
+  author's homeserver, only at an exact typed post or social post address, at most 64 KiB), and
   `listFollows()` (the user's Follows in `/pub/social/v1/follows/` and `/pub/pubky.app/follows/`).
   `startSignInFor(true)` also asks for `/pub/maps/v1/posts/:rw` (`requestedCapabilitiesFor`);
   `startSignIn()` is `startSignInFor(false)`.

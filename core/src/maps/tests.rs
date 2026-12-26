@@ -17,43 +17,52 @@ fn read_back(built: &BuiltObject) -> TypedPost {
 }
 
 #[test]
-fn every_kind_builds_under_the_maps_folder_and_reads_back() {
+fn every_kind_builds_under_its_folder_and_reads_back() {
+    let mut facts_tags = HashMap::new();
+    facts_tags.insert("wheelchair".into(), "yes".into());
+    facts_tags.insert("toilets:wheelchair".into(), "no".into());
     let drafts = vec![
-        TypedPostDraft::Paid {
-            method: PaidMethod::Lightning,
+        TypedPostDraft::Payment {
+            accepted: true,
+            methods: vec![PaymentMethod::Lightning, PaymentMethod::Onchain],
+            note: Some("  Fast ".into()),
         },
         TypedPostDraft::Condition {
-            subject: ConditionSubject::Water,
+            about: "amenity=drinking_water".into(),
             state: ConditionState::Dry,
             note: Some("  Tap is off ".into()),
             expires_at_ms: None,
         },
         TypedPostDraft::Found {
-            taxon: "Cantharellus cibarius".into(),
-            common: Some("Chanterelle".into()),
-            count: Some(12),
+            scientific_name: "Cantharellus cibarius".into(),
+            vernacular_name: Some("Chanterelle".into()),
+            individual_count: Some(12),
+            event_date: Some("2026-09-12".into()),
+            embed: Some("https://www.wikidata.org/wiki/Q188749".into()),
+            note: Some("  Under spruce ".into()),
             spot: FoundSpot::Place,
         },
-        TypedPostDraft::Access {
-            entrance: Some(AccessEntrance::Ramp),
-            toilet: Some(true),
+        TypedPostDraft::Facts {
+            tags: facts_tags,
             note: None,
         },
-        TypedPostDraft::Review {
-            rating: 4,
+        TypedPostDraft::Rating {
+            rating: 7,
             text: Some("Good coffee".into()),
         },
     ];
     for draft in drafts {
+        let is_rating = matches!(draft, TypedPostDraft::Rating { .. });
         let built = build_typed_post(AUTHOR.into(), PLACE.into(), draft.clone()).unwrap();
-        assert!(
-            built.path.starts_with("/pub/maps/v1/posts/"),
-            "{}",
-            built.path
-        );
+        let expected_dir = if is_rating {
+            SOCIAL_POSTS_DIR
+        } else {
+            TYPED_POSTS_DIR
+        };
+        assert!(built.path.starts_with(expected_dir), "{}", built.path);
         assert_eq!(
             built.uri,
-            format!("pubky://{AUTHOR}/pub/maps/v1/posts/{}", built.id)
+            format!("pubky://{AUTHOR}{expected_dir}{}", built.id)
         );
         let post = read_back(&built);
         assert_eq!(post.uri, built.uri);
@@ -68,50 +77,72 @@ fn every_kind_builds_under_the_maps_folder_and_reads_back() {
             }
         );
         match (draft, post.content) {
-            (TypedPostDraft::Paid { method }, TypedPostContent::Paid { method: m, at_ms }) => {
-                assert_eq!(method, m);
-                assert_eq!(at_ms, post.created_at_ms, "no `at`: the post's own time");
+            (
+                TypedPostDraft::Payment {
+                    accepted, methods, ..
+                },
+                TypedPostContent::Payment {
+                    accepted: a,
+                    methods: m,
+                    note,
+                    at_ms,
+                },
+            ) => {
+                assert_eq!(accepted, a);
+                assert_eq!(methods, m);
+                assert_eq!(note.as_deref(), Some("Fast"));
+                assert_eq!(at_ms, post.created_at_ms);
             }
             (
-                TypedPostDraft::Condition { .. },
+                TypedPostDraft::Condition { about, .. },
                 TypedPostContent::Condition {
+                    about: read_about,
                     note,
                     expires_at_ms,
                     ..
                 },
             ) => {
+                assert_eq!(read_about, about);
                 assert_eq!(note.as_deref(), Some("Tap is off"));
-                // The subject's default, counted from the moment the post was built.
                 let lifetime = expires_at_ms - post.created_at_ms;
-                let week = condition_default_lifetime_ms(ConditionSubject::Water);
+                let week = condition_default_lifetime_ms(about);
                 assert!((lifetime - week).abs() < 60_000, "{lifetime}");
             }
             (
                 TypedPostDraft::Found { .. },
                 TypedPostContent::Found {
-                    taxon,
-                    common,
-                    count,
-                },
-            ) => {
-                assert_eq!(taxon, "Cantharellus cibarius");
-                assert_eq!(common.as_deref(), Some("Chanterelle"));
-                assert_eq!(count, Some(12));
-            }
-            (
-                TypedPostDraft::Access { .. },
-                TypedPostContent::Access {
-                    entrance,
-                    toilet,
+                    scientific_name,
+                    vernacular_name,
+                    individual_count,
+                    event_date,
+                    embed,
                     note,
                 },
             ) => {
-                assert_eq!(entrance, Some(AccessEntrance::Ramp));
-                assert_eq!(toilet, Some(true));
+                assert_eq!(scientific_name, "Cantharellus cibarius");
+                assert_eq!(vernacular_name.as_deref(), Some("Chanterelle"));
+                assert_eq!(individual_count, Some(12));
+                assert_eq!(event_date.as_deref(), Some("2026-09-12"));
+                assert_eq!(
+                    embed.as_deref(),
+                    Some("https://www.wikidata.org/wiki/Q188749")
+                );
+                assert_eq!(
+                    post.embed.as_deref(),
+                    Some("https://www.wikidata.org/wiki/Q188749")
+                );
+                assert_eq!(note.as_deref(), Some("Under spruce"));
+            }
+            (TypedPostDraft::Facts { .. }, TypedPostContent::Facts { tags, note }) => {
+                assert_eq!(tags.get("wheelchair").map(String::as_str), Some("yes"));
+                assert_eq!(
+                    tags.get("toilets:wheelchair").map(String::as_str),
+                    Some("no")
+                );
                 assert_eq!(note, None);
             }
-            (TypedPostDraft::Review { .. }, TypedPostContent::Review { rating, text }) => {
-                assert_eq!(rating, 4);
+            (TypedPostDraft::Rating { .. }, TypedPostContent::Rating { rating, text }) => {
+                assert_eq!(rating, 7);
                 assert_eq!(text.as_deref(), Some("Good coffee"));
             }
             (draft, content) => panic!("{draft:?} read back as {content:?}"),
@@ -120,19 +151,38 @@ fn every_kind_builds_under_the_maps_folder_and_reads_back() {
 }
 
 #[test]
-fn the_wire_kind_is_the_bare_name() {
+fn the_wire_kind_is_the_spec_name() {
     let built = build_typed_post(
         AUTHOR.into(),
         PLACE.into(),
-        TypedPostDraft::Paid {
-            method: PaidMethod::Both,
+        TypedPostDraft::Payment {
+            accepted: false,
+            methods: vec![PaymentMethod::LightningContactless],
+            note: None,
         },
     )
     .unwrap();
     let json: serde_json::Value = serde_json::from_str(&built.json).unwrap();
-    assert_eq!(json["kind"], "paid");
+    assert_eq!(json["kind"], "payment");
     assert_eq!(json["parent"], PLACE);
-    assert_eq!(json["content"], "{\"method\":\"both\"}");
+    assert_eq!(
+        json["content"],
+        r#"{"accepted":false,"methods":["lightning_contactless"]}"#
+    );
+
+    let rating = build_typed_post(
+        AUTHOR.into(),
+        PLACE.into(),
+        TypedPostDraft::Rating {
+            rating: 9,
+            text: None,
+        },
+    )
+    .unwrap();
+    let rating_json: serde_json::Value = serde_json::from_str(&rating.json).unwrap();
+    assert_eq!(rating_json["kind"], "rating");
+    assert_eq!(rating_json["parent"], PLACE);
+    assert_eq!(rating_json["content"], r#"{"rating":9}"#);
 }
 
 #[test]
@@ -140,8 +190,8 @@ fn the_place_is_normalised_as_for_tags_and_posts() {
     let built = build_typed_post(
         AUTHOR.into(),
         "http://osm.org/way/5/".into(),
-        TypedPostDraft::Review {
-            rating: 5,
+        TypedPostDraft::Rating {
+            rating: 10,
             text: None,
         },
     )
@@ -153,39 +203,51 @@ fn the_place_is_normalised_as_for_tags_and_posts() {
 }
 
 #[test]
-fn a_found_spot_is_coarse_unless_the_user_chooses_the_point() {
-    let found = |spot| TypedPostDraft::Found {
-        taxon: "Morchella esculenta".into(),
-        common: None,
-        count: None,
+fn a_found_spot_has_no_uncertainty_parameter_and_normalises_wikidata_embed() {
+    let found = |spot, embed| TypedPostDraft::Found {
+        scientific_name: "Morchella esculenta".into(),
+        vernacular_name: None,
+        individual_count: None,
+        event_date: None,
+        embed,
+        note: None,
         spot,
     };
     let coarse = build_typed_post(
         AUTHOR.into(),
         "geo:47.376887,8.541694".into(),
-        found(FoundSpot::Coarse {
-            lat: 47.376887,
-            lon: 8.541694,
-        }),
+        found(
+            FoundSpot::Coarse {
+                lat: 47.376887,
+                lon: 8.541694,
+            },
+            Some("http://wikidata.org/wiki/q653362/".into()),
+        ),
     )
     .unwrap();
     let post = read_back(&coarse);
-    assert_eq!(post.parent, "geo:47.38,8.54;u=1000");
+    assert_eq!(post.parent, "geo:47.38,8.54");
     assert_eq!(
         post.place,
         TypedPlace::Geo {
             lat: 47.38,
             lon: 8.54,
-            uncertainty_m: Some(1000.0)
         }
+    );
+    assert_eq!(
+        post.embed.as_deref(),
+        Some("https://www.wikidata.org/wiki/Q653362")
     );
     let exact = build_typed_post(
         AUTHOR.into(),
         "geo:47.376887,8.541694".into(),
-        found(FoundSpot::Exact {
-            lat: 47.376887,
-            lon: 8.541694,
-        }),
+        found(
+            FoundSpot::Exact {
+                lat: 47.376887,
+                lon: 8.541694,
+            },
+            None,
+        ),
     )
     .unwrap();
     assert_eq!(read_back(&exact).parent, "geo:47.37689,8.54169");
@@ -193,9 +255,7 @@ fn a_found_spot_is_coarse_unless_the_user_chooses_the_point() {
         found_spot_uri(PLACE.into(), FoundSpot::Place).unwrap(),
         PLACE
     );
-    // A link that names a point is never published as the place of a find.
     for link in [
-        // A node is a point: its link names it exactly (a single tree, a spring).
         "https://www.openstreetmap.org/node/123",
         "http://osm.org/node/123",
         "geo:47.376887,8.541694",
@@ -207,7 +267,7 @@ fn a_found_spot_is_coarse_unless_the_user_chooses_the_point() {
             "{link}"
         );
         assert!(
-            build_typed_post(AUTHOR.into(), link.into(), found(FoundSpot::Place)).is_err(),
+            build_typed_post(AUTHOR.into(), link.into(), found(FoundSpot::Place, None)).is_err(),
             "{link}"
         );
     }
@@ -226,43 +286,75 @@ fn a_found_spot_is_coarse_unless_the_user_chooses_the_point() {
 #[test]
 fn the_specs_rules_refuse_bad_drafts() {
     let refused = |draft| build_typed_post(AUTHOR.into(), PLACE.into(), draft).is_err();
-    assert!(refused(TypedPostDraft::Review {
+    assert!(refused(TypedPostDraft::Rating {
         rating: 0,
         text: None
     }));
-    assert!(refused(TypedPostDraft::Review {
-        rating: 6,
+    assert!(refused(TypedPostDraft::Rating {
+        rating: 11,
         text: None
     }));
-    assert!(refused(TypedPostDraft::Access {
-        entrance: None,
-        toilet: None,
-        note: Some("   ".into())
+    assert!(refused(TypedPostDraft::Payment {
+        accepted: true,
+        methods: vec![],
+        note: None,
+    }));
+    assert!(refused(TypedPostDraft::Payment {
+        accepted: true,
+        methods: vec![PaymentMethod::Lightning, PaymentMethod::Lightning],
+        note: None,
+    }));
+    assert!(refused(TypedPostDraft::Facts {
+        tags: HashMap::new(),
+        note: None,
     }));
     assert!(refused(TypedPostDraft::Found {
-        taxon: " ".into(),
-        common: None,
-        count: None,
-        spot: FoundSpot::Place
+        scientific_name: " ".into(),
+        vernacular_name: None,
+        individual_count: None,
+        event_date: None,
+        embed: None,
+        note: None,
+        spot: FoundSpot::Place,
     }));
     assert!(refused(TypedPostDraft::Found {
-        taxon: "Bufo bufo".into(),
-        common: None,
-        count: Some(0),
-        spot: FoundSpot::Place
+        scientific_name: "Bufo bufo".into(),
+        vernacular_name: None,
+        individual_count: Some(0),
+        event_date: None,
+        embed: None,
+        note: None,
+        spot: FoundSpot::Place,
+    }));
+    assert!(refused(TypedPostDraft::Found {
+        scientific_name: "Bufo bufo".into(),
+        vernacular_name: None,
+        individual_count: None,
+        event_date: Some("2026-13-40".into()),
+        embed: None,
+        note: None,
+        spot: FoundSpot::Place,
     }));
     assert!(refused(TypedPostDraft::Condition {
-        subject: ConditionSubject::Bench,
+        about: "not a tag".into(),
+        state: ConditionState::Broken,
+        note: None,
+        expires_at_ms: None,
+    }));
+    assert!(refused(TypedPostDraft::Condition {
+        about: "amenity=bench".into(),
         state: ConditionState::Broken,
         note: Some("x".repeat(281)),
-        expires_at_ms: None
+        expires_at_ms: None,
     }));
     assert!(
         build_typed_post(
             "not a key".into(),
             PLACE.into(),
-            TypedPostDraft::Paid {
-                method: PaidMethod::Onchain
+            TypedPostDraft::Payment {
+                accepted: true,
+                methods: vec![PaymentMethod::Onchain],
+                note: None,
             }
         )
         .is_err()
@@ -270,8 +362,7 @@ fn the_specs_rules_refuse_bad_drafts() {
 }
 
 #[test]
-fn coarse_points_round_halves_away_from_zero() {
-    // The app shows the rounded point before posting; it must be the one published.
+fn coarse_points_round_without_uncertainty_parameter() {
     assert_eq!(
         found_spot_uri(
             PLACE.into(),
@@ -281,61 +372,97 @@ fn coarse_points_round_halves_away_from_zero() {
             }
         )
         .unwrap(),
-        "geo:47.01,-8.55;u=1000"
+        "geo:47.01,-8.54"
     );
 }
 
 #[test]
-fn condition_lifetimes_follow_the_subject() {
+fn condition_lifetimes_follow_the_about_tag() {
     let day = 24 * 3_600_000;
     assert_eq!(
-        condition_default_lifetime_ms(ConditionSubject::Water),
+        condition_default_lifetime_ms("amenity=drinking_water".into()),
         7 * day
     );
     assert_eq!(
-        condition_default_lifetime_ms(ConditionSubject::Toilet),
+        condition_default_lifetime_ms("amenity=toilets".into()),
         3 * day
     );
     assert_eq!(
-        condition_default_lifetime_ms(ConditionSubject::Trail),
+        condition_default_lifetime_ms("highway=path".into()),
         14 * day
     );
     assert_eq!(
-        condition_default_lifetime_ms(ConditionSubject::Bench),
+        condition_default_lifetime_ms("amenity=bench".into()),
         30 * day
     );
     assert_eq!(
-        condition_default_lifetime_ms(ConditionSubject::Shelter),
+        condition_default_lifetime_ms("amenity=shelter".into()),
         14 * day
     );
     assert_eq!(
-        condition_default_lifetime_ms(ConditionSubject::Other),
+        condition_default_lifetime_ms("amenity=waste_basket".into()),
         7 * day
     );
 }
 
 #[test]
-fn reading_refuses_what_is_not_a_typed_post() {
+fn reading_refuses_old_format_and_invalid_posts() {
     let built = build_typed_post(
         AUTHOR.into(),
         PLACE.into(),
-        TypedPostDraft::Paid {
-            method: PaidMethod::Lightning,
+        TypedPostDraft::Payment {
+            accepted: true,
+            methods: vec![PaymentMethod::Lightning],
+            note: None,
         },
     )
     .unwrap();
-    // A bare path names no author.
     assert!(read_typed_post(built.path.clone(), built.json.clone().into_bytes()).is_err());
-    // A social post's path.
-    let social = format!(
+
+    // A maps post placed in the social folder is rejected.
+    let social_path = format!(
         "pubky://{AUTHOR}/pub/social/v1/posts/{0}/{0}.json",
         built.id
     );
-    assert!(read_typed_post(social, built.json.clone().into_bytes()).is_err());
-    // An unknown kind.
-    let unknown = built.json.replace("\"paid\"", "\"tip\"");
-    assert!(read_typed_post(version_uri(&built), unknown.into_bytes()).is_err());
-    assert!(read_typed_post(version_uri(&built), b"{}".to_vec()).is_err());
+    assert!(read_typed_post(social_path, built.json.clone().into_bytes()).is_err());
+
+    // Old-format maps posts (`paid`, `access`, `review`, old `condition`, old `found`, `;u=1000`).
+    let old_paid =
+        format!(r#"{{"kind":"paid","parent":"{PLACE}","content":"{{\"method\":\"lightning\"}}"}}"#);
+    assert!(read_typed_post(version_uri(&built), old_paid.into_bytes()).is_err());
+
+    let old_review =
+        format!(r#"{{"kind":"review","parent":"{PLACE}","content":"{{\"rating\":4}}"}}"#);
+    assert!(read_typed_post(version_uri(&built), old_review.into_bytes()).is_err());
+
+    let old_access = format!(
+        r#"{{"kind":"access","parent":"{PLACE}","content":"{{\"entrance\":\"step_free\"}}"}}"#
+    );
+    assert!(read_typed_post(version_uri(&built), old_access.into_bytes()).is_err());
+
+    let old_found_u =
+        r#"{"kind":"found","parent":"geo:47.38,8.54;u=1000","content":"{\"scientificName\":\"Cantharellus cibarius\"}"}"#
+            .to_string();
+    assert!(read_typed_post(version_uri(&built), old_found_u.into_bytes()).is_err());
+
+    let plain_social_note = serde_json::to_string(&PubkySocialPost::new(
+        "Hello".into(),
+        PubkySocialPostKind::Note,
+        Some(PLACE.into()),
+        None,
+        vec![],
+    ))
+    .unwrap();
+    assert!(
+        read_typed_post(
+            format!(
+                "pubky://{AUTHOR}/pub/social/v1/posts/{0}/{0}.json",
+                built.id
+            ),
+            plain_social_note.into_bytes(),
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -353,23 +480,30 @@ fn grants_need_write_on_the_folder_or_above() {
 }
 
 #[test]
-fn own_post_ids_come_only_from_own_addresses() {
+fn own_post_targets_cover_maps_and_social_folders() {
     let id = "0034GTJ9NFM00";
     assert_eq!(
-        own_post_id(AUTHOR, &format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}")).unwrap(),
-        id
+        own_post_target(AUTHOR, &format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}")).unwrap(),
+        (PostFolder::Maps, id.to_string())
     );
     assert_eq!(
-        own_post_id(AUTHOR, &format!("/pub/maps/v1/posts/{id}/{id}.json")).unwrap(),
-        id
+        own_post_target(AUTHOR, &format!("/pub/maps/v1/posts/{id}/{id}.json")).unwrap(),
+        (PostFolder::Maps, id.to_string())
+    );
+    assert_eq!(
+        own_post_target(
+            AUTHOR,
+            &format!("pubky://{AUTHOR}/pub/social/v1/posts/{id}")
+        )
+        .unwrap(),
+        (PostFolder::Social, id.to_string())
     );
     let other = "o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo";
-    assert!(own_post_id(AUTHOR, &format!("pubky://{other}/pub/maps/v1/posts/{id}")).is_err());
-    assert!(own_post_id(AUTHOR, &format!("/pub/social/v1/posts/{id}")).is_err());
-    assert!(own_post_id(AUTHOR, "/pub/maps/v1/posts/../x").is_err());
+    assert!(own_post_target(AUTHOR, &format!("pubky://{other}/pub/maps/v1/posts/{id}")).is_err());
+    assert!(own_post_target(AUTHOR, "/pub/maps/v1/posts/../x").is_err());
 }
 
-/// A folder in memory: listing pages of `PAGE` entries, as a homeserver gives them.
+/// A folder in memory: listing pages of entries, as a homeserver gives them.
 #[derive(Clone, Default)]
 struct FakeFolder {
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
@@ -458,26 +592,53 @@ impl TypedPostFolder for FakeFolder {
 }
 
 #[tokio::test]
-async fn a_scan_reads_the_newest_posts_first_and_counts_unreadable_ones() {
+async fn a_scan_reads_maps_and_social_ratings_newest_first_and_skips_old_formats() {
     let folder = FakeFolder::default();
-    let mut built = Vec::new();
     for rating in 1..=5 {
         let post = build_typed_post(
             AUTHOR.into(),
             PLACE.into(),
-            TypedPostDraft::Review { rating, text: None },
+            TypedPostDraft::Rating {
+                rating: rating * 2,
+                text: None,
+            },
         )
         .unwrap();
         folder.put(&post);
-        built.push(post);
     }
-    // Another app's file in the folder, and a version that is not a valid post.
-    folder.put_raw("/pub/maps/v1/posts/readme.txt".into(), "hi");
+    let payment = build_typed_post(
+        AUTHOR.into(),
+        PLACE.into(),
+        TypedPostDraft::Payment {
+            accepted: true,
+            methods: vec![PaymentMethod::Lightning],
+            note: None,
+        },
+    )
+    .unwrap();
+    folder.put(&payment);
+
+    // Regular social note in /pub/social/v1/posts/: skipped, NOT counted as unreadable.
+    let note = PubkySocialPost::new(
+        "Hello".into(),
+        PubkySocialPostKind::Note,
+        Some(PLACE.into()),
+        None,
+        vec![],
+    );
+    let note_mint = note
+        .create_version(Root::Pub, &PubkyId::try_from(AUTHOR).unwrap(), None)
+        .unwrap();
+    folder.put_raw(note_mint.path, &serde_json::to_string(&note).unwrap());
+
+    // Old-format maps post and oversized maps post: skipped and counted in unreadable.
     let broken = build_typed_post(
         AUTHOR.into(),
         PLACE.into(),
-        TypedPostDraft::Paid {
-            method: PaidMethod::Lightning,
+        TypedPostDraft::Payment {
+            accepted: true,
+            methods: vec![PaymentMethod::Onchain],
+            note: None,
         },
     )
     .unwrap();
@@ -485,8 +646,10 @@ async fn a_scan_reads_the_newest_posts_first_and_counts_unreadable_ones() {
     let oversized = build_typed_post(
         AUTHOR.into(),
         PLACE.into(),
-        TypedPostDraft::Paid {
-            method: PaidMethod::Onchain,
+        TypedPostDraft::Payment {
+            accepted: false,
+            methods: vec![PaymentMethod::Onchain],
+            note: None,
         },
     )
     .unwrap();
@@ -497,18 +660,20 @@ async fn a_scan_reads_the_newest_posts_first_and_counts_unreadable_ones() {
 
     let scan = scan_typed_posts(folder.clone(), AUTHOR, 100).await.unwrap();
     assert_eq!(scan.unreadable, 2);
+    assert_eq!(scan.posts.len(), 6);
+    assert!(matches!(
+        scan.posts[0].content,
+        TypedPostContent::Payment { accepted: true, .. }
+    ));
     let ratings: Vec<u8> = scan
         .posts
         .iter()
-        .map(|post| match post.content {
-            TypedPostContent::Review { rating, .. } => rating,
-            _ => 0,
+        .filter_map(|post| match post.content {
+            TypedPostContent::Rating { rating, .. } => Some(rating),
+            _ => None,
         })
         .collect();
-    assert_eq!(ratings, vec![5, 4, 3, 2, 1], "newest first");
-
-    let capped = scan_typed_posts(folder, AUTHOR, 2).await.unwrap();
-    assert_eq!(capped.posts.len() + capped.unreadable as usize, 2);
+    assert_eq!(ratings, vec![10, 8, 6, 4, 2]);
 }
 
 #[tokio::test]
@@ -535,20 +700,20 @@ fn follow_files_name_their_pubky_in_both_folders() {
 }
 
 #[test]
-fn a_version_address_names_its_author_and_post() {
+fn a_version_address_names_its_folder_author_and_post() {
     let id = "0034GTJ9NFM00";
     let edit = "0034GTJ9NFM10";
     assert_eq!(
         typed_version_post(&format!(
             "pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{edit}.json"
         )),
-        Some((AUTHOR.to_string(), id.to_string()))
+        Some((PostFolder::Maps, AUTHOR.to_string(), id.to_string()))
     );
     assert_eq!(
         typed_version_post(&format!(
             "pubky://{AUTHOR}/pub/social/v1/posts/{id}/{id}.json"
         )),
-        None
+        Some((PostFolder::Social, AUTHOR.to_string(), id.to_string()))
     );
 }
 
@@ -559,7 +724,7 @@ async fn the_newest_version_is_read_whichever_one_is_named() {
         AUTHOR.into(),
         PLACE.into(),
         TypedPostDraft::Condition {
-            subject: ConditionSubject::Water,
+            about: "amenity=drinking_water".into(),
             state: ConditionState::Dry,
             note: None,
             expires_at_ms: None,
@@ -567,24 +732,32 @@ async fn the_newest_version_is_read_whichever_one_is_named() {
     )
     .unwrap();
     folder.put(&first);
-    // The author corrects it: a newer version of the same post.
     let owner = PubkyId::try_from(AUTHOR).unwrap();
-    let corrected = specs::MapsPost::new_condition(
-        specs::MapsConditionSubject::Water,
-        specs::MapsConditionState::Ok,
-        None,
-        None,
+    let expires_at = mint_timestamp_micros() + 7 * 86_400_000_000;
+    let corrected = MapsPost::new_condition(
         PLACE.into(),
+        "amenity=drinking_water".into(),
+        SpecConditionState::Ok,
+        expires_at,
+        None,
+        None,
+        Vec::new(),
     );
-    let edit = corrected
-        .edit_version(&first.id, first.edit_id.as_deref().unwrap(), &owner, None)
-        .unwrap();
+    let edit = pubky_maps_specs::edit_version(
+        &corrected,
+        &first.id,
+        first.edit_id.as_deref().unwrap(),
+        Root::Pub,
+        &owner,
+        None,
+    )
+    .unwrap();
     folder.put_raw(
         edit.path.clone(),
         &serde_json::to_string(&corrected).unwrap(),
     );
 
-    let read = newest_version(&folder, AUTHOR, &first.id)
+    let read = newest_version(&folder, PostFolder::Maps, AUTHOR, &first.id)
         .await
         .unwrap()
         .unwrap();
@@ -602,12 +775,15 @@ async fn the_newest_version_is_read_whichever_one_is_named() {
 #[test]
 fn only_exact_typed_post_version_addresses_are_read() {
     let id = "0034GTJ9NFM00";
-    let ok = |uri: &str| is_typed_version_address(uri);
+    let ok = |uri: &str| parse_version_uri(uri).is_some();
     assert!(ok(&format!(
         "pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{id}.json"
     )));
     assert!(ok(&format!(
         "pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{id}-coffee.json"
+    )));
+    assert!(ok(&format!(
+        "pubky://{AUTHOR}/pub/social/v1/posts/{id}/{id}.json"
     )));
     for bad in [
         format!("pubky://{AUTHOR}/pub/x//pub/maps/v1/posts/{id}/{id}.json"),
@@ -615,7 +791,7 @@ fn only_exact_typed_post_version_addresses_are_read() {
         format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}/x/{id}.json"),
         format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{id}.txt"),
         format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{id}.json?x=1"),
-        format!("pubky://{AUTHOR}/pub/social/v1/posts/{id}/{id}.json"),
+        format!("pubky://{AUTHOR}/pub/social/v1/tags/{id}.json"),
         format!("pubky://not-a-key/pub/maps/v1/posts/{id}/{id}.json"),
         format!("https://{AUTHOR}/pub/maps/v1/posts/{id}/{id}.json"),
         format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}/nope.json"),

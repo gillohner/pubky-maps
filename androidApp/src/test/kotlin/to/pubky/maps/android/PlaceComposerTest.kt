@@ -331,10 +331,15 @@ class PlaceComposerTest {
 
         compose.onNodeWithContentDescription("4 stars").performClick()
         compose.waitForIdle()
-        assertEquals(4, draft.rating)
+        assertEquals(8, draft.rating)
         compose.onNode(postButton).assertIsEnabled()
 
-        // Tapping the selected star clears the rating.
+        // Second tap sets the half star; third tap clears the rating.
+        compose.onNodeWithContentDescription("4 stars").performClick()
+        compose.waitForIdle()
+        assertEquals(7, draft.rating)
+        compose.onNode(postButton).assertIsEnabled()
+
         compose.onNodeWithContentDescription("4 stars").performClick()
         compose.waitForIdle()
         assertEquals(0, draft.rating)
@@ -343,18 +348,11 @@ class PlaceComposerTest {
 
     @Test
     @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
-    fun ungrantedTypedPostsDisablesRatingAndOffersSignInAgain() {
+    fun socialRatingsStayEnabledWhenMapsFolderIsNotGranted() {
         showComposer(typedPosts = true, grant = TypedPostsGrant.NotAllowed)
         compose.onNodeWithContentDescription("3 stars").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Your sign-in does not allow star ratings yet.").assertExists()
-        compose.onNodeWithText("Sign in again").performClick()
-        assertEquals(1, signInAgainCalls)
-        compose.onNode(postButton).assertIsNotEnabled()
-
-        // Clearing the rating still allows posting normal text.
-        compose.onNodeWithContentDescription("3 stars").performClick()
-        compose.onNode(hasSetTextAction()).performTextInput("Nice terrace")
+        assertEquals(6, draft.rating)
         compose.onNode(postButton).assertIsEnabled()
     }
 
@@ -442,7 +440,7 @@ class PlaceComposerTest {
         compose.waitForIdle()
         assertFalse("sheet closed after swipe down", visible)
         assertEquals("Great cake", draft.text)
-        assertEquals(5, draft.rating)
+        assertEquals(10, draft.rating)
         assertEquals(1, draft.photos.size)
 
         // Reopen composer: draft is still there.
@@ -581,7 +579,7 @@ class PlaceComposerTest {
         val twoPhotos =
             PlaceComposerDraft(
                 text = "Warm chocolate and friendly staff.",
-                rating = 5,
+                rating = 9,
             ).withPhotos(listOf(samplePhoto, samplePhoto))
         showComposer(initialDraft = twoPhotos, typedPosts = true, imeHeight = 280.dp)
         if (openAlt) {
@@ -605,7 +603,7 @@ class PlaceComposerTest {
     @Test
     @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
     fun failedPostKeepsDraftAndReopensComposer() {
-        val initial = PlaceComposerDraft(text = "Kept text", rating = 4).withPhotos(listOf(samplePhoto))
+        val initial = PlaceComposerDraft(text = "Kept text", rating = 8).withPhotos(listOf(samplePhoto))
         showComposer(initialDraft = initial, typedPosts = true)
         postQueued = false
 
@@ -615,7 +613,7 @@ class PlaceComposerTest {
         assertEquals(1, postedCount)
         assertTrue(visible)
         assertEquals("Kept text", draft.text)
-        assertEquals(4, draft.rating)
+        assertEquals(8, draft.rating)
         assertEquals(1, draft.photos.size)
         compose.onNodeWithText("Kept text").assertExists()
         compose.onNodeWithContentDescription("4 stars").assertExists()
@@ -642,7 +640,7 @@ class PlaceComposerTest {
                         placeUri = osm,
                         open = true,
                         text = "Still here after restart",
-                        rating = 5,
+                        rating = 10,
                         maxPhotos = 10,
                     )
                 }
@@ -690,7 +688,7 @@ class PlaceComposerTest {
         compose.waitForIdle()
 
         assertEquals("Still here after restart", observedDraft.text)
-        assertEquals(5, observedDraft.rating)
+        assertEquals(10, observedDraft.rating)
         assertEquals(1, observedDraft.photos.size)
         compose.onNodeWithText("Still here after restart").assertExists()
         compose.onNodeWithContentDescription("Photo 1").assertExists()

@@ -240,7 +240,8 @@ sealed interface WriteOp {
 
     /**
      * A typed post (experimental) built when the user wrote it: a `maps` post under
-     * `/pub/maps/v1/posts/` ([path], [uri], [json] from the core's builder), sent like a post.
+     * `/pub/maps/v1/posts/` or a social `rating` post under `/pub/social/v1/posts/`
+     * ([path], [uri], [json] from the core's builder), sent like a post.
      */
     @Serializable
     @SerialName("typed_post")
@@ -252,6 +253,18 @@ sealed interface WriteOp {
         val path: String,
         val uri: String,
         val json: String,
+    ) : WriteOp
+
+    /**
+     * A waiting typed post from the older experimental format decoded on upgrade: never sent, taken
+     * back from the outbox with a message for the user.
+     */
+    @Serializable
+    @SerialName("retired_typed_post")
+    data class RetiredTypedPost(
+        override val place: String,
+        val label: String,
+        val reason: String,
     ) : WriteOp
 
     /** Deletes the user's typed post [uri] (every version of it). */

@@ -424,7 +424,7 @@ class YouPageTest {
             OwnData(
                 viewer = pk,
                 known = true,
-                typedPosts = listOf(OwnTypedPost(cafe, TypedDraft.Paid(PaidHow.Lightning), at = 100L, uri = "u1")),
+                typedPosts = listOf(OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = 100L, uri = "u1")),
                 names = mapOf(cafe to "Café Henrici"),
             )
         val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())

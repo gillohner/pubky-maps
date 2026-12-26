@@ -5,17 +5,15 @@ import to.pubky.maps.account.mapped
 import to.pubky.maps.account.parseTag
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
-import to.pubky.maps.core.AccessEntrance
 import to.pubky.maps.core.BuiltObject
 import to.pubky.maps.core.CollectionEdit
 import to.pubky.maps.core.CollectionItem
 import to.pubky.maps.core.ConditionState
-import to.pubky.maps.core.ConditionSubject
 import to.pubky.maps.core.CoreException
 import to.pubky.maps.core.FoundSpot
 import to.pubky.maps.core.ListOptions
 import to.pubky.maps.core.OwnCollection
-import to.pubky.maps.core.PaidMethod
+import to.pubky.maps.core.PaymentMethod
 import to.pubky.maps.core.PhotoAttachment
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.TypedPostDraft
@@ -214,9 +212,6 @@ class UniffiPubkyWrites(
 /**
  * A list as the core read it from the homeserver, its description (written here or on pubky.app) kept.
  * The core gives only a list's places in its items; the other items are counted, never shown or dropped.
- * An edit that took the last place out of a list that also holds other links leaves it shown with no
- * places until the next scan leaves it out, so the user can still tick it again in Add to collection; a
- * list with no items at all stays.
  */
 internal fun OwnCollection.toOwnList() =
     OwnList(
@@ -235,59 +230,48 @@ private fun BuiltObject.toWrite() = BuiltWrite(path = path, uri = uri, json = js
 internal fun TypedDraft.toCore(): TypedPostDraft =
     when (this) {
         is TypedDraft.Paid -> {
-            TypedPostDraft.Paid(
-                when (how) {
-                    PaidHow.Lightning -> PaidMethod.LIGHTNING
-                    PaidHow.Onchain -> PaidMethod.ONCHAIN
-                    PaidHow.Both -> PaidMethod.BOTH
-                },
+            TypedPostDraft.Payment(
+                accepted = accepted,
+                methods = methods.map { it.toCore() },
+                note = note,
             )
         }
 
         is TypedDraft.Condition -> {
-            TypedPostDraft.Condition(about.toCore(), state.toCore(), note, expiresAtMs = null)
+            TypedPostDraft.Condition(about, state.toCore(), note, expiresAtMs = null)
         }
 
-        is TypedDraft.Review -> {
-            TypedPostDraft.Review(rating.coerceIn(0, 255).toUByte(), text)
+        is TypedDraft.Rating -> {
+            TypedPostDraft.Rating(rating.coerceIn(0, 255).toUByte(), text)
         }
 
-        is TypedDraft.Access -> {
-            TypedPostDraft.Access(
-                entrance?.let {
-                    when (it) {
-                        EntranceIs.StepFree -> AccessEntrance.STEP_FREE
-                        EntranceIs.Steps -> AccessEntrance.STEPS
-                        EntranceIs.Ramp -> AccessEntrance.RAMP
-                    }
-                },
-                toilet,
-                note,
-            )
+        is TypedDraft.Facts -> {
+            TypedPostDraft.Facts(tags, note)
         }
 
         is TypedDraft.Found -> {
             TypedPostDraft.Found(
-                taxon,
-                common,
-                count?.coerceAtLeast(0)?.toUInt(),
-                when (val where = where) {
-                    FoundWhere.Place -> FoundSpot.Place
-                    is FoundWhere.Coarse -> FoundSpot.Coarse(where.point.lat, where.point.lon)
-                    is FoundWhere.Exact -> FoundSpot.Exact(where.point.lat, where.point.lon)
-                },
+                scientificName = scientificName,
+                vernacularName = vernacularName,
+                individualCount = count?.coerceAtLeast(0)?.toUInt(),
+                eventDate = eventDate,
+                embed = embed,
+                note = note,
+                spot =
+                    when (val where = where) {
+                        FoundWhere.Place -> FoundSpot.Place
+                        is FoundWhere.Coarse -> FoundSpot.Coarse(where.point.lat, where.point.lon)
+                        is FoundWhere.Exact -> FoundSpot.Exact(where.point.lat, where.point.lon)
+                    },
             )
         }
     }
 
-internal fun ConditionAbout.toCore(): ConditionSubject =
+internal fun PaidHow.toCore(): PaymentMethod =
     when (this) {
-        ConditionAbout.Water -> ConditionSubject.WATER
-        ConditionAbout.Toilet -> ConditionSubject.TOILET
-        ConditionAbout.Trail -> ConditionSubject.TRAIL
-        ConditionAbout.Bench -> ConditionSubject.BENCH
-        ConditionAbout.Shelter -> ConditionSubject.SHELTER
-        ConditionAbout.Other -> ConditionSubject.OTHER
+        PaidHow.Lightning -> PaymentMethod.LIGHTNING
+        PaidHow.LightningContactless -> PaymentMethod.LIGHTNING_CONTACTLESS
+        PaidHow.Onchain -> PaymentMethod.ONCHAIN
     }
 
 internal fun ConditionIs.toCore(): ConditionState =
@@ -297,4 +281,8 @@ internal fun ConditionIs.toCore(): ConditionState =
         ConditionIs.Dirty -> ConditionState.DIRTY
         ConditionIs.Broken -> ConditionState.BROKEN
         ConditionIs.Dry -> ConditionState.DRY
+        ConditionIs.Blocked -> ConditionState.BLOCKED
+        ConditionIs.Muddy -> ConditionState.MUDDY
+        ConditionIs.Icy -> ConditionState.ICY
+        ConditionIs.Snow -> ConditionState.SNOW
     }

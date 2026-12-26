@@ -353,6 +353,8 @@ internal fun ownData(
                     deletedLists += op.list
                 }
 
+                op is WriteOp.RetiredTypedPost -> {}
+
                 // Lists sent are stored as the homeserver returned them (in [lists]).
                 op is WriteOp.CreateList || op is WriteOp.EditList || op is WriteOp.EditListMany || op is WriteOp.ReviseList -> {}
 
@@ -390,6 +392,8 @@ internal fun ownData(
                 is WriteOp.DeleteList -> {
                     deletedLists += op.list
                 }
+
+                is WriteOp.RetiredTypedPost -> {}
 
                 else -> {
                     apply(op, pending = true, tags, saved, ownLists, named, points, summaries, normalize)
@@ -497,7 +501,14 @@ private fun apply(
             lists[op.list] = list.withRevision(op.revision, normalize).copy(pending = list.pending || pending)
         }
 
-        is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost, is WriteOp.DeleteList -> {}
+        is WriteOp.Post,
+        is WriteOp.Photo,
+        is WriteOp.TypedPost,
+        is WriteOp.DeleteTypedPost,
+        is WriteOp.DeleteList,
+        is WriteOp.RetiredTypedPost,
+        -> {
+        }
     }
 }
 

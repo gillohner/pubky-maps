@@ -20,18 +20,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import to.pubky.maps.links.GeoPoint
@@ -41,9 +43,11 @@ import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TouchTarget
 import kotlin.math.abs
-import kotlin.math.sign
-import kotlin.math.truncate
+import kotlin.math.floor
+import kotlin.math.roundToLong
+import kotlin.time.Clock
 
 /** Where a `found` post may say the species was, as the page offers it ([FoundWhere]). */
 @Serializable
@@ -56,48 +60,75 @@ enum class FoundChoice { Place, Coarse, Exact }
 @Serializable
 data class TypedForm(
     val kind: TypedKind = TypedKind.Paid,
-    val paid: PaidHow = PaidHow.Lightning,
-    val about: ConditionAbout = ConditionAbout.Water,
+    val paidAccepted: Boolean = true,
+    val paidMethods: List<PaidHow> = listOf(PaidHow.Lightning),
+    val paidNote: String = "",
+    val about: String = ConditionPresets.first().tag,
     val state: ConditionIs = ConditionIs.Ok,
     val conditionNote: String = "",
+    /** 0 = none, 1..10 = half stars (`0.5`..`5.0` stars). */
     val rating: Int = 0,
-    val reviewText: String = "",
-    val entrance: EntranceIs? = null,
-    val toilet: Boolean? = null,
-    val accessNote: String = "",
-    val taxon: String = "",
-    val common: String = "",
+    val ratingText: String = "",
+    val factTags: Map<String, String> = emptyMap(),
+    val factsNote: String = "",
+    val scientificName: String = "",
+    val vernacularName: String = "",
+    val speciesEmbed: String = "",
     val count: String = "",
+    val eventDate: String = "",
+    val foundNote: String = "",
     /** Null: the place's default ([FoundChoices.default]). */
     val found: FoundChoice? = null,
 ) {
-    /** The post of [kind], or null while the count is not a whole number. */
+    /** The post of [kind], or null while a numeric field or place choice is invalid. */
     fun draft(choices: FoundChoices): TypedDraft? =
         when (kind) {
             TypedKind.Paid -> {
-                TypedDraft.Paid(paid)
+                TypedDraft.Paid(
+                    accepted = paidAccepted,
+                    methods = paidMethods,
+                    note = paidNote.takeIf { it.isNotBlank() },
+                )
             }
 
             TypedKind.Condition -> {
-                TypedDraft.Condition(about, state, conditionNote.takeIf { it.isNotBlank() })
+                TypedDraft.Condition(
+                    about = about,
+                    state = state,
+                    note = conditionNote.takeIf { it.isNotBlank() },
+                )
             }
 
-            TypedKind.Review -> {
-                TypedDraft.Review(rating, reviewText.takeIf { it.isNotBlank() })
+            TypedKind.Rating -> {
+                TypedDraft.Rating(
+                    rating = rating,
+                    text = ratingText.takeIf { it.isNotBlank() },
+                )
             }
 
-            TypedKind.Access -> {
-                TypedDraft.Access(entrance, toilet, accessNote.takeIf { it.isNotBlank() })
+            TypedKind.Facts -> {
+                TypedDraft.Facts(
+                    tags = factTags,
+                    note = factsNote.takeIf { it.isNotBlank() },
+                )
             }
 
             TypedKind.Found -> {
-                val count = count.trim().takeIf { it.isNotEmpty() }
-                val number = count?.toIntOrNull()
+                val trimmedCount = count.trim().takeIf { it.isNotEmpty() }
+                val number = trimmedCount?.toIntOrNull()
                 val where = choices.chosen(found)?.let(choices::where)
-                if ((count != null && number == null) || where == null) {
+                if ((trimmedCount != null && number == null) || where == null) {
                     null
                 } else {
-                    TypedDraft.Found(taxon, common.takeIf { it.isNotBlank() }, number, where)
+                    TypedDraft.Found(
+                        scientificName = scientificName,
+                        vernacularName = vernacularName.takeIf { it.isNotBlank() },
+                        count = number,
+                        eventDate = eventDate.takeIf { it.isNotBlank() },
+                        embed = speciesEmbed.takeIf { it.isNotBlank() },
+                        note = foundNote.takeIf { it.isNotBlank() },
+                        where = where,
+                    )
                 }
             }
         }
@@ -117,11 +148,10 @@ data class TypedForm(
 /**
  * Where a `found` post about a place may say the species was: the place's link when it is an
  * OpenStreetMap area (a way or relation: a park, a forest, public already), the place's point rounded
- * to about 1 km, or the point itself. [default] is the area when there is one, else the rounded point;
- * the exact point is published only when the user picks it. Any other link may name a point exactly,
- * so it is never offered as the place: a `geo:` point, a map app's link, and an OpenStreetMap node
- * (a tree, a spring: its link is its exact point). A page with neither an area nor a point offers
- * nothing ([offered] empty), and a find cannot be posted there.
+ * to 2 decimals (~1 km), or the point itself. [default] is the area when there is one, else the
+ * rounded point; the exact point is published only when the user picks it. Any other link may name
+ * a point exactly, so it is never offered as the place: a `geo:` point, a map app's link, and an
+ * OpenStreetMap node (a tree, a spring: its link is its exact point).
  */
 data class FoundChoices(
     val osmArea: Boolean,
@@ -162,13 +192,11 @@ data class FoundChoices(
 }
 
 /**
- * [value] with two decimals, as the core rounds a point to about 1 km ("47.38"): halves away from zero,
- * as Rust's `f64::round`, so the page shows the point that is published.
+ * [value] with two decimals, matching `pubky_social_specs::places::geo_uri` (`floor(x * 100 + 0.5)`),
+ * so the page shows the rounded point that is published.
  */
 internal fun twoDecimals(value: Double): String {
-    val scaled = value * 100
-    val truncated = truncate(scaled)
-    val hundredths = (if (abs(scaled - truncated) >= 0.5) truncated + sign(scaled) else truncated).toLong()
+    val hundredths = floor(value * 100.0 + 0.5).roundToLong()
     val minus = if (hundredths < 0) "-" else ""
     val units = abs(hundredths) / 100
     val rest = (abs(hundredths) % 100).toString().padStart(2, '0')
@@ -176,10 +204,10 @@ internal fun twoDecimals(value: Double): String {
 }
 
 /**
- * Add a typed post (experimental) about a place: pick a kind (Paid here, Condition, Review, Access,
- * Found) and fill in its few fields. Public, as a reply to the place. With [grant]
- * [TypedPostsGrant.NotAllowed] the user's sign-in cannot write it: the page says so and offers a new
- * sign-in ([onSignInAgain]), and **Post** stays off.
+ * Add a typed post (experimental) about a place: pick a kind (Paid here, Condition, Rating, Facts,
+ * Found) and fill in its fields. Public, as a reply to the place. With [grant]
+ * [TypedPostsGrant.NotAllowed], the four `maps` kinds (`/pub/maps/v1/posts/`) ask for a new
+ * sign-in ([onSignInAgain]); social `Rating` posts (`/pub/social/v1/posts/`) stay available.
  */
 @Composable
 fun TypedPostPage(
@@ -192,8 +220,10 @@ fun TypedPostPage(
     onSignInAgain: () -> Unit,
     onClose: () -> Unit,
     publicExplained: Boolean = false,
+    factQuestions: List<FactQuestion> = factQuestionsFor(category = null),
 ) {
     val draft = form.draft(choices)
+    val needsMapsGrant = form.kind != TypedKind.Rating && grant == TypedPostsGrant.NotAllowed
     WritePage(title = "Add a typed post", place = placeName, onClose = onClose, action = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
@@ -203,10 +233,10 @@ fun TypedPostPage(
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(Space.sm))
-            Button(onClick = onPost, enabled = draft?.canPost() == true && grant != TypedPostsGrant.NotAllowed) { Text("Post") }
+            Button(onClick = onPost, enabled = draft?.canPost() == true && !needsMapsGrant) { Text("Post") }
         }
     }) {
-        if (grant == TypedPostsGrant.NotAllowed) {
+        if (needsMapsGrant) {
             Column {
                 NoteText("Your sign-in does not allow typed posts yet. Sign in again with Pubky Ring to allow them.")
                 TextButton(onClick = onSignInAgain) { Text("Sign in again") }
@@ -227,8 +257,8 @@ fun TypedPostPage(
         when (form.kind) {
             TypedKind.Paid -> PaidFields(form, onFormChange)
             TypedKind.Condition -> ConditionFields(form, onFormChange)
-            TypedKind.Review -> ReviewFields(form, onFormChange)
-            TypedKind.Access -> AccessFields(form, onFormChange)
+            TypedKind.Rating -> RatingFields(form, onFormChange)
+            TypedKind.Facts -> FactsFields(form, onFormChange, factQuestions)
             TypedKind.Found -> FoundFields(form, onFormChange, choices)
         }
         NoteText("Experimental: a typed post is public on your homeserver, as a reply to this place. Its format may change.")
@@ -240,10 +270,33 @@ private fun PaidFields(
     form: TypedForm,
     onFormChange: (TypedForm) -> Unit,
 ) {
-    WriteSection("Paid with Bitcoin") {
-        RadioRows(PaidHow.entries, form.paid, { it.title }) { onFormChange(form.copy(paid = it)) }
-        NoteText("Says you paid with Bitcoin here today.")
+    WriteSection("Bitcoin payment") {
+        ChipRow(listOf(true, false), form.paidAccepted, { if (it) "Worked" else "Refused" }) {
+            onFormChange(form.copy(paidAccepted = it))
+        }
     }
+    WriteSection("How") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (method in PaidHow.entries) {
+                val selected = method in form.paidMethods
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        val next =
+                            if (selected) {
+                                if (form.paidMethods.size > 1) form.paidMethods - method else form.paidMethods
+                            } else {
+                                form.paidMethods + method
+                            }
+                        onFormChange(form.copy(paidMethods = next))
+                    },
+                    label = { Text(method.title) },
+                )
+            }
+        }
+    }
+    LimitedField(form.paidNote, { onFormChange(form.copy(paidNote = it)) }, "Note (optional)", TypedLimits.NOTE)
+    NoteText("Pick at least one method. Never include amounts or invoices.")
 }
 
 @Composable
@@ -251,8 +304,17 @@ private fun ConditionFields(
     form: TypedForm,
     onFormChange: (TypedForm) -> Unit,
 ) {
+    val presetTags = ConditionPresets.map { it.tag }
+    val options =
+        if (form.about in presetTags) {
+            ConditionPresets
+        } else {
+            listOf(ConditionPreset(form.about, conditionAboutTitle(form.about))) + ConditionPresets
+        }
     WriteSection("About") {
-        ChipRow(ConditionAbout.entries, form.about, { it.title }) { onFormChange(form.copy(about = it)) }
+        ChipRow(options.map { it.tag }, form.about, { tag -> options.firstOrNull { it.tag == tag }?.title ?: conditionAboutTitle(tag) }) {
+            onFormChange(form.copy(about = it))
+        }
     }
     WriteSection("State") {
         ChipRow(ConditionIs.entries, form.state, { it.title }) { onFormChange(form.copy(state = it)) }
@@ -263,69 +325,59 @@ private fun ConditionFields(
 }
 
 @Composable
-private fun ReviewFields(
+private fun RatingFields(
     form: TypedForm,
     onFormChange: (TypedForm) -> Unit,
 ) {
     WriteSection("Rating") {
-        Row(Modifier.selectableGroup()) {
-            for (stars in 1..5) {
-                val filled = stars <= form.rating
-                IconButton(
-                    onClick = { onFormChange(form.copy(rating = stars)) },
-                    modifier =
-                        Modifier.semantics {
-                            contentDescription = if (stars == 1) "1 star" else "$stars stars"
-                            stateDescription = if (stars == form.rating) "Selected" else "Not selected"
-                        },
-                ) {
-                    Icon(
-                        if (filled) AppIcons.Star else AppIcons.StarBorder,
-                        contentDescription = null,
-                        tint = if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
+        HalfStarPickerRow(
+            rating = form.rating,
+            enabled = true,
+            onRatingChange = { onFormChange(form.copy(rating = it)) },
+        )
+        NoteText(
+            if (form.rating in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS) {
+                "${ratingStarsText(form.rating)} · tap a star again for a half star"
+            } else {
+                "Tap a star; tap again for a half star"
+            },
+        )
     }
-    LimitedField(form.reviewText, {
-        onFormChange(form.copy(reviewText = it))
-    }, "What is it like? (optional)", TypedLimits.REVIEW_TEXT, lines = 4)
+    LimitedField(
+        form.ratingText,
+        { onFormChange(form.copy(ratingText = it)) },
+        "What is it like? (optional)",
+        TypedLimits.RATING_TEXT,
+        lines = 4,
+    )
 }
 
 @Composable
-private fun AccessFields(
+private fun FactsFields(
     form: TypedForm,
     onFormChange: (TypedForm) -> Unit,
+    questions: List<FactQuestion>,
 ) {
-    WriteSection("Entrance") {
-        ChipRow(EntranceIs.entries, form.entrance, { it.shortTitle }) {
-            onFormChange(
-                form.copy(
-                    entrance =
-                        it.takeUnless {
-                            it ==
-                                form.entrance
-                        },
-                ),
-            )
+    for (question in questions) {
+        val currentValue = form.factTags[question.key]
+        WriteSection(question.title) {
+            ChipRow(
+                values = question.options.map { it.value },
+                selected = currentValue,
+                label = { value -> question.options.first { it.value == value }.label },
+            ) { picked ->
+                val next =
+                    if (picked == currentValue) {
+                        form.factTags - question.key
+                    } else {
+                        form.factTags + (question.key to picked)
+                    }
+                onFormChange(form.copy(factTags = next))
+            }
         }
     }
-    WriteSection("Accessible toilet") {
-        ChipRow(listOf(true, false), form.toilet, { if (it) "Yes" else "No" }) {
-            onFormChange(
-                form.copy(
-                    toilet =
-                        it.takeUnless {
-                            it ==
-                                form.toilet
-                        },
-                ),
-            )
-        }
-    }
-    LimitedField(form.accessNote, { onFormChange(form.copy(accessNote = it)) }, "Note (optional)", TypedLimits.NOTE)
-    NoteText("Give at least one of them. A second tap on a choice clears it.")
+    LimitedField(form.factsNote, { onFormChange(form.copy(factsNote = it)) }, "Note (optional)", TypedLimits.NOTE)
+    NoteText("Answer at least one question. A second tap on a choice clears it.")
 }
 
 @Composable
@@ -334,10 +386,59 @@ private fun FoundFields(
     onFormChange: (TypedForm) -> Unit,
     choices: FoundChoices,
 ) {
-    LimitedField(form.taxon, {
-        onFormChange(form.copy(taxon = it))
-    }, "Scientific name", TypedLimits.NAME, capitalization = KeyboardCapitalization.Sentences)
-    LimitedField(form.common, { onFormChange(form.copy(common = it)) }, "Common name (optional)", TypedLimits.NAME)
+    WriteSection("Species") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (species in BuiltInSpecies) {
+                val selected = form.speciesEmbed == species.wikidataUrl
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        if (selected) {
+                            onFormChange(form.copy(speciesEmbed = ""))
+                        } else {
+                            onFormChange(
+                                form.copy(
+                                    scientificName = species.scientificName,
+                                    vernacularName = species.commonName,
+                                    speciesEmbed = species.wikidataUrl,
+                                ),
+                            )
+                        }
+                    },
+                    label = { Text(species.commonName) },
+                )
+            }
+        }
+    }
+    LimitedField(
+        form.scientificName,
+        { next ->
+            val keepEmbed =
+                if (BuiltInSpecies.any { it.wikidataUrl == form.speciesEmbed && it.scientificName != next }) {
+                    ""
+                } else {
+                    form.speciesEmbed
+                }
+            onFormChange(form.copy(scientificName = next, speciesEmbed = keepEmbed))
+        },
+        "Scientific name",
+        TypedLimits.NAME,
+        capitalization = KeyboardCapitalization.Sentences,
+    )
+    LimitedField(form.vernacularName, { onFormChange(form.copy(vernacularName = it)) }, "Common name (optional)", TypedLimits.NAME)
+    val cleanEmbed = form.speciesEmbed.trim()
+    val validEmbed = cleanEmbed.isEmpty() || normalizeWikidataUrl(cleanEmbed) != null || isValidHttpUrl(cleanEmbed)
+    OutlinedTextField(
+        value = form.speciesEmbed,
+        onValueChange = { onFormChange(form.copy(speciesEmbed = it)) },
+        label = { Text("Wikidata page (optional)") },
+        placeholder = { Text("https://www.wikidata.org/wiki/Q188749") },
+        supportingText = { Text("Links this find to its Wikidata species page; leave blank offline.") },
+        isError = !validEmbed,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        modifier = Modifier.fillMaxWidth(),
+    )
     val count = form.count.trim()
     val number = count.toIntOrNull()
     OutlinedTextField(
@@ -350,6 +451,17 @@ private fun FoundFields(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth(),
     )
+    val trimmedDate = form.eventDate.trim()
+    OutlinedTextField(
+        value = form.eventDate,
+        onValueChange = { onFormChange(form.copy(eventDate = it.take(10))) },
+        label = { Text("Date (optional)") },
+        placeholder = { Text("YYYY-MM-DD") },
+        isError = trimmedDate.isNotEmpty() && !isValidEventDate(trimmedDate),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    LimitedField(form.foundNote, { onFormChange(form.copy(foundNote = it)) }, "Note (optional)", TypedLimits.NOTE)
     WriteSection("Where") {
         val chosen = choices.chosen(form.found)
         if (chosen == null) {
@@ -367,6 +479,57 @@ private fun FoundFields(
     }
 }
 
+/**
+ * Interactive 5-star row supporting half stars (`1..10` half-stars):
+ * tapping star `s` selects `s * 2` (full `s` stars); tapping it again drops to `s * 2 - 1` (half
+ * star); tapping a third time clears to `0`.
+ */
+@Composable
+internal fun HalfStarPickerRow(
+    rating: Int,
+    enabled: Boolean,
+    onRatingChange: (Int) -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
+        for (star in 1..5) {
+            val fullValue = star * 2
+            val halfValue = fullValue - 1
+            val icon =
+                when {
+                    rating >= fullValue -> AppIcons.Star
+                    rating == halfValue -> AppIcons.StarHalf
+                    else -> AppIcons.StarBorder
+                }
+            val tinted = rating >= halfValue
+            val nextValue =
+                when (rating) {
+                    fullValue -> halfValue
+                    halfValue -> 0
+                    else -> fullValue
+                }
+            IconButton(
+                onClick = { if (enabled) onRatingChange(nextValue) },
+                enabled = enabled,
+                modifier =
+                    Modifier.size(TouchTarget).semantics {
+                        stateDescription =
+                            when (rating) {
+                                fullValue -> "Selected ${ratingStarsText(fullValue)}"
+                                halfValue -> "Selected ${ratingStarsText(halfValue)}"
+                                else -> "Not selected"
+                            }
+                    },
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = if (star == 1) "1 star" else "$star stars",
+                    tint = if (tinted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
 /** A `found` post's place as the page offers it, with the point it publishes. */
 internal fun foundChoiceText(
     choice: FoundChoice,
@@ -377,14 +540,6 @@ internal fun foundChoiceText(
         FoundChoice.Coarse -> "About 1 km around it" + (point?.let { " (${twoDecimals(it.lat)}, ${twoDecimals(it.lon)})" } ?: "")
         FoundChoice.Exact -> "The exact point"
     }
-
-private val EntranceIs.shortTitle: String
-    get() =
-        when (this) {
-            EntranceIs.StepFree -> "Step-free"
-            EntranceIs.Steps -> "Steps"
-            EntranceIs.Ramp -> "Ramp"
-        }
 
 @Composable
 private fun <T> ChipRow(
@@ -437,7 +592,7 @@ private fun LimitedField(
     )
 }
 
-/** The typed post page on the live [writes]. */
+/** The typed post page on the live [writes], prefilling `condition.about` and `facts` questions from the place. */
 @Composable
 fun TypedPostRoute(
     writes: WriteController,
@@ -445,10 +600,26 @@ fun TypedPostRoute(
     grant: TypedPostsGrant,
     onSignInAgain: () -> Unit,
     onClose: () -> Unit,
+    placeCategory: String? = null,
+    placeFacts: Map<String, String> = emptyMap(),
 ) {
-    var form by rememberSaveable(stateSaver = TypedForm.saver) { androidx.compose.runtime.mutableStateOf(TypedForm()) }
+    val today =
+        Clock.System
+            .now()
+            .toLocalDateTime(TimeZone.currentSystemDefault())
+            .date
+            .toString()
+    var form by rememberSaveable(target.uri, stateSaver = TypedForm.saver) {
+        mutableStateOf(
+            TypedForm(
+                about = prefillConditionAbout(placeCategory, placeFacts),
+                eventDate = today,
+            ),
+        )
+    }
     val publicExplained by writes.publicWritesExplained.collectAsStateWithLifecycle()
     val choices = FoundChoices.of(target.uri, target.point)
+    val questions = factQuestionsFor(placeCategory, placeFacts)
     TypedPostPage(
         placeName = target.name,
         form = form,
@@ -457,7 +628,8 @@ fun TypedPostRoute(
         grant = grant,
         onPost = {
             val draft = form.draft(choices)
-            if (draft != null && draft.canPost() && grant != TypedPostsGrant.NotAllowed) {
+            val needsMapsGrant = form.kind != TypedKind.Rating && grant == TypedPostsGrant.NotAllowed
+            if (draft != null && draft.canPost() && !needsMapsGrant) {
                 writes.typedPost(target, draft)
                 onClose()
             }
@@ -465,5 +637,6 @@ fun TypedPostRoute(
         onSignInAgain = onSignInAgain,
         onClose = onClose,
         publicExplained = publicExplained,
+        factQuestions = questions,
     )
 }

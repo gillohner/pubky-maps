@@ -1998,13 +1998,14 @@ class WriteControllerTest {
                 target,
                 "Best hot chocolate",
                 photos = listOf(ComposerPhoto(1, p1, "Cup")),
-                rating = 5,
+                rating = 9,
             )
             runCurrent()
 
             val mine = writer.own.value.forPlace(setOf(OSM))
             val typed = mine.typedPosts.single()
-            assertEquals(TypedKind.Review, typed.kind)
+            assertEquals(TypedKind.Rating, typed.kind)
+            assertTrue(typed.summary.contains("4.5"))
             assertTrue(typed.summary.contains("Best hot chocolate"))
             assertEquals(1, mine.photos.size)
             assertEquals("", mine.photos.single().text)
@@ -2016,9 +2017,9 @@ class WriteControllerTest {
         runTest {
             signedIn()
             val writer = controller()
-            val longText = "a".repeat(TypedLimits.REVIEW_TEXT + 50)
+            val longText = "a".repeat(TypedLimits.RATING_TEXT + 50)
 
-            writer.compose(target, longText, photos = emptyList(), rating = 4)
+            writer.compose(target, longText, photos = emptyList(), rating = 8)
             runCurrent()
 
             assertEquals(1, writer.own.value.typedPosts.size)

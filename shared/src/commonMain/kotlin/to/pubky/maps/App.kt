@@ -1156,6 +1156,7 @@ fun AppNavigation(
                         if (!settings.typedPosts) {
                             LaunchedEffect(Unit) { navController.popBackStack() }
                         } else {
+                            val shown = page?.takeIf { it.place.uri == target.uri }
                             TypedPostRoute(
                                 writes = writes.controller,
                                 target = target,
@@ -1166,6 +1167,8 @@ fun AppNavigation(
                                     navController.open(ExperimentalDestination)
                                 },
                                 onClose = back,
+                                placeCategory = shown?.card?.category,
+                                placeFacts = shown?.card?.facts.orEmpty(),
                             )
                         }
                     }

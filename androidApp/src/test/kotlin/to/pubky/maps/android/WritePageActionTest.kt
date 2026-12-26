@@ -58,7 +58,7 @@ class WritePageActionTest {
     private val typedPost: @Composable () -> Unit = {
         TypedPostPage(
             placeName = "Conditorei Schober",
-            form = TypedForm(kind = TypedKind.Review, rating = 4),
+            form = TypedForm(kind = TypedKind.Rating, rating = 8),
             onFormChange = {},
             choices = FoundChoices(osmArea = false, point = null),
             grant = TypedPostsGrant.Allowed,

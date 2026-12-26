@@ -65,20 +65,20 @@ class TypedPostWritesTest {
             signedIn()
             val writer = controller()
 
-            writer.typedPost(target, TypedDraft.Review(4, "  Good coffee  "))
+            writer.typedPost(target, TypedDraft.Rating(7, "  Good coffee  "))
             runCurrent()
 
-            assertEquals(listOf("typed($OSM, ${TypedDraft.Review(4, "Good coffee")})"), writes.builds)
-            assertEquals(listOf("putTyped(/pub/maps/v1/posts/T1/T1.json)"), sent)
+            assertEquals(listOf("typed($OSM, ${TypedDraft.Rating(7, "Good coffee")})"), writes.builds)
+            assertEquals(listOf("putTyped(/pub/social/v1/posts/T1/T1.json)"), sent)
             val own =
                 writer.own.value
                     .forPlace(setOf(OSM))
                     .typedPosts
             assertEquals(1, own.size)
-            assertEquals(TypedKind.Review, own[0].kind)
-            assertEquals("★★★★☆ · Good coffee", own[0].summary)
-            assertEquals(TypedDraft.Review(4, "Good coffee"), own[0].draft)
-            assertEquals("pubky://$ME/pub/maps/v1/posts/T1", own[0].uri, "sent: it has its address")
+            assertEquals(TypedKind.Rating, own[0].kind)
+            assertEquals("★ 3.5 · Good coffee", own[0].summary)
+            assertEquals(TypedDraft.Rating(7, "Good coffee"), own[0].draft)
+            assertEquals("pubky://$ME/pub/social/v1/posts/T1", own[0].uri, "sent: it has its address")
             assertTrue(store.queue().isEmpty())
         }
 
@@ -89,11 +89,15 @@ class TypedPostWritesTest {
             val writer = controller()
             writes.failures += CoreFailure.Network("offline")
 
-            writer.typedPost(target, TypedDraft.Paid(PaidHow.Lightning))
+            writer.typedPost(target, TypedDraft.Paid(true, listOf(PaidHow.Lightning)))
             runCurrent()
 
             val queued = store.queue().single().op
-            assertTrue(queued is WriteOp.TypedPost && queued.draft == TypedDraft.Paid(PaidHow.Lightning) && queued.place == OSM)
+            assertTrue(
+                queued is WriteOp.TypedPost &&
+                    queued.draft == TypedDraft.Paid(true, listOf(PaidHow.Lightning)) &&
+                    queued.place == OSM,
+            )
             val own =
                 writer.own.value
                     .forPlace(setOf(OSM))
@@ -110,7 +114,7 @@ class TypedPostWritesTest {
             val writer = controller()
             writes.failures += CoreFailure.Other("this sign-in does not allow typed posts")
 
-            writer.typedPost(target, TypedDraft.Condition(ConditionAbout.Water, ConditionIs.Dry, null))
+            writer.typedPost(target, TypedDraft.Condition("amenity=drinking_water", ConditionIs.Dry, null))
             runCurrent()
 
             assertTrue(store.queue().isEmpty())
@@ -119,7 +123,7 @@ class TypedPostWritesTest {
                     .isEmpty(),
             )
             assertEquals(
-                listOf("Couldn't post “Water: dry”: this sign-in does not allow typed posts"),
+                listOf("Couldn't post “Drinking water: dry”: this sign-in does not allow typed posts"),
                 messages,
             )
         }
@@ -135,7 +139,7 @@ class TypedPostWritesTest {
             assertEquals(false, writer.writesWaiting())
 
             writes.failures += CoreFailure.Network("offline")
-            writer.typedPost(target, TypedDraft.Paid(PaidHow.Lightning))
+            writer.typedPost(target, TypedDraft.Paid(true, listOf(PaidHow.Lightning)))
             runCurrent()
             assertEquals(true, writer.writesWaiting())
             assertEquals(false, (null as WriteController?).writesWaiting(), "no writes at all: nothing waits")
@@ -161,6 +165,26 @@ class TypedPostWritesTest {
             assertTrue(store.queue().isEmpty())
             assertEquals(setOf(uri), writer.own.value.deletedTypedPosts, "and once deleted")
             assertEquals(setOf(uri), writer.own.value.sentTypedPostDeletes, "the kept index may forget it now")
+        }
+
+    @Test
+    fun aWaitingOldFormatTypedPostInTheOutboxIsTakenBackWithAMessage() =
+        runTest {
+            val retired =
+                WriteOp.RetiredTypedPost(
+                    place = OSM,
+                    label = "Review",
+                    reason = "Your waiting Review used an older format and was taken back. Post it again if still needed.",
+                )
+            store.enqueue(retired)
+            val writer = controller()
+
+            signedIn()
+            runCurrent()
+
+            assertTrue(store.queue().isEmpty())
+            assertTrue(sent.isEmpty(), "old-format post must never be sent")
+            assertEquals(listOf(retired.reason), messages)
         }
 
     @Test

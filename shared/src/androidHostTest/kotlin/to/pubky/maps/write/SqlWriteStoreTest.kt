@@ -453,9 +453,9 @@ class SqlWriteStoreTest {
         val review =
             WriteOp.TypedPost(
                 place = "https://www.openstreetmap.org/node/1",
-                draft = TypedDraft.Review(5, "Great"),
+                draft = TypedDraft.Rating(10, "Great"),
                 at = 10L,
-                path = "/pub/maps/v1/posts/R",
+                path = "/pub/social/v1/posts/R",
                 uri = "pubky://x/r",
                 json = "{}",
             )
@@ -479,6 +479,33 @@ class SqlWriteStoreTest {
         val queued = store.enqueueAll(listOf(review, photo))
         assertEquals(2, queued.size)
         assertEquals(queued, store.queue())
+    }
+
+    @Test
+    fun oldFormatTypedPostInOutboxDecodesAsRetiredInsteadOfStalling() {
+        val driver = accountDb()
+        val queries =
+            to.pubky.maps.cache.db
+                .CacheDatabase(driver)
+                .cacheQueries
+        val oldReview =
+            """
+            {"type":"typed_post","place":"https://www.openstreetmap.org/node/1","draft":{"type":"review","rating":4},
+            "at":10,"path":"/pub/maps/v1/posts/A/A.json","uri":"pubky://x/pub/maps/v1/posts/A","json":"{}"}
+            """.trimIndent().replace("\n", "")
+        val oldCondition =
+            """
+            {"type":"typed_post","place":"https://www.openstreetmap.org/node/1",
+            "draft":{"type":"condition","about":"Water","state":"Dry"},
+            "at":11,"path":"/pub/maps/v1/posts/B/B.json","uri":"pubky://x/pub/maps/v1/posts/B","json":"{}"}
+            """.trimIndent().replace("\n", "")
+        queries.putOutbox(oldReview)
+        queries.putOutbox(oldCondition)
+        val queued = SqlWriteStore(driver).queue().map { it.op }
+        assertEquals(2, queued.size)
+        assertTrue(queued.all { it is WriteOp.RetiredTypedPost })
+        assertEquals("Review", (queued[0] as WriteOp.RetiredTypedPost).label)
+        assertEquals("Condition", (queued[1] as WriteOp.RetiredTypedPost).label)
     }
 
     @Test

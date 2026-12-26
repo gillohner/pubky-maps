@@ -546,9 +546,9 @@ class WriteController(
     }
 
     /**
-     * Posts from the unified composer: optional star [rating] (when experimental typed posts are on),
+     * Posts from the unified composer: optional half-star [rating] (when experimental typed posts are on),
      * optional [text], and zero or more [photos] (each with optional alt text). Sends ONE `image` post
-     * attaching every photo (plus a separate `Review` / `note` post as needed). Builds every object
+     * attaching every photo (plus a separate `Rating` / `note` post as needed). Builds every object
      * and stores all photo bytes on this phone before enqueueing anything, and notifies [onQueued] once
      * everything is queued (`true`) or refused/failed (`false`) so the UI never discards an unsent draft.
      */
@@ -563,15 +563,15 @@ class WriteController(
         try {
             val trimmed = frozenTrim(text)
             val hasText = trimmed.isNotEmpty()
-            val hasRating = rating in 1..5
-            val reviewText = if (hasRating && hasText && codePointCount(trimmed) <= TypedLimits.REVIEW_TEXT) trimmed else null
+            val hasRating = rating in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS
+            val reviewText = if (hasRating && hasText && codePointCount(trimmed) <= TypedLimits.RATING_TEXT) trimmed else null
             val postText = if (hasText && reviewText == null) trimmed else null
             val at = now()
             val prepared =
                 build { core, author ->
                     val review =
                         if (hasRating) {
-                            val draft = TypedDraft.Review(rating, reviewText)
+                            val draft = TypedDraft.Rating(rating, reviewText)
                             draft to core.buildTypedPost(author, target.uri, draft)
                         } else {
                             null
@@ -1489,7 +1489,16 @@ class WriteController(
             toldOffline = false
             viewer = user
             if (user != null) {
-                queue = io { store.queue() }
+                val loaded = io { store.queue() }
+                val retired = loaded.filter { it.op is WriteOp.RetiredTypedPost }
+                if (retired.isNotEmpty()) {
+                    retired.forEach { io { store.remove(it.seq) } }
+                    retired.forEach { item ->
+                        val op = item.op as WriteOp.RetiredTypedPost
+                        tell(op.reason)
+                    }
+                }
+                queue = loaded.filterNot { it.op is WriteOp.RetiredTypedPost }
                 lists = io { store.lists() }
                 cachedPosts = io { store.posts() }
                 labels = io { store.labels() }
@@ -1562,6 +1571,10 @@ class WriteController(
             is WriteOp.TypedPost -> {
                 core.putTypedPost(op.path, op.json)
                 op.uri
+            }
+
+            is WriteOp.RetiredTypedPost -> {
+                throw CoreFailure.Other(op.reason)
             }
 
             is WriteOp.DeleteTypedPost -> {
@@ -1769,7 +1782,7 @@ class WriteController(
                 if (listsLoading) postsSinceScan = postsSinceScan + (uri to saved)
             }
 
-            is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
+            is WriteOp.TypedPost, is WriteOp.DeleteTypedPost, is WriteOp.RetiredTypedPost -> {}
         }
         confirmed = confirmed + Confirmed(op, at, uri = result as? String)
     }
@@ -2111,6 +2124,10 @@ internal fun failedText(
 
             is WriteOp.TypedPost -> {
                 "post “${op.draft.summary().shortened()}”"
+            }
+
+            is WriteOp.RetiredTypedPost -> {
+                "post “${op.label}”"
             }
 
             is WriteOp.DeleteTypedPost -> {

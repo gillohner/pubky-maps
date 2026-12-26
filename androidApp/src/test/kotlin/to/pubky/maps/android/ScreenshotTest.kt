@@ -278,7 +278,7 @@ class ScreenshotTest {
                     listOf(
                         OwnTypedPost(
                             cafeUri,
-                            TypedDraft.Review(rating = 5, text = "Friendly staff"),
+                            TypedDraft.Rating(rating = 9, text = "Friendly staff"),
                             at = now - 5 * 86_400_000L,
                             uri = "u",
                         ),

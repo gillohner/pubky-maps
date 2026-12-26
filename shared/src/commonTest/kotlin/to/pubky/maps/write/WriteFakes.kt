@@ -125,9 +125,10 @@ class FakePubkyWrites : PubkyWrites {
     ): BuiltWrite {
         builds += "typed($place, $draft)"
         val id = "T${++posts}"
+        val dir = if (draft is TypedDraft.Rating) "/pub/social/v1/posts/" else "/pub/maps/v1/posts/"
         return BuiltWrite(
-            "/pub/maps/v1/posts/$id/$id.json",
-            "pubky://$author/pub/maps/v1/posts/$id",
+            "$dir$id/$id.json",
+            "pubky://$author$dir$id",
             """{"kind":"${draft.kind.key}","parent":"$place"}""",
         )
     }

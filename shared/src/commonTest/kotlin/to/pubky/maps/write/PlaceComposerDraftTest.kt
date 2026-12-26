@@ -68,14 +68,12 @@ class PlaceComposerDraftTest {
     }
 
     @Test
-    fun starsEnablePostingOnlyWhenTypedPostsOnAndGranted() {
-        val rated = PlaceComposerDraft(rating = 4)
+    fun starsEnablePostingOnlyWhenTypedPostsOn() {
+        val rated = PlaceComposerDraft(rating = 8)
         assertFalse(rated.canPost(typedPosts = false))
         assertTrue(rated.canPost(typedPosts = true, grant = TypedPostsGrant.Allowed))
-        assertFalse(rated.canPost(typedPosts = true, grant = TypedPostsGrant.NotAllowed))
-
-        // Unrated text or photos still post even when typed posts are not granted.
-        assertTrue(PlaceComposerDraft(text = "Lovely").canPost(typedPosts = true, grant = TypedPostsGrant.NotAllowed))
+        assertTrue(rated.canPost(typedPosts = true, grant = TypedPostsGrant.NotAllowed))
+        assertFalse(PlaceComposerDraft(rating = 11).canPost(typedPosts = true))
     }
 
     @Test

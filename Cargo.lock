@@ -3410,8 +3410,8 @@ dependencies = [
  "base64 0.22.1",
  "map-links",
  "pubky",
- "pubky-social-specs 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
- "pubky-social-specs 1.0.0 (git+https://github.com/gillohner/pubky-app-specs?rev=2e11090a740d979f97dd6b5f391c5f84c6c32a06)",
+ "pubky-maps-specs",
+ "pubky-social-specs",
  "pubky-testnet",
  "rand 0.9.5",
  "reqwest",
@@ -3430,42 +3430,9 @@ dependencies = [
 name = "pubky-maps-specs"
 version = "0.1.0"
 dependencies = [
- "pubky-social-specs 1.1.0-alpha.1",
+ "pubky-social-specs",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "pubky-social-specs"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80ae38a39952adb021b745037c7f4ac908c3aada67fdb56742648318e0685ecf"
-dependencies = [
- "base32",
- "base64 0.22.1",
- "blake3",
- "js-sys",
- "mime",
- "serde",
- "serde_json",
- "url",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "pubky-social-specs"
-version = "1.0.0"
-source = "git+https://github.com/gillohner/pubky-app-specs?rev=2e11090a740d979f97dd6b5f391c5f84c6c32a06#2e11090a740d979f97dd6b5f391c5f84c6c32a06"
-dependencies = [
- "base32",
- "base64 0.22.1",
- "blake3",
- "js-sys",
- "mime",
- "serde",
- "serde_json",
- "url",
- "wasm-bindgen",
 ]
 
 [[package]]

@@ -4,6 +4,9 @@ import app.cash.sqldelight.db.SqlDriver
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.cache.db.CacheDatabase
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.geoPointOrNull
@@ -143,8 +146,7 @@ class SqlWriteStore(
 
     override fun queue(): List<QueuedOp> =
         queries.outbox().executeAsList().mapNotNull { row ->
-            // A write this version cannot read (from a newer version, downgraded) is skipped, not sent.
-            runCatching { QueuedOp(row.seq, storeJson.decodeFromString(WriteOp.serializer(), row.op)) }.getOrNull()
+            decodeOutboxOp(row.op)?.let { QueuedOp(row.seq, it) }
         }
 
     private fun enqueueInTransaction(op: WriteOp): QueuedOp {
@@ -378,3 +380,48 @@ class SqlPhoneStore(
         queries.deleteHiddenOverture(ovId)
     }
 }
+
+/**
+ * Decodes one queued [WriteOp] from JSON; an older experimental `"typed_post"` (`paid`, `access`,
+ * `review`, old `condition`/`found`) returns [WriteOp.RetiredTypedPost] so the outbox takes it back
+ * with a message instead of leaving it stuck on disk.
+ */
+internal fun decodeOutboxOp(raw: String): WriteOp? {
+    val decoded = runCatching { storeJson.decodeFromString(WriteOp.serializer(), raw) }.getOrNull()
+    if (decoded != null) {
+        // Older `condition` drafts used the same `about` key name without an `osmKey=value` `=`.
+        val isOldCondition =
+            decoded is WriteOp.TypedPost &&
+                decoded.draft is TypedDraft.Condition &&
+                !isValidConditionAbout(decoded.draft.about)
+        if (!isOldCondition) return decoded
+    }
+    return decodeRetiredTypedPost(raw)
+}
+
+private fun decodeRetiredTypedPost(raw: String): WriteOp.RetiredTypedPost? =
+    runCatching {
+        val obj = storeJson.parseToJsonElement(raw).jsonObject
+        if (obj["type"]?.jsonPrimitive?.contentOrNull != "typed_post") return null
+        val place = obj["place"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val draftKind =
+            obj["draft"]
+                ?.jsonObject
+                ?.get("type")
+                ?.jsonPrimitive
+                ?.contentOrNull
+        val label =
+            when (draftKind) {
+                "paid" -> "Paid here"
+                "condition" -> "Condition"
+                "review" -> "Review"
+                "access" -> "Access"
+                "found" -> "Found"
+                else -> "typed post"
+            }
+        WriteOp.RetiredTypedPost(
+            place = place,
+            label = label,
+            reason = "Your waiting $label used an older format and was taken back. Post it again if still needed.",
+        )
+    }.getOrNull()

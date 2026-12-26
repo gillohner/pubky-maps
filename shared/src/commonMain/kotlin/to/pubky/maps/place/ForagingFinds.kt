@@ -218,7 +218,7 @@ internal fun aggregateForagingFinds(
         if (seenTypedByCell.getOrPut(cell) { LinkedHashSet() }.add(post.uri)) {
             countByCell[cell] = (countByCell[cell] ?: 0) + 1
         }
-        val species = found.common?.trim()?.takeIf { it.isNotEmpty() } ?: found.taxon.trim()
+        val species = found.vernacularName?.trim()?.takeIf { it.isNotEmpty() } ?: found.scientificName.trim()
         if (species.isNotEmpty()) {
             speciesByCell.getOrPut(cell) { LinkedHashSet() }.add(species)
         }

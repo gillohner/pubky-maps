@@ -96,7 +96,7 @@ class YouStateTest {
                     ),
                 typedPosts =
                     listOf(
-                        OwnTypedPost(cafe, TypedDraft.Review(rating = 5, text = "Best"), at = 200L, uri = "u"),
+                        OwnTypedPost(cafe, TypedDraft.Rating(rating = 10, text = "Best"), at = 200L, uri = "u"),
                     ),
                 tags =
                     listOf(
@@ -127,7 +127,7 @@ class YouStateTest {
         assertEquals("47.3822, 8.5522", state.bookmarks[1].supporting)
         assertEquals("47.3711, 8.5411", state.bookmarks[2].supporting)
         assertEquals(listOf("Draft", "Newer", "Older"), state.collections.map { it.name })
-        assertEquals(listOf("1 photo", "★★★★★ · Best", "Quiet corner"), state.posts.map { it.text })
+        assertEquals(listOf("1 photo", "★ 5 · Best", "Quiet corner"), state.posts.map { it.text })
         assertEquals(listOf("newest", "older"), state.tags.map { it.label })
         assertEquals(2, state.pendingWrites)
     }

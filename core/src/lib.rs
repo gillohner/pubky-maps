@@ -37,9 +37,9 @@ pub use crate::links::{
     map_link_place_uri, parse_map_link, place_from_text,
 };
 pub use crate::maps::{
-    AccessEntrance, ConditionState, ConditionSubject, FoundSpot, MAX_FOLLOWS, MAX_TYPED_POSTS,
-    PaidMethod, TYPED_POSTS_DIR, TypedPlace, TypedPost, TypedPostContent, TypedPostDraft,
-    TypedPostKind, TypedPostScan, build_typed_post, condition_default_lifetime_ms, found_spot_uri,
+    ConditionState, FoundSpot, MAX_FOLLOWS, MAX_TYPED_POSTS, PaymentMethod, SOCIAL_POSTS_DIR,
+    TYPED_POSTS_DIR, TypedPlace, TypedPost, TypedPostContent, TypedPostDraft, TypedPostKind,
+    TypedPostScan, build_typed_post, condition_default_lifetime_ms, found_spot_uri,
     grants_typed_posts, read_typed_post,
 };
 pub use crate::objects::{
