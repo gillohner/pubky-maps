@@ -17,7 +17,9 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -85,55 +87,86 @@ data class OsmEditPatch(
      * when the form opened offline without a live read.
      */
     val expectedOld: Map<String, String?> = emptyMap(),
-    /** Primary POI tag key/value expected when [closedForGood] is true. */
+    /** Primary POI tag key expected when [closedForGood] is true (single-tag form). */
     val expectedPrimaryKey: String? = null,
     val expectedPrimaryValue: String? = null,
+    /** All primary POI tags expected when [closedForGood] is true. */
+    val expectedPrimaryTags: Map<String, String> = emptyMap(),
+    /** False when built offline without a live OpenStreetMap snapshot. */
+    val hasBaseline: Boolean = true,
 ) {
     val isEmpty: Boolean
         get() = setTags.isEmpty() && removeTags.isEmpty() && !closedForGood
+
+    internal fun effectiveExpectedPrimaryTags(): Map<String, String> =
+        expectedPrimaryTags.ifEmpty {
+            expectedPrimaryKey?.let { key -> expectedPrimaryValue?.let { mapOf(key to it) } }.orEmpty()
+        }
 
     /** Applies only this patch to [tags], preserving every unknown or untouched tag. */
     fun applyTo(tags: Map<String, String>): Map<String, String> {
         val merged = tags.toMutableMap()
         if (closedForGood) {
-            val primary = primaryPoiTag(merged)
-            if (primary != null) {
-                merged.remove(primary.first)
-                merged["disused:${primary.first}"] = primary.second
+            for ((key, value) in primaryPoiTags(merged)) {
+                merged.remove(key)
+                merged["disused:$key"] = value
             }
             merged.remove("opening_hours")
             return merged
         }
         removeTags.forEach { merged.remove(it) }
-        setTags.forEach { (k, v) -> merged[k] = v }
+        for ((k, v) in setTags) {
+            if (!hasBaseline) {
+                val sibling = contactSiblingKey(k)
+                if (sibling != null && !merged.containsKey(k) && merged[sibling] == v) continue
+            }
+            merged[k] = v
+        }
         return merged
+    }
+
+    /** Whether [tags] already reflects everything in this patch. */
+    fun isAlreadyAppliedTo(tags: Map<String, String>): Boolean {
+        if (closedForGood) {
+            return isAlreadyDisusedPoi(tags) && !tags.containsKey("opening_hours")
+        }
+        return setTags.all { (k, v) ->
+            val sibling = if (!hasBaseline) contactSiblingKey(k) else null
+            tags[k] == v || (sibling != null && !tags.containsKey(k) && tags[sibling] == v)
+        } && removeTags.all { k -> !tags.containsKey(k) }
     }
 
     /** Combines [newer] on top of this patch so consecutive offline edits to the same object merge cleanly. */
     fun merge(newer: OsmEditPatch): OsmEditPatch {
+        if (newer.isEmpty) return this
         if (newer.closedForGood) {
+            val expected = effectiveExpectedPrimaryTags().ifEmpty { newer.effectiveExpectedPrimaryTags() }
+            val first = expected.entries.firstOrNull()
             return OsmEditPatch(
                 closedForGood = true,
-                expectedPrimaryKey = expectedPrimaryKey ?: newer.expectedPrimaryKey,
-                expectedPrimaryValue = expectedPrimaryValue ?: newer.expectedPrimaryValue,
+                expectedPrimaryKey = first?.key,
+                expectedPrimaryValue = first?.value,
+                expectedPrimaryTags = expected,
+                hasBaseline = hasBaseline && newer.hasBaseline,
             )
         }
         val combinedSet = (setTags - newer.removeTags) + newer.setTags
         val combinedRemove = (removeTags - newer.setTags.keys) + newer.removeTags
         // Keep the earliest seen baseline value for each key so conflict detection compares against live OSM.
         val combinedExpectedOld = newer.expectedOld + expectedOld
+        // A later non-close edit means the place is open again (e.g. reopened on OSM).
         return OsmEditPatch(
             setTags = combinedSet,
             removeTags = combinedRemove,
-            closedForGood = closedForGood,
+            closedForGood = false,
             expectedOld = combinedExpectedOld,
-            expectedPrimaryKey = expectedPrimaryKey,
-            expectedPrimaryValue = expectedPrimaryValue,
+            hasBaseline = hasBaseline && newer.hasBaseline,
         )
     }
 }
 
 /** One tag whose current value on OpenStreetMap changed since the user read the place. */
+@Serializable
 data class OsmTagConflict(
     val key: String,
     val label: String,
@@ -189,6 +222,8 @@ data class OsmEditBatchItem(
     val patch: OsmEditPatch,
     val comment: String,
     val surveyed: Boolean,
+    val expectedServerUrl: String? = null,
+    val expectedUserId: Long? = null,
 )
 
 /** Reads and updates OpenStreetMap elements through OSM API v0.6. */
@@ -205,19 +240,32 @@ interface OsmEdits {
     suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer>
 }
 
-/** Finds the primary POI key and value on [tags], or null when none (or already `disused:*`). */
-internal fun primaryPoiTag(tags: Map<String, String>): Pair<String, String>? {
-    for (key in PRIMARY_POI_KEYS) {
-        val value = tags[key]?.trim()?.ifEmpty { null } ?: continue
-        if (value.equals("no", ignoreCase = true)) continue
-        return key to value
+/** Finds all primary POI keys and values on [tags] in [PRIMARY_POI_KEYS] order. */
+internal fun primaryPoiTags(tags: Map<String, String>): Map<String, String> =
+    buildMap {
+        for (key in PRIMARY_POI_KEYS) {
+            val value = tags[key]?.trim()?.ifEmpty { null } ?: continue
+            if (value.equals("no", ignoreCase = true)) continue
+            put(key, value)
+        }
     }
-    return null
-}
+
+/** Finds the primary POI key and value on [tags], or null when none (or already `disused:*`). */
+internal fun primaryPoiTag(tags: Map<String, String>): Pair<String, String>? =
+    primaryPoiTags(tags).entries.firstOrNull()?.let { it.key to it.value }
 
 /** True when [tags] already carries a `disused:<primary>` marker without an active primary POI tag. */
 internal fun isAlreadyDisusedPoi(tags: Map<String, String>): Boolean =
     primaryPoiTag(tags) == null && PRIMARY_POI_KEYS.any { !tags["disused:$it"].isNullOrBlank() }
+
+internal fun contactSiblingKey(key: String): String? =
+    when (key) {
+        "phone" -> "contact:phone"
+        "contact:phone" -> "phone"
+        "website" -> "contact:website"
+        "contact:website" -> "website"
+        else -> null
+    }
 
 /** Detects tag-level conflicts between [patch] and live OpenStreetMap [liveTags]. */
 internal fun detectOsmConflicts(
@@ -226,38 +274,85 @@ internal fun detectOsmConflicts(
 ): List<OsmTagConflict> {
     val conflicts = mutableListOf<OsmTagConflict>()
     if (patch.closedForGood) {
-        val expectedKey = patch.expectedPrimaryKey
-        val expectedValue = patch.expectedPrimaryValue
-        if (expectedKey != null) {
-            val actual = liveTags[expectedKey]
-            val disused = liveTags["disused:$expectedKey"]
-            val alreadyClosed = actual == null && !disused.isNullOrBlank()
-            if (!alreadyClosed && actual != expectedValue) {
+        val livePrimaries = primaryPoiTags(liveTags)
+        if (!patch.hasBaseline) {
+            if (livePrimaries.isNotEmpty()) {
+                val liveSummary = livePrimaries.entries.joinToString(", ") { "${it.key}=${it.value}" }
                 conflicts +=
                     OsmTagConflict(
-                        key = expectedKey,
+                        key = livePrimaries.keys.first(),
                         label = "Place status",
-                        expectedOld = expectedValue,
+                        expectedOld = null,
                         yourValue = "Closed for good",
-                        currentOsmValue = actual,
+                        currentOsmValue = liveSummary,
+                    )
+            }
+            return conflicts
+        }
+        val expected = patch.effectiveExpectedPrimaryTags()
+        if (expected.isNotEmpty()) {
+            val allAlreadyClosed =
+                expected.keys.all { k -> liveTags[k].isNullOrBlank() && !liveTags["disused:$k"].isNullOrBlank() } &&
+                    livePrimaries.isEmpty()
+            if (!allAlreadyClosed && livePrimaries != expected) {
+                val expectedSummary = expected.entries.joinToString(", ") { "${it.key}=${it.value}" }
+                val liveSummary = livePrimaries.entries.joinToString(", ") { "${it.key}=${it.value}" }.ifEmpty { null }
+                conflicts +=
+                    OsmTagConflict(
+                        key = expected.keys.first(),
+                        label = "Place status",
+                        expectedOld = expectedSummary,
+                        yourValue = "Closed for good",
+                        currentOsmValue = liveSummary,
                     )
             }
         }
         return conflicts
     }
+    val seenConflictKeys = mutableSetOf<String>()
     for ((key, expected) in patch.expectedOld) {
-        val desired = if (key in patch.removeTags) null else patch.setTags[key]
-        val actual = liveTags[key]
+        val touchedDirectly = key in patch.setTags || key in patch.removeTags
+        val sibling = contactSiblingKey(key)
+        val desired =
+            when {
+                touchedDirectly -> if (key in patch.removeTags) null else patch.setTags[key]
+                sibling != null && sibling in patch.setTags -> patch.setTags[sibling]
+                sibling != null && sibling in patch.removeTags -> null
+                else -> continue
+            }
+        val actual = liveTags[key]?.trim()?.ifEmpty { null }
         if (actual == desired) continue
-        if (actual != expected) {
-            conflicts +=
-                OsmTagConflict(
-                    key = key,
-                    label = osmTagLabel(key),
-                    expectedOld = expected,
-                    yourValue = desired,
-                    currentOsmValue = actual,
-                )
+        if (actual != expected?.trim()?.ifEmpty { null }) {
+            if (seenConflictKeys.add(key)) {
+                conflicts +=
+                    OsmTagConflict(
+                        key = key,
+                        label = osmTagLabel(key),
+                        expectedOld = expected,
+                        yourValue = desired,
+                        currentOsmValue = actual,
+                    )
+            }
+        }
+    }
+    if (!patch.hasBaseline) {
+        for (key in patch.setTags.keys + patch.removeTags) {
+            val desired = if (key in patch.removeTags) null else patch.setTags[key]
+            val checkKeys = listOfNotNull(key, contactSiblingKey(key))
+            for (checkKey in checkKeys) {
+                if (checkKey in patch.expectedOld) continue
+                val actual = liveTags[checkKey]?.trim()?.ifEmpty { null }
+                if (actual != null && actual != desired && seenConflictKeys.add(checkKey)) {
+                    conflicts +=
+                        OsmTagConflict(
+                            key = checkKey,
+                            label = osmTagLabel(key),
+                            expectedOld = null,
+                            yourValue = desired,
+                            currentOsmValue = actual,
+                        )
+                }
+            }
         }
     }
     return conflicts
@@ -302,6 +397,9 @@ internal fun xmlEscape(value: String): String =
                 '>' -> append("&gt;")
                 '"' -> append("&quot;")
                 '\'' -> append("&apos;")
+                '\t' -> append("&#9;")
+                '\n' -> append("&#10;")
+                '\r' -> append("&#13;")
                 else -> if (ch.code >= 0x20) append(ch)
             }
         }
@@ -368,36 +466,42 @@ internal fun parseOsmElementJson(
     val version = el["version"]?.jsonPrimitive?.longOrNull ?: return null
     val visible = el["visible"]?.jsonPrimitive?.booleanOrNull ?: true
     val tags =
-        el["tags"]
-            ?.jsonObject
+        (el["tags"] as? JsonObject)
             ?.entries
-            ?.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }
+            ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }
             ?.toMap()
             .orEmpty()
+    if (!visible) {
+        return OsmElementSnapshot(osm, version, visible = false, tags = tags)
+    }
     return when (osm.type) {
         OsmType.Node -> {
-            val latText = el["lat"]?.jsonPrimitive?.contentOrNull ?: return null
-            val lonText = el["lon"]?.jsonPrimitive?.contentOrNull ?: return null
+            val latText = (el["lat"] as? JsonPrimitive)?.contentOrNull ?: return null
+            val lonText = (el["lon"] as? JsonPrimitive)?.contentOrNull ?: return null
             OsmElementSnapshot(osm, version, visible, latText = latText, lonText = lonText, tags = tags)
         }
 
         OsmType.Way -> {
-            val nodes = el["nodes"]?.jsonArray?.mapNotNull { it.jsonPrimitive.longOrNull }.orEmpty()
-            if (visible && nodes.isEmpty()) return null
+            val rawNodes = el["nodes"] as? JsonArray ?: return null
+            if (rawNodes.isEmpty()) return null
+            val nodes = ArrayList<Long>(rawNodes.size)
+            for (item in rawNodes) {
+                val id = (item as? JsonPrimitive)?.longOrNull ?: return null
+                nodes += id
+            }
             OsmElementSnapshot(osm, version, visible, nodeRefs = nodes, tags = tags)
         }
 
         OsmType.Relation -> {
-            val members =
-                el["members"]
-                    ?.jsonArray
-                    ?.mapNotNull { item ->
-                        val obj = item as? JsonObject ?: return@mapNotNull null
-                        val mType = obj["type"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                        val mRef = obj["ref"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
-                        val mRole = obj["role"]?.jsonPrimitive?.contentOrNull ?: ""
-                        OsmRelationMember(mType, mRef, mRole)
-                    }.orEmpty()
+            val rawMembers = el["members"] as? JsonArray ?: return null
+            val members = ArrayList<OsmRelationMember>(rawMembers.size)
+            for (item in rawMembers) {
+                val obj = item as? JsonObject ?: return null
+                val mType = (obj["type"] as? JsonPrimitive)?.contentOrNull ?: return null
+                val mRef = (obj["ref"] as? JsonPrimitive)?.longOrNull ?: return null
+                val mRole = (obj["role"] as? JsonPrimitive)?.contentOrNull ?: ""
+                members += OsmRelationMember(mType, mRef, mRole)
+            }
             OsmElementSnapshot(osm, version, visible, members = members, tags = tags)
         }
     }
@@ -457,7 +561,7 @@ class HttpOsmEdits(
                     return OsmEditFetchResult.Deleted
                 }
 
-                FetchOutcome.Failed -> {
+                FetchOutcome.Unauthorized, FetchOutcome.Failed -> {
                     reachedOne = true
                 }
 
@@ -483,12 +587,28 @@ class HttpOsmEdits(
         val currentSnapshots = mutableMapOf<OsmId, OsmElementSnapshot>()
 
         // Step 1: read each distinct object live right before writing, before opening any changeset.
-        for (item in items) {
+        for ((itemIdx, item) in items.withIndex()) {
+            if (
+                item.expectedServerUrl != null &&
+                (ServerUrl.parse(item.expectedServerUrl) != authParsed || item.expectedUserId != activeAuth.userId)
+            ) {
+                results[item.id] = OsmEditAnswer.Unauthorized
+                continue
+            }
             val outcome =
                 fetched.getOrPut(item.target.osm) {
                     fetchFromServer(activeAuth.serverUrl, item.target.osm, activeAuth.accessToken)
                 }
             when (outcome) {
+                FetchOutcome.Unauthorized -> {
+                    onUnauthorized(activeAuth.accessToken)
+                    for (i in itemIdx until items.size) {
+                        val pending = items[i]
+                        if (pending.id !in results) results[pending.id] = OsmEditAnswer.Unauthorized
+                    }
+                    return results
+                }
+
                 FetchOutcome.Deleted -> {
                     results[item.id] = OsmEditAnswer.Deleted
                 }
@@ -650,6 +770,8 @@ class HttpOsmEdits(
             val snapshot: OsmElementSnapshot,
         ) : FetchOutcome
 
+        data object Unauthorized : FetchOutcome
+
         data object Deleted : FetchOutcome
 
         data object Unreachable : FetchOutcome
@@ -672,6 +794,10 @@ class HttpOsmEdits(
                 },
             ) { response ->
                 when {
+                    token != null && response.status == HttpStatusCode.Unauthorized -> {
+                        FetchOutcome.Unauthorized
+                    }
+
                     response.status == HttpStatusCode.Gone || response.status == HttpStatusCode.NotFound -> {
                         FetchOutcome.Deleted
                     }

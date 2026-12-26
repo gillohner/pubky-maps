@@ -44,12 +44,13 @@ sealed interface OsmAccountState {
     ) : OsmAccountState
 }
 
-/** Bearer credentials used by [HttpOsmNotes] for a matching [serverUrl]; [toString] is redacted. */
+/** Bearer credentials used by [HttpOsmNotes] and [HttpOsmEdits] for a matching [serverUrl]; [toString] is redacted. */
 data class OsmNoteAuth(
     val serverUrl: String,
     val accessToken: String,
+    val userId: Long? = null,
 ) {
-    override fun toString(): String = "OsmNoteAuth(serverUrl=$serverUrl, accessToken=<redacted>)"
+    override fun toString(): String = "OsmNoteAuth(serverUrl=$serverUrl, userId=$userId, accessToken=<redacted>)"
 }
 
 private const val OSM_SESSION_ENDED = "Your OpenStreetMap sign-in ended. Please sign in again."
@@ -267,8 +268,8 @@ class OsmAccountController(
         }
     }
 
-    /** Revokes the OAuth 2 token (best effort), clears [SecretStore], and runs [afterSignedOut]. */
-    fun signOut(afterSignedOut: () -> Unit = {}) {
+    /** Revokes the OAuth 2 token (best effort), clears [SecretStore], and runs [afterSignedOut] before reporting signed out. */
+    fun signOut(afterSignedOut: suspend () -> Unit = {}) {
         enqueue {
             val current = credentials
             if (current == null) {
@@ -306,7 +307,7 @@ class OsmAccountController(
         val active = credentials ?: return null
         val shown = mutableState.value as? OsmAccountState.SignedIn
         if (shown?.signingOut == true) return null
-        return OsmNoteAuth(active.serverUrl, active.accessToken)
+        return OsmNoteAuth(active.serverUrl, active.accessToken, active.user?.id)
     }
 
     /** Clears the stored session if [rejectedToken] matches the active session (e.g. HTTP 401 from OSM). */

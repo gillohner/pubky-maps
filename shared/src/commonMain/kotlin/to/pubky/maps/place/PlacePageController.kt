@@ -191,6 +191,7 @@ class PlacePageController(
     private val followed: FollowedPlaceSource? = null,
     private val offlineMode: () -> Boolean = { OfflineMode.on },
     private val localOsmEdits: StateFlow<Map<OsmId, LocalOsmEdit>>? = null,
+    private val onLocalOsmEditCheck: ((OsmId, Map<String, String>?, KeptDetails?) -> Unit)? = null,
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
 
@@ -447,6 +448,10 @@ class PlacePageController(
         }
         val keptFacts = (keptEarly ?: kept)?.facts
         val checkedKept = keptFirst || card.osmDetails() == null
+        place.osm?.let { osm ->
+            val freshCardFacts = if (answer is SourceAnswer.Answered) card?.facts else null
+            onLocalOsmEditCheck?.invoke(osm, freshCardFacts, keptEarly ?: kept)
+        }
         coroutineScope {
             // Its tags and posts need no card: a link nobody referenced has none, and the place's own links are asked.
             if (resolveLink != null) {
@@ -472,6 +477,11 @@ class PlacePageController(
         val resolved = data.resolve(link)
         val card = (resolved as? SourceAnswer.Answered)?.value
         update(place) { it.copy(card = card, loading = it.loading - PlacePart.Card) }
+        place.osm?.let { osm ->
+            if (resolved is SourceAnswer.Answered) {
+                onLocalOsmEditCheck?.invoke(osm, card?.facts, null)
+            }
+        }
         loadGuides(place, card, keptFacts, checkedKept = true, clearIfEmpty = resolved is SourceAnswer.Answered)
     }
 

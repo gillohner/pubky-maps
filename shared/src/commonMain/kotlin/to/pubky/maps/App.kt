@@ -254,14 +254,18 @@ internal data class OsmEditDestination(
     val name: String? = null,
     val lat: String? = null,
     val lon: String? = null,
+    val waitingEditId: String? = null,
 ) {
-    constructor(target: OsmEditTarget) :
-        this(
-            osm = target.osm.routeText,
-            name = target.name,
-            lat = target.point?.lat?.toString(),
-            lon = target.point?.lon?.toString(),
-        )
+    constructor(
+        target: OsmEditTarget,
+        waitingEditId: String? = null,
+    ) : this(
+        osm = target.osm.routeText,
+        name = target.name,
+        lat = target.point?.lat?.toString(),
+        lon = target.point?.lon?.toString(),
+        waitingEditId = waitingEditId,
+    )
 
     fun target(): OsmEditTarget? {
         val parsedOsm = osmIdOfRouteText(osm) ?: return null
@@ -1333,11 +1337,21 @@ fun AppNavigation(
                     osmUser = (osmAccountState as? OsmAccountState.SignedIn)?.takeUnless { it.signingOut }?.user,
                 )
             }
-            composable<NotesWaitingDestination> { NotesWaitingRoute(notes, onBack = back, osmEdits = places.osmEdits) }
+            composable<NotesWaitingDestination> {
+                NotesWaitingRoute(
+                    notes,
+                    onBack = back,
+                    osmEdits = places.osmEdits,
+                    onOpenEdit = { edit ->
+                        navController.open(OsmEditDestination(edit.target, waitingEditId = edit.id))
+                    },
+                )
+            }
         }
         places?.osmEdits?.let { osmEdits ->
             composable<OsmEditDestination> { entry ->
-                val target = entry.toRoute<OsmEditDestination>().target()
+                val route = entry.toRoute<OsmEditDestination>()
+                val target = route.target()
                 if (target == null) {
                     LaunchedEffect(Unit) { navController.popBackStack() }
                 } else {
@@ -1350,6 +1364,7 @@ fun AppNavigation(
                         osmAccount = osmAccount,
                         activeServerName = activeOsm?.name ?: "OpenStreetMap",
                         activeServerUrl = activeOsm?.url.orEmpty(),
+                        waitingEditId = route.waitingEditId,
                     )
                 }
             }

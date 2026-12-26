@@ -89,7 +89,7 @@ class OsmAccountControllerTest {
             assertEquals(devServer.url, signedIn.serverUrl)
             assertNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN])
             assertNotNull(secrets.values[SecretStore.OSM_SESSION])
-            assertEquals(OsmNoteAuth(devServer.url, "tok-dev"), controller.currentAuth())
+            assertEquals(OsmNoteAuth(devServer.url, "tok-dev", userId = 7L), controller.currentAuth())
 
             var dropped = 0
             controller.signOut { dropped++ }

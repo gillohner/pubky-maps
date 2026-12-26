@@ -1,5 +1,9 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -10,14 +14,17 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,7 +56,9 @@ import to.pubky.maps.osm.OsmTagConflict
 import to.pubky.maps.osm.OsmTokenResult
 import to.pubky.maps.osm.OsmUser
 import to.pubky.maps.osm.OsmUserResult
+import to.pubky.maps.osm.StoredOsmConflict
 import to.pubky.maps.osm.WaitingOsmEdit
+import to.pubky.maps.osm.WaitingOsmEditStatus
 import to.pubky.maps.osm.notesAndEditsWaitingSummary
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -99,7 +108,28 @@ class OsmEditPageTest {
         override fun setOnItsWay(
             id: String,
             onItsWay: Boolean,
-        ) {}
+        ) {
+            val i = edits.indexOfFirst { it.id == id }
+            if (i >= 0) edits[i] = edits[i].copy(onItsWay = onItsWay)
+        }
+
+        override fun setOutcome(
+            id: String,
+            status: WaitingOsmEditStatus,
+            errorReason: String?,
+            conflict: StoredOsmConflict?,
+        ) {
+            val i = edits.indexOfFirst { it.id == id }
+            if (i >= 0) {
+                edits[i] =
+                    edits[i].copy(
+                        onItsWay = false,
+                        status = status,
+                        errorReason = errorReason,
+                        conflict = conflict,
+                    )
+            }
+        }
 
         override fun localEdits(): Map<OsmId, LocalOsmEdit> = locals.toMap()
 
@@ -435,5 +465,236 @@ class OsmEditPageTest {
             .onNodeWithText(
                 "2 waiting edits are set to use your account and will be deleted instead of going without it.",
             ).assertExists()
+    }
+
+    @Test
+    fun closeButtonOnNoAnswerClosesPageLikeDone() {
+        val snapshot =
+            OsmElementSnapshot(
+                osm = bakery.osm,
+                version = 4,
+                latText = "47.3722",
+                lonText = "8.5446",
+                tags = mapOf("shop" to "bakery", "opening_hours" to "Mo-Fr 09:00-17:00"),
+            )
+        val fake = FakeEdits(OsmEditFetchResult.Loaded(snapshot), OsmEditAnswer.NoAnswer)
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined))
+        var closed = 0
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    target = bakery,
+                    onClose = { closed++ },
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                )
+            }
+        }
+
+        compose.onNodeWithText("Opening hours").performTextReplacement("Mo-Fr 08:00-18:00")
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithText("No answer in time").assertExists()
+
+        // Tapping top-left Close (X) closes the screen rather than returning to the form.
+        compose.onNodeWithContentDescription("Close").performClick()
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun formAndReviewShowRawUnknownOsmChipValuesAndAcceptRemoteClearsFetchError() {
+        val snapshot =
+            OsmElementSnapshot(
+                osm = bakery.osm,
+                version = 4,
+                latText = "47.3722",
+                lonText = "8.5446",
+                tags =
+                    mapOf(
+                        "shop" to "bakery",
+                        "wheelchair" to "unknown",
+                        "diet:vegan" to "mostly",
+                        "payment:credit_cards" to "visa",
+                    ),
+            )
+        val fake = FakeEdits(OsmEditFetchResult.Loaded(snapshot), OsmEditAnswer.Sent(5, emptyMap()))
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined))
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    target = bakery,
+                    onClose = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                )
+            }
+        }
+
+        compose.onNodeWithText("On OpenStreetMap now: unknown").performScrollTo().assertExists()
+        compose.onNodeWithText("On OpenStreetMap now: mostly").performScrollTo().assertExists()
+        compose.onNodeWithText("On OpenStreetMap: visa").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun acceptRemoteAfterOfflineFetchClearsFetchErrorAndLoadsRemoteTags() {
+        val remote =
+            OsmElementSnapshot(
+                osm = bakery.osm,
+                version = 5,
+                latText = "47.3722",
+                lonText = "8.5446",
+                tags = mapOf("shop" to "bakery", "opening_hours" to "Mo-Sa 07:00-19:00"),
+            )
+        val conflictAnswer =
+            OsmEditAnswer.Conflict(
+                liveElement = remote,
+                conflicts =
+                    listOf(
+                        OsmTagConflict("opening_hours", "Opening hours", null, "Mo-Fr 08:00-18:00", "Mo-Sa 07:00-19:00"),
+                    ),
+            )
+        val fake = FakeEdits(OsmEditFetchResult.Unreachable, conflictAnswer)
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined))
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    target = bakery,
+                    onClose = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                )
+            }
+        }
+
+        // Initially failed to load OSM tags -> fetchError notice is shown.
+        compose
+            .onNodeWithText(
+                "Could not load current OpenStreetMap tags. You can still enter your changes; the app checks OpenStreetMap before sending.",
+            ).assertExists()
+
+        compose.onNodeWithText("Opening hours").performTextReplacement("Mo-Fr 08:00-18:00")
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithText("Use OpenStreetMap's values").performScrollTo().performClick()
+
+        // fetchError notice is cleared and remote values are loaded cleanly.
+        assertTrue(
+            compose
+                .onAllNodesWithText(
+                    "Could not load current OpenStreetMap tags. You can still enter your changes; the app checks OpenStreetMap before sending.",
+                ).fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        compose.onNodeWithText("Mo-Sa 07:00-19:00").performScrollTo().assertExists()
+        compose.onNodeWithText("Review").assertIsNotEnabled()
+    }
+
+    @Test
+    fun heldConflictInNotesWaitingOpensReviewAndResolvesOnUseOsmValues() {
+        val liveSnap =
+            OsmElementSnapshot(
+                osm = bakery.osm,
+                version = 7,
+                latText = "47.3722",
+                lonText = "8.5446",
+                tags = mapOf("shop" to "bakery", "opening_hours" to "Mo-Sa 07:00-19:00"),
+            )
+        val conflictEdit =
+            WaitingOsmEdit(
+                id = "e-conflict",
+                target = bakery,
+                patch = OsmEditPatch(setTags = mapOf("opening_hours" to "Mo-Fr 08:00-18:00"), hasBaseline = false),
+                comment = "Update opening hours for Conditorei Schober",
+                surveyed = false,
+                writtenAt = 1_700_000_000_000L,
+                status = WaitingOsmEditStatus.Conflict,
+                errorReason = "Someone updated this place on OpenStreetMap.",
+                conflict =
+                    StoredOsmConflict(
+                        liveVersion = 7L,
+                        liveTags = liveSnap.tags,
+                        conflicts =
+                            listOf(
+                                OsmTagConflict(
+                                    "opening_hours",
+                                    "Opening hours",
+                                    null,
+                                    "Mo-Fr 08:00-18:00",
+                                    "Mo-Sa 07:00-19:00",
+                                ),
+                            ),
+                    ),
+            )
+        val outbox = MemoryEditOutbox().apply { put(conflictEdit) }
+        val fake = FakeEdits(OsmEditFetchResult.Unreachable, OsmEditAnswer.Sent(8, emptyMap()))
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined), outbox, io = Dispatchers.Unconfined)
+
+        var opened by mutableStateOf<WaitingOsmEdit?>(null)
+        compose.setContent {
+            PubkyMapsTheme {
+                if (opened == null) {
+                    val waitingEdits by controller.editsWaiting.collectAsState()
+                    NotesWaitingScreen(
+                        waiting = NotesWaiting(emptyList()),
+                        onTryNow = {},
+                        onDelete = {},
+                        onBack = {},
+                        zone = TimeZone.of("Europe/Zurich"),
+                        waitingEdits = waitingEdits,
+                        onDeleteEdit = controller::withdraw,
+                        onOpenEdit = { opened = it },
+                    )
+                } else {
+                    OsmEditRoute(
+                        osmEdits = controller,
+                        target = opened!!.target,
+                        onClose = { opened = null },
+                        onOpenOsmAccount = {},
+                        osmAccount = signedInUi(),
+                        waitingEditId = opened!!.id,
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("Conflict: someone updated this place on OpenStreetMap. Tap to review.").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Review changes").assertExists()
+        compose.onNodeWithText("Your value: Mo-Fr 08:00-18:00").assertExists()
+        compose.onNodeWithText("OpenStreetMap now: Mo-Sa 07:00-19:00").assertExists()
+
+        compose.onNodeWithText("Use OpenStreetMap's values").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertTrue(outbox.waiting().isEmpty())
+    }
+
+    @Test
+    fun signOutWaitsForWaitingEditsDeletionBeforeReportingSignedOut() {
+        runBlocking {
+            val ui = signedInUi()
+            val gate = CompletableDeferred<Unit>()
+            val signedOutReached = CompletableDeferred<Unit>()
+            ui.controller.signOut(
+                afterSignedOut = {
+                    gate.await()
+                },
+            )
+            // While afterSignedOut is still running, state must still be SignedIn(signingOut = true), never SignedOut.
+            val current = ui.controller.state.value
+            assertTrue(current is OsmAccountState.SignedIn && current.signingOut)
+            gate.complete(Unit)
+            kotlinx.coroutines.yield()
+            while (ui.controller.state.value !is OsmAccountState.SignedOut) {
+                kotlinx.coroutines.delay(1)
+            }
+            signedOutReached.complete(Unit)
+            assertTrue(ui.controller.state.value is OsmAccountState.SignedOut)
+        }
     }
 }

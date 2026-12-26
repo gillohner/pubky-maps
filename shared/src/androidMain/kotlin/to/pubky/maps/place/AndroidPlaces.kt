@@ -266,6 +266,7 @@ fun androidPlaceServices(
                 language = { Locale.getDefault().language },
                 followed = followed,
                 localOsmEdits = osmEdits.localEdits,
+                onLocalOsmEditCheck = osmEdits::reconcileWithCard,
             ),
         layer = MapPlacesLayer(data, main, health = health, offline = offline, followed = followed, viewer = viewer),
         data = data,

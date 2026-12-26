@@ -1,5 +1,6 @@
 package to.pubky.maps.osm
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -42,14 +43,33 @@ fun notesAndEditsWaitingSummary(
     edits: OsmEditsWaiting?,
 ): String? {
     val noteCount = notes?.notes?.size ?: 0
-    val editCount = edits?.edits?.size ?: 0
+    val allEdits = edits?.edits.orEmpty()
+    val editCount = allEdits.size
     if (editCount == 0) return notesWaitingSummary(notes)
-    if (noteCount == 0) {
-        return if (editCount == 1) "1 place edit waits for a connection" else "$editCount place edits wait for a connection"
-    }
+    val attentionCount = allEdits.count { !it.status.autoRetry }
+    val waitingEditCount = editCount - attentionCount
+    val editPart =
+        when {
+            attentionCount > 0 && waitingEditCount == 0 -> {
+                if (attentionCount == 1) "1 place edit needs attention" else "$attentionCount place edits need attention"
+            }
+
+            attentionCount > 0 -> {
+                "$waitingEditCount waiting, $attentionCount need attention"
+            }
+
+            else -> {
+                if (waitingEditCount == 1) "1 place edit waits for a connection" else "$waitingEditCount place edits wait for a connection"
+            }
+        }
+    if (noteCount == 0) return editPart
     val noteWord = if (noteCount == 1) "1 note" else "$noteCount notes"
-    val editWord = if (editCount == 1) "1 place edit" else "$editCount place edits"
-    return "$noteWord, $editWord wait for a connection"
+    return if (attentionCount == 0) {
+        val editWord = if (waitingEditCount == 1) "1 place edit" else "$waitingEditCount place edits"
+        "$noteWord, $editWord wait for a connection"
+    } else {
+        "$noteWord · $editPart"
+    }
 }
 
 /** Where a waiting note is about, in words: the place's name, else its point. */
@@ -70,11 +90,13 @@ fun NotesWaitingScreen(
     zone: TimeZone = TimeZone.currentSystemDefault(),
     waitingEdits: OsmEditsWaiting? = null,
     onDeleteEdit: (String) -> Unit = {},
+    onOpenEdit: (WaitingOsmEdit) -> Unit = {},
 ) {
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingIsEdit by rememberSaveable { mutableStateOf(false) }
     val edits = waitingEdits?.edits.orEmpty()
     val hasEdits = edits.isNotEmpty()
+    val hasAutoRetryable = !waiting?.notes.isNullOrEmpty() || edits.any { it.status.autoRetry }
     val sendingNow = waiting?.sending != null || waitingEdits?.sending?.isNotEmpty() == true
     SettingsPage(title = if (hasEdits) "Notes & edits waiting" else "Notes waiting", onBack = onBack) {
         val notes = waiting?.notes
@@ -90,21 +112,31 @@ fun NotesWaitingScreen(
             else -> {
                 item {
                     PageIntro(
-                        if (hasEdits) {
-                            "No OpenStreetMap server could be reached when you sent these notes and edits. They wait on this phone " +
-                                "and go by themselves once one can be, also when the app is closed."
-                        } else {
-                            "No OpenStreetMap server could be reached when you sent these notes. They wait on this phone and go " +
-                                "by themselves once one can be, also when the app is closed."
+                        when {
+                            hasEdits && !hasAutoRetryable -> {
+                                "These OpenStreetMap place edits need your review before they can be sent, or can be deleted from this phone."
+                            }
+
+                            hasEdits -> {
+                                "No OpenStreetMap server could be reached when you sent these notes and edits. They wait on this phone " +
+                                    "and go by themselves once one can be, also when the app is closed."
+                            }
+
+                            else -> {
+                                "No OpenStreetMap server could be reached when you sent these notes. They wait on this phone and go " +
+                                    "by themselves once one can be, also when the app is closed."
+                            }
                         },
                     )
                 }
-                item {
-                    OutlinedButton(
-                        onClick = onTryNow,
-                        enabled = !sendingNow,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) { Text(if (!sendingNow) "Try now" else "Sending…") }
+                if (hasAutoRetryable) {
+                    item {
+                        OutlinedButton(
+                            onClick = onTryNow,
+                            enabled = !sendingNow,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) { Text(if (!sendingNow) "Try now" else "Sending…") }
+                    }
                 }
                 for (note in notes.orEmpty()) {
                     item(key = "note:${note.id}") {
@@ -125,6 +157,7 @@ fun NotesWaitingScreen(
                             edit,
                             sending = edit.id in waitingEdits?.sending.orEmpty(),
                             zone = zone,
+                            onOpen = { onOpenEdit(edit) },
                             onDelete = {
                                 deleting = edit.id
                                 deletingIsEdit = true
@@ -217,19 +250,53 @@ private fun WaitingOsmEditRow(
     edit: WaitingOsmEdit,
     sending: Boolean,
     zone: TimeZone,
+    onOpen: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val written = savedText(Instant.fromEpochMilliseconds(edit.writtenAt).toLocalDateTime(zone))
     val placeLabel = edit.target.name ?: edit.target.osm.routeText
+    val statusLine =
+        when {
+            sending -> {
+                "Sending…"
+            }
+
+            edit.status == WaitingOsmEditStatus.Waiting -> {
+                "Written $written · under your OpenStreetMap account · waits for a connection"
+            }
+
+            edit.status == WaitingOsmEditStatus.NeedsSignIn -> {
+                "Your OpenStreetMap sign-in ended. Sign in again to send."
+            }
+
+            edit.status == WaitingOsmEditStatus.Conflict -> {
+                "Conflict: someone updated this place on OpenStreetMap. Tap to review."
+            }
+
+            edit.status == WaitingOsmEditStatus.Refused -> {
+                val reason = edit.errorReason?.trim()?.trimEnd('.')
+                if (!reason.isNullOrEmpty()) "Refused: $reason. Tap to review." else "OpenStreetMap did not take the edit. Tap to review."
+            }
+
+            edit.status == WaitingOsmEditStatus.Deleted -> {
+                "This place was deleted on OpenStreetMap."
+            }
+
+            else -> {
+                "Written $written"
+            }
+        }
+    val statusColor =
+        if (!sending && !edit.status.autoRetry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     ListItem(
         headlineContent = { Text(placeLabel, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
                 Text(edit.comment, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (sending) "Sending…" else "Written $written · under your OpenStreetMap account · waits for a connection",
+                    statusLine,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = statusColor,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
@@ -244,6 +311,7 @@ private fun WaitingOsmEditRow(
                     }
                 }
             },
+        modifier = Modifier.clickable(enabled = !sending, onClick = onOpen),
     )
 }
 
@@ -253,6 +321,7 @@ fun NotesWaitingRoute(
     notes: NoteController,
     onBack: () -> Unit,
     osmEdits: OsmEditController? = null,
+    onOpenEdit: (WaitingOsmEdit) -> Unit = {},
 ) {
     val waiting by notes.notesWaiting.collectAsStateWithLifecycle()
     val waitingEdits by osmEdits?.editsWaiting?.collectAsStateWithLifecycle()
@@ -267,5 +336,6 @@ fun NotesWaitingRoute(
         onBack = onBack,
         waitingEdits = waitingEdits,
         onDeleteEdit = { id -> osmEdits?.withdraw(id) },
+        onOpenEdit = onOpenEdit,
     )
 }

@@ -100,27 +100,79 @@ data class OsmFormValidation(
     val valid: Boolean get() = !hoursTooLong && phoneError == null && websiteError == null
 }
 
-fun validateOsmPlaceForm(form: OsmPlaceFormState): OsmFormValidation {
+/** Validates [form]; fields left untouched relative to [baseTags] never block the review. */
+fun validateOsmPlaceForm(
+    form: OsmPlaceFormState,
+    baseTags: Map<String, String>? = null,
+): OsmFormValidation {
     if (form.closedForGood) return OsmFormValidation()
+    val initial = baseTags?.let { OsmPlaceFormState.fromOsmTags(it) }
     val hours = form.openingHours.trim()
-    val hoursTooLong = hours.isNotEmpty() && (codePointCount(hours) > OSM_TAG_MAX_CHARS || hours.any { it.code < 0x20 })
+    val hoursChanged = initial == null || hours != initial.openingHours.trim()
+    val hoursTooLong = hoursChanged && hours.isNotEmpty() && (codePointCount(hours) > OSM_TAG_MAX_CHARS || hours.any { it.code < 0x20 })
+
     val phone = form.phone.trim()
+    val phoneChanged = initial == null || phone != initial.phone.trim()
     val phoneError =
         when {
-            phone.isEmpty() -> null
+            !phoneChanged || phone.isEmpty() -> null
             codePointCount(phone) > OSM_TAG_MAX_CHARS || phone.any { it.code < 0x20 } -> "Too long for OpenStreetMap"
-            OsmDetails.telUri(phone) == null -> "Enter a phone number with digits"
+            !isValidPhoneList(phone) -> "Enter a phone number with digits"
             else -> null
         }
+
     val website = form.website.trim()
+    val siteChanged = initial == null || website != initial.website.trim()
+    val normalizedSite = if (siteChanged && website.isNotEmpty()) normalizeOsmWebsiteList(website) else null
     val websiteError =
         when {
-            website.isEmpty() -> null
-            codePointCount(website) > OSM_TAG_MAX_CHARS || website.any { it.code < 0x20 } -> "Too long for OpenStreetMap"
-            OsmDetails.webLink(website) == null -> "Enter a valid website address"
+            !siteChanged || website.isEmpty() -> null
+            website.any { it.code < 0x20 } -> "Too long for OpenStreetMap"
+            normalizedSite == null -> "Enter a valid website address"
+            codePointCount(normalizedSite) > OSM_TAG_MAX_CHARS -> "Too long for OpenStreetMap"
             else -> null
         }
     return OsmFormValidation(hoursTooLong = hoursTooLong, phoneError = phoneError, websiteError = websiteError)
+}
+
+internal fun isValidPhoneList(raw: String): Boolean {
+    val parts = raw.split(';')
+    return parts.all { part ->
+        val trimmed = part.trim()
+        trimmed.isNotEmpty() && OsmDetails.telUri(trimmed) != null
+    }
+}
+
+internal fun normalizeOsmWebsiteList(raw: String): String? {
+    val parts = raw.split(';')
+    val normalized = mutableListOf<String>()
+    for (part in parts) {
+        val trimmed = part.trim()
+        if (trimmed.isEmpty()) return null
+        val link = OsmDetails.webLink(trimmed) ?: return null
+        normalized += link
+    }
+    return normalized.joinToString(";")
+}
+
+private fun rawTag(
+    tags: Map<String, String>,
+    key: String,
+): String? = tags[key]?.trim()?.ifEmpty { null }
+
+/** Returns the raw OSM tag value when [baseTags] carries one the short form's chips do not recognize. */
+internal fun unmappedChipOsmValue(
+    baseTags: Map<String, String>?,
+    key: String,
+): String? {
+    val raw = baseTags?.let { rawTag(it, key) } ?: return null
+    val mapped =
+        when (key) {
+            "wheelchair" -> raw in setOf("yes", "designated", "limited", "no")
+            "diet:vegan", "diet:vegetarian" -> OsmDietChoice.entries.any { it.osmValue == raw }
+            else -> raw == "yes" || raw == "no"
+        }
+    return if (mapped) null else raw
 }
 
 /** Computes the [OsmEditPatch] and human-readable [OsmEditChange] list from [baseTags] and [form]. */
@@ -133,10 +185,11 @@ fun buildOsmPlaceDiff(
     val hasSnapshot = baseTags != null
 
     if (form.closedForGood) {
-        val primary = primaryPoiTag(baseline)
+        val primaries = primaryPoiTags(baseline)
+        val first = primaries.entries.firstOrNull()
         val oldLabel =
-            if (primary != null) {
-                "${primary.first}=${primary.second}"
+            if (primaries.isNotEmpty()) {
+                primaries.entries.joinToString(", ") { "${it.key}=${it.value}" }
             } else if (hasSnapshot) {
                 "Open"
             } else {
@@ -145,13 +198,15 @@ fun buildOsmPlaceDiff(
         val patch =
             OsmEditPatch(
                 closedForGood = true,
-                expectedPrimaryKey = primary?.first,
-                expectedPrimaryValue = primary?.second,
+                expectedPrimaryKey = first?.key,
+                expectedPrimaryValue = first?.value,
+                expectedPrimaryTags = primaries,
+                hasBaseline = hasSnapshot,
             )
         val changes =
             listOf(
                 OsmEditChange(
-                    key = primary?.first ?: "disused",
+                    key = first?.key ?: "disused",
                     label = "Place status",
                     oldDisplay = oldLabel,
                     newDisplay = "Closed for good",
@@ -196,16 +251,19 @@ fun buildOsmPlaceDiff(
         )
     }
 
-    // 2. Phone (prefer existing contact:phone if phone is absent)
+    // 2. Phone (update shown key, and the sibling contact:phone/phone when it held the same value)
     val newPhone = form.phone.trim().ifEmpty { null }
     val oldPhone = initial.phone.trim().ifEmpty { null }
     if (newPhone != oldPhone) {
         val phoneKey =
-            if (baseline.containsKey("contact:phone") && !baseline.containsKey("phone")) {
+            if (!baseline["phone"].isNullOrBlank()) {
+                "phone"
+            } else if (!baseline["contact:phone"].isNullOrBlank()) {
                 "contact:phone"
             } else {
                 "phone"
             }
+        val otherPhoneKey = if (phoneKey == "phone") "contact:phone" else "phone"
         record(
             key = phoneKey,
             label = "Phone",
@@ -214,23 +272,32 @@ fun buildOsmPlaceDiff(
             oldDisplay = displayOld(oldPhone, hasSnapshot),
             newDisplay = newPhone ?: "Removed",
         )
-        if (newPhone == null && baseline.containsKey("phone") && baseline.containsKey("contact:phone")) {
-            if (hasSnapshot) expectedOld["contact:phone"] = baseline["contact:phone"]
-            removeTags += "contact:phone"
+        if (hasSnapshot) {
+            val otherVal = rawTag(baseline, otherPhoneKey)
+            if (otherVal == null && !baseline.containsKey(otherPhoneKey)) {
+                expectedOld[otherPhoneKey] = null
+            } else if (otherVal != null && otherVal == oldPhone) {
+                expectedOld[otherPhoneKey] = baseline[otherPhoneKey]
+                if (newPhone == null) removeTags += otherPhoneKey else setTags[otherPhoneKey] = newPhone
+            }
         }
     }
 
-    // 3. Website (prefer existing contact:website if website is absent)
+    // 3. Website (update shown key, and the sibling contact:website/website when it held the same value)
     val newSiteRaw = form.website.trim().ifEmpty { null }
     val oldSite = initial.website.trim().ifEmpty { null }
-    val newSite = if (newSiteRaw != null) OsmDetails.webLink(newSiteRaw) ?: newSiteRaw else null
-    if (newSiteRaw != oldSite && newSite != oldSite) {
+    val newSite = newSiteRaw?.let { normalizeOsmWebsiteList(it) ?: it }
+    val oldSiteNormalized = oldSite?.let { normalizeOsmWebsiteList(it) ?: it }
+    if (newSiteRaw != oldSite && newSite != oldSite && newSite != oldSiteNormalized) {
         val siteKey =
-            if (baseline.containsKey("contact:website") && !baseline.containsKey("website")) {
+            if (!baseline["website"].isNullOrBlank()) {
+                "website"
+            } else if (!baseline["contact:website"].isNullOrBlank()) {
                 "contact:website"
             } else {
                 "website"
             }
+        val otherSiteKey = if (siteKey == "website") "contact:website" else "website"
         record(
             key = siteKey,
             label = "Website",
@@ -239,9 +306,15 @@ fun buildOsmPlaceDiff(
             oldDisplay = displayOld(oldSite, hasSnapshot),
             newDisplay = newSite ?: "Removed",
         )
-        if (newSite == null && baseline.containsKey("website") && baseline.containsKey("contact:website")) {
-            if (hasSnapshot) expectedOld["contact:website"] = baseline["contact:website"]
-            removeTags += "contact:website"
+        if (hasSnapshot) {
+            val otherVal = rawTag(baseline, otherSiteKey)
+            val otherNorm = otherVal?.let { normalizeOsmWebsiteList(it) ?: it }
+            if (otherVal == null && !baseline.containsKey(otherSiteKey)) {
+                expectedOld[otherSiteKey] = null
+            } else if (otherVal != null && (otherVal == oldSite || (otherNorm != null && otherNorm == oldSiteNormalized))) {
+                expectedOld[otherSiteKey] = baseline[otherSiteKey]
+                if (newSite == null) removeTags += otherSiteKey else setTags[otherSiteKey] = newSite
+            }
         }
     }
 
@@ -259,7 +332,7 @@ fun buildOsmPlaceDiff(
             label = "Wheelchair access",
             oldValue = baseline["wheelchair"],
             newValue = osmVal,
-            oldDisplay = displayOld(initial.wheelchair?.text, hasSnapshot),
+            oldDisplay = displayOld(initial.wheelchair?.text ?: rawTag(baseline, "wheelchair"), hasSnapshot),
             newDisplay = form.wheelchair?.text ?: "Removed",
         )
     }
@@ -271,7 +344,7 @@ fun buildOsmPlaceDiff(
             label = "Vegan",
             oldValue = baseline["diet:vegan"],
             newValue = form.vegan?.osmValue,
-            oldDisplay = displayOld(initial.vegan?.label, hasSnapshot),
+            oldDisplay = displayOld(initial.vegan?.label ?: rawTag(baseline, "diet:vegan"), hasSnapshot),
             newDisplay = form.vegan?.label ?: "Removed",
         )
     }
@@ -281,7 +354,7 @@ fun buildOsmPlaceDiff(
             label = "Vegetarian",
             oldValue = baseline["diet:vegetarian"],
             newValue = form.vegetarian?.osmValue,
-            oldDisplay = displayOld(initial.vegetarian?.label, hasSnapshot),
+            oldDisplay = displayOld(initial.vegetarian?.label ?: rawTag(baseline, "diet:vegetarian"), hasSnapshot),
             newDisplay = form.vegetarian?.label ?: "Removed",
         )
     }
@@ -296,7 +369,7 @@ fun buildOsmPlaceDiff(
                 label = "Payment: ${kind.label}",
                 oldValue = baseline[kind.osmKey],
                 newValue = newBool?.let { if (it) "yes" else "no" },
-                oldDisplay = displayOld(oldBool?.let { if (it) "Yes" else "No" }, hasSnapshot),
+                oldDisplay = displayOld(oldBool?.let { if (it) "Yes" else "No" } ?: rawTag(baseline, kind.osmKey), hasSnapshot),
                 newDisplay = newBool?.let { if (it) "Yes" else "No" } ?: "Removed",
             )
         }
@@ -307,6 +380,7 @@ fun buildOsmPlaceDiff(
         removeTags = removeTags,
         closedForGood = false,
         expectedOld = expectedOld,
+        hasBaseline = hasSnapshot,
     ) to changes
 }
 

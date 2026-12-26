@@ -36,7 +36,7 @@ DELETE FROM waiting_note WHERE id = ?;
 deleteSignedInWaitingNotes:
 DELETE FROM waiting_note WHERE signed_in = 1 AND id != :exceptId;
 
--- Signed-in OpenStreetMap place corrections waiting for a connection.
+-- Signed-in OpenStreetMap place corrections waiting for a connection or user review.
 CREATE TABLE waiting_osm_edit (
     id TEXT NOT NULL PRIMARY KEY,
     osm TEXT NOT NULL,
@@ -47,7 +47,12 @@ CREATE TABLE waiting_osm_edit (
     comment TEXT NOT NULL,
     surveyed INTEGER NOT NULL DEFAULT 0,
     written_at INTEGER NOT NULL,
-    on_its_way INTEGER NOT NULL DEFAULT 0
+    on_its_way INTEGER NOT NULL DEFAULT 0,
+    server_url TEXT,
+    user_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'waiting',
+    error_reason TEXT,
+    conflict_json TEXT
 );
 
 -- Optimistic local overrides shown on the place page right after sending or queuing an OSM edit.
@@ -62,17 +67,22 @@ waitingOsmEdits:
 SELECT * FROM waiting_osm_edit ORDER BY written_at, id;
 
 putWaitingOsmEdit:
-INSERT OR REPLACE INTO waiting_osm_edit(id, osm, name, lat, lon, patch_json, comment, surveyed, written_at, on_its_way)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0);
+INSERT OR REPLACE INTO waiting_osm_edit(
+    id, osm, name, lat, lon, patch_json, comment, surveyed, written_at, on_its_way,
+    server_url, user_id, status, error_reason, conflict_json
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?);
 
 setOsmEditOnItsWay:
 UPDATE waiting_osm_edit SET on_its_way = ? WHERE id = ?;
 
+setOsmEditStatus:
+UPDATE waiting_osm_edit
+SET on_its_way = 0, status = ?, error_reason = ?, conflict_json = ?
+WHERE id = ?;
+
 deleteWaitingOsmEdit:
 DELETE FROM waiting_osm_edit WHERE id = ?;
-
-deleteAllWaitingOsmEdits:
-DELETE FROM waiting_osm_edit WHERE id != :exceptId;
 
 localOsmEdits:
 SELECT * FROM local_osm_edit;

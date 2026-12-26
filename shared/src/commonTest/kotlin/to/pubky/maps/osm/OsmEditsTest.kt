@@ -613,4 +613,228 @@ class OsmEditsTest {
         assertTrue(patch.isEmpty)
         assertTrue(changes.isEmpty())
     }
+
+    @Test
+    fun offlineEditConflictsWithLiveValueAndContactKeysAndClosingConfirmedAgainstLiveKind() =
+        runTest {
+            val engine =
+                MockEngine { request ->
+                    if (request.method == HttpMethod.Get) {
+                        respond(
+                            nodeJson(
+                                version = 3,
+                                tags =
+                                    mapOf(
+                                        "shop" to "bakery",
+                                        "opening_hours" to "Mo-Su 09:00-19:00",
+                                        "contact:phone" to "+41 44 999 88 77",
+                                        "contact:website" to "https://old.example",
+                                    ),
+                            ),
+                            HttpStatusCode.OK,
+                            jsonHeaders,
+                        )
+                    } else {
+                        error("Unexpected write without baseline confirmation: ${request.method} ${request.url.encodedPath}")
+                    }
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok") },
+                )
+
+            val (hoursPatch, _) = buildOsmPlaceDiff(null, OsmPlaceFormState(openingHours = "Mo-Fr 08:00-18:00"))
+            val hoursConflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, hoursPatch, "hours", false))
+            assertEquals("Mo-Su 09:00-19:00", hoursConflict.conflicts.single().currentOsmValue)
+
+            val (phonePatch, _) = buildOsmPlaceDiff(null, OsmPlaceFormState(phone = "+41 44 111 22 33"))
+            val phoneConflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, phonePatch, "phone", false))
+            assertEquals("+41 44 999 88 77", phoneConflict.conflicts.single().currentOsmValue)
+
+            val (sitePatch, _) = buildOsmPlaceDiff(null, OsmPlaceFormState(website = "https://new.example"))
+            val siteConflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, sitePatch, "website", false))
+            assertEquals("https://old.example", siteConflict.conflicts.single().currentOsmValue)
+
+            val (closePatch, _) = buildOsmPlaceDiff(null, OsmPlaceFormState(closedForGood = true))
+            val closeConflict = assertIs<OsmEditAnswer.Conflict>(edits.submit(bakery, closePatch, "close", false))
+            assertEquals("shop=bakery", closeConflict.conflicts.single().currentOsmValue)
+        }
+
+    @Test
+    fun closingCafeBakeryMovesAllPrimaryPoiKeysToDisusedAndShowsAllInReview() {
+        val base =
+            mapOf(
+                "name" to "Bäcker Café",
+                "shop" to "bakery",
+                "amenity" to "cafe",
+                "opening_hours" to "24/7",
+                "addr:street" to "Marktgasse",
+            )
+        val (patch, changes) = buildOsmPlaceDiff(base, OsmPlaceFormState.fromOsmTags(base).copy(closedForGood = true))
+        assertEquals("shop=bakery, amenity=cafe", changes.single().oldDisplay)
+
+        val merged = patch.applyTo(base)
+        assertNull(merged["shop"])
+        assertNull(merged["amenity"])
+        assertNull(merged["opening_hours"])
+        assertEquals("bakery", merged["disused:shop"])
+        assertEquals("cafe", merged["disused:amenity"])
+        assertEquals("Marktgasse", merged["addr:street"])
+    }
+
+    @Test
+    fun xmlEscapePreservesTabsAndLineBreaksByteForByte() {
+        assertEquals("line1&#10;line2&#13;&#10;&#9;indented", xmlEscape("line1\nline2\r\n\tindented"))
+        val snap =
+            OsmElementSnapshot(
+                osm = bakery.osm,
+                version = 4,
+                latText = "47.3722",
+                lonText = "8.5446",
+                tags = mapOf("shop" to "bakery", "note" to "First line\nSecond\tcol\r"),
+            )
+        val xml = elementUpdateXml(snap, 10L, snap.tags + ("phone" to "+41 44 123 45 67"))
+        assertTrue(xml.contains("""<tag k="note" v="First line&#10;Second&#9;col&#13;"/>"""))
+    }
+
+    @Test
+    fun malformedWayNodeOrRelationMemberFailsInsteadOfShorteningAndDeletedNodeWithoutCoordsIsDeleted() {
+        val wayJson =
+            """{"version":"0.6","elements":[{"type":"way","id":9001,"version":2,"visible":true,""" +
+                """"nodes":[10,"bad",20],"tags":{"amenity":"cafe"}}]}"""
+        assertNull(parseOsmElementJson(cafe.osm, wayJson))
+
+        val relOsm = OsmId(OsmType.Relation, 777)
+        val relJson =
+            """{"version":"0.6","elements":[{"type":"relation","id":777,"version":3,"visible":true,""" +
+                """"members":[{"type":"node","ref":1,"role":"stop"},{"type":"way","role":"inner"}],"tags":{"name":"Route"}}]}"""
+        assertNull(parseOsmElementJson(relOsm, relJson))
+
+        val deletedNodeJson = """{"version":"0.6","elements":[{"type":"node","id":270803095,"version":8,"visible":false}]}"""
+        val deletedSnap = parseOsmElementJson(bakery.osm, deletedNodeJson)
+        assertFalse(deletedSnap!!.visible)
+    }
+
+    @Test
+    fun untouchedInvalidFieldsDoNotBlockReviewAndSemicolonListsAndHttpsLengthWork() {
+        val quirkyBase =
+            mapOf(
+                "shop" to "bakery",
+                "phone" to "ask at counter",
+                "website" to "ftp://legacy.example",
+            )
+        // Untouched quirky tags stay valid when editing another field.
+        val editedOther = OsmPlaceFormState.fromOsmTags(quirkyBase).copy(wheelchair = Wheelchair.Yes)
+        assertTrue(validateOsmPlaceForm(editedOther, quirkyBase).valid)
+
+        // Semicolon-separated phone and website lists are valid.
+        val multiForm =
+            OsmPlaceFormState(
+                phone = "+41 44 111 22 33; +41 44 222 33 44",
+                website = "a.example; b.example",
+            )
+        assertTrue(validateOsmPlaceForm(multiForm).valid)
+        val (patch, _) = buildOsmPlaceDiff(emptyMap(), multiForm)
+        assertEquals("https://a.example;https://b.example", patch.setTags["website"])
+
+        // 250-char schemeless URL exceeds 255 once "https://" is added.
+        val borderlineUrl = "example.com/" + "a".repeat(238)
+        assertEquals(250, borderlineUrl.length)
+        assertFalse(validateOsmPlaceForm(OsmPlaceFormState(website = borderlineUrl)).valid)
+    }
+
+    @Test
+    fun bothPhoneAndContactPhonePresentUpdatesSameOrKeepsDifferentSecondNumber() {
+        val sameBase = mapOf("shop" to "bakery", "phone" to "+41 44 111 22 33", "contact:phone" to "+41 44 111 22 33")
+        val (samePatch, _) = buildOsmPlaceDiff(sameBase, OsmPlaceFormState.fromOsmTags(sameBase).copy(phone = "+41 44 555 66 77"))
+        assertEquals("+41 44 555 66 77", samePatch.setTags["phone"])
+        assertEquals("+41 44 555 66 77", samePatch.setTags["contact:phone"])
+
+        val diffBase = mapOf("shop" to "bakery", "phone" to "+41 44 111 22 33", "contact:phone" to "+41 44 999 88 77")
+        val (diffPatch, _) = buildOsmPlaceDiff(diffBase, OsmPlaceFormState.fromOsmTags(diffBase).copy(phone = "+41 44 555 66 77"))
+        assertEquals("+41 44 555 66 77", diffPatch.setTags["phone"])
+        assertFalse("contact:phone" in diffPatch.setTags)
+        assertFalse("contact:phone" in diffPatch.removeTags)
+
+        val (clearDiffPatch, _) = buildOsmPlaceDiff(diffBase, OsmPlaceFormState.fromOsmTags(diffBase).copy(phone = ""))
+        assertTrue("phone" in clearDiffPatch.removeTags)
+        assertFalse("contact:phone" in clearDiffPatch.removeTags)
+    }
+
+    @Test
+    fun unknownChipValuesShowRawValueInBeforeColumn() {
+        val base =
+            mapOf(
+                "shop" to "bakery",
+                "wheelchair" to "unknown",
+                "diet:vegan" to "mostly",
+                "payment:credit_cards" to "visa",
+            )
+        val form =
+            OsmPlaceFormState.fromOsmTags(base).copy(
+                wheelchair = Wheelchair.Yes,
+                vegan = OsmDietChoice.Yes,
+                payments = mapOf(OsmPaymentKind.CreditCards to true),
+            )
+        val (_, changes) = buildOsmPlaceDiff(base, form)
+        val byKey = changes.associateBy { it.key }
+        assertEquals("unknown", byKey["wheelchair"]?.oldDisplay)
+        assertEquals("mostly", byKey["diet:vegan"]?.oldDisplay)
+        assertEquals("visa", byKey["payment:credit_cards"]?.oldDisplay)
+    }
+
+    @Test
+    fun submitBatchRejectsAccountMismatchBeforeSending() =
+        runTest {
+            var hitNetwork = false
+            val engine =
+                MockEngine {
+                    hitNetwork = true
+                    respond("", HttpStatusCode.OK)
+                }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L) },
+                )
+            val ans =
+                edits.submitBatch(
+                    listOf(
+                        OsmEditBatchItem(
+                            "e1",
+                            bakery,
+                            OsmEditPatch(setTags = mapOf("phone" to "123")),
+                            "c",
+                            surveyed = false,
+                            expectedServerUrl = "https://api.osm.test",
+                            expectedUserId = 101L,
+                        ),
+                    ),
+                )
+            assertFalse(hitNetwork)
+            assertEquals(OsmEditAnswer.Unauthorized, ans["e1"])
+        }
+
+    @Test
+    fun unauthorized401OnInitialLiveFetchClearsTokenAndReturnsUnauthorized() =
+        runTest {
+            var rejected: String? = null
+            val engine = MockEngine { respond("", HttpStatusCode.Unauthorized) }
+            val edits =
+                HttpOsmEdits(
+                    HttpClient(engine),
+                    "0.3.0",
+                    servers = { listOf("https://api.osm.test") },
+                    auth = { OsmNoteAuth("https://api.osm.test", "expired-tok", userId = 42L) },
+                    onUnauthorized = { rejected = it },
+                )
+            val ans = edits.submit(bakery, OsmEditPatch(setTags = mapOf("phone" to "123")), "c", false)
+            assertEquals(OsmEditAnswer.Unauthorized, ans)
+            assertEquals("expired-tok", rejected)
+        }
 }

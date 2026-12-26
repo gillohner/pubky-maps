@@ -35,8 +35,9 @@ class OsmEditControllerTest {
         private val queue = ArrayDeque(answers.toList())
         val batches = mutableListOf<List<OsmEditBatchItem>>()
         var hold: CompletableDeferred<Unit>? = null
+        var onFetch: ((OsmId) -> OsmEditFetchResult)? = null
 
-        override suspend fun fetch(osm: OsmId): OsmEditFetchResult = OsmEditFetchResult.Unreachable
+        override suspend fun fetch(osm: OsmId): OsmEditFetchResult = onFetch?.invoke(osm) ?: OsmEditFetchResult.Unreachable
 
         override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
             batches += items
@@ -71,6 +72,24 @@ class OsmEditControllerTest {
             if (i >= 0) edits[i] = edits[i].copy(onItsWay = onItsWay)
         }
 
+        override fun setOutcome(
+            id: String,
+            status: WaitingOsmEditStatus,
+            errorReason: String?,
+            conflict: StoredOsmConflict?,
+        ) {
+            val i = edits.indexOfFirst { it.id == id }
+            if (i >= 0) {
+                edits[i] =
+                    edits[i].copy(
+                        onItsWay = false,
+                        status = status,
+                        errorReason = errorReason,
+                        conflict = conflict,
+                    )
+            }
+        }
+
         override fun deleteAllSignedIn(exceptIds: Set<String>) {
             edits.removeAll { it.id !in exceptIds }
         }
@@ -97,6 +116,7 @@ class OsmEditControllerTest {
     private fun TestScope.controller(
         edits: OsmEdits,
         outbox: FakeEditOutbox = FakeEditOutbox(),
+        currentAuth: suspend () -> OsmNoteAuth? = { null },
         ready: suspend () -> Unit = {},
     ) = OsmEditController(
         edits = edits,
@@ -105,6 +125,7 @@ class OsmEditControllerTest {
         io = StandardTestDispatcher(testScheduler),
         clock = clock,
         ready = ready,
+        currentAuth = currentAuth,
     )
 
     @Test
@@ -138,20 +159,19 @@ class OsmEditControllerTest {
         }
 
     @Test
-    fun cutOffRunSettlesAsNoAnswerAndDropsPendingLocalOverride() =
+    fun cutOffRunRetriesSafelyAndSettlesSentWithoutDuplicatingWhenAlreadyApplied() =
         runTest {
             val outbox =
                 FakeEditOutbox(
                     WaitingOsmEdit("cut", bakery, patchHours, "c", surveyed = false, writtenAt = 10, onItsWay = true),
                 )
-            outbox.putLocalEdit(LocalOsmEdit(bakery.osm, patchHours, sent = false, editedAt = 10))
-            val fake = FakeEdits()
+            val fake = FakeEdits(OsmEditAnswer.Sent(5, mapOf("opening_hours" to "Mo-Fr 08:00-18:00")))
             val ctrl = controller(fake, outbox)
             runCurrent()
 
-            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.NoAnswer), ctrl.sends.value["cut"])
-            assertTrue(fake.batches.isEmpty())
-            assertNull(ctrl.localEdits.value[bakery.osm])
+            assertEquals(1, fake.batches.size)
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["cut"])
+            assertEquals(true, ctrl.localEdits.value[bakery.osm]?.sent)
             assertEquals(false, ctrl.waiting.value)
         }
 
@@ -185,7 +205,7 @@ class OsmEditControllerTest {
             val ready = CompletableDeferred<Unit>()
             val outbox = FakeEditOutbox(WaitingOsmEdit("w1", bakery, patchHours, "c", surveyed = false, writtenAt = 10))
             val fake = FakeEdits(OsmEditAnswer.Sent(5, emptyMap()))
-            val ctrl = controller(fake, outbox) { ready.await() }
+            val ctrl = controller(fake, outbox, ready = { ready.await() })
             runCurrent()
             assertTrue(fake.batches.isEmpty())
             assertEquals(
@@ -256,5 +276,266 @@ class OsmEditControllerTest {
             gate.complete(Unit)
             runCurrent()
             assertEquals(false, ctrl.waiting.value)
+        }
+
+    @Test
+    fun waitingEditSurvives503And429AndTimeoutAndRetries() =
+        runTest {
+            val outbox =
+                FakeEditOutbox(
+                    WaitingOsmEdit("w1", bakery, patchHours, "Update hours", surveyed = false, writtenAt = 10),
+                )
+            outbox.putLocalEdit(LocalOsmEdit(bakery.osm, patchHours, sent = false, editedAt = 10))
+            val fake =
+                FakeEdits(
+                    OsmEditAnswer.Failed, // e.g. 503 / 429 / read timeout
+                    OsmEditAnswer.Failed,
+                    OsmEditAnswer.NoAnswer, // e.g. request timeout
+                    OsmEditAnswer.Sent(6, emptyMap()),
+                )
+            val ctrl = controller(fake, outbox)
+            runCurrent()
+
+            // First flush got Failed (503): stays waiting and retryable.
+            assertEquals(true, ctrl.waiting.value)
+            assertEquals(
+                listOf("w1"),
+                ctrl.editsWaiting.value
+                    ?.edits
+                    ?.map { it.id },
+            )
+            assertEquals(false, ctrl.localEdits.value[bakery.osm]?.sent)
+
+            ctrl.flush()
+            runCurrent()
+            // Second flush got Failed (429): still waiting.
+            assertEquals(true, ctrl.waiting.value)
+            assertEquals(
+                listOf("w1"),
+                ctrl.editsWaiting.value
+                    ?.edits
+                    ?.map { it.id },
+            )
+
+            ctrl.flush()
+            runCurrent()
+            // Third flush got NoAnswer (timeout): still waiting.
+            assertEquals(true, ctrl.waiting.value)
+            assertEquals(
+                listOf("w1"),
+                ctrl.editsWaiting.value
+                    ?.edits
+                    ?.map { it.id },
+            )
+
+            ctrl.flush()
+            runCurrent()
+            // Fourth flush succeeded: leaves waiting outbox and marks local override sent.
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(
+                ctrl.editsWaiting.value
+                    ?.edits
+                    .orEmpty()
+                    .isEmpty(),
+            )
+            assertEquals(true, ctrl.localEdits.value[bakery.osm]?.sent)
+        }
+
+    @Test
+    fun waitingConflictWithPageClosedStaysInListAndDoesNotLoopBackgroundJob() =
+        runTest {
+            val outbox =
+                FakeEditOutbox(
+                    WaitingOsmEdit("w1", bakery, patchHours, "Update hours", surveyed = false, writtenAt = 10),
+                )
+            val conflict =
+                OsmEditAnswer.Conflict(
+                    liveElement =
+                        OsmElementSnapshot(
+                            bakery.osm,
+                            5,
+                            latText = "47.3722",
+                            lonText = "8.5446",
+                            tags =
+                                mapOf("opening_hours" to "24/7"),
+                        ),
+                    conflicts = listOf(OsmTagConflict("opening_hours", "Opening hours", null, "Mo-Fr 08:00-18:00", "24/7")),
+                )
+            val fake = FakeEdits(conflict)
+            val ctrl = controller(fake, outbox)
+            runCurrent()
+
+            assertEquals(false, ctrl.waiting.value)
+            assertEquals(
+                listOf("w1"),
+                ctrl.editsWaiting.value
+                    ?.edits
+                    ?.map { it.id },
+            )
+            assertNull(ctrl.localEdits.value[bakery.osm])
+
+            // Subsequent background flushes do not retry the conflict automatically.
+            ctrl.flush()
+            runCurrent()
+            assertEquals(1, fake.batches.size)
+        }
+
+    @Test
+    fun accountAEditIsNeverSentWhileAccountBIsSignedInAndResumesForAccountA() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L)
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L)
+            var activeAuth: OsmNoteAuth? = accountA
+            val outbox = FakeEditOutbox()
+            val fake =
+                FakeEdits(
+                    OsmEditAnswer.Unreachable, // queued by Account A
+                    OsmEditAnswer.Sent(9, emptyMap()), // sent only when Account A returns
+                )
+            val ctrl = controller(fake, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+            assertEquals(101L, outbox.waiting().single().userId)
+            assertEquals("https://api.osm.test", outbox.waiting().single().serverUrl)
+
+            // Account A's session ends (401) and Account B signs in before flush.
+            activeAuth = null
+            ctrl.flush()
+            runCurrent()
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().single().status)
+            assertEquals(false, ctrl.waiting.value)
+
+            activeAuth = accountB
+            ctrl.onSignedIn()
+            runCurrent()
+            // Initial send() tried once before queuing; Account B never triggered another batch.
+            assertEquals(1, fake.batches.size)
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().single().status)
+            assertEquals(false, ctrl.waiting.value)
+
+            // Account A signs back in: resumes and sends.
+            activeAuth = accountA
+            ctrl.onSignedIn()
+            runCurrent()
+            assertEquals(2, fake.batches.size)
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["e1"])
+            assertTrue(outbox.waiting().isEmpty())
+        }
+
+    @Test
+    fun twoWaitingEditsRecomputeLocalOverrideWhenOneSettlesAsSentOrConflict() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val sentThenConflict =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> =
+                        if (items.size == 1 && items[0].id == "single") {
+                            mapOf("single" to OsmEditAnswer.Unreachable)
+                        } else {
+                            mapOf(
+                                "e1" to OsmEditAnswer.Sent(5, emptyMap()),
+                                "e2" to
+                                    OsmEditAnswer.Conflict(
+                                        null,
+                                        listOf(OsmTagConflict("phone", "Phone", null, "+41 44 111 22 33", "+41 44 999 99 99")),
+                                    ),
+                            )
+                        }
+                }
+            val ctrl = controller(sentThenConflict, outbox)
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "c1", surveyed = false)
+            runCurrent()
+            ctrl.send("e2", bakery, patchPhone, "c2", surveyed = false)
+            runCurrent()
+            assertEquals(false, ctrl.localEdits.value[bakery.osm]?.sent)
+
+            ctrl.flush()
+            runCurrent()
+
+            // e1 settled as Sent and stays in local overlay; e2 hit Conflict so it leaves local overlay and stays for review.
+            val after = ctrl.localEdits.value[bakery.osm]
+            assertEquals(true, after?.sent)
+            assertEquals("Mo-Fr 08:00-18:00", after?.patch?.setTags?.get("opening_hours"))
+            assertNull(after?.patch?.setTags?.get("phone"))
+            assertEquals(
+                listOf("e2"),
+                ctrl.editsWaiting.value
+                    ?.edits
+                    ?.map { it.id },
+            )
+            assertEquals(
+                WaitingOsmEditStatus.Conflict,
+                ctrl.editsWaiting.value
+                    ?.edits
+                    ?.single()
+                    ?.status,
+            )
+            assertEquals(false, ctrl.waiting.value)
+        }
+
+    @Test
+    fun sentLocalEditExpiresAfterSevenDaysClearsOnLiveMismatchAndNewerCardAndClearsClosedForGoodOnReopen() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val closePatch = OsmEditPatch(closedForGood = true, expectedPrimaryKey = "shop", expectedPrimaryValue = "bakery")
+            val fake = FakeEdits(OsmEditAnswer.Sent(5, emptyMap()), OsmEditAnswer.Sent(6, emptyMap()))
+            val ctrl = controller(fake, outbox)
+            runCurrent()
+
+            // 1. Mark closed for good -> then reopen with a tag edit clears closedForGood.
+            ctrl.send("close", bakery, closePatch, "close", surveyed = false)
+            runCurrent()
+            assertEquals(
+                true,
+                ctrl.localEdits.value[bakery.osm]
+                    ?.patch
+                    ?.closedForGood,
+            )
+
+            ctrl.send("reopen", bakery, patchHours, "reopen", surveyed = false)
+            runCurrent()
+            assertEquals(
+                false,
+                ctrl.localEdits.value[bakery.osm]
+                    ?.patch
+                    ?.closedForGood,
+            )
+            assertEquals(
+                "Mo-Fr 08:00-18:00",
+                ctrl.localEdits.value[bakery.osm]
+                    ?.patch
+                    ?.setTags
+                    ?.get("opening_hours"),
+            )
+
+            // 2. Live object read showing different opening_hours clears the sent override.
+            fake.onFetch = {
+                OsmEditFetchResult.Loaded(
+                    OsmElementSnapshot(bakery.osm, 7, latText = "47.3722", lonText = "8.5446", tags = mapOf("opening_hours" to "24/7")),
+                )
+            }
+            ctrl.fetchLive(bakery.osm)
+            runCurrent()
+            assertNull(ctrl.localEdits.value[bakery.osm])
+
+            // 3. Re-send and test card caught up + 7 day expiry.
+            ctrl.send("again", bakery, patchHours, "again", surveyed = false)
+            runCurrent()
+            ctrl.reconcileWithCard(bakery.osm, cardFacts = mapOf("opening_hours" to "Mo-Fr 08:00-18:00"), keptDetails = null)
+            runCurrent()
+            assertNull(ctrl.localEdits.value[bakery.osm])
+
+            ctrl.send("ttl", bakery, patchHours, "ttl", surveyed = false)
+            runCurrent()
+            clock.nowMs += LOCAL_OSM_EDIT_TTL_MS + 1_000L
+            ctrl.reconcileWithCard(bakery.osm, cardFacts = null, keptDetails = null)
+            runCurrent()
+            assertNull(ctrl.localEdits.value[bakery.osm])
         }
 }

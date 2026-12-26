@@ -64,6 +64,7 @@ import to.pubky.maps.offline.startOfflinePlaceIndexer
 import to.pubky.maps.offline.startOfflinePubkyPlaces
 import to.pubky.maps.osm.NoteController
 import to.pubky.maps.osm.OsmAccountController
+import to.pubky.maps.osm.OsmAccountState
 import to.pubky.maps.osm.OsmAccountUi
 import to.pubky.maps.osm.OsmEditController
 import to.pubky.maps.osm.osmAuthClient
@@ -377,6 +378,13 @@ class PubkyMapsApplication : Application() {
                 scope = scope,
                 io = Dispatchers.IO,
             ).also { it.start() }
+        scope.launch {
+            osmController.state.collect { state ->
+                if (state is OsmAccountState.SignedIn && !state.signingOut) {
+                    places.osmEdits?.onSignedIn()
+                }
+            }
+        }
         osmAccount =
             OsmAccountUi(
                 controller = osmController,

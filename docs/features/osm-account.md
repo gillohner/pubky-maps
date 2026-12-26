@@ -29,10 +29,20 @@ without an OpenStreetMap account.
   If someone updated a changed tag meanwhile or the server returns `409 Conflict`, both values are
   shown side by side and nothing is overwritten.
 - **Offline edits:** if no OpenStreetMap server can be reached, the edit waits in `note-outbox.db`,
-  shows under **Notes & edits waiting** in Settings, and flushes through the background outbox job
-  once online. Signing out of OpenStreetMap deletes waiting edits.
+  is bound to the OpenStreetMap server and account that wrote it, shows under **Notes & edits
+  waiting** in Settings, and flushes through the background outbox job once online. Server errors,
+  rate limits (`429`), timeouts and interrupted runs stay in the outbox and try again safely
+  (since the live object is read first); `401 Unauthorized` holds the edit until that same account
+  signs in again; conflicts, refusals and deleted places stay listed with the reason and open for
+  review when tapped without keeping the background job running. Signing out of OpenStreetMap
+  deletes waiting edits before sign-out completes.
+- **Offline baseline checks:** edits entered offline without reading live OpenStreetMap tags check
+  for any non-empty live value (including `contact:phone` and `contact:website`) and require
+  confirmation against the live primary place kind when closing a place for good.
 - **Immediate local view:** as soon as you send or queue an edit, the place page displays the new
-  values with **"The map updates later."** (or **"Closed for good"**).
+  values with **"The map updates later."** (or **"Closed for good"**, cleared if the place is
+  edited again while open). A sent local view leaves once a live OpenStreetMap read shows it was
+  reverted or superseded, once a newer card or kept details catch up, or after 7 days.
 - Moving or deleting objects and drawing lines or areas are not supported, and values from Pinakes,
   Overture, Mangrove or other maps are never copied into OpenStreetMap edits.
 

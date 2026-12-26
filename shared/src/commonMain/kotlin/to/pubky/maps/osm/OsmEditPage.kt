@@ -114,8 +114,9 @@ fun OsmEditPage(
     wrongServerNote: String? = null,
     onSignIn: (() -> Unit)? = null,
     onOpenOsmAccount: (() -> Unit)? = null,
+    onDeleteWaiting: (() -> Unit)? = null,
 ) {
-    val validation = validateOsmPlaceForm(form)
+    val validation = validateOsmPlaceForm(form, baseTags)
     val (_, changes) = buildOsmPlaceDiff(baseTags, form)
     val sending = send == OsmEditSend.Sending
     val canReview = !fetching && fetchError != OsmEditFetchResult.Deleted && changes.isNotEmpty() && validation.valid
@@ -128,7 +129,8 @@ fun OsmEditPage(
                 null
             }
 
-            send is OsmEditSend.NotSent && send.answer == OsmEditAnswer.NoAnswer -> {
+            send is OsmEditSend.NotSent &&
+                (send.answer == OsmEditAnswer.NoAnswer || send.answer == OsmEditAnswer.Deleted) -> {
                 null
             }
 
@@ -149,10 +151,18 @@ fun OsmEditPage(
             }
         }
 
+    val backToFormOnClose =
+        reviewing &&
+            send != OsmEditSend.Sent &&
+            send != OsmEditSend.Waiting &&
+            fetchError != OsmEditFetchResult.Deleted &&
+            (send as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.NoAnswer &&
+            (send as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.Deleted
+
     WritePage(
         title = "Correct this place",
         place = placeLabel,
-        onClose = if (reviewing && send != OsmEditSend.Sent && send != OsmEditSend.Waiting) onBackToForm else onClose,
+        onClose = if (backToFormOnClose) onBackToForm else onClose,
         action = barAction,
     ) {
         when {
@@ -181,7 +191,14 @@ fun OsmEditPage(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                Button(onClick = onClose) { Text("Done") }
+                if (onDeleteWaiting != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        Button(onClick = onDeleteWaiting) { Text("Delete edit") }
+                        OutlinedButton(onClick = onClose) { Text("Done") }
+                    }
+                } else {
+                    Button(onClick = onClose) { Text("Done") }
+                }
             }
 
             send is OsmEditSend.NotSent && send.answer == OsmEditAnswer.NoAnswer -> {
@@ -295,6 +312,13 @@ fun OsmEditPage(
 
                 WriteSection("Accessibility and diet") {
                     Text("Wheelchair access", style = MaterialTheme.typography.labelLarge)
+                    unmappedChipOsmValue(baseTags, "wheelchair")?.let { raw ->
+                        Text(
+                            "On OpenStreetMap now: $raw",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                         listOf(Wheelchair.Yes to "Yes", Wheelchair.Limited to "Limited", Wheelchair.No to "No").forEach { (choice, label) ->
                             FilterChip(
@@ -308,6 +332,13 @@ fun OsmEditPage(
                         }
                     }
                     Text("Vegan", style = MaterialTheme.typography.labelLarge)
+                    unmappedChipOsmValue(baseTags, "diet:vegan")?.let { raw ->
+                        Text(
+                            "On OpenStreetMap now: $raw",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                         OsmDietChoice.entries.forEach { choice ->
                             FilterChip(
@@ -319,6 +350,13 @@ fun OsmEditPage(
                         }
                     }
                     Text("Vegetarian", style = MaterialTheme.typography.labelLarge)
+                    unmappedChipOsmValue(baseTags, "diet:vegetarian")?.let { raw ->
+                        Text(
+                            "On OpenStreetMap now: $raw",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                         OsmDietChoice.entries.forEach { choice ->
                             FilterChip(
@@ -336,15 +374,21 @@ fun OsmEditPage(
                 WriteSection("Payment") {
                     OsmPaymentKind.entries.forEach { kind ->
                         val current = form.payments[kind]
+                        val unknownPayment = unmappedChipOsmValue(baseTags, kind.osmKey)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
                         ) {
-                            Text(
-                                kind.label,
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.weight(1f).padding(end = Space.sm),
-                            )
+                            Column(Modifier.weight(1f).padding(end = Space.sm)) {
+                                Text(kind.label, style = MaterialTheme.typography.bodyLarge)
+                                if (unknownPayment != null) {
+                                    Text(
+                                        "On OpenStreetMap: $unknownPayment",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                                 FilterChip(
                                     selected = current == true,
@@ -726,17 +770,48 @@ fun OsmEditRoute(
     osmAccount: OsmAccountUi? = null,
     activeServerName: String = "OpenStreetMap",
     activeServerUrl: String = "",
+    waitingEditId: String? = null,
 ) {
-    val pageId = rememberSaveable { Random.nextLong().toULong().toString(36) }
-    var form by rememberSaveable(stateSaver = OsmPlaceFormSaver) { mutableStateOf(OsmPlaceFormState()) }
-    var formInitialized by rememberSaveable { mutableStateOf(false) }
-    var baseTagsLoaded by rememberSaveable { mutableStateOf(false) }
-    var baseTags by rememberSaveable { mutableStateOf<Map<String, String>?>(null) }
-    var fetching by remember { mutableStateOf(!baseTagsLoaded && !formInitialized) }
-    var fetchError by remember { mutableStateOf<OsmEditFetchResult?>(null) }
-    var reviewing by rememberSaveable { mutableStateOf(false) }
-    var comment by rememberSaveable { mutableStateOf("") }
+    val waitingEdit = remember(waitingEditId) { waitingEditId?.let { osmEdits.waitingEdit(it) } }
+    val pageId = rememberSaveable(waitingEditId) { waitingEditId ?: Random.nextLong().toULong().toString(36) }
+    var form by rememberSaveable(stateSaver = OsmPlaceFormSaver) {
+        mutableStateOf(
+            if (waitingEdit != null) {
+                val base = waitingEdit.conflict?.liveTags.orEmpty()
+                val patched =
+                    if (waitingEdit.patch.closedForGood) base else waitingEdit.patch.applyTo(base)
+                OsmPlaceFormState
+                    .fromOsmTags(patched)
+                    .copy(closedForGood = waitingEdit.patch.closedForGood, surveyed = waitingEdit.surveyed)
+            } else {
+                OsmPlaceFormState()
+            },
+        )
+    }
+    var formInitialized by rememberSaveable { mutableStateOf(waitingEdit != null) }
+    var baseTagsLoaded by rememberSaveable {
+        mutableStateOf(
+            waitingEdit != null &&
+                (waitingEdit.status == WaitingOsmEditStatus.Deleted || waitingEdit.conflict?.liveTags != null),
+        )
+    }
+    var baseTags by rememberSaveable { mutableStateOf<Map<String, String>?>(waitingEdit?.conflict?.liveTags) }
+    var fetching by remember { mutableStateOf(!baseTagsLoaded && (waitingEdit != null || !formInitialized)) }
+    var fetchError by remember {
+        mutableStateOf<OsmEditFetchResult?>(
+            if (waitingEdit?.status == WaitingOsmEditStatus.Deleted) OsmEditFetchResult.Deleted else null,
+        )
+    }
+    var reviewing by rememberSaveable {
+        mutableStateOf(
+            waitingEdit != null &&
+                waitingEdit.status != WaitingOsmEditStatus.Waiting &&
+                waitingEdit.status != WaitingOsmEditStatus.Deleted,
+        )
+    }
+    var comment by rememberSaveable { mutableStateOf(waitingEdit?.comment.orEmpty()) }
     var seen by rememberSaveable { mutableStateOf<SeenEditSend?>(null) }
+    var clearedWaitingSend by rememberSaveable { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
 
     val sends by osmEdits.sends.collectAsStateWithLifecycle()
@@ -762,8 +837,8 @@ fun OsmEditRoute(
         }
 
     val scope = rememberCoroutineScope()
-    LaunchedEffect(target.osm) {
-        if (baseTagsLoaded || formInitialized) {
+    LaunchedEffect(target.osm, waitingEditId) {
+        if (baseTagsLoaded || (waitingEdit == null && formInitialized)) {
             fetching = false
             return@LaunchedEffect
         }
@@ -773,7 +848,20 @@ fun OsmEditRoute(
             is OsmEditFetchResult.Loaded -> {
                 baseTags = result.element.tags
                 baseTagsLoaded = true
-                form = OsmPlaceFormState.fromOsmTags(result.element.tags)
+                form =
+                    if (waitingEdit != null) {
+                        val patched =
+                            if (waitingEdit.patch.closedForGood) {
+                                result.element.tags
+                            } else {
+                                waitingEdit.patch.applyTo(result.element.tags)
+                            }
+                        OsmPlaceFormState
+                            .fromOsmTags(patched)
+                            .copy(closedForGood = waitingEdit.patch.closedForGood, surveyed = waitingEdit.surveyed)
+                    } else {
+                        OsmPlaceFormState.fromOsmTags(result.element.tags)
+                    }
                 formInitialized = true
             }
 
@@ -792,18 +880,27 @@ fun OsmEditRoute(
         osmEdits.forget(pageId)
         onClose()
     }
-    val shownSend = shownEditSend(live, seen)
+    val restoredWaitingSend =
+        if (!clearedWaitingSend) {
+            waitingEdit?.takeIf { it.status != WaitingOsmEditStatus.Waiting }?.let { OsmEditSend.NotSent(it.toAnswer()) }
+        } else {
+            null
+        }
+    val shownSend = shownEditSend(live, seen) ?: restoredWaitingSend
     val backToFormOnSystemBack =
         reviewing &&
             shownSend != OsmEditSend.Sent &&
             shownSend != OsmEditSend.Waiting &&
-            (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.NoAnswer
+            fetchError != OsmEditFetchResult.Deleted &&
+            (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.NoAnswer &&
+            (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.Deleted
     SystemBack(
         onBack =
             if (backToFormOnSystemBack) {
                 {
                     osmEdits.clearSend(pageId)
                     seen = null
+                    clearedWaitingSend = true
                     reviewing = false
                 }
             } else {
@@ -832,6 +929,7 @@ fun OsmEditRoute(
         onBackToForm = {
             osmEdits.clearSend(pageId)
             seen = null
+            clearedWaitingSend = true
             reviewing = false
         },
         comment = comment,
@@ -840,6 +938,7 @@ fun OsmEditRoute(
         onSend = {
             val (patch, changes) = buildOsmPlaceDiff(baseTags, form)
             val sendComment = comment.trim().ifEmpty { buildOsmChangesetComment(target.name, changes, form.closedForGood) }
+            clearedWaitingSend = true
             osmEdits.send(pageId, target, patch, sendComment, form.surveyed)
             osmEdits.sends.value[pageId]?.let { s ->
                 seen = if (s is OsmEditSend.NotSent && s.answer != OsmEditAnswer.NoAnswer) null else s.seen()
@@ -848,9 +947,14 @@ fun OsmEditRoute(
         },
         onAcceptRemote = { remote ->
             osmEdits.clearSend(pageId)
+            if (waitingEditId != null) osmEdits.withdraw(waitingEditId)
             seen = null
+            clearedWaitingSend = true
+            fetchError = null
             baseTags = remote.tags
+            baseTagsLoaded = true
             form = OsmPlaceFormState.fromOsmTags(remote.tags).copy(surveyed = form.surveyed)
+            formInitialized = true
             comment = ""
             reviewing = false
         },
@@ -859,5 +963,12 @@ fun OsmEditRoute(
         wrongServerNote = wrongServerNote,
         onSignIn = osmAccount?.let { { scope.launch { onOpenOsmAccount() } } },
         onOpenOsmAccount = onOpenOsmAccount,
+        onDeleteWaiting =
+            waitingEditId?.let { id ->
+                {
+                    osmEdits.withdraw(id)
+                    close()
+                }
+            },
     )
 }

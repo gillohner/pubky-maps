@@ -318,7 +318,7 @@ fun OsmAccountRoute(
             osmAccount.controller.signOut(
                 afterSignedOut = {
                     notes?.dropSignedInWaiting()
-                    osmEdits?.dropSignedInWaiting()
+                    osmEdits?.clearSignedInWaiting()
                 },
             )
         },

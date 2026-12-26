@@ -1,13 +1,66 @@
 package to.pubky.maps.osm
 
 import app.cash.sqldelight.db.SqlDriver
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.osm.db.NoteOutboxDatabase
 
-/** A place correction queued while no OpenStreetMap server could be reached. */
+/** Lifecycle state of a place correction in `waiting_osm_edit`. */
+@Serializable
+enum class WaitingOsmEditStatus(
+    val dbValue: String,
+) {
+    /** Waiting to be sent automatically (offline or transient server error). */
+    Waiting("waiting"),
+
+    /** Held until the same OpenStreetMap account signs in again (HTTP 401 or account mismatch). */
+    NeedsSignIn("needs_sign_in"),
+
+    /** Held for user review because live OpenStreetMap has conflicting tags. */
+    Conflict("conflict"),
+
+    /** Held for user review because OpenStreetMap refused the edit. */
+    Refused("refused"),
+
+    /** Place was deleted on OpenStreetMap. */
+    Deleted("deleted"),
+    ;
+
+    val autoRetry: Boolean get() = this == Waiting
+
+    companion object {
+        fun fromDb(value: String?): WaitingOsmEditStatus = entries.firstOrNull { it.dbValue == value } ?: Waiting
+    }
+}
+
+/** Persisted snapshot of a tag conflict so tapping a held edit in Settings restores the Conflict view. */
+@Serializable
+data class StoredOsmConflict(
+    val liveVersion: Long? = null,
+    val liveTags: Map<String, String>? = null,
+    val conflicts: List<OsmTagConflict> = emptyList(),
+) {
+    fun toAnswer(osm: OsmId): OsmEditAnswer.Conflict =
+        OsmEditAnswer.Conflict(
+            liveElement = liveTags?.let { OsmElementSnapshot(osm = osm, version = liveVersion ?: 0L, tags = it) },
+            conflicts = conflicts,
+        )
+
+    companion object {
+        fun from(answer: OsmEditAnswer.Conflict): StoredOsmConflict =
+            StoredOsmConflict(
+                liveVersion = answer.liveElement?.version,
+                liveTags = answer.liveElement?.tags,
+                conflicts = answer.conflicts,
+            )
+    }
+}
+
+/** A place correction queued while no OpenStreetMap server could be reached or held for attention. */
 data class WaitingOsmEdit(
     val id: String,
     val target: OsmEditTarget,
@@ -16,7 +69,29 @@ data class WaitingOsmEdit(
     val surveyed: Boolean,
     val writtenAt: Long,
     val onItsWay: Boolean = false,
-)
+    val serverUrl: String? = null,
+    val userId: Long? = null,
+    val status: WaitingOsmEditStatus = WaitingOsmEditStatus.Waiting,
+    val errorReason: String? = null,
+    val conflict: StoredOsmConflict? = null,
+) {
+    /** True when [auth] belongs to the exact OpenStreetMap server and user account that wrote this edit. */
+    fun matchesAccount(auth: OsmNoteAuth?): Boolean {
+        val expectedServer = serverUrl ?: return true
+        if (auth == null) return false
+        if (ServerUrl.parse(auth.serverUrl) != ServerUrl.parse(expectedServer)) return false
+        return userId == auth.userId
+    }
+
+    fun toAnswer(): OsmEditAnswer =
+        when (status) {
+            WaitingOsmEditStatus.Waiting -> OsmEditAnswer.Unreachable
+            WaitingOsmEditStatus.NeedsSignIn -> OsmEditAnswer.Unauthorized
+            WaitingOsmEditStatus.Conflict -> conflict?.toAnswer(target.osm) ?: OsmEditAnswer.Conflict(null, emptyList())
+            WaitingOsmEditStatus.Refused -> OsmEditAnswer.Refused(errorReason ?: "Edit refused")
+            WaitingOsmEditStatus.Deleted -> OsmEditAnswer.Deleted
+        }
+}
 
 /** A place correction applied optimistically on the phone so the place page shows it at once. */
 data class LocalOsmEdit(
@@ -40,6 +115,13 @@ interface OsmEditOutbox {
         onItsWay: Boolean,
     )
 
+    fun setOutcome(
+        id: String,
+        status: WaitingOsmEditStatus,
+        errorReason: String? = null,
+        conflict: StoredOsmConflict? = null,
+    ) {}
+
     fun deleteAllSignedIn(exceptIds: Set<String> = emptySet()) {}
 
     fun localEdits(): Map<OsmId, LocalOsmEdit> = emptyMap()
@@ -57,7 +139,6 @@ private val patchJson =
     Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
-        explicitNulls = false
     }
 
 internal fun encodeOsmEditPatch(patch: OsmEditPatch): String = patchJson.encodeToString(OsmEditPatch.serializer(), patch)
@@ -65,6 +146,18 @@ internal fun encodeOsmEditPatch(patch: OsmEditPatch): String = patchJson.encodeT
 internal fun decodeOsmEditPatch(raw: String): OsmEditPatch? =
     try {
         patchJson.decodeFromString(OsmEditPatch.serializer(), raw)
+    } catch (_: SerializationException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+internal fun encodeStoredOsmConflict(conflict: StoredOsmConflict): String =
+    patchJson.encodeToString(StoredOsmConflict.serializer(), conflict)
+
+internal fun decodeStoredOsmConflict(raw: String): StoredOsmConflict? =
+    try {
+        patchJson.decodeFromString(StoredOsmConflict.serializer(), raw)
     } catch (_: SerializationException) {
         null
     } catch (_: IllegalArgumentException) {
@@ -93,6 +186,11 @@ class SqlOsmEditOutbox(
                     surveyed = row.surveyed != 0L,
                     writtenAt = row.written_at,
                     onItsWay = row.on_its_way != 0L,
+                    serverUrl = row.server_url,
+                    userId = row.user_id,
+                    status = WaitingOsmEditStatus.fromDb(row.status),
+                    errorReason = row.error_reason,
+                    conflict = row.conflict_json?.let(::decodeStoredOsmConflict),
                 )
             }
 
@@ -107,6 +205,11 @@ class SqlOsmEditOutbox(
             comment = edit.comment,
             surveyed = if (edit.surveyed) 1L else 0L,
             written_at = edit.writtenAt,
+            server_url = edit.serverUrl,
+            user_id = edit.userId,
+            status = edit.status.dbValue,
+            error_reason = edit.errorReason,
+            conflict_json = edit.conflict?.let(::encodeStoredOsmConflict),
         )
     }
 
@@ -119,6 +222,20 @@ class SqlOsmEditOutbox(
         onItsWay: Boolean,
     ) {
         queries.setOsmEditOnItsWay(if (onItsWay) 1L else 0L, id)
+    }
+
+    override fun setOutcome(
+        id: String,
+        status: WaitingOsmEditStatus,
+        errorReason: String?,
+        conflict: StoredOsmConflict?,
+    ) {
+        queries.setOsmEditStatus(
+            status = status.dbValue,
+            error_reason = errorReason,
+            conflict_json = conflict?.let(::encodeStoredOsmConflict),
+            id = id,
+        )
     }
 
     override fun deleteAllSignedIn(exceptIds: Set<String>) {
