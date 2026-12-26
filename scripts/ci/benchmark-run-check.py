@@ -140,7 +140,7 @@ def run(command_script, logcat="", extra_args=(), adb_fail=False, log_adb_fail=F
         return done.returncode, done.stdout, done.stderr, calls, logcat_text
 
 
-def run_frame_timing(gradle_exit=0, logcat="", write_result=True):
+def run_frame_timing(gradle_exit=0, logcat="", write_result=True, extra_args=()):
     """Runs the real scripts/ci/frame-timing.sh in a temporary workspace with fake adb, curl,
     ./gradlew, and a python3 wrapper (app_log.py real, fixture/summary scripts stubbed)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -157,7 +157,7 @@ def run_frame_timing(gradle_exit=0, logcat="", write_result=True):
             'for arg in "$@"; do\n'
             '    case "$arg" in\n'
             f'        */app_log.py) exec "{sys.executable}" "$@" ;;\n'
-            '        */frame_timing.py) echo "frame_timing.py" >> "$state/calls"; exit 0 ;;\n'
+            '        */frame_timing.py) echo "frame_timing.py $*" >> "$state/calls"; exit 0 ;;\n'
             '        *fixture_server.py | *frame_timing_gps.py) trap "exit 0" TERM; while true; do sleep 1; done ;;\n'
             '    esac\n'
             'done\n'
@@ -177,7 +177,7 @@ def run_frame_timing(gradle_exit=0, logcat="", write_result=True):
         gradlew = fake_root / "gradlew"
         gradlew.write_text(
             "#!/usr/bin/env bash\n"
-            'echo "gradlew" >> "$FAKE_ADB_STATE/calls"\n'
+            'echo "gradlew $*" >> "$FAKE_ADB_STATE/calls"\n'
             + (
                 f'echo "{{}}" > "{fake_root}/baselineprofile/build/outputs/to.pubky.maps-benchmarkData.json"\n'
                 if write_result
@@ -194,7 +194,7 @@ def run_frame_timing(gradle_exit=0, logcat="", write_result=True):
         out = tmp / "out"
         env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}", "FAKE_ADB_STATE": str(state)}
         done = subprocess.run(
-            ["bash", str(ci_dir / "frame-timing.sh"), str(out)],
+            ["bash", str(ci_dir / "frame-timing.sh"), str(out), *extra_args],
             capture_output=True, text=True, env=env, timeout=30,
         )
         calls = (state / "calls").read_text().splitlines()
@@ -349,18 +349,36 @@ for bad in ("-1", "nan", "abc"):
 # Live execution of frame-timing.sh against fake adb/curl/gradlew.
 code, out, err, calls, has_data, has_log = run_frame_timing(gradle_exit=0, logcat=f"{START}\n{APP_LINE}\n")
 expect(code == 0 and has_data and has_log, f"frame-timing.sh passing run: {code} data={has_data} log={has_log} {out} {err}")
+gradlew_idx = next((i for i, c in enumerate(calls) if c.startswith("gradlew ")), -1)
+ft_idx = next((i for i, c in enumerate(calls) if c.startswith("frame_timing.py ")), -1)
 expect("shell settings put global hide_error_dialogs 1" in calls
-       and calls.index("shell settings put global hide_error_dialogs 1") < calls.index("gradlew") < calls.index("logcat -d")
-       and "frame_timing.py" in calls,
+       and gradlew_idx >= 0 and ft_idx >= 0
+       and calls.index("shell settings put global hide_error_dialogs 1") < gradlew_idx < calls.index("logcat -d") < ft_idx,
        f"frame-timing.sh call order wrong: {calls}")
+expect(gradlew_idx >= 0 and "--offline" in calls[gradlew_idx]
+       and "-Pandroid.testInstrumentationRunnerArguments.class=to.pubky.maps.baselineprofile.FrameTimingBenchmark" in calls[gradlew_idx],
+       f"frame-timing.sh local all gradlew args wrong: {calls}")
+
+for part, want_class_part, want_expect in (
+    ("baselined", "FrameTimingBenchmark#mapPan", "--expect mapPan,notices,placeSheet,routePlan,searchOpen,settingsLists"),
+    ("reported", "FrameTimingBenchmark#layersPanel", "--expect layersPanel,satellitePanLucerne,streetView,streetViewDrag"),
+):
+    code, out, err, calls, has_data, _ = run_frame_timing(gradle_exit=0, logcat=f"{START}\n{APP_LINE}\n", extra_args=("--part", part))
+    gw = next((c for c in calls if c.startswith("gradlew ")), "")
+    ft = next((c for c in calls if c.startswith("frame_timing.py ")), "")
+    expect(code == 0 and has_data and "--offline" in gw and want_class_part in gw and want_expect in ft,
+           f"frame-timing.sh --part {part} wrong: code={code} gw={gw!r} ft={ft!r}")
+
+code, _, _, _, _, _ = run_frame_timing(extra_args=("--part", "bogus"))
+expect(code == 2, f"frame-timing.sh invalid --part exited {code}, expected 2")
 
 code, out, err, calls, has_data, _ = run_frame_timing(gradle_exit=1, logcat=f"{START}\n{APP_LINE}\n")
-expect(code == 1 and has_data and "frame_timing.py" not in calls
+expect(code == 1 and has_data and not any(c.startswith("frame_timing.py") for c in calls)
        and "::error::the frame timing benchmark failed" in out and "::group::The app's last log lines" in out,
        f"frame-timing.sh failing gradle run: {code} {calls} {out!r}")
 
 code, out, err, calls, has_data, _ = run_frame_timing(gradle_exit=0, logcat=f"{START}\n{APP_LINE}\n{OWN_ANR}\n")
-expect(code == 1 and has_data and "frame_timing.py" not in calls
+expect(code == 1 and has_data and not any(c.startswith("frame_timing.py") for c in calls)
        and f"::error::Pubky Maps had stopped responding (ANR) and Android closed it: {OWN_ANR}" in out
        and "::group::The app's last log lines" in out,
        f"frame-timing.sh own ANR with exit 0: {code} {calls} {out!r}")

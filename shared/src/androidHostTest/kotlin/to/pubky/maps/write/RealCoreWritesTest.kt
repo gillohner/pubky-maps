@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.account.CoreFailure
+import to.pubky.maps.core.CollectionEdit
 import to.pubky.maps.core.CollectionItem
 import to.pubky.maps.core.OwnCollection
 import to.pubky.maps.core.PhotoAttachment
@@ -17,6 +18,7 @@ import to.pubky.maps.core.buildPhotoPost
 import to.pubky.maps.core.buildReview
 import to.pubky.maps.core.buildTag
 import to.pubky.maps.core.defaultCoreConfig
+import to.pubky.maps.core.editCollection
 import to.pubky.maps.core.maxPostAttachments
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -225,10 +227,54 @@ class RealCoreWritesTest {
                 listOf(PLACE),
                 description = "Where to sit",
                 otherItems = 2,
+                notes = mapOf(PLACE to "Best cortado"),
             ),
-            read(" Where to sit "),
+            OwnCollection(
+                "L1",
+                "L1",
+                "pubky://$AUTHOR/priv/social/v1/posts/L1",
+                true,
+                "Coffee",
+                " Where to sit ",
+                listOf(CollectionItem(PLACE, " Best cortado ")),
+                2u,
+            ).toOwnList(),
         )
         assertEquals(null, read("  ").description, "a blank one is none")
+    }
+
+    @Test
+    fun reviseCollectionThroughRealCoreUpdatesDetailsOrderAndNotes() {
+        val second = "https://www.openstreetmap.org/node/2"
+        val created =
+            buildCollection(
+                AUTHOR,
+                "Coffee",
+                "Old desc",
+                listOf(CollectionItem(PLACE, null), CollectionItem(second, "Old note")),
+            )
+        val edited =
+            editCollection(
+                AUTHOR,
+                created.id,
+                created.editId!!,
+                created.json,
+                CollectionEdit.Revise(
+                    name = "Best Coffee",
+                    setDescription = true,
+                    description = "New desc",
+                    order = listOf(second, PLACE),
+                    notes = listOf(CollectionItem(PLACE, "Quiet garden"), CollectionItem(second, "   ")),
+                ),
+            )!!
+        val content = json(json(edited.json)["content"]!!.jsonPrimitive.content)
+        assertEquals("Best Coffee", content["name"]!!.jsonPrimitive.content)
+        assertEquals("New desc", content["description"]!!.jsonPrimitive.content)
+        val items = content["items"]!!.jsonArray
+        assertEquals(second, items[0].jsonObject["uri"]!!.jsonPrimitive.content)
+        assertEquals(null, items[0].jsonObject["note"])
+        assertEquals(PLACE, items[1].jsonObject["uri"]!!.jsonPrimitive.content)
+        assertEquals("Quiet garden", items[1].jsonObject["note"]!!.jsonPrimitive.content)
     }
 
     @Test

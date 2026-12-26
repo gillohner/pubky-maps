@@ -53,6 +53,8 @@ data class OwnList(
      * folder). The core leaves them out of [items] and keeps them in the list when it is edited.
      */
     val otherItems: Int = 0,
+    /** Curator notes per place (normalized URI -> note), shown on the collection page. */
+    val notes: Map<String, String> = emptyMap(),
 ) {
     /** The spec's cap: a list holds at most this many items, places or not. */
     val full: Boolean get() = items.size + otherItems >= MAX_LIST_ITEMS
@@ -63,10 +65,70 @@ data class OwnList(
     /** "3 other links", for [otherItems]. */
     val otherItemsText: String get() = if (otherItems == 1) "1 other link" else "$otherItems other links"
 
+    /** Returns this list with [revision] applied, keeping any item added concurrently at the end. */
+    fun withRevision(
+        revision: CollectionRevision,
+        normalize: (String) -> String = { it },
+    ): OwnList {
+        val updatedName = revision.name ?: name
+        val updatedDescription = if (revision.setDescription) revision.description else description
+        val updatedItems =
+            revision.order?.let { requested ->
+                val existingCounts = items.groupingBy(normalize).eachCount().toMutableMap()
+                val reordered = mutableListOf<String>()
+                for (rawUri in requested) {
+                    val uri = normalize(rawUri)
+                    val left = existingCounts[uri] ?: 0
+                    if (left > 0) {
+                        reordered += uri
+                        existingCounts[uri] = left - 1
+                    }
+                }
+                for (rawUri in items) {
+                    val uri = normalize(rawUri)
+                    val left = existingCounts[uri] ?: 0
+                    if (left > 0) {
+                        reordered += uri
+                        existingCounts[uri] = left - 1
+                    }
+                }
+                reordered
+            } ?: items
+        val updatedNotes =
+            notes.mapKeys { (place, _) -> normalize(place) }.toMutableMap().apply {
+                revision.notes.forEach { (rawPlace, note) ->
+                    val place = normalize(rawPlace)
+                    if (note == null) remove(place) else this[place] = note
+                }
+            }
+        return copy(
+            name = updatedName,
+            description = updatedDescription,
+            items = updatedItems,
+            notes = updatedNotes,
+        )
+    }
+
     companion object {
         const val MAX_LIST_ITEMS = 100
         const val PHONE_PREFIX = "phone:"
     }
+}
+
+/**
+ * Revisions to an existing collection ([OwnList]): non-null fields update those aspects without
+ * dropping places added concurrently on another device.
+ */
+@Serializable
+data class CollectionRevision(
+    val name: String? = null,
+    val setDescription: Boolean = false,
+    val description: String? = null,
+    val order: List<String>? = null,
+    val notes: Map<String, String?> = emptyMap(),
+) {
+    val hasChanges: Boolean
+        get() = name != null || setDescription || order != null || notes.isNotEmpty()
 }
 
 /**
@@ -227,6 +289,15 @@ sealed interface WriteOp {
         override val place: String = "",
         val list: String,
         val name: String,
+    ) : WriteOp
+
+    /** Revises [list]'s title, description, place order and/or per-place notes. */
+    @Serializable
+    @SerialName("list_revise")
+    data class ReviseList(
+        override val place: String = "",
+        val list: String,
+        val revision: CollectionRevision,
     ) : WriteOp
 }
 

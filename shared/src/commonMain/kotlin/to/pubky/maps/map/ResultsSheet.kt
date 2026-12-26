@@ -91,7 +91,7 @@ internal fun ResultsSheet(
  * row it showed, which the list keeps in view: there the first row is measured and shown whole. A
  * scroll at that stop that shows other rows (TalkBack moving on to the next result) stays.
  */
-private suspend fun keepListStartAtLowest(
+internal suspend fun keepListStartAtLowest(
     list: LazyListState,
     atLowest: () -> Boolean,
 ) {

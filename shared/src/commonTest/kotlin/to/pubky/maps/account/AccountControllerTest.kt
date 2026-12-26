@@ -2010,4 +2010,34 @@ class AccountControllerTest {
             assertIs<AccountState.SignedOut>(account.state.value)
             assertNull(avatars.uri(USER))
         }
+
+    @Test
+    fun aRealNetworkReturnWhileStartUpRestoreRunsRetriesAtOnceWhenTheRestoreFails() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            profile(USER, "Ada")
+            val firstAttempt = CompletableDeferred<Unit>()
+            core.restore = {
+                if (core.restored.size == 1) {
+                    firstAttempt.await()
+                    throw CoreFailure.Network("offline before the network came back")
+                }
+                AccountSession(USER, "homeserver")
+            }
+            val account = controller()
+            account.start()
+            runCurrent()
+            assertEquals(1, core.restored.size)
+
+            account.onNetworkAvailable()
+            runCurrent()
+            assertEquals(1, core.restored.size, "one restore at a time")
+
+            firstAttempt.complete(Unit)
+            runCurrent()
+
+            assertEquals(2, core.restored.size)
+            assertEquals(Connection.Online, assertIs<AccountState.SignedIn>(account.state.value).connection)
+        }
 }

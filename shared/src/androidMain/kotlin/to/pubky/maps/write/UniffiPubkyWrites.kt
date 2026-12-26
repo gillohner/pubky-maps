@@ -120,6 +120,22 @@ class UniffiPubkyWrites(
         return mapped { core().editCollection(id, edit, private).toOwnList() }
     }
 
+    override suspend fun reviseList(
+        listUri: String,
+        revision: CollectionRevision,
+    ): OwnList {
+        val (private, id) = listAddress(listUri) ?: throw CoreFailure.Other("not a collection: $listUri")
+        val edit =
+            CollectionEdit.Revise(
+                name = revision.name,
+                setDescription = revision.setDescription,
+                description = revision.description,
+                order = revision.order,
+                notes = revision.notes.map { (uri, note) -> CollectionItem(uri, note) },
+            )
+        return mapped { core().editCollection(id, edit, private).toOwnList() }
+    }
+
     override suspend fun deleteList(listUri: String) {
         val (private, id) = listAddress(listUri) ?: throw CoreFailure.Other("not a collection: $listUri")
         val root = if (private) "/priv" else "/pub"
@@ -187,6 +203,7 @@ internal fun OwnCollection.toOwnList() =
         items = items.map { it.uri },
         description = listDescription(description),
         otherItems = otherItems.toInt(),
+        notes = items.mapNotNull { item -> listItemNote(item.note)?.let { item.uri to it } }.toMap(),
     )
 
 private fun BuiltObject.toWrite() = BuiltWrite(path = path, uri = uri, json = json)

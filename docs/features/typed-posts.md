@@ -154,7 +154,10 @@ open while typed posts are on.
 
 - The post is a `maps` post of the namespaced-posts draft of the Pubky social specs, built and
   checked by the Rust core (`core/src/maps.rs`) with the specs' fork, `pubky-social-specs-maps` in
-  `core/Cargo.toml`. Every other object the app writes uses the released specs.
+  `core/Cargo.toml`. Every other object the app writes uses the released specs. The replacement
+  `maps` sub-spec crate (`pubky-maps-specs`, `core/maps-specs/`) defines `payment`, `condition`,
+  `hazard`, `facts`, `found` and `route` on `pubky_social_specs::subspec` with canonical
+  OpenStreetMap and `geo:` place URIs (without `;u=`).
 - `kind` is the bare kind name (`paid`, `condition`, `review`, `access`, `found`), `content` the
   kind's document as JSON text, `parent` the place link the app's Tags and Posts use.
 - The permission is `/pub/maps/v1/posts/:rw`. The core refuses to write a typed post without it,

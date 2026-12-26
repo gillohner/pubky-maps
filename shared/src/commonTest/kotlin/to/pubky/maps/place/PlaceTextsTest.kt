@@ -303,7 +303,8 @@ class PlaceTextsTest {
     @Test
     fun cardLinksOpenOnlyAsWebPages() {
         assertEquals("https://www.kunsthaus.ch/", httpLink(" https://www.kunsthaus.ch/ "))
-        assertEquals("HTTP://example.org", httpLink("HTTP://example.org"))
+        assertEquals("http://example.org", httpLink("HTTP://example.org"))
+        assertEquals("https://example.org/Path?A=1", httpLink("HTTPS://example.org/Path?A=1"))
         assertEquals("https://example.org:8443/path?a=1#b", httpLink("https://example.org:8443/path?a=1#b"))
         assertEquals("https://[2001:db8::1]/", httpLink("https://[2001:db8::1]/"))
         assertEquals("https://[2001:db8::1]:8443/x", httpLink("https://[2001:db8::1]:8443/x"))

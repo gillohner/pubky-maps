@@ -54,10 +54,10 @@ private val MaxWriteWidth = 640.dp
  * Send) has no touch padding around it, as an icon button has, so the bar alone would leave it 4 dp
  * from the bar's end; with this it ends 16 dp from it, in line with the fields' end.
  */
-private val WriteActionEndPadding = 12.dp
+internal val WriteActionEndPadding = 12.dp
 
 /** Most lines a [WriteBar] place subtitle wraps across at large fonts before cutting with an ellipsis. */
-private const val WRITE_BAR_PLACE_MAX_LINES = 2
+internal const val WRITE_BAR_PLACE_MAX_LINES = 2
 
 /** Where a thing of the user's is kept, in two words: "Public", "Private", "On this phone". */
 val Kept.badgeText: String

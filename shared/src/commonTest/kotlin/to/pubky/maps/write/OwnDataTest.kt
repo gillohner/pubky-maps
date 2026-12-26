@@ -317,4 +317,40 @@ class OwnDataTest {
         )
         assertEquals(nexus, mergeOwnTags(nexus, mine = null, viewer = ME), "unknown own tags leave Nexus' word")
     }
+
+    @Test
+    fun listsShowQueuedRevisionAndKeepConcurrentPlaceAdditions() {
+        val second = "https://www.openstreetmap.org/node/2"
+        val concurrent = "https://www.openstreetmap.org/node/3"
+        val list =
+            OwnList(
+                uri = "pubky://me/pub/social/v1/posts/L1",
+                kept = Kept.Public,
+                name = "Coffee",
+                items = listOf("https://osm.org/node/1", second, concurrent),
+                notes = mapOf("https://osm.org/node/1" to "Old note"),
+                description = "Morning spots",
+            )
+        val revision =
+            CollectionRevision(
+                name = "Best Coffee",
+                setDescription = true,
+                description = null,
+                order = listOf(second, "https://osm.org/node/1"),
+                notes = mapOf("https://osm.org/node/1" to null, second to "Window seats"),
+            )
+
+        val own =
+            data(
+                lists = listOf(list),
+                queue = listOf(WriteOp.ReviseList(list = list.uri, revision = revision)),
+            )
+
+        val revised = own.lists.single()
+        assertEquals("Best Coffee", revised.name)
+        assertNull(revised.description)
+        assertEquals(listOf(second, OSM, concurrent), revised.items)
+        assertEquals(mapOf(second to "Window seats"), revised.notes)
+        assertTrue(revised.pending)
+    }
 }

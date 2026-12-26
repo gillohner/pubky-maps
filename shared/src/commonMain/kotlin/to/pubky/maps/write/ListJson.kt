@@ -1,10 +1,11 @@
 package to.pubky.maps.write
 
-/**
- * A list's description as sent, kept and shown: trimmed with the spec's whitespace, null when there is
- * none (the spec refuses a blank one).
- */
+/** A list's description as sent, kept and shown: trimmed with the spec's whitespace, null when there is
+ * none (the spec refuses a blank one). */
 internal fun listDescription(description: String?): String? = description?.let(::frozenTrim)?.ifEmpty { null }
+
+/** A collection place note as sent, kept and shown: trimmed with the spec's whitespace, null when blank. */
+internal fun listItemNote(note: String?): String? = note?.let(::frozenTrim)?.ifEmpty { null }
 
 /** A list's name as sent: trimmed with the spec's whitespace, null when it is blank (the spec refuses it). */
 internal fun listName(name: String): String? = frozenTrim(name).ifEmpty { null }

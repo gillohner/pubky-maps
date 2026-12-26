@@ -7,7 +7,8 @@ scaled by the other paths' median P50 against theirs (from 3 such paths, held be
 not for the 32 ms rule), a path without a baseline is only reported, a path of the baseline that did
 not run or has no frames is an error, and --baseline gives the medians and spreads of three or more runs
 (the spreads with each run's runner speed taken out) and their median frame count. Also checks the GPS replay's polyline decoding
-(scripts/ci/frame_timing_gps.py) on the fixture route, and that the committed baseline file reads.
+(scripts/ci/frame_timing_gps.py) on the fixture route, that the committed baseline file reads, and
+that `FrameTimingBenchmark.kt` pins `"distance": "kilometres"` for its metric `ROUTE_SUMMARY`.
 CI: android.yml, build job.
 
 Usage: frame-timing-check.py
@@ -16,6 +17,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -306,11 +308,115 @@ with tempfile.TemporaryDirectory() as tmp:
     code, out = run(write("sat2.json", result(mapPan=fast)), baseline, "--map-stats")
     expect(code == 2, f"--map-stats missing argument: {code}")
 
+    # --expect: fails exit 2 when any expected path (including one without a baseline) gave no result,
+    # and passes for a reported-only run when all expected unbaselined paths ran.
+    code, out = run(write("reported-ok.json", result(layersPanel=fast, streetView=fast)), baseline, "--expect", "layersPanel,streetView")
+    expect(code == 0 and "| `layersPanel` |" in out and "| `streetView` |" in out,
+           f"--expect reported-only passing run failed: {code} {out}")
+    code, out = run(write("reported-miss.json", result(layersPanel=fast)), baseline, "--expect", "layersPanel,streetView")
+    expect(code == 2 and "no result for streetView" in out,
+           f"--expect missing unbaselined path did not exit 2: {code} {out}")
+    code, out = run(write("baselined-miss.json", result(mapPan=fast)), baseline, "--expect", "mapPan,notices")
+    expect(code == 2 and "no result for notices" in out,
+           f"--expect missing baselined path did not exit 2: {code} {out}")
+    code, _ = run(write("empty-expect.json", result(mapPan=fast)), baseline, "--expect", "")
+    expect(code == 2, f"--expect empty did not exit 2: {code}")
+    code, _ = run(write("missing-arg.json", result(mapPan=fast)), baseline, "--expect")
+    expect(code == 2, f"--expect without argument did not exit 2: {code}")
+    code, _ = run("--baseline", files[0], files[1], files[2], "--expect", "mapPan")
+    expect(code == 2, f"--baseline with --expect did not exit 2: {code}")
+
 # The committed baseline has the numbers the gate reads.
 committed = json.loads((here / "frame-timing-baseline.json").read_text(encoding="utf-8"))
 for name, entry in committed.get("paths", {}).items():
     expect(set(entry) - {"frames"} == {"p50", "p90", "p99", "spread_p90", "spread_p99"}, f"baseline of {name}: {sorted(entry)}")
 expect(isinstance(committed.get("paths"), dict), "frame-timing-baseline.json has no paths")
+
+
+def parse_benchmark_tests(kt_text):
+    """Extracts @Test method names from FrameTimingBenchmark.kt."""
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", kt_text, flags=re.S)
+    return re.findall(r"@Test\s+(?:@\w+(?:\([^)]*\))?\s+)*fun\s+([A-Za-z0-9_]+)\s*\(", code)
+
+
+def parse_frame_timing_parts(sh_text):
+    """Extracts baselined_paths and reported_paths arrays from scripts/ci/frame-timing.sh."""
+    parts = {}
+    for key in ("baselined", "reported"):
+        m = re.search(rf"(?m)^{key}_paths=\(([^)]*)\)", sh_text)
+        parts[key] = m.group(1).split() if m else []
+    return parts
+
+
+def check_frame_timing_parts(kt_text, sh_text, yml_text, baseline_paths):
+    """Guards against a FrameTimingBenchmark @Test path landing in 0 parts or 2+ parts, or
+    splitting baselined paths across runners."""
+    problems = []
+    tests = parse_benchmark_tests(kt_text)
+    if len(tests) != len(set(tests)):
+        problems.append(f"FrameTimingBenchmark.kt has duplicate @Test methods: {tests}")
+    parts = parse_frame_timing_parts(sh_text)
+
+    ft_job = re.split(r"\n  [a-z-]+:\n", yml_text.split("\n  frame-timing:\n", 1)[1], maxsplit=1)[0]
+    m = re.search(r"(?m)^\s*part:\s*\[([^\]]+)\]", ft_job)
+    matrix_parts = [p.strip().strip("'\"") for p in m.group(1).split(",") if p.strip()] if m else []
+    if matrix_parts != ["baselined", "reported"]:
+        problems.append(f"android.yml frame-timing matrix parts unexpected: {matrix_parts}")
+    if not re.search(r"(?m)^\s*fail-fast:\s*false\b", ft_job):
+        problems.append("android.yml frame-timing strategy missing fail-fast: false")
+    if "name: frame-timing-${{ matrix.part }}-api${{ env.API_LEVEL }}" not in ft_job:
+        problems.append("android.yml frame-timing artifact name must be unique per part")
+    if "bash scripts/ci/frame-timing.sh /tmp/frame-timing --part ${{ matrix.part }}" not in ft_job:
+        problems.append("android.yml frame-timing step must pass --part ${{ matrix.part }}")
+    build_job = re.split(r"\n  [a-z-]+:\n", yml_text.split("\n  build:\n", 1)[1], maxsplit=1)[0]
+    if not any(line.strip() == "python3 -I scripts/ci/frame-timing-check.py" for line in build_job.splitlines()):
+        problems.append("android.yml build job does not run scripts/ci/frame-timing-check.py")
+
+    owners = {name: [] for name in tests}
+    for part in matrix_parts:
+        listed = parts.get(part, [])
+        if not listed:
+            problems.append(f"frame-timing.sh part {part!r} has no paths")
+            continue
+        for name in listed:
+            if name not in owners:
+                problems.append(f"frame-timing.sh part {part!r} names unknown path {name!r}")
+            else:
+                owners[name].append(part)
+    for name, where in sorted(owners.items()):
+        if len(where) == 0:
+            problems.append(f"FrameTimingBenchmark path {name!r} is in no frame-timing part")
+        elif len(where) > 1:
+            problems.append(f"FrameTimingBenchmark path {name!r} is in multiple frame-timing parts: {where}")
+
+    baselined_set = set(parts.get("baselined", []))
+    for name in sorted(baseline_paths):
+        if name not in baselined_set:
+            problems.append(f"baselined path {name!r} is not in frame-timing.sh baselined_paths (splitting breaks runner_factor)")
+    if len(baselined_set) < frame_timing.MIN_RUNNER_PATHS + 1:
+        problems.append(f"baselined part needs at least {frame_timing.MIN_RUNNER_PATHS + 1} paths for runner_factor")
+    return problems
+
+
+root = here.parent.parent
+kt_text = (root / "baselineprofile/src/main/kotlin/to/pubky/maps/baselineprofile/FrameTimingBenchmark.kt").read_text(encoding="utf-8")
+sh_text = (here / "frame-timing.sh").read_text(encoding="utf-8")
+yml_text = (root / ".github/workflows/android.yml").read_text(encoding="utf-8")
+baseline_paths = set(committed.get("paths", {}))
+failures.extend(check_frame_timing_parts(kt_text, sh_text, yml_text, baseline_paths))
+
+# Guard self-tests on broken copies: path in 0 parts, path in 2 parts, baselined path moved to reported, missing fail-fast.
+expect(any("in no frame-timing part" in p for p in check_frame_timing_parts(kt_text + "\n@Test fun extraPath() {}\n", sh_text, yml_text, baseline_paths)),
+       "frame-timing part guard passed a @Test path in 0 parts")
+broken_dup_sh = sh_text.replace("reported_paths=(layersPanel", "reported_paths=(mapPan layersPanel")
+expect(any("multiple frame-timing parts" in p for p in check_frame_timing_parts(kt_text, broken_dup_sh, yml_text, baseline_paths)),
+       "frame-timing part guard passed a path in 2 parts")
+broken_split_sh = sh_text.replace("baselined_paths=(mapPan ", "baselined_paths=(").replace("reported_paths=(", "reported_paths=(mapPan ")
+expect(any("splitting breaks runner_factor" in p for p in check_frame_timing_parts(kt_text, broken_split_sh, yml_text, baseline_paths)),
+       "frame-timing part guard passed a baselined path moved to reported")
+broken_ff_yml = yml_text.replace("      fail-fast: false\n", "")
+expect(any("fail-fast: false" in p for p in check_frame_timing_parts(kt_text, sh_text, broken_ff_yml, baseline_paths)),
+       "frame-timing part guard passed missing fail-fast: false")
 
 # The GPS replay starts at Zürich HB, on the fixture route.
 route = json.loads((here / "../../shared/src/commonTest/fixtures/search/hauptbahnhof-kunsthaus.valhalla.json").read_text(encoding="utf-8"))
@@ -318,6 +424,51 @@ points = gps.decode(route["trip"]["legs"][0]["shape"])
 expect(len(points) > gps.POINTS, f"the route has {len(points)} points, the replay wants {gps.POINTS}")
 expect(abs(points[0][0] - 47.3782) < 0.001 and abs(points[0][1] - 8.5406) < 0.001, f"the route starts at {points[0]}")
 expect(gps.decode("_p~iF~ps|U_ulLnnqC_mqNvxq`@", 1e5) == [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)], "polyline decoding")
+
+
+def benchmark_distance_problem(text):
+    """Returns a problem if FrameTimingBenchmark asserts metric route distances without pinning kilometres."""
+    if not re.search(r'"[^"]*\b\d+(?:\.\d+)?\s*(?:km|m)"', text):
+        return None
+    settings = re.search(r'val\s+settings\s*:\s*String\s*=\s*(.*?)\n\s*\}', text, re.DOTALL)
+    if not settings:
+        return "FrameTimingBenchmark.kt is missing Servers.settings"
+    if not re.search(r'"distance"\s*:\s*"kilometres"', settings.group(1)):
+        return (
+            'FrameTimingBenchmark.kt asserts metric route distances without pinning "distance": "kilometres" '
+            "in Servers.settings"
+        )
+    return None
+
+
+benchmark_file = here / "../../baselineprofile/src/main/kotlin/to/pubky/maps/baselineprofile/FrameTimingBenchmark.kt"
+if err := benchmark_distance_problem(benchmark_file.read_text(encoding="utf-8")):
+    failures.append(err)
+expect(
+    benchmark_distance_problem(
+        'val settings: String =\n    """{"schemaVersion": 1, "servers": {}"""\n}\n'
+        'const val ROUTE_SUMMARY = "5 min · 1.4 km"'
+    )
+    is not None,
+    "benchmark_distance_problem accepted missing distance setting",
+)
+expect(
+    benchmark_distance_problem(
+        '// "distance": "kilometres"\n'
+        'val settings: String =\n    """{"schemaVersion": 1, "servers": {}"""\n}\n'
+        'const val ROUTE_SUMMARY = "5 min · 1.4 km"'
+    )
+    is not None,
+    "benchmark_distance_problem accepted comment outside Servers.settings",
+)
+expect(
+    benchmark_distance_problem(
+        'val settings: String =\n    """{"schemaVersion": 1, "distance": "kilometres", "servers": {}"""\n}\n'
+        'const val ROUTE_SUMMARY = "5 min · 1.4 km"'
+    )
+    is None,
+    "benchmark_distance_problem rejected pinned kilometres setting",
+)
 
 if failures:
     for f in failures:

@@ -2522,4 +2522,232 @@ class WriteControllerTest {
             assertTrue(store.placeSummaries.getValue(target.uri).partial)
             assertEquals("Zürich", writer.own.value.summaries[target.uri])
         }
+
+    @Test
+    fun updateListRevisesPhoneCollectionWithoutMovingItsPosition() =
+        runTest {
+            val first =
+                OwnList(
+                    uri = "phone:first",
+                    kept = Kept.Phone,
+                    name = "First",
+                    items = listOf(target.uri, "geo:47.37,8.54"),
+                    notes = mapOf(target.uri to "Old note"),
+                    description = "Desc",
+                )
+            val second = OwnList(uri = "phone:second", kept = Kept.Phone, name = "Second", items = emptyList())
+            phone.data = PhoneData(lists = listOf(first, second))
+            val writer = controller()
+            runCurrent()
+
+            writer.updateList(
+                first,
+                CollectionRevision(
+                    name = "\u0085Renamed\u3000",
+                    setDescription = true,
+                    description = "   ",
+                    order = listOf("geo:47.37,8.54", target.uri),
+                    notes = mapOf(target.uri to "   ", "geo:47.37,8.54" to "  Quiet corner  "),
+                ),
+            )
+            runCurrent()
+
+            assertEquals(
+                listOf("phone:first", "phone:second"),
+                writer.own.value.lists
+                    .map { it.uri },
+            )
+            val updated =
+                writer.own.value.lists
+                    .first()
+            assertEquals("Renamed", updated.name)
+            assertEquals(null, updated.description)
+            assertEquals(listOf("geo:47.37,8.54", target.uri), updated.items)
+            assertEquals(mapOf("geo:47.37,8.54" to "Quiet corner"), updated.notes)
+            assertEquals(updated, phone.data.lists.first { it.uri == "phone:first" })
+            assertTrue("Saved changes to “Renamed”." in messages)
+        }
+
+    @Test
+    fun updateListQueuesAndSendsHomeserverRevision() =
+        runTest {
+            val second = "https://www.openstreetmap.org/node/2"
+            val remote =
+                OwnList(
+                    uri = "pubky://$ME/pub/social/v1/posts/L1",
+                    kept = Kept.Public,
+                    name = "Coffee",
+                    items = listOf(target.uri, second),
+                )
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(remote), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            val gate = CompletableDeferred<Unit>()
+            writes.gate = gate
+            writer.updateList(
+                remote,
+                CollectionRevision(
+                    name = "Coffee spots",
+                    setDescription = true,
+                    description = "Open early",
+                    order = listOf(second, target.uri),
+                    notes = mapOf(second to "Great terrace"),
+                ),
+            )
+            runCurrent()
+
+            val pending =
+                writer.own.value.lists
+                    .single()
+            assertTrue(pending.pending)
+            assertEquals("Coffee spots", pending.name)
+            assertEquals(listOf(second, target.uri), pending.items)
+            assertEquals(mapOf(second to "Great terrace"), pending.notes)
+
+            gate.complete(Unit)
+            runCurrent()
+
+            val sent =
+                writer.own.value.lists
+                    .single()
+            assertFalse(sent.pending)
+            assertEquals("Coffee spots", sent.name)
+            assertEquals("Open early", sent.description)
+            assertEquals(listOf(second, target.uri), sent.items)
+            assertEquals(mapOf(second to "Great terrace"), sent.notes)
+            assertTrue(writes.calls.any { it.startsWith("reviseList(${remote.uri},") })
+            assertEquals(sent, store.lists().single())
+        }
+
+    @Test
+    fun updateListIgnoresBlankTitleAndNoOpRevision() =
+        runTest {
+            val remote =
+                OwnList(
+                    uri = "pubky://$ME/pub/social/v1/posts/L1",
+                    kept = Kept.Public,
+                    name = "Coffee",
+                    items = listOf(target.uri),
+                )
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(remote), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+            writes.calls.clear()
+
+            writer.updateList(remote, CollectionRevision(name = "\u0085 "))
+            writer.updateList(remote, CollectionRevision())
+            runCurrent()
+
+            assertTrue(writes.calls.none { it.startsWith("reviseList") })
+        }
+
+    @Test
+    fun failedUpdateListReportsPlainErrorAndRevertsOptimisticChanges() =
+        runTest {
+            val second = "https://www.openstreetmap.org/node/2"
+            val remote =
+                OwnList(
+                    uri = "pubky://$ME/pub/social/v1/posts/L1",
+                    kept = Kept.Public,
+                    name = "Coffee",
+                    items = listOf(target.uri, second),
+                    notes = mapOf(target.uri to "Original"),
+                )
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(remote), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            val gate = CompletableDeferred<Unit>()
+            writes.gate = gate
+            writes.failures.addLast(CoreFailure.Other("not allowed"))
+            writer.updateList(
+                remote,
+                CollectionRevision(
+                    name = "Broken edit",
+                    order = listOf(second, target.uri),
+                    notes = mapOf(target.uri to "Edited"),
+                ),
+            )
+            runCurrent()
+            assertEquals(
+                "Broken edit",
+                writer.own.value.lists
+                    .single()
+                    .name,
+            )
+            assertTrue(
+                writer.own.value.lists
+                    .single()
+                    .pending,
+            )
+
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue("Couldn't update the collection: not allowed" in messages)
+            val reverted =
+                writer.own.value.lists
+                    .single()
+            assertFalse(reverted.pending)
+            assertEquals("Coffee", reverted.name)
+            assertEquals(listOf(target.uri, second), reverted.items)
+            assertEquals(mapOf(target.uri to "Original"), reverted.notes)
+        }
+
+    @Test
+    fun updateListConfirmedDuringConcurrentScanKeepsRevisedVersion() =
+        runTest {
+            val second = "https://www.openstreetmap.org/node/2"
+            val remote =
+                OwnList(
+                    uri = "pubky://$ME/pub/social/v1/posts/L1",
+                    kept = Kept.Public,
+                    name = "Coffee",
+                    items = listOf(target.uri, second),
+                )
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(remote), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
+            val scanGate = CompletableDeferred<Unit>()
+            writes.listGate = scanGate
+            writer.refreshLists()
+            runCurrent()
+            writes.listGate = null
+
+            writer.updateList(
+                remote,
+                CollectionRevision(name = "Revised", notes = mapOf(second to "Terrace")),
+            )
+            runCurrent()
+            scanGate.complete(Unit)
+            runCurrent()
+
+            val kept =
+                writer.own.value.lists
+                    .single()
+            assertEquals("Revised", kept.name)
+            assertEquals(mapOf(second to "Terrace"), kept.notes)
+        }
 }

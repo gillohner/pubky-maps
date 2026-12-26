@@ -26,6 +26,7 @@ These shape most of the design:
 | `baselineprofile` | Generates the app's Baseline Profile and startup profile, measures cold starts, and measures the frame timing of the app's main paths, on an emulator; nothing in it ships. See [development.md](development.md#baseline-profile) and [Frame timing in CI](development.md#frame-timing-in-ci). |
 | `core` | The Rust core: sign-in, the homeserver, the social objects, and typed posts (experimental, with a fork of the specs: [Typed posts](features/typed-posts.md#details)). See [core/README.md](../core/README.md). |
 | `core/map-links` | Rust crate that reads and builds map links, with no network or FFI dependencies. See [core/map-links/README.md](../core/map-links/README.md). |
+| `core/maps-specs` | Rust sub-spec crate (`pubky-maps-specs`) for the `maps` post kinds (`payment`, `condition`, `hazard`, `facts`, `found`, `route`), built on `pubky_social_specs::subspec`. See [core/maps-specs/README.md](../core/maps-specs/README.md). |
 
 - The map is drawn by MapLibre Native through
   [maplibre-compose](https://github.com/maplibre/maplibre-compose) (OpenGL runtime).

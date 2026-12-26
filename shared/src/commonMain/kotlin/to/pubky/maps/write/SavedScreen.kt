@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,6 +53,7 @@ import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.rememberShareCooldown
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageBarTitle
@@ -125,6 +128,8 @@ fun SavedScreen(
     onCreateList: ((name: String, description: String, kept: Kept) -> Unit)? = null,
     onRemoveFromList: ((place: String, name: String?, list: OwnList) -> Unit)? = null,
     onDeleteList: ((list: OwnList) -> Unit)? = null,
+    onShowOnMap: ((list: OwnList) -> Unit)? = null,
+    onUpdateList: ((list: OwnList, revision: CollectionRevision) -> Unit)? = null,
     initialBookmarks: Boolean = false,
     initialCollection: String? = null,
     onMissingCollection: () -> Unit = onBack,
@@ -137,6 +142,7 @@ fun SavedScreen(
     var newCollectionOpen by rememberSaveable { mutableStateOf(false) }
     var focusNewRow by remember { mutableStateOf(false) }
     var confirmDeleteUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingListUri by rememberSaveable { mutableStateOf<String?>(null) }
     // Read from the state each time, so the page shows the collection as it changes. A collection
     // missing from it is forgotten once all the collections are known without it (removed on another
     // device, none left, signed out); until then it is kept, as a screen restored after Android
@@ -151,16 +157,31 @@ fun SavedScreen(
             ?.takeUnless { retaken && it.kept != Kept.Phone }
     LaunchedEffect(open, state.listsKnown, state.take) {
         when {
-            open == null && (state.listsKnown || retaken) && openedDirectly && initialCollection != null -> onMissingCollection()
-            open == null && (state.listsKnown || retaken) -> openList = null
-            state.take != null -> openFor = state.take
+            open == null && (state.listsKnown || retaken) && openedDirectly && initialCollection != null -> {
+                onMissingCollection()
+            }
+
+            open == null && (state.listsKnown || retaken) -> {
+                openList = null
+                editingListUri = null
+            }
+
+            state.take != null -> {
+                openFor = state.take
+            }
         }
     }
     LaunchedEffect(open, confirmDeleteUri) {
         if (confirmDeleteUri != null && open?.uri != confirmDeleteUri) confirmDeleteUri = null
     }
+    LaunchedEffect(open, editingListUri) {
+        if (editingListUri != null && open != null && open.uri != editingListUri) editingListUri = null
+    }
     LaunchedEffect(onCreateList) {
         if (onCreateList == null) newCollectionOpen = false
+    }
+    LaunchedEffect(onUpdateList) {
+        if (onUpdateList == null) editingListUri = null
     }
     SystemBack(enabled = !openedDirectly && (open != null || bookmarksOpen)) {
         openList = null
@@ -237,6 +258,19 @@ fun SavedScreen(
         )
         return
     }
+    val editing = open?.takeIf { editingListUri == it.uri }
+    if (editing != null && onUpdateList != null) {
+        EditCollectionPage(
+            list = editing,
+            state = state,
+            onSave = { revision ->
+                onUpdateList(editing, revision)
+                editingListUri = null
+            },
+            onClose = { editingListUri = null },
+        )
+        return
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
@@ -298,6 +332,11 @@ fun SavedScreen(
                             )
                         }
                     }
+                    if (open != null && onUpdateList != null && (open.kept == Kept.Phone || state.signedIn)) {
+                        IconButton(onClick = { editingListUri = open.uri }) {
+                            Icon(AppIcons.Edit, contentDescription = "Edit collection")
+                        }
+                    }
                     if (open != null && onDeleteList != null && (open.kept == Kept.Phone || state.signedIn)) {
                         IconButton(onClick = { confirmDeleteUri = open.uri }) {
                             Icon(AppIcons.Delete, contentDescription = "Delete collection")
@@ -316,6 +355,7 @@ fun SavedScreen(
                         padding,
                         onOpen,
                         onRemoveFromList = onRemoveFromList,
+                        onShowOnMap = onShowOnMap,
                     )
                 }
 
@@ -387,7 +427,7 @@ internal const val ROW_LINES = 2
  * At 200 % font it breaks after the kind, and on two lines the street that tells two Coops apart
  * was the part cut off.
  */
-private const val SUMMARY_LINES = 3
+internal const val SUMMARY_LINES = 3
 
 /**
  * The Bookmarks page: one row for the bookmarks (how many, how many still wait to be sent), then the
@@ -519,10 +559,12 @@ private fun CollectionPage(
     padding: PaddingValues,
     onOpen: (place: String, name: String?) -> Unit,
     onRemoveFromList: ((place: String, name: String?, list: OwnList) -> Unit)? = null,
+    onShowOnMap: ((list: OwnList) -> Unit)? = null,
 ) {
     val names = list.items.associateWith { list.names[it] ?: state.names[it] }
     val entriesToTellApart = rowsToTellApart(list.items.map { RowText(it, names[it], state.summaries[it]) })
     val canRemove = onRemoveFromList != null && (list.kept == Kept.Phone || state.signedIn)
+    val canShowOnMap = onShowOnMap != null && list.items.any { collectionPoint(it, list, state) != null }
     LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "about") {
@@ -532,6 +574,16 @@ private fun CollectionPage(
             ) {
                 list.description?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                 CollectionFacts(list)
+                if (canShowOnMap) {
+                    FilledTonalButton(
+                        onClick = { onShowOnMap(list) },
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    ) {
+                        LabelIcon(AppIcons.Place)
+                        Spacer(Modifier.width(Space.sm))
+                        Text("Show on map")
+                    }
+                }
             }
         }
         if (list.items.isEmpty()) {
@@ -547,9 +599,27 @@ private fun CollectionPage(
                         entriesToTellApart
                 }
             val line = savedLine(summary, where)
+            val note = list.notes[place]
             ListItem(
                 headlineContent = { Text(name ?: placeText(place), maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
-                supportingContent = line?.let { { Text(it, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis) } },
+                supportingContent =
+                    if (line != null || note != null) {
+                        {
+                            Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                                if (line != null) Text(line, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis)
+                                if (note != null) {
+                                    Text(
+                                        note,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = NOTE_PREVIEW_LINES,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 leadingContent = { Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                 trailingContent =
                     if (canRemove) {

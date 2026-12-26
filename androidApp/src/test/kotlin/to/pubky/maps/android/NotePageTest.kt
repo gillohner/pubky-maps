@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTextReplacement
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -184,6 +185,52 @@ class NotePageTest {
         controller = NoteController(notes, CoroutineScope(Dispatchers.Unconfined))
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText(noAnswer).assertExists()
+    }
+
+    @Test
+    fun aNoteRetriedAfterUnreachableAndRestoredAfterSameFailureCanStillBeSent() {
+        val notes = FakeNotes(NoteAnswer.Unreachable)
+        var controller = NoteController(notes, CoroutineScope(Dispatchers.Unconfined))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { PubkyMapsTheme { NoteRoute(controller, schober, onClose = {}) } }
+        compose.onNodeWithText("What is wrong or missing?").performTextInput("Closed for good.")
+        val unreachable = "Not sent: no server could be reached. Check your connection and send it again."
+        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithText(unreachable).assertExists()
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.onNodeWithText(unreachable).assertExists()
+        controller = NoteController(notes, CoroutineScope(Dispatchers.Unconfined))
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("No answer in time", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Closed for good.").assertExists()
+        compose.onNodeWithText("Send").assertIsEnabled()
+        assertEquals(2, notes.sent.size)
+    }
+
+    @Test
+    fun aNoteRetriedAsyncAndConflatedBeforeNextFrameCanStillBeSentAfterRestore() {
+        val dispatcher = StandardTestDispatcher()
+        val notes = FakeNotes(NoteAnswer.Unreachable)
+        var controller = NoteController(notes, CoroutineScope(dispatcher))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { PubkyMapsTheme { NoteRoute(controller, schober, onClose = {}) } }
+        compose.onNodeWithText("What is wrong or missing?").performTextInput("Closed for good.")
+        val unreachable = "Not sent: no server could be reached. Check your connection and send it again."
+        compose.onNodeWithText("Send").performClick()
+        dispatcher.scheduler.runCurrent()
+        compose.onNodeWithText(unreachable).assertExists()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        dispatcher.scheduler.runCurrent()
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText(unreachable).assertExists()
+        controller = NoteController(notes, CoroutineScope(dispatcher))
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("No answer in time", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Closed for good.").assertExists()
+        compose.onNodeWithText("Send").assertIsEnabled()
+        assertEquals(2, notes.sent.size)
     }
 
     /** Answers each note with the next of [answers]. */

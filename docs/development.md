@@ -122,7 +122,7 @@ Every CI run also uploads the debug APK as an artifact (`pubky-maps-debug-apk`).
 | Screenshot tests (Roborazzi) | `androidApp/src/test` | Screens |
 | Emulator tests | `scripts/ci/` | The real map, links, search, place pages, offline maps, sign-in, Synonym blocked, updates |
 | Frame timing | `baselineprofile/` (`FrameTimingBenchmark`), `scripts/ci/frame-timing.sh` | How long the frames of the app's main paths take on the shrunk build |
-| Rust tests | `core/` | The core and `map-links`; see the core READMEs |
+| Rust tests | `core/` | The core, `map-links` and `maps-specs`; see the core READMEs |
 
 Recorded server answers for search and place pages are in `shared/src/commonTest/fixtures/`,
 refreshed by `scripts/search/record-fixtures.py` and `scripts/place/record-fixtures.py`.
@@ -157,9 +157,13 @@ The rules for screenshots are in [AGENTS.md](../AGENTS.md#screenshot-rule).
 
 ## Emulator tests in CI
 
-The `emulator-smoke` job of `.github/workflows/android.yml` runs, in order
-(`scripts/ci/emulator-suite.sh`): the smoke test, the sign-in probe, the links, search, place,
-Pubky places and offline tests. Separate jobs run the Synonym-blocked test, the region-pack test
+The `emulator-smoke` job of `.github/workflows/android.yml` runs the smoke suite as three parallel
+parts (`smoke-offline`: smoke test and offline maps; `search-place`: search and place page;
+`sign-in-pois`: sign-in probe, map links and Pubky places) via
+`scripts/ci/emulator-suite.sh --part <part>`, uploading `emulator-smoke-<part>-api35`.
+Running `bash scripts/ci/emulator-suite.sh <apk> <out dir>` locally with no `--part` runs all seven
+scripts in order. `scripts/ci/emulator-smoke-check.py` (build job) fails if any suite script is
+in no matrix part or in two parts. Separate jobs run the Synonym-blocked test, the region-pack test
 and the update probe.
 
 Before its first emulator step, each job that starts the emulator (also `release.yml`'s check of the
@@ -210,13 +214,14 @@ check them against a fake adb).
 
 ### Smoke test (`scripts/ci/emulator-smoke.sh`)
 
-- Before installing or starting the app, `scripts/ci/emulator-smoke.sh` waits up to 120 s (via
-  `scripts/ci/tile_hosts_wait.py`) until `tiles.openfreemap.org` and `tiles.versatiles.org` keep
+- Before installing or starting the app, `scripts/ci/emulator-smoke.sh` (and `scripts/ci/emulator-suite.sh`
+  for the `search-place` and `sign-in-pois` parts, which also draw live map tiles) waits up to 120 s
+  (via `scripts/ci/tile_hosts_wait.py`) until `tiles.openfreemap.org` and `tiles.versatiles.org` keep
   resolving on the phone for 10 s. When they do not, with `--boot-again-without-network` (passed
   through `scripts/ci/emulator-suite.sh` in `android.yml`'s `emulator-smoke` job) it saves
-  `logcat.txt`, warns with the Wi-Fi state, writes `network=missing` to `$GITHUB_OUTPUT`, and ends
-  without starting the app; `emulator-suite.sh` then ends 0 before the rest of the suite so the
-  workflow runs the suite once more on a new boot (which runs without the flag and fails naming the
+  `logcat.txt` (or `<boot>-dns-logcat.txt`), warns with the Wi-Fi state, writes `network=missing` to
+  `$GITHUB_OUTPUT`, and ends without running the part's tests; `emulator-suite.sh` ends 0 so the
+  workflow runs that part once more on a new boot (which runs without the flag and fails naming the
   missing network if DNS still fails; checked by `scripts/ci/emulator-smoke-check.py`).
 - The map draws, Settings opens, back returns.
 - After a map link moved the map to Zürich, the next start opens it there.
@@ -484,8 +489,12 @@ and fails on one that blames our code.
 ## Frame timing in CI
 
 The `frame-timing` job of `.github/workflows/android.yml` measures how long the app's frames take
-on its main paths, and fails when a path got slower than its gate. It runs when the app, the core,
-CI or the benchmark changed.
+on its main paths, and fails when a path got slower than its gate. It starts after `changes` (when
+the app, the core, CI or `baselineprofile/` changed) without waiting for `build`, restoring
+`main`'s Gradle cache (which holds `downloadDependencies`), and runs as two parallel parts:
+`baselined` (all six baselined paths together on one runner so runner-speed scaling has the other
+baselined paths) and `reported` (the paths without a baseline). Running
+`bash scripts/ci/frame-timing.sh <out dir>` locally runs every path.
 
 ### What runs
 
@@ -524,13 +533,15 @@ times on the API 35 emulator, with animations on:
 - **The settings.** `run-as` cannot write into a build that is not debuggable. Before each start the
   benchmark sends one broadcast to `BenchmarkSetupReceiver`, which exists only in the
   `benchmarkRelease` source set (`androidApp/src/benchmarkRelease/`). It writes the settings file
-  (the server lists) and the map's last view (Zürich) from the broadcast's extras; the benchmark
-  then stops the process, so the start reads them.
+  (the server lists and metric distance units) and the map's last view (Zürich) from the
+  broadcast's extras; the benchmark then stops the process, so the start reads them.
 
 `scripts/ci/frame-timing.sh` starts the servers and the GPS, runs
-`./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest` for `FrameTimingBenchmark`
-only, and hands the result file to `scripts/ci/frame_timing.py`. The helpers it shares with the
-generator and `StartupBenchmark` are in `baselineprofile/.../StartSteps.kt`.
+`./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest` for the selected
+`FrameTimingBenchmark` paths (all of `FrameTimingBenchmark` when `--part` is omitted), and hands
+the result file to `scripts/ci/frame_timing.py` with `--expect` so missing paths (including paths
+without a baseline) fail with exit 2. The helpers it shares with the generator and `StartupBenchmark`
+are in `baselineprofile/.../StartSteps.kt`.
 
 Both `frame-timing` (on the `benchmarkRelease` APK) and `update-apks` (on `old.apk`) fail if any
 method in the shrunk APK uses more than 256 registers (`scripts/ci/dex-registers.py`, checked by
@@ -545,8 +556,8 @@ longest frame and the frame count per path into the job summary, beside the path
 each path's live raster layer count (`style.layers.count { it.type == "raster" }`) and MapLibre's own
 `MapEvent.FrameRendered` statistics across the measured iterations (`frames`, `renderingTime` P50/P90/P99/Max,
 `encodingTime` P50/P90/P99, `drawCallCount` P50/Max). The
-result file (`benchmarkData.json`), the fixture servers' request logs and the test report are in the
-artifact `frame-timing-api35`.
+result file (`benchmarkData.json`), the fixture servers' request logs and the test report are in each
+part's artifact (`frame-timing-baselined-api35`, `frame-timing-reported-api35`).
 
 - **Baseline.** `scripts/ci/frame-timing-baseline.json` holds, per path, the median P50, P90 and P99
   of five runs of one commit of main (today main 9cf7d141 for all paths except `mapPan`; the script takes three at least), the
@@ -562,7 +573,9 @@ artifact `frame-timing-api35`.
   `cfbd3b1e`, `315ab504`, `76f49871` and `98dea019`, when the path dropped from ~520 to ~126
   frames), each divided by its runner's speed against the other paths' present baseline. To record it again after a slice that changed a path, run
   the job on one commit five times ("Re-run" on the `frame-timing` job of main's run, or of
-  a branch's run whose app code is main's), download each run's `benchmarkData.json` and run
+  a branch's run whose app code is main's), download each run's `benchmarkData.json` (artifact
+  `frame-timing-baselined-api35`; a path that gets its first baseline moves into `baselined_paths` of
+  `scripts/ci/frame-timing.sh` first, so it is recorded on one runner with the others) and run
   `python3 -I scripts/ci/frame_timing.py --baseline <run 1> ... <run 5>`; for one path, copy
   its entry into the baseline file.
 - **Gate.** A path's P99 is at most 32 ms (two frames of a 60 Hz screen) plus its baseline's P99
@@ -616,7 +629,9 @@ artifact `frame-timing-api35`.
 The paths find the app's controls by their texts and labels ("Search", "Directions", "Start",
 "Show my location", …), as the emulator tests do: a change that renames or moves one changes its
 path in `FrameTimingBenchmark` in the same pull request. `scripts/ci/frame-timing-check.py` checks
-`frame_timing.py` and the GPS replay on made-up results.
+`frame_timing.py` and the GPS replay on made-up results, and fails in the `build` job if any
+`@Test` path of `FrameTimingBenchmark` is in no part or in two parts, or if a baselined path is
+not in `baselined`.
 
 ## CI behaviour
 

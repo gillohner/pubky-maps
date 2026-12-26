@@ -73,6 +73,8 @@ class CollectionOtherLinksTest {
                     onCreateList = { _, _, _ -> },
                     onRemoveFromList = { _, _, _ -> },
                     onDeleteList = {},
+                    onShowOnMap = {},
+                    onUpdateList = { _, _ -> },
                 )
             }
         }
@@ -149,4 +151,8 @@ class CollectionOtherLinksTest {
     @Test
     @Config(qualifiers = "w1280dp-h800dp-night")
     fun openTabletDark() = captureOpen("write-saved-collection-open-tablet-dark")
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp", fontScale = 2f)
+    fun openPhoneLargeFontLight() = captureOpen("write-saved-collection-open-large-font-phone-light")
 }

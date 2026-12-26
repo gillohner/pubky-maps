@@ -23,6 +23,7 @@ class NotePageTest {
         assertEquals(SeenSend.Sent, NoteSend.Sent.seen())
         assertEquals(SeenSend.Waiting, NoteSend.Waiting.seen())
         assertNull(NoteSend.NotSent(NoteAnswer.Unreachable).seen())
+        assertNull(NoteSend.NotSent(NoteAnswer.Failed).seen())
         assertNull(NoteSend.NotSent(NoteAnswer.Refused("Bad text")).seen())
     }
 }
