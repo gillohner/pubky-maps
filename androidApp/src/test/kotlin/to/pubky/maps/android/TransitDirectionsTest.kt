@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -285,7 +286,13 @@ class TransitDirectionsTest {
 
         compose.onNodeWithText("IR70").assertIsDisplayed()
         compose.onNodeWithText("From Luzern · Pl.\u00A03").assertIsDisplayed()
-        compose.onNodeWithText("1st Low · 2nd Med").assertIsDisplayed()
+        compose.onNodeWithTag("transit-card-occupancy", useUnmergedTree = true).assertIsDisplayed()
+        val cardNode =
+            compose
+                .onNode(hasContentDescription("Occupancy: 1st class low, 2nd class medium", substring = true))
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(1, cardNode.config[SemanticsProperties.ContentDescription].size)
         compose.onNodeWithText("Walk 5 min (350 m)").assertIsDisplayed()
 
         // Tap second trip card
@@ -2076,6 +2083,123 @@ class TransitDirectionsTest {
         assertTrue(
             "Ride track (${trackBounds.bottom}) must cover unclipped stops toggle (${toggleBounds.bottom})",
             trackBounds.bottom >= toggleBounds.bottom,
+        )
+    }
+
+    @Test
+    fun tripListShowsOccupancyIconOnlyWhenMediumOrHighAndHidesText() {
+        val base = samplePlan()
+        val lowOnly =
+            base.itineraries[1].copy(
+                id = "t2-low",
+                occupancy = TransitOccupancy(firstClass = 1, secondClass = 1),
+            )
+        val plan = base.copy(itineraries = listOf(base.itineraries[0], lowOnly))
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(transitUi(status = RouteStatus.TransitFound(plan)), stop = SheetStop.Half)
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("1st Low · 2nd Med").assertDoesNotExist()
+        compose.onNodeWithText("1st Low · 2nd Low").assertDoesNotExist()
+        compose.onNodeWithTag("transit-card-occupancy", useUnmergedTree = true).assertIsDisplayed()
+        val medCard =
+            compose
+                .onNode(hasContentDescription("Occupancy: 1st class low, 2nd class medium", substring = true))
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(1, medCard.config[SemanticsProperties.ContentDescription].size)
+        compose
+            .onNode(hasContentDescription("Occupancy: 1st class low, 2nd class low", substring = true))
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun transitPreviewPagerReadsOccupancyOnceAndShowsIcon() {
+        val base = samplePlan()
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(transitUi(status = RouteStatus.TransitFound(base)), stop = SheetStop.Lowest)
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onAllNodesWithTag("transit-card-occupancy", useUnmergedTree = true)[0].assertIsDisplayed()
+        val pagerNodes =
+            compose
+                .onAllNodes(hasContentDescription("Occupancy: 1st class low, 2nd class medium", substring = true))
+                .fetchSemanticsNodes()
+        assertTrue(pagerNodes.isNotEmpty())
+        pagerNodes.forEach { node ->
+            assertEquals(1, node.config[SemanticsProperties.ContentDescription].size)
+        }
+    }
+
+    @Test
+    fun tripPageWalkAndTransferTextAlignToStartInRtl() {
+        val base = samplePlan()
+        val t1 = base.itineraries.first()
+        val walk2 =
+            t1.legs
+                .first()
+                .copy(
+                    from = TransitStopPoint("Zürich HB", zurich, timeZoneId = "Europe/Zurich"),
+                    to = TransitStopPoint("Zürich, Bahnhofquai/HB", zurich, timeZoneId = "Europe/Zurich"),
+                    durationSeconds = 180,
+                    distanceMeters = 190.0,
+                )
+        val tram4 =
+            t1.legs[1].copy(
+                mode = TransitLegMode.Tram,
+                routeShortName = "Tram 4",
+                from =
+                    TransitStopPoint(
+                        "Zürich, Bahnhofquai/HB",
+                        zurich,
+                        track = "Bahnhofquai",
+                        time = Instant.parse("2026-12-25T20:56:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Kunsthaus",
+                        RouteFixtures.kunsthaus,
+                        time = Instant.parse("2026-12-25T21:03:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 420,
+            )
+        val trip = t1.copy(legs = listOf(t1.legs[0], t1.legs[1], walk2, tram4))
+        val plan = TransitPlan(listOf(trip), server = "https://api.transitous.org")
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(status = RouteStatus.TransitFound(plan, tripPageOpen = true)),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        assertAlignedToRtlRightStart("Walk 5 min (350 m) to Luzern")
+        assertAlignedToRtlRightStart("5 min change · 3 min walk (190 m)")
+    }
+
+    private fun assertAlignedToRtlRightStart(text: String) {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        assertTrue("Expected text layout for '$text'", layouts.isNotEmpty())
+        val layout = layouts.first()
+        assertTrue(
+            "Expected '$text' aligned to right start in RTL (left=${layout.getLineLeft(
+                0,
+            )} right=${layout.getLineRight(0)} width=${layout.size.width})",
+            layout.getLineRight(0) >= layout.size.width - 2f && layout.getLineLeft(0) > 20f,
         )
     }
 }

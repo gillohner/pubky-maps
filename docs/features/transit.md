@@ -20,14 +20,14 @@ a chosen start to any place.
 - On a phone, the sheet opens halfway up when trips arrive so you can read the trip list and see the
   selected trip on the map together. Dragging the sheet down shows one swipeable trip card over the
   bottom edge so most of the map stays in view.
-- Each trip card shows planned door-to-door start and arrival times in the stop's local time zone
+- Each box-free trip row shows planned door-to-door start and arrival times in the stop's local time zone
   (including initial and trailing walks so the times match the duration and **Arrive by** shows
   when you reach the destination, with a day label when on another day or departing an hour or more
   later, matching the trip header across midnight with `"Sun 00:15"`), real-time delay in red,
   duration and number of changes, coloured line badges, walking time to the stop, boarding platform
-  (`Stop C` for bus/tram/ferry, `Pl. 11` for trains) and 1st/2nd class occupancy where known. Fields
-  that a feed does not provide (such as platforms outside Switzerland/Germany or occupancy outside
-  Switzerland) are left out.
+  (`Stop C` for bus/tram/ferry, `Pl. 11` for trains) and a small people icon when 1st or 2nd class
+  occupancy is medium or high (read aloud in full by TalkBack). Fields that a feed does not provide
+  (such as platforms outside Switzerland/Germany or occupancy outside Switzerland) are left out.
 - The selected trip is drawn on the map with dashed walking legs, transit legs in each line's own
   colour (lightened in dark mode for contrast) over a light or dark casing, small circles for
   intermediate stops and larger rings for boarding, alighting and transfer stops.
