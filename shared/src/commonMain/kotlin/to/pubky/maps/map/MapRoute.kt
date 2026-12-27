@@ -980,11 +980,21 @@ private fun MapRouteSessionAndOverlays(
 
     val mapSearch =
         if (search != null && searchState != null) {
-            rememberMapSearch(search, searchState, recents, mapState, moves, map.locationState, links.onClosePlace, writes.onOpenSaved)
-                .copy(
-                    // Places from the offline maps are the map's own data: its credits name them.
-                    credits = searchCredits(servers, searchState),
-                )
+            rememberMapSearch(
+                search,
+                searchState,
+                recents,
+                mapState,
+                moves,
+                map.locationState,
+                links.onClosePlace,
+                writes.onOpenSaved,
+                map.poiTiles.base?.hasCategorySources()
+                    ?: if (mapState.style.baseStyle == BaseStyle.Empty) false else null,
+            ).copy(
+                // Places from the offline maps are the map's own data: its credits name them.
+                credits = searchCredits(servers, searchState),
+            )
         } else {
             null
         }
@@ -1576,6 +1586,7 @@ private fun rememberMapSearch(
     locationState: LocationState,
     onCloseLinkedPlace: () -> Unit,
     onOpenSaved: (() -> Unit)?,
+    hasPoiSources: Boolean? = null,
 ): MapSearch {
     val controller = search.controller
 
@@ -1610,7 +1621,7 @@ private fun rememberMapSearch(
     }
 
     // The places a search for a kind of place marks in the area searched, listed under its results.
-    ListCategoryMarks(controller, state, mapState)
+    ListCategoryMarks(controller, state, mapState, hasPoiSources = hasPoiSources)
 
     val userLocation = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
     val actions =

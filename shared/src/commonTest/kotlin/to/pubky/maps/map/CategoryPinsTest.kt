@@ -193,4 +193,48 @@ class CategoryPinsTest {
             assertEquals(listOf(listOf(cafe)), got)
             assertTrue(reads.isEmpty())
         }
+
+    @Test
+    fun aStyleWithoutPoiSourcesEmitsEmptyMarksAtOnceWithoutQueryingTheMap() =
+        runTest {
+            val idle = Channel<Unit>(Channel.UNLIMITED)
+            var readCalls = 0
+            val got =
+                categoryMarkReads(idle.receiveAsFlow(), hasPoiSources = false) {
+                    readCalls += 1
+                    emptyList()
+                }.toList()
+            assertEquals(listOf(emptyList<SearchResult>()), got)
+            assertEquals(0, readCalls)
+
+            val transportOnly =
+                PoiBase(
+                    sources = listOf(PoiSource(source = "openmaptiles", sourceLayer = "public_transport")),
+                    font = null,
+                    styleUrl = null,
+                    placeNames = null,
+                )
+            assertFalse(transportOnly.hasCategorySources())
+            val withPoi =
+                transportOnly.copy(
+                    sources = transportOnly.sources + PoiSource(source = "openmaptiles", sourceLayer = "poi"),
+                )
+            assertTrue(withPoi.hasCategorySources())
+        }
+
+    @Test
+    fun initialEmptyReadBeforeIdleDoesNotSettleUntilIdleConfirms() =
+        runTest {
+            val idle = Channel<Unit>(Channel.UNLIMITED)
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            // Initial onStart read returns empty before the newly mounted layer rendered a frame -> ignored.
+            // First idle returns the rendered cafe; second idle confirms empty.
+            val reads = ArrayDeque(listOf(emptyList(), listOf(cafe), emptyList()))
+            repeat(2) { idle.send(Unit) }
+            idle.close()
+            val got = categoryMarkReads(idle.receiveAsFlow()) { reads.removeFirst() }.toList()
+            assertEquals(listOf(listOf(cafe), emptyList()), got)
+            assertTrue(reads.isEmpty())
+        }
 }

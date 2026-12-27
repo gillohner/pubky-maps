@@ -268,13 +268,17 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   badges.
 - The list has only the places in the area searched, as if **This area** were picked, once it has
   one there: a result in view or a badge. The chips show when that leaves places elsewhere out, or
-  when far matches were omitted for **Everywhere**. With nothing in the area, the list has the
-  nearby places elsewhere and the map goes to them; they stay listed when a slower answer or a
-  badge then finds one in the area.
+  when far matches were omitted for **Everywhere**. While the map's badges in the area have not
+  been read yet, or once **This area** has a badge in view, the map does not zoom out to places
+  elsewhere. With nothing in the area once the map's badges have been read, the list has the nearby
+  places elsewhere and the map goes to them; they stay listed when a slower answer or a badge then
+  finds one in the area.
 - Unpicking **This area** lists those elsewhere too until the text is searched again (also with
   **Search this area**). **Everywhere**, or **This area** tapped, holds as any pick does.
-- The badges in the area searched are also in the list, after the results there (before
-  "Elsewhere" when the list has results elsewhere), nearest the middle of the map first, up to 30.
+- The badges in the area searched are also in the list, after the close or Pubky-referenced results
+  there (non-Pubky Photon matches farther than 500 m from the searched centre are ordered by distance
+  with the badges so closer badges come first, and before "Elsewhere" when the list has results
+  elsewhere), nearest the middle of the map first, up to 30.
   They have no address, as the tiles give none. **Everywhere** lists only the results.
 - The list gains the badges the map draws as it fits the results, until it lists 30, and keeps
   them when you move the map or pick a place; **Search this area** lists the new view's.

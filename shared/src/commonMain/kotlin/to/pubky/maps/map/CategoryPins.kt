@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
@@ -47,6 +48,11 @@ internal const val CATEGORY_LAYER_PREFIX = "search-category-"
 
 /** Smaller than a result's pin (24 x 30 dp), as Google Maps' dots for the places beyond its list. */
 private val CategoryPinSize = DpSize(18.dp, 18.dp)
+
+private val CATEGORY_SOURCE_LAYERS = setOf("poi", "pois")
+
+/** True when this style's POI sources include a layer [CategoryPins] can query for category badges. */
+internal fun PoiBase.hasCategorySources(): Boolean = sources.any { it.sourceLayer in CATEGORY_SOURCE_LAYERS }
 
 /**
  * The style filter of the base map's points of interest of [category] in the source layer
@@ -232,29 +238,45 @@ internal fun ListCategoryMarks(
     controller: SearchController,
     state: SearchState,
     mapState: MapState,
+    hasPoiSources: Boolean? = null,
 ) {
     val reading =
         state
             .takeIf { it.categoryOnMap != null && it.mode == SearchMode.Results && it.resultsAreCurrent }
             ?.markedArea
             ?.let { Triple(state.resultsQuery, state.results, Pair(it, state.categoryOnMap)) }
-    LaunchedEffect(controller, mapState, reading) {
+    LaunchedEffect(controller, mapState, reading, hasPoiSources) {
         val query = reading?.first ?: return@LaunchedEffect
         val category = reading.third.second
-        categoryMarkReads(mapState.events.filter { it == MapEvent.Idle }.map { }) { mapState.categoryMarks(category) }
+        categoryMarkReads(
+            idle = mapState.events.filter { it == MapEvent.Idle }.map { },
+            hasPoiSources = hasPoiSources,
+        ) { mapState.categoryMarks(category) }
             .collect { controller.mapMarked(query, it) }
     }
 }
 
 /**
- * The marks [read] gives at once and each time the map is next [idle] (its marks drawn), leaving out
- * the reads that could not tell (null: no layer of the marks yet, or the style changing), which
- * would otherwise empty the list for a moment.
+ * The marks [read] gives at once (when already drawn) and each time the map is next [idle] (its
+ * marks drawn), leaving out reads that could not tell (null: no layer of the marks yet, or the
+ * style changing), which would otherwise empty the list for a moment. An initial `onStart` read
+ * that returns empty is ignored until [idle] confirms the newly mounted layer really drew nothing;
+ * when [hasPoiSources] is false (a style with no base category POI sources or no loaded style),
+ * emits an empty list at once so [SearchState.marksRead] settles.
  */
 internal fun categoryMarkReads(
     idle: Flow<Unit>,
+    hasPoiSources: Boolean? = null,
     read: suspend () -> List<SearchResult>?,
-): Flow<List<SearchResult>> = idle.onStart { emit(Unit) }.mapNotNull { read() }
+): Flow<List<SearchResult>> =
+    if (hasPoiSources == false) {
+        flowOf(emptyList())
+    } else {
+        idle
+            .map { true }
+            .onStart { emit(false) }
+            .mapNotNull { fromIdle -> read()?.takeIf { fromIdle || it.isNotEmpty() } }
+    }
 
 /**
  * The places the marks of a category search drawn in view stand for ([categoryPinResult]); null while

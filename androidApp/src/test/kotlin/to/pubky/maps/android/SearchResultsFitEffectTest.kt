@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -375,8 +376,13 @@ class SearchResultsFitEffectTest {
         assertNull(controller.state.value.resultsToFit)
         assertEquals(0, fits.size)
 
-        // Overpass finishes empty: results list itself did not change, yet resultsToFit becomes non-null.
+        // Overpass finishes empty: still waits for marksRead before fitting Elsewhere, then fits once empty marks arrive.
         overpassGate.complete(SourceAnswer.Answered(emptyList(), "o"))
+        scope.advanceUntilIdle()
+        compose.waitForIdle()
+        assertEquals(0, fits.size)
+
+        scope.launch { controller.mapMarked("cafe", emptyList()) }
         scope.advanceUntilIdle()
         compose.waitUntil(5_000L) { fits.size == 1 }
 
@@ -697,5 +703,100 @@ class SearchResultsFitEffectTest {
         fitRelease.complete(Unit)
         compose.waitUntil(5_000L) { fits.single().completed }
         assertEquals(1, fits.size)
+    }
+
+    @Test
+    fun categorySearchWithOverpassDownWaitsForMarksReadAndNeverFitsElsewhereWhenMarksAreInView() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ): SourceAnswer<List<PhotonPlace>> =
+                    SourceAnswer.Answered(
+                        if (within == null) listOf(offscreenCafe) else emptyList(),
+                        "ph",
+                    )
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(items = emptyList()), "p")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+            }
+        val controller =
+            SearchController(
+                search,
+                InMemoryRecentSearchStore(),
+                scope,
+                debounce = ZERO,
+                io = UnconfinedTestDispatcher(dispatcher.scheduler),
+            )
+        val fits = mutableListOf<RecordedFit>()
+
+        compose.setContent {
+            val state by controller.state.collectAsState()
+            SearchResultsFitEffect(
+                state = state,
+                onFitted = controller::resultsFitted,
+                searchArea = { oldTown },
+                viewportSize = { DpSize(412.dp, 915.dp) },
+                fitBounds = { box, size ->
+                    fits += RecordedFit(box, size, completed = true)
+                },
+            )
+        }
+        compose.waitForIdle()
+
+        controller.onQueryChange("cafe", oldTown)
+        controller.submit(oldTown)
+        scope.advanceUntilIdle()
+        compose.waitForIdle()
+
+        // Overpass failed and Photon returned off-screen results, but marksRead is still false.
+        assertFalse(controller.state.value.marksRead)
+        assertEquals(0, fits.size)
+
+        // mapMarked finds a tile badge in view -> listedScope becomes ThisArea, never zooms out to Elsewhere.
+        val inViewMark =
+            SearchResult(
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9901",
+                    name = "Tile Café",
+                    point = GeoPoint(47.3721, 8.5441),
+                    osm = OsmId(OsmType.Node, 9901),
+                    source = PlaceSource.Map,
+                ),
+                inView = true,
+            )
+        scope.launch { controller.mapMarked("cafe", listOf(inViewMark)) }
+        scope.advanceUntilIdle()
+        compose.waitForIdle()
+        assertEquals(SearchScope.ThisArea, controller.state.value.listedScope)
+        assertNull(controller.state.value.resultsToFit)
+        assertEquals(0, fits.size)
+
+        // A second category search with empty marks in view fits Elsewhere once marksRead becomes true.
+        controller.startEditing()
+        controller.onQueryChange("bakery", oldTown)
+        controller.submit(oldTown)
+        scope.advanceUntilIdle()
+        compose.waitForIdle()
+        assertEquals(0, fits.size)
+
+        scope.launch { controller.mapMarked("bakery", emptyList()) }
+        scope.advanceUntilIdle()
+        compose.waitUntil(5_000L) { fits.size == 1 }
+        assertEquals("bakery", controller.state.value.fittedQuery)
     }
 }

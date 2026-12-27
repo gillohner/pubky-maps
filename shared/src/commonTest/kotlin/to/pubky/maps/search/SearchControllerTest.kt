@@ -2140,7 +2140,7 @@ class SearchControllerTest {
             advanceUntilIdle()
             c.setScope(SearchScope.AreaFirst)
             assertTrue(c.state.value.offersScope)
-            // A new text searched with every result elsewhere: no pick, no chips, and its fit moves the map.
+            // A new text searched with every result elsewhere: no pick, no chips, and its fit moves the map once marks are read.
             c.startEditing()
             c.onQueryChange("cafe", bern)
             c.submit(bern)
@@ -2150,6 +2150,7 @@ class SearchControllerTest {
                     .all { it.inView == false },
             )
             assertFalse(c.state.value.offersScope)
+            c.mapMarked("cafe", emptyList())
             assertNotNull(c.state.value.resultsToFit)
             // The same text searched again later is a new search too: a chip tapped for it, another text, it again.
             c.resultsFitted("cafe")
@@ -2312,6 +2313,8 @@ class SearchControllerTest {
 
             advanceUntilIdle()
             assertNotNull(c.state.value.resultsToFit)
+            c.mapMarked("cafe", emptyList())
+            assertNotNull(c.state.value.resultsToFit)
         }
 
     @Test
@@ -2454,15 +2457,16 @@ class SearchControllerTest {
             c.submit(small)
             advanceUntilIdle()
             val results = c.state.value.results
-            // Nothing in the area to list: the places elsewhere are, and the fit goes to them.
+            // Nothing in the area to list from servers, and marks have not been read yet: wait before fitting Elsewhere.
             assertTrue(results.isNotEmpty() && results.all { it.inView == false })
             assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
             assertEquals(results, c.state.value.listed)
             assertFalse(c.state.value.offersScope)
-            assertNotNull(c.state.value.resultsToFit)
+            assertNull(c.state.value.resultsToFit)
             c.mapMarked("cafe", listOf(nearMark))
-            // "This area" now lists the café the map marks there, alone, and the chips offer the others.
+            // "This area" now lists the café the map marks there, alone, and the chips offer the others without zooming out.
             assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertNull(c.state.value.resultsToFit)
             assertEquals(listOf(nearMark), c.state.value.listed)
             assertTrue(c.state.value.offersScope)
             assertEquals(listOf(null), resultGroups(c.state.value.listed, c.state.value.listedScope).map { it.title })
@@ -2603,6 +2607,7 @@ class SearchControllerTest {
             c.onQueryChange("cafe", small)
             c.submit(small)
             advanceTimeBy(300 + 201)
+            c.mapMarked("cafe", emptyList())
             assertNotNull(c.state.value.resultsToFit)
             c.resultsFitted("cafe")
             advanceUntilIdle()
@@ -4528,5 +4533,240 @@ class SearchControllerTest {
             } finally {
                 registerTestSearchAssets()
             }
+        }
+
+    @Test
+    fun categorySearchDoesNotFitElsewhereBeforeMarksReadOrWhenMarkedHasInViewPlaces() =
+        runTest {
+            val zocalo = GeoPoint(19.4326, -99.1332)
+            val zocaloView = GeoBox(west = -99.140, south = 19.426, east = -99.126, north = 19.439)
+            val zocaloArea = SearchArea(centre = zocalo, zoom = 15.0, halfDiagonalMeters = 1_000.0, view = zocaloView)
+            val offscreenPhoton =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 8101),
+                    name = "Farmacias Farmapronto",
+                    point = GeoPoint(19.4100, -99.1500),
+                    osmKey = "amenity",
+                    osmValue = "pharmacy",
+                    type = "house",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = null,
+                    state = null,
+                    country = "Mexico",
+                    rank = 0,
+                )
+            val inViewMark =
+                SearchResult(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/8102",
+                        name = "Gom",
+                        point = GeoPoint(19.4320, -99.1340),
+                        osm = OsmId(OsmType.Node, 8102),
+                        source = PlaceSource.Map,
+                        category = "Pharmacy",
+                    ),
+                    kind = PlaceKind.Pharmacy,
+                    inView = true,
+                )
+            search.overpassResult = SourceAnswer.Unreachable
+            search.photonPlaces = listOf(offscreenPhoton)
+            search.viewDown = true
+            search.pinakesEmpty = true
+            val c = controller()
+
+            c.startEditing()
+            c.onQueryChange("pharmacy", zocaloArea)
+            c.submit(zocaloArea)
+            advanceUntilIdle()
+
+            // Before mapMarked reports marksRead, resultsToFit must not jump to Elsewhere results.
+            assertFalse(c.state.value.marksRead)
+            assertNull(c.state.value.resultsToFit)
+
+            // When mapMarked reports an in-view tile POI, listedScope becomes ThisArea and resultsToFit stays null.
+            c.mapMarked("pharmacy", listOf(inViewMark))
+            val withMark = c.state.value
+            assertTrue(withMark.marksRead)
+            assertEquals(SearchScope.ThisArea, withMark.listedScope)
+            assertNull(withMark.resultsToFit)
+            assertFalse(withMark.fittedElsewhere)
+            assertEquals(listOf("Gom"), withMark.listed.map { it.place.title })
+
+            // Tapping Everywhere after marksRead keeps the map where it is and lists Elsewhere.
+            c.setScope(SearchScope.Everywhere)
+            assertEquals("pharmacy", c.state.value.fittedQuery)
+            assertNull(c.state.value.resultsToFit)
+            assertEquals(
+                listOf("Farmacias Farmapronto"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // With no marks in view (emptyList) and no in-view results, resultsToFit frames Elsewhere once marksRead is true.
+            search.photonPlaces = listOf(offscreenPhoton.copy(name = "Panadería Sur", osmKey = "shop", osmValue = "bakery"))
+            c.close()
+            c.startEditing()
+            c.onQueryChange("bakery", zocaloArea)
+            c.submit(zocaloArea)
+            advanceUntilIdle()
+            assertNull(c.state.value.resultsToFit)
+            // Panning while waiting for marksRead must not suddenly trigger an Elsewhere auto-fit.
+            c.mapMovedByUser()
+            assertNull(c.state.value.resultsToFit)
+            c.close()
+            c.startEditing()
+            c.onQueryChange("bakery", zocaloArea)
+            c.submit(zocaloArea)
+            advanceUntilIdle()
+            assertNull(c.state.value.resultsToFit)
+            c.mapMarked("bakery", emptyList())
+            assertTrue(c.state.value.marksRead)
+            assertNotNull(c.state.value.resultsToFit)
+        }
+
+    @Test
+    fun farPhotonResultsRankAfterCloserCategoryMarksWhileNearAndPubkyStayFirst() =
+        runTest {
+            val centre = GeoPoint(19.4326, -99.1332)
+            val wideView = GeoBox(west = -99.160, south = 19.410, east = -99.106, north = 19.455)
+            val wideArea = SearchArea(centre = centre, zoom = 14.0, halfDiagonalMeters = 3_000.0, view = wideView)
+            val closePhoton =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 8201),
+                    name = "Farmacia Centro",
+                    point = GeoPoint(19.4342, -99.1332), // ~180 m
+                    osmKey = "amenity",
+                    osmValue = "pharmacy",
+                    type = "house",
+                    street = "Calle Tacuba",
+                    houseNumber = "12",
+                    postcode = null,
+                    city = "Ciudad de México",
+                    state = null,
+                    country = "Mexico",
+                    rank = 0,
+                )
+            val farPhoton =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 8202),
+                    name = "Farmacias Farmapronto",
+                    point = GeoPoint(19.4182, -99.1332), // ~1.6 km (1 mi)
+                    osmKey = "amenity",
+                    osmValue = "pharmacy",
+                    type = "house",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = null,
+                    state = null,
+                    country = "Mexico",
+                    rank = 1,
+                )
+            val pubkyPharmacy =
+                PinakesPlace(
+                    uri = "https://www.openstreetmap.org/node/8203",
+                    name = "Farmacia Pubky",
+                    point = GeoPoint(19.4218, -99.1332), // ~1.2 km, onPubky = true
+                    type = "Pharmacy",
+                    osm = OsmId(OsmType.Node, 8203),
+                    collections = 2,
+                    rank = 0,
+                )
+            val elsewherePhoton =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 8206),
+                    name = "Farmacia Lejana",
+                    point = GeoPoint(19.3900, -99.1332), // ~4.7 km, outside wideView
+                    osmKey = "amenity",
+                    osmValue = "pharmacy",
+                    type = "house",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = null,
+                    state = null,
+                    country = "Mexico",
+                    rank = 2,
+                )
+            val closerMark =
+                SearchResult(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/8204",
+                        name = "Gom",
+                        point = GeoPoint(19.4268, -99.1332), // ~645 m (0.4 mi)
+                        osm = OsmId(OsmType.Node, 8204),
+                        source = PlaceSource.Map,
+                        category = "Pharmacy",
+                    ),
+                    kind = PlaceKind.Pharmacy,
+                    inView = true,
+                )
+            val fartherMark =
+                SearchResult(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/8205",
+                        name = "Farmacia Sur",
+                        point = GeoPoint(19.4146, -99.1332), // ~2.0 km
+                        osm = OsmId(OsmType.Node, 8205),
+                        source = PlaceSource.Map,
+                        category = "Pharmacy",
+                    ),
+                    kind = PlaceKind.Pharmacy,
+                    inView = true,
+                )
+            search.overpassResult = SourceAnswer.Unreachable
+            search.photonPlaces = listOf(closePhoton, farPhoton, elsewherePhoton)
+            search.viewDown = true
+            search.pinakesCards = listOf(pubkyPharmacy)
+            val c = controller()
+
+            c.startEditing()
+            c.onQueryChange("pharmacy", wideArea)
+            c.submit(wideArea)
+            advanceUntilIdle()
+            c.mapMarked("pharmacy", listOf(fartherMark, closerMark))
+
+            val expectedInViewOrder =
+                listOf(
+                    "Farmacia Centro",
+                    "Farmacia Pubky",
+                    "Gom",
+                    "Farmacias Farmapronto",
+                    "Farmacia Sur",
+                )
+            assertEquals(
+                expectedInViewOrder,
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Panning the map nulls markedArea, yet keeps the same centre-based order without jumping.
+            c.mapMovedByUser()
+            assertEquals(
+                expectedInViewOrder,
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Applying a filter after panning keeps markedCentre so tile marks stay ordered against far Photon results.
+            c.setTypeFilter(SearchTypeFilter.Places)
+            advanceUntilIdle()
+            assertEquals(
+                expectedInViewOrder,
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            c.setTypeFilter(null)
+            advanceUntilIdle()
+
+            // Unpicking This area keeps Elsewhere after all in-view rows and tile marks.
+            c.setScope(SearchScope.AreaFirst)
+            assertEquals(
+                expectedInViewOrder + "Farmacia Lejana",
+                c.state.value.listed
+                    .map { it.place.title },
+            )
         }
 }
