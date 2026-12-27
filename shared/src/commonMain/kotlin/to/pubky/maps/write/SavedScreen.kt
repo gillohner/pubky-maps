@@ -31,6 +31,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -1002,35 +1003,38 @@ private fun BookmarksSelectionBar(
     onRemove: (() -> Unit)?,
 ) {
     Surface(tonalElevation = 3.dp) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-        ) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                verticalArrangement = Arrangement.spacedBy(Space.xs),
-                modifier =
-                    Modifier
-                        .widthIn(max = PageWidth)
-                        .fillMaxWidth()
-                        .padding(horizontal = Space.lg, vertical = Space.sm),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
             ) {
-                if (onAddToCollection != null) {
-                    FilledTonalButton(onClick = onAddToCollection, enabled = enabled) {
-                        LabelIcon(AppIcons.AddToList)
-                        Spacer(Modifier.width(Space.xs))
-                        Text("Add to collection")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                    verticalArrangement = Arrangement.spacedBy(Space.xs),
+                    modifier =
+                        Modifier
+                            .widthIn(max = PageWidth)
+                            .fillMaxWidth()
+                            .padding(horizontal = Space.lg, vertical = Space.sm),
+                ) {
+                    if (onAddToCollection != null) {
+                        FilledTonalButton(onClick = onAddToCollection, enabled = enabled) {
+                            LabelIcon(AppIcons.AddToList)
+                            Spacer(Modifier.width(Space.xs))
+                            Text("Add to collection")
+                        }
                     }
-                }
-                if (onRemove != null) {
-                    OutlinedButton(
-                        onClick = onRemove,
-                        enabled = enabled,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) {
-                        LabelIcon(AppIcons.Delete)
-                        Spacer(Modifier.width(Space.xs))
-                        Text("Remove")
+                    if (onRemove != null) {
+                        OutlinedButton(
+                            onClick = onRemove,
+                            enabled = enabled,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            LabelIcon(AppIcons.Delete)
+                            Spacer(Modifier.width(Space.xs))
+                            Text("Remove")
+                        }
                     }
                 }
             }

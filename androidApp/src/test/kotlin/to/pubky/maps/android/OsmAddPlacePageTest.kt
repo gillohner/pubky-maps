@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -506,13 +507,16 @@ class OsmAddPlacePageTest {
 
         compose.onNodeWithText("Bakery").performClick()
         nameField().performTextReplacement("Nord Bakery")
+        compose.onNodeWithContentDescription("Close").assertExists()
         compose.onNodeWithText("Review").assertIsEnabled().performClick()
         compose.onNodeWithText("Send").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("Nearby matches on OpenStreetMap").assertExists()
         compose.onNodeWithText("Send").assertIsNotEnabled()
-        compose.onNodeWithText("Edit changes").performScrollTo().performClick()
+        compose.onNodeWithText("Edit changes").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("Already on OpenStreetMap nearby").assertExists()
