@@ -41,7 +41,7 @@ class BaselineProfileGenerator {
             // "You" or "You, update ready".
             waitFor(By.descStartsWith("You"), "no You button").click()
             waitFor(By.descStartsWith("Settings"), "You did not open").click()
-            waitFor(By.text("What is stored online"), "Settings did not open")
+            waitFor(By.text("Theme"), "Settings did not open")
             device.pressBack()
             waitFor(By.text("You"), "back from Settings did not return to You")
             device.pressBack()
