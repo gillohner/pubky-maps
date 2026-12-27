@@ -268,7 +268,7 @@ planning fades out under them; when it ends they slide out again and route plann
 
 ### Adding and skipping stops while guiding
 
-- Tapping **Search** over the guidance bar to add a stop along the remaining route. It opens on seven
+- Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on seven
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
   **Groceries**) without opening the keyboard first, plus a search bar with voice input where
   supported. Inside the Netherlands, **Charging** results also enrich connector summaries and show
