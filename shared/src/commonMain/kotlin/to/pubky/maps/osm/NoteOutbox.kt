@@ -1,8 +1,8 @@
 package to.pubky.maps.osm
 
 import app.cash.sqldelight.db.SqlDriver
-import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.osm.db.NoteOutboxDatabase
+import to.pubky.maps.search.geoPointOrNull
 
 /** Lifecycle state of a queued map note in `waiting_note`. */
 enum class WaitingNoteStatus(
@@ -92,36 +92,24 @@ class SqlNoteOutbox(
 
     override fun waiting(): List<WaitingNote> =
         queries
-            .waitingNotes {
-                id,
-                lat,
-                lon,
-                name,
-                osm,
-                body,
-                writtenAt,
-                onItsWay,
-                signedIn,
-                serverUrl,
-                userId,
-                signInId,
-                status,
-                errorReason,
-                ->
+            .waitingNotes()
+            .executeAsList()
+            .mapNotNull { row ->
+                val point = geoPointOrNull(row.lat, row.lon) ?: return@mapNotNull null
                 WaitingNote(
-                    id = id,
-                    target = NoteTarget(GeoPoint(lat, lon), name, osm?.let(::osmIdOfRouteText)),
-                    text = body,
-                    writtenAt = writtenAt,
-                    onItsWay = onItsWay != 0L,
-                    signedIn = signedIn != 0L,
-                    serverUrl = serverUrl,
-                    userId = userId,
-                    signInId = signInId,
-                    status = WaitingNoteStatus.fromDb(status),
-                    errorReason = errorReason,
+                    id = row.id,
+                    target = NoteTarget(point, row.name, row.osm?.let(::osmIdOfRouteText)),
+                    text = row.body,
+                    writtenAt = row.written_at,
+                    onItsWay = row.on_its_way != 0L,
+                    signedIn = row.signed_in != 0L,
+                    serverUrl = row.server_url,
+                    userId = row.user_id,
+                    signInId = row.sign_in_id,
+                    status = WaitingNoteStatus.fromDb(row.status),
+                    errorReason = row.error_reason,
                 )
-            }.executeAsList()
+            }
 
     override fun put(note: WaitingNote) {
         queries.putWaitingNote(

@@ -1479,4 +1479,46 @@ class OsmEditsTest {
                 )
             assertEquals(OsmEditAnswer.Failed, cs500Edits.submitCreate(target, tags, "Add Café Luna", surveyed = false))
         }
+
+    @Test
+    fun parseOsmNearbyMapJsonSkipsMalformedElementsAndOutOfRangeCoordinates() {
+        val origin = GeoPoint(47.3722, 8.5446)
+        assertNull(parseOsmNearbyMapJson("""{"elements":null}""", origin))
+        assertNull(parseOsmNearbyMapJson("""{"elements":{}}""", origin))
+
+        val mixed =
+            """
+            {
+              "version": "0.6",
+              "elements": [
+                {"type":"node","id":1,"lat":999.0,"lon":8.5446,"tags":{"name":"Bad Lat","amenity":"cafe"}},
+                {"type":"node","id":{"bad":1},"lat":47.3722,"lon":8.5446,"tags":{"name":"Bad Id","amenity":"cafe"}},
+                {"type":"node","id":2,"lat":"not-a-num","lon":8.5446,"tags":{"name":"NaN Lat","amenity":"cafe"}},
+                {"type":"node","id":3,"lat":47.3722,"lon":8.5446,"visible":"not-bool","tags":{"name":"Café Luna","amenity":"cafe"}}
+              ]
+            }
+            """.trimIndent()
+        val parsed = parseOsmNearbyMapJson(mixed, origin)!!
+        assertEquals(listOf(OsmId(OsmType.Node, 3)), parsed.map { it.osm })
+    }
+
+    @Test
+    fun parseOsmElementJsonRejectsMalformedTypesAndOutOfRangeNodeCoordinates() {
+        val nodeId = OsmId(OsmType.Node, 42)
+        assertNull(parseOsmElementJson(nodeId, """{"elements":null}"""))
+        assertNull(parseOsmElementJson(nodeId, """{"elements":["bad"]}"""))
+        assertNull(parseOsmElementJson(nodeId, """{"elements":[{"version":{},"visible":true}]}"""))
+        assertNull(
+            parseOsmElementJson(
+                nodeId,
+                """{"elements":[{"type":"node","id":42,"version":2,"lat":999.0,"lon":8.5446,"visible":true}]}""",
+            ),
+        )
+        assertNull(
+            parseOsmElementJson(
+                nodeId,
+                """{"elements":[{"type":"node","id":42,"version":2,"lat":"NaN","lon":"8.5446","visible":true}]}""",
+            ),
+        )
+    }
 }

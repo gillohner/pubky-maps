@@ -15,8 +15,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okio.ByteString.Companion.encodeUtf8
 import to.pubky.maps.config.ServerDefaults
@@ -269,16 +267,15 @@ class HttpOsmAuthClient(
                 val body = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
                 val userObj =
                     runCatching {
-                        osmAuthJson.parseToJsonElement(body).jsonObject["user"]?.jsonObject
+                        (osmAuthJson.parseToJsonElement(body) as? JsonObject)?.get("user") as? JsonObject
                     }.getOrNull() ?: return@getLimited OsmUserResult.Failed
                 val displayName =
-                    userObj["display_name"]
-                        ?.jsonPrimitive
+                    (userObj["display_name"] as? JsonPrimitive)
                         ?.contentOrNull
                         ?.trim()
                         ?.ifEmpty { null }
                         ?: return@getLimited OsmUserResult.Failed
-                val id = userObj["id"]?.jsonPrimitive?.longOrNull
+                val id = (userObj["id"] as? JsonPrimitive)?.longOrNull
                 OsmUserResult.User(OsmUser(id = id, displayName = displayName))
             }
         } catch (e: CancellationException) {

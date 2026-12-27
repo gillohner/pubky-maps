@@ -23,9 +23,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.links.GeoPoint
@@ -41,6 +38,7 @@ import to.pubky.maps.search.OsmPlaceCategory
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -639,7 +637,7 @@ internal fun parseOsmNearbyMapJson(
     maxDistanceMeters: Double = 60.0,
 ): List<OsmNearbyPlace>? {
     val root = runCatching { osmEditJson.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
-    val elements = root["elements"]?.jsonArray ?: return null
+    val elements = root["elements"] as? JsonArray ?: return null
 
     val nodePoints = HashMap<Long, GeoPoint>()
     val wayCenters = HashMap<Long, GeoPoint>()
@@ -649,20 +647,21 @@ internal fun parseOsmNearbyMapJson(
         val el = raw as? JsonObject ?: continue
         parsedObjects += el
         val type = (el["type"] as? JsonPrimitive)?.contentOrNull
-        val visible = el["visible"]?.jsonPrimitive?.booleanOrNull ?: true
+        val visible = (el["visible"] as? JsonPrimitive)?.booleanOrNull ?: true
         if (type == "node" && visible) {
-            val id = el["id"]?.jsonPrimitive?.longOrNull ?: continue
-            val lat = el["lat"]?.jsonPrimitive?.doubleOrNull ?: continue
-            val lon = el["lon"]?.jsonPrimitive?.doubleOrNull ?: continue
-            nodePoints[id] = GeoPoint(lat, lon)
+            val id = (el["id"] as? JsonPrimitive)?.longOrNull ?: continue
+            val lat = (el["lat"] as? JsonPrimitive)?.doubleOrNull ?: continue
+            val lon = (el["lon"] as? JsonPrimitive)?.doubleOrNull ?: continue
+            val point = geoPointOrNull(lat, lon) ?: continue
+            nodePoints[id] = point
         }
     }
 
     for (el in parsedObjects) {
         val type = (el["type"] as? JsonPrimitive)?.contentOrNull
-        val visible = el["visible"]?.jsonPrimitive?.booleanOrNull ?: true
+        val visible = (el["visible"] as? JsonPrimitive)?.booleanOrNull ?: true
         if (type == "way" && visible) {
-            val id = el["id"]?.jsonPrimitive?.longOrNull ?: continue
+            val id = (el["id"] as? JsonPrimitive)?.longOrNull ?: continue
             val rawNodes = el["nodes"] as? JsonArray ?: continue
             var latSum = 0.0
             var lonSum = 0.0
@@ -674,13 +673,15 @@ internal fun parseOsmNearbyMapJson(
                 lonSum += pt.lon
                 count++
             }
-            if (count > 0) wayCenters[id] = GeoPoint(latSum / count, lonSum / count)
+            if (count > 0) {
+                geoPointOrNull(latSum / count, lonSum / count)?.let { wayCenters[id] = it }
+            }
         }
     }
 
     val places = mutableListOf<OsmNearbyPlace>()
     for (el in parsedObjects) {
-        val visible = el["visible"]?.jsonPrimitive?.booleanOrNull ?: true
+        val visible = (el["visible"] as? JsonPrimitive)?.booleanOrNull ?: true
         if (!visible) continue
         val typeName = (el["type"] as? JsonPrimitive)?.contentOrNull ?: continue
         val osmType =
@@ -690,7 +691,7 @@ internal fun parseOsmNearbyMapJson(
                 "relation" -> OsmType.Relation
                 else -> continue
             }
-        val id = el["id"]?.jsonPrimitive?.longOrNull ?: continue
+        val id = (el["id"] as? JsonPrimitive)?.longOrNull ?: continue
         val tags =
             (el["tags"] as? JsonObject)
                 ?.entries
@@ -735,7 +736,7 @@ internal fun parseOsmNearbyMapJson(
                             count++
                         }
                     }
-                    if (count > 0) GeoPoint(latSum / count, lonSum / count) else null
+                    if (count > 0) geoPointOrNull(latSum / count, lonSum / count) else null
                 }
             } ?: continue
 
@@ -826,10 +827,10 @@ internal fun parseOsmElementJson(
     body: String,
 ): OsmElementSnapshot? {
     val root = runCatching { osmEditJson.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
-    val elements = root["elements"]?.jsonArray ?: return null
-    val el = elements.firstOrNull()?.jsonObject ?: return null
-    val version = el["version"]?.jsonPrimitive?.longOrNull ?: return null
-    val visible = el["visible"]?.jsonPrimitive?.booleanOrNull ?: true
+    val elements = root["elements"] as? JsonArray ?: return null
+    val el = elements.firstOrNull() as? JsonObject ?: return null
+    val version = (el["version"] as? JsonPrimitive)?.longOrNull ?: return null
+    val visible = (el["visible"] as? JsonPrimitive)?.booleanOrNull ?: true
     val tags =
         (el["tags"] as? JsonObject)
             ?.entries
@@ -841,8 +842,13 @@ internal fun parseOsmElementJson(
     }
     return when (osm.type) {
         OsmType.Node -> {
-            val latText = (el["lat"] as? JsonPrimitive)?.contentOrNull ?: return null
-            val lonText = (el["lon"] as? JsonPrimitive)?.contentOrNull ?: return null
+            val latPrim = el["lat"] as? JsonPrimitive ?: return null
+            val lonPrim = el["lon"] as? JsonPrimitive ?: return null
+            val lat = latPrim.doubleOrNull ?: return null
+            val lon = lonPrim.doubleOrNull ?: return null
+            geoPointOrNull(lat, lon) ?: return null
+            val latText = latPrim.contentOrNull ?: return null
+            val lonText = lonPrim.contentOrNull ?: return null
             OsmElementSnapshot(osm, version, visible, latText = latText, lonText = lonText, tags = tags)
         }
 
