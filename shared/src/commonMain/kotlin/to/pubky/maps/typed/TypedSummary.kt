@@ -3,6 +3,8 @@ package to.pubky.maps.typed
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedKind
+import to.pubky.maps.write.factLinkTitle
+import to.pubky.maps.write.factLinkUrl
 
 /** One condition line: the newest post about [about] (`key=value`), current until [expiresAt] or past after it. */
 data class ConditionLine(
@@ -30,10 +32,23 @@ data class RatingLine(
     val count: Int,
 )
 
-/** The newest facts per OSM tag key and the newest notes (at most three). */
+/** One validated link from a `facts` typed post, with its [author]. */
+data class FactLinkLine(
+    val key: String,
+    val url: String,
+    val author: String,
+)
+
+/**
+ * The newest facts per OSM tag key, validated link rows with their author, the viewer's own fact
+ * tags (the only typed-post source allowed to fill quick-action and Look-it-up links), and the
+ * newest notes (at most three).
+ */
 data class FactsLine(
     val tags: Map<String, String>,
     val notes: List<String>,
+    val links: List<FactLinkLine> = emptyList(),
+    val ownTags: Map<String, String> = emptyMap(),
 )
 
 /** A species found here: the newest find of [scientificName] (or [embed]) and how many finds of it there are. */
@@ -62,13 +77,15 @@ data class TypedSummary(
  * - conditions: the newest per `about`, current ones first; one past its expiry is past, never current;
  * - paid: the newest payment (worked or refused) and how many posts say so (Nexus' [counts] when it knows more);
  * - rating: the average of each person's newest rating in stars (half stars divided by 2), so one person counts once;
- * - facts: the newest value per tag key (newest per person and place first) and the newest notes;
+ * - facts: the newest value per tag key (a person's later post adds to their earlier ones), validated
+ *   link rows with their author, the [viewer]'s own tags, and each person's newest note;
  * - found: one line per species (by `embed` when set, else scientific name), newest find first.
  */
 fun summarize(
     posts: List<TypedPostView>,
     now: Long,
     counts: TypedCounts = emptyMap(),
+    viewer: String? = null,
 ): TypedSummary {
     val newest = posts.sortedByDescending { it.createdAt }
     val conditions =
@@ -91,20 +108,35 @@ fun summarize(
     val factsPosts =
         newest
             .mapNotNull { post -> (post.content as? TypedContent.Facts)?.let { post.author to it } }
-            .distinctBy { it.first }
-            .map { it.second }
     val facts =
         factsPosts.takeIf { it.isNotEmpty() }?.let { all ->
             val merged = LinkedHashMap<String, String>()
-            for (item in all) {
+            val links = mutableListOf<FactLinkLine>()
+            val ownTags = LinkedHashMap<String, String>()
+            for ((author, item) in all) {
                 for ((k, v) in item.tags) {
-                    if (k !in merged) merged[k] = v
+                    val isLink = factLinkTitle(k) != null
+                    val linkUrl = if (isLink) factLinkUrl(k, v) else null
+                    if (isLink && linkUrl == null) continue
+                    if (k !in merged) {
+                        merged[k] = v
+                        if (linkUrl != null) links += FactLinkLine(key = k, url = linkUrl, author = author)
+                    }
+                    if (viewer != null && author == viewer && k !in ownTags) {
+                        ownTags[k] = v
+                    }
                 }
             }
-            FactsLine(
-                tags = merged,
-                notes = all.mapNotNull { it.note }.take(3),
-            )
+            val notes =
+                all
+                    .distinctBy { (author, _) -> author }
+                    .mapNotNull { (_, item) -> item.note }
+                    .take(3)
+            if (merged.isEmpty() && notes.isEmpty()) {
+                null
+            } else {
+                FactsLine(tags = merged, notes = notes, links = links, ownTags = ownTags)
+            }
         }
     val found =
         newest

@@ -92,7 +92,8 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
 - Designs for work in progress: [Redesign](docs/design/redesign.md),
   [Offline regions](docs/design/offline-regions.md),
   [Overture places](docs/design/overture-places.md),
-  [Transit map](docs/design/transit-map.md).
+  [Transit map](docs/design/transit-map.md),
+  [Low emission zones and tolls](docs/design/low-emission-zones-and-tolls.md).
 - [Data sources and attribution](docs/data-sources.md)
 - [AGENTS.md](AGENTS.md): rules for every change. [CONTRIBUTING.md](CONTRIBUTING.md): how to
   contribute.

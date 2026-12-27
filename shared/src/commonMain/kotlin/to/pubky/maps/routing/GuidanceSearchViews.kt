@@ -2,8 +2,10 @@ package to.pubky.maps.routing
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,11 +15,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +51,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.fuelSummaryText
 import to.pubky.maps.place.OpeningSchedule
 import to.pubky.maps.place.openingLine
 import to.pubky.maps.place.placeDetailsSummaryText
@@ -53,8 +60,10 @@ import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.search.icon
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
@@ -209,10 +218,53 @@ fun GuidanceSearchOverlay(
                         modifier = Modifier.padding(horizontal = Space.xs, vertical = Space.sm),
                     )
                 } else {
+                    if (state.availableFuelGrades.isNotEmpty()) {
+                        var gradeMenuOpen by remember { mutableStateOf(false) }
+                        Spacer(Modifier.height(Space.xs))
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = Space.xs),
+                            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        ) {
+                            item(key = "along-fuel:cheapest") {
+                                FilterChip(
+                                    selected = state.sortByCheapest,
+                                    onClick = ui.onToggleCheapestFuel,
+                                    label = { Text("Cheapest") },
+                                    leadingIcon = if (state.sortByCheapest) ({ LabelIcon(AppIcons.Check) }) else null,
+                                )
+                            }
+                            if (state.availableFuelGrades.size > 1) {
+                                item(key = "along-fuel:grade") {
+                                    Box {
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { gradeMenuOpen = true },
+                                            label = { Text(state.activeFuelGrade?.label ?: "Fuel") },
+                                            trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                                        )
+                                        AppDropdownMenu(expanded = gradeMenuOpen, onDismissRequest = { gradeMenuOpen = false }) {
+                                            for (grade in state.availableFuelGrades) {
+                                                val selected = grade == state.activeFuelGrade
+                                                DropdownMenuItem(
+                                                    text = { Text(grade.label) },
+                                                    leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
+                                                    onClick = {
+                                                        gradeMenuOpen = false
+                                                        ui.onFuelGradeChange(grade)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(Space.sm))
                     LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 360.dp)) {
                         items(state.results, key = { it.result.place.uri }) { item ->
-                            AlongRouteResultRow(item, ui.now) { ui.onPickPlace(item) }
+                            AlongRouteResultRow(item, ui.now, state.activeFuelGrade) { ui.onPickPlace(item) }
                             HorizontalDivider()
                         }
                     }
@@ -260,6 +312,7 @@ private fun AlongRouteCategoryTile(
 private fun AlongRouteResultRow(
     item: AlongRoutePlace,
     now: to.pubky.maps.place.PlaceClock?,
+    preferredFuelGrade: FuelGrade? = null,
     onClick: () -> Unit,
 ) {
     val place = item.result.place
@@ -277,6 +330,12 @@ private fun AlongRouteResultRow(
         }
     val aheadLabel = "${formatDistance(item.alongMeters, unit)} ahead"
     val largeFont = LocalDensity.current.fontScale >= 1.5f
+    val rowFuelPrices = item.fuelPrices ?: item.result.fuelPrices
+    val nowEpochSec = now?.now?.epochSeconds ?: rowFuelPrices?.meta?.fetchedAt ?: 0L
+    val fuelSummary =
+        remember(rowFuelPrices, preferredFuelGrade, nowEpochSec) {
+            rowFuelPrices?.let { fuelSummaryText(it, preferredFuelGrade, nowEpochSec) }
+        }
     val detailText =
         listOfNotNull(
             place.category?.takeIf { it.isNotBlank() && it != place.title },
@@ -287,6 +346,7 @@ private fun AlongRouteResultRow(
                 item.result.isMotorhomePlace,
                 item.result.osmDetails,
                 includeMissingPlug = place.askedPlugs || place.facts.keys.any { it == "amenity" || it.startsWith("socket:") },
+                includeFuels = fuelSummary == null,
             ),
             place.address?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
@@ -313,6 +373,15 @@ private fun AlongRouteResultRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (fuelSummary != null) {
+                Text(
+                    fuelSummary,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (detailText.isNotEmpty() || opening != null) {
                 val line =
                     buildAnnotatedString {

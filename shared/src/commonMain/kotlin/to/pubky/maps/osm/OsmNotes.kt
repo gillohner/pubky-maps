@@ -48,7 +48,7 @@ fun osmIdOfRouteText(text: String): OsmId? {
     val parts = text.split("/")
     if (parts.size != 2) return null
     val type = OsmType.entries.firstOrNull { it.name == parts[0] } ?: return null
-    return parts[1].toLongOrNull()?.let { OsmId(type, it) }
+    return parts[1].toLongOrNull()?.takeIf { it > 0L }?.let { OsmId(type, it) }
 }
 
 /** What the OpenStreetMap API servers answered for one note. */

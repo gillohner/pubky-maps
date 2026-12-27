@@ -151,16 +151,26 @@ visit() {
 
 # Swipes the page up until a node labelled $1 is on screen and clear of the bottom edge (the gesture
 # bar); prints its centre. $2 lowers that edge for a page's last row, which the list cannot scroll
-# further up than just over the navigation bar (its centre near y 2180 to 2240).
+# further up than just over the navigation bar (its centre near y 2180 to 2240). A row that a swipe
+# threw up behind the page's top bar (it ends near y 231) is still in the dump, but a tap there falls
+# on the bar: a slow swipe, which does not fling, brings it down again.
 scroll_to() {
-    local xy dump limit=${2:-1900}
-    for _ in $(seq 1 8); do
+    local xy y dump limit=${2:-1900}
+    for _ in $(seq 1 12); do
         dump=$(dump_ui scroll) || exit 1
-        if xy=$(centre_of "$dump" "$1") && [ "${xy#* }" -lt "$limit" ]; then
-            echo "$xy"
-            return 0
+        if xy=$(centre_of "$dump" "$1"); then
+            y=${xy#* }
+            if [ "$y" -ge 280 ] && [ "$y" -lt "$limit" ]; then
+                echo "$xy"
+                return 0
+            fi
+            if [ "$y" -lt 280 ]; then
+                adb shell input swipe 540 900 540 1400 1000
+                sleep 1
+                continue
+            fi
         fi
-        adb shell input swipe 540 1800 540 1000 300
+        adb shell input swipe 540 1800 540 1000 600
         sleep 1
     done
     return 1

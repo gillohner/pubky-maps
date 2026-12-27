@@ -224,4 +224,54 @@ class TypedPostsTest {
             TypedDraft.Found("Cantharellus cibarius", "Chanterelle", 12, where = FoundWhere.Place).summary(),
         )
     }
+
+    @Test
+    fun factLinksNormalizeValidateAndFormatWithoutManglingUnderscores() {
+        assertEquals("https://cafe.example", normalizeFactLink(FactLinkKind.Website, "cafe.example"))
+        assertEquals("https://cafe.example/menu_2026", normalizeFactLink(FactLinkKind.Menu, "https://cafe.example/menu_2026"))
+        assertEquals("https://book.cafe.example", normalizeFactLink(FactLinkKind.Booking, "book.cafe.example"))
+        assertEquals("https://www.instagram.com/cafe_zurich/", normalizeFactLink(FactLinkKind.Instagram, "@cafe_zurich"))
+        assertEquals("https://www.facebook.com/cafe_zurich", normalizeFactLink(FactLinkKind.Facebook, "cafe_zurich"))
+        assertEquals(
+            "https://www.tripadvisor.com/Restaurant_Review-g188113.html",
+            normalizeFactLink(FactLinkKind.Tripadvisor, "https://www.tripadvisor.com/Restaurant_Review-g188113.html"),
+        )
+
+        assertNull(normalizeFactLink(FactLinkKind.Website, "javascript:alert(1)"))
+        assertNull(normalizeFactLink(FactLinkKind.Tripadvisor, "https://example.com/place"))
+        assertEquals("Enter a valid website address", factLinkError(FactLinkKind.Website, "tel:12345"))
+        assertEquals("Enter an Instagram link or @handle", factLinkError(FactLinkKind.Instagram, "https://example.com/a"))
+        assertEquals("Enter a Tripadvisor link", factLinkError(FactLinkKind.Tripadvisor, "https://example.com/a"))
+        val tooLong = "https://example.com/" + "a".repeat(TypedLimits.TAG_VALUE_MAX)
+        assertNull(normalizeFactLink(FactLinkKind.Website, tooLong))
+        assertEquals("Too long (max ${TypedLimits.TAG_VALUE_MAX} characters)", factLinkError(FactLinkKind.Website, tooLong))
+
+        assertEquals("Website: cafe.example", formatFactTag("website", "https://cafe.example"))
+        assertEquals("Menu: cafe.example/menu_2026", formatFactTag("website:menu", "https://cafe.example/menu_2026"))
+        assertEquals("Instagram: www.instagram.com/cafe_zurich", formatFactTag("contact:instagram", "@cafe_zurich"))
+        assertEquals("Facebook: www.facebook.com/cafe_zurich", formatFactTag("contact:facebook", "cafe_zurich"))
+        assertEquals(
+            "Tripadvisor: www.tripadvisor.com/Restaurant_Review-g188113.html",
+            formatFactTag("contact:tripadvisor", "https://www.tripadvisor.com/Restaurant_Review-g188113.html"),
+        )
+        assertNull(factLinkUrl("website", "javascript:alert(1)"))
+
+        val choices = FoundChoices.of("geo:47.37689,8.54169", null)
+        val linkDraft =
+            TypedForm(
+                kind = TypedKind.Facts,
+                factLinkKind = FactLinkKind.Instagram,
+                factLinkValue = "@cafe_zurich",
+            ).draft(choices) as TypedDraft.Facts
+        assertEquals(mapOf("contact:instagram" to "https://www.instagram.com/cafe_zurich/"), linkDraft.tags)
+        assertTrue(linkDraft.canPost())
+        assertNull(
+            TypedForm(
+                kind = TypedKind.Facts,
+                factTags = mapOf("wheelchair" to "yes"),
+                factLinkKind = FactLinkKind.Website,
+                factLinkValue = "javascript:alert(1)",
+            ).draft(choices),
+        )
+    }
 }

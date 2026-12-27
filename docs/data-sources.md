@@ -86,11 +86,22 @@ The app uses only public sources that need no key. Each one is credited where it
   specified per review), read-only when a place page opens and credited in **Reviews from Mangrove**
   and at the bottom of the page.
 - External place lookups (**Look it up on**): Booking.com, Tripadvisor and Google Maps open in your
-  browser or installed app only when tapped (exact links from Pinakes or OpenStreetMap when known,
-  or a search by name and town), with no data fetched from them and no affiliate codes.
+  browser or installed app only when tapped (exact links from Pinakes, OpenStreetMap or your own
+  typed `facts` posts when known, or a search by name and town), with no data fetched from them and
+  no affiliate codes.
 - Foraging forecast: [Open-Meteo](https://open-meteo.com/en/terms) (CC BY 4.0), 14-day rain and
   temperature per 0.1° grid cell while the Foraging layer is on, credited in Map data and on the
   forecast sheet.
+- Fuel prices: whole-country open official feeds built into gzipped JSON per country (`fr`, `es`,
+  `it`, `at`, `pt`, `si`, `hr`) and credited on each station's place page:
+  France [data.economie.gouv.fr / Prix des carburants](https://www.prix-carburants.gouv.fr/)
+  (Etalab Licence Ouverte 2.0), Spain
+  [Ministerio para la Transición Ecológica / Geoportal Gasolineras](https://geoportalgasolineras.es/),
+  Italy [MIMIT Osservaprezzi Carburanti](https://carburanti.mise.gov.it/) (IODL 2.0), Austria
+  [E-Control Spritpreisrechner](https://www.e-control.at/), Portugal
+  [DGEG Preços dos Combustíveis](https://precoscombustiveis.dgeg.gov.pt/), Slovenia
+  [goriva.si / Ministry of the Economy](https://goriva.si/), and Croatia
+  [mzoe-gor.hr](https://mzoe-gor.hr/).
 - Icons: [Material icons](https://github.com/google/material-design-icons) (Apache-2.0).
 
 ## Where credits show

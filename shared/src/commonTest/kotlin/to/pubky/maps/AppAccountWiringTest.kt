@@ -158,5 +158,10 @@ class AppAccountWiringTest {
             controller.signInFirst(target, WriteIntent.AddToList)
             resumeWriteAfterSignIn(controller, { cleared++ }, { popped++ }) { intent, t -> openedDestinations += intent to t }
             assertEquals(listOf(WriteIntent.AddToList to target), openedDestinations)
+
+            // AddLink navigates to WriteDestination with WriteIntent.AddLink.
+            controller.signInFirst(target, WriteIntent.AddLink)
+            resumeWriteAfterSignIn(controller, { cleared++ }, { popped++ }) { intent, t -> openedDestinations += intent to t }
+            assertEquals(listOf(WriteIntent.AddToList to target, WriteIntent.AddLink to target), openedDestinations)
         }
 }

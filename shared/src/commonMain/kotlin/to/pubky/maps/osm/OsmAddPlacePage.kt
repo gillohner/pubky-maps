@@ -168,6 +168,7 @@ fun OsmAddPlacePage(
         place = placeLabel,
         onClose = if (backToFormOnClose) onBackToForm else onClose,
         action = barAction,
+        navigationBack = backToFormOnClose,
     ) {
         when {
             send == OsmEditSend.Sent -> {

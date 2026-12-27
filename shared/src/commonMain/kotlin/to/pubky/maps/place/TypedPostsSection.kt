@@ -1,11 +1,15 @@
 package to.pubky.maps.place
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,10 +23,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.typed.ConditionLine
+import to.pubky.maps.typed.FactLinkLine
 import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPlaceUi
 import to.pubky.maps.typed.TypedPostView
@@ -31,9 +37,12 @@ import to.pubky.maps.typed.toDraftSummary
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.conditionAboutTitle
+import to.pubky.maps.write.factLinkTitle
+import to.pubky.maps.write.factLinkUrl
 import to.pubky.maps.write.formatFactTag
 import to.pubky.maps.write.pendingText
 import to.pubky.maps.write.title
@@ -50,6 +59,8 @@ internal fun TypedPostsSection(
     writes: PlaceWriteActions?,
     typed: TypedPlaceUi?,
     context: PlacePageContext,
+    people: Map<String, PlacePerson> = emptyMap(),
+    onOpenLink: (String) -> Unit = {},
 ) {
     val onAdd = writes?.onTypedPost
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
@@ -59,6 +70,7 @@ internal fun TypedPostsSection(
         actionInset = SectionActionInset,
     )
     val summary = typed?.summary ?: TypedSummary()
+    val viewer = typed?.viewer ?: writes?.viewer
     val waiting =
         writes
             ?.own
@@ -67,7 +79,7 @@ internal fun TypedPostsSection(
             .filter { it.uri == null }
     val mine = typed?.mine.orEmpty()
     when {
-        !summary.isEmpty -> SummaryBlocks(summary, context)
+        !summary.isEmpty -> SummaryBlocks(summary, context, people, viewer, onOpenLink)
         typed?.loading == true -> Line("Reading typed posts…")
         waiting.isEmpty() && mine.isEmpty() -> Line(EMPTY)
     }
@@ -117,6 +129,9 @@ private const val EMPTY =
 private fun SummaryBlocks(
     summary: TypedSummary,
     context: PlacePageContext,
+    people: Map<String, PlacePerson>,
+    viewer: String?,
+    onOpenLink: (String) -> Unit,
 ) {
     if (summary.conditions.isNotEmpty()) {
         Group("Conditions")
@@ -136,10 +151,37 @@ private fun SummaryBlocks(
         Fact("★ $average", count)
     }
     summary.facts?.let { facts ->
-        Group("Facts")
-        val formatted = facts.tags.entries.map { (k, v) -> formatFactTag(k, v) }
-        if (formatted.isNotEmpty()) Fact(formatted.joinToString(" · "), null)
-        facts.notes.forEach { Fact(it, null) }
+        val linkFacts =
+            facts.links.ifEmpty {
+                facts.tags.entries.mapNotNull { (k, v) ->
+                    if (factLinkTitle(k) == null) return@mapNotNull null
+                    val url = factLinkUrl(k, v) ?: return@mapNotNull null
+                    FactLinkLine(k, url, author = "")
+                }
+            }
+        val nonLinkFormatted =
+            facts.tags.entries
+                .filter { (k, _) -> factLinkTitle(k) == null }
+                .map { (k, v) -> formatFactTag(k, v) }
+        if (linkFacts.isNotEmpty() || nonLinkFormatted.isNotEmpty() || facts.notes.isNotEmpty()) {
+            Group("Facts")
+            if (nonLinkFormatted.isNotEmpty()) Fact(nonLinkFormatted.joinToString(" · "), null)
+            linkFacts.forEach { link ->
+                val title = factLinkTitle(link.key) ?: return@forEach
+                val authorLine =
+                    link.author.takeIf { it.isNotEmpty() }?.let { author ->
+                        val name = if (viewer != null && author == viewer) "you" else personName(author, people[author])
+                        "Posted by $name"
+                    }
+                FactLinkRow(
+                    title = title,
+                    url = link.url,
+                    authorLine = authorLine,
+                    onClick = { onOpenLink(link.url) },
+                )
+            }
+            facts.notes.forEach { Fact(it, null) }
+        }
     }
     if (summary.found.isNotEmpty()) {
         Group("Found here")
@@ -230,6 +272,41 @@ private fun Group(title: String) {
 
 /** A group of facts inside the typed posts' section: the list pages' title, closer to its facts. */
 private val GroupPadding = PaddingValues(start = Space.lg, end = Space.lg, top = Space.md, bottom = Space.xs)
+
+@Composable
+private fun FactLinkRow(
+    title: String,
+    url: String,
+    authorLine: String?,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TouchTarget)
+                .clickable(onClickLabel = "Open $title", role = Role.Button, onClick = onClick)
+                .padding(horizontal = Space.lg, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(Space.lg))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "$title: ${webUrlDisplayText(url)}",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (authorLine != null) {
+                Text(
+                    authorLine,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun Fact(

@@ -207,8 +207,17 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   loads or when Pinakes has no card. Charging station searches also offer **Plug** (`Any plug`,
   `CCS`, `Type 2`, `Type 2 cable`, `CHAdeMO`, `Tesla Supercharger`, `Schuko`, `CEE blue`, `Type 1`,
   `CCS1`, `NACS`) and **Min kW** (`Any power`, `11+`, `22+`, `50+`, `100+`, `150+`, `300+ kW`)
-  dropdown chips that filter results
-  and the visible list locally without re-asking Overpass. When a plug or power filter omits
+  filtering and the visible list locally without re-asking Overpass. Petrol station searches (`fuel`) and
+  named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`) also
+  attach official fuel prices off the main thread from a per-country spatial grid, matching
+  OpenStreetMap stations 1-to-1 by distance and brand (without repeating OpenStreetMap fuel grade
+  names underneath the price line while keeping operator/payment facts) and adding
+  unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
+  dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `LPG`, `CNG`, etc.) that re-sort before
+  truncating to the 15-result list without re-matching or extra network requests; prices older than their source's
+  rhythm show `(Old)`, and when every server in the **Fuel prices** list fails and no cache is
+  present, `"Fuel prices are not answering"` appears under the results without blocking the list.
+  When a plug or power filter omits
   stations that lack plug or kW tags in OpenStreetMap, one short line under the list (`"N more
   without plug or power data"`) shows how many were hidden, and tapping it appends them after the
   matching results (empty filter messages appear before `"Pubky places are not answering"` when
@@ -555,6 +564,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `search/SearchCategories.kt`, `search/CategoryPresets.kt`, `search/CountryLanguages.kt`,
   `search/OverpassCategory.kt`, `map/CategoryPins.kt`: kinds of place, multilingual presets, Overpass
   category search, the grid's eight, and their badges.
+- `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`: official European fuel prices per country, distance/brand matching, and cached offline lookup.
 - `search/SearchEvents.kt`: a search for events, its Pinakes ask and the row's time.
 - `search/SearchTags.kt`: `#tag` query parsing and Pinakes `tags=` / `type=` filters.
 - `search/PlaceKind.kt`, `search/KindIcons.kt`: a place's kind and its icon, pin and badge.

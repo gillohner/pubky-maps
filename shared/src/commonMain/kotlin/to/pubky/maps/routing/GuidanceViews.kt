@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteState
@@ -89,6 +90,8 @@ data class GuidanceSearchUi(
     val onSubmitQuery: (String) -> Unit,
     val onPickPlace: (AlongRoutePlace) -> Unit,
     val onVoiceSearch: (() -> Unit)? = null,
+    val onToggleCheapestFuel: () -> Unit = {},
+    val onFuelGradeChange: (FuelGrade) -> Unit = {},
     val now: PlaceClock? = null,
 )
 

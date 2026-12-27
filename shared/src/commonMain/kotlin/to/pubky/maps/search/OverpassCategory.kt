@@ -3,6 +3,7 @@ package to.pubky.maps.search
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import to.pubky.maps.fuel.OsmFuelCandidate
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -288,6 +289,7 @@ internal fun extraDetailKeysFor(category: SearchCategory): List<String> {
             }
         }
         if (hasFuel) {
+            add("brand")
             addAll(OsmDetails.FUEL_TAG_LABELS.map { it.first })
             add("fuel:hgv_diesel")
         }
@@ -517,3 +519,41 @@ private const val RING_LINE = "ring"
 private const val END_LINE = "end"
 
 private fun formatCoord(v: Double): String = ((v * 1_000_000.0).roundToLong() / 1_000_000.0).toString()
+
+private const val NEARBY_OSM_FUEL_METERS = 350.0
+private const val METERS_PER_DEGREE_LAT_FUEL = 111_320.0
+
+/** Queries Overpass for OpenStreetMap fuel stations within 350 m of [point] for 1-to-1 place matching. */
+internal class NearbyOsmFuelLookup(
+    client: HttpClient,
+    fallback: ServerFallback,
+    servers: () -> List<String>,
+) {
+    private val overpass = OverpassCategorySearch(client, fallback, servers)
+    private val category = SearchCategory(tags = listOf(OsmTag("amenity", "fuel")), kind = PlaceKind.Fuel, allowsUnnamed = true)
+
+    suspend fun findNear(point: GeoPoint): List<OsmFuelCandidate> {
+        val dLat = NEARBY_OSM_FUEL_METERS / METERS_PER_DEGREE_LAT_FUEL
+        val cosLat = cos(point.lat * PI / 180.0).coerceAtLeast(0.1)
+        val dLon = NEARBY_OSM_FUEL_METERS / (METERS_PER_DEGREE_LAT_FUEL * cosLat)
+        val box =
+            GeoBox(
+                west = (point.lon - dLon).coerceAtLeast(-180.0),
+                south = (point.lat - dLat).coerceAtLeast(-89.9),
+                east = (point.lon + dLon).coerceAtMost(180.0),
+                north = (point.lat + dLat).coerceAtMost(89.9),
+            )
+        val area = SearchArea(centre = point, zoom = 16.0, halfDiagonalMeters = NEARBY_OSM_FUEL_METERS, view = box)
+        val ans = overpass.search(category, area)
+        val places = (ans as? SourceAnswer.Answered)?.value ?: return emptyList()
+        return places.map {
+            OsmFuelCandidate(
+                key = it.osm?.url ?: "pt:${it.point.lat},${it.point.lon}",
+                point = it.point,
+                name = it.name,
+                brand = it.facts["brand"],
+                operator = it.facts["operator"],
+            )
+        }
+    }
+}

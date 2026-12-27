@@ -404,4 +404,30 @@ class PlaceLookUpTest {
         val onlyTripadvisor = placeLookUpLinks(hotel, setOf(LookUpSite.Tripadvisor))
         assertEquals(listOf(LookUpSite.Tripadvisor), onlyTripadvisor.map { it.site })
     }
+
+    @Test
+    fun typedFactsUpgradeBookingAndTripadvisorToExactMatchesWhenOsmLacksThem() {
+        val hotel =
+            PlacePageState(
+                place = osmPlace(name = "Hotel Limmat", category = "Hotel", address = "Limmatquai 1, 8001 Zürich"),
+                card = card(name = "Hotel Limmat", category = "tourism/hotel"),
+                loading = emptySet(),
+            )
+        val links =
+            placeLookUpLinks(
+                page = hotel,
+                enabledSites = allSites,
+                typedFacts =
+                    mapOf(
+                        "website:booking" to "https://www.booking.com/hotel/ch/limmat.html",
+                        "contact:tripadvisor" to "https://www.tripadvisor.com/Hotel_Review-g188113.html",
+                    ),
+            )
+        val booking = links.first { it.site == LookUpSite.BookingCom }
+        val tripadvisor = links.first { it.site == LookUpSite.Tripadvisor }
+        assertTrue(booking.isExactMatch)
+        assertEquals("https://www.booking.com/hotel/ch/limmat.html", booking.url)
+        assertTrue(tripadvisor.isExactMatch)
+        assertEquals("https://www.tripadvisor.com/Hotel_Review-g188113.html", tripadvisor.url)
+    }
 }

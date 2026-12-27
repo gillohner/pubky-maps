@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import to.pubky.maps.fuel.FuelPriceLookup
+import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.osm.LocalCreatedOsmPlace
@@ -115,6 +117,8 @@ data class PlacePageState(
     val localOsmEdit: LocalOsmEdit? = null,
     /** Optimistic newly created OpenStreetMap place at this pin, shown until the map catches up. */
     val localCreatedOsmPlace: LocalCreatedOsmPlace? = null,
+    /** Live or cached official fuel prices matched to this fuel station (FR, ES, IT, AT, PT, SI, HR). */
+    val fuelPrices: FuelStationPrices? = null,
 ) {
     /** Some part could not be loaded: the page shows saved data, or less. */
     val offline: Boolean get() = failed.isNotEmpty()
@@ -247,6 +251,7 @@ class PlacePageController(
     private val localOsmEdits: StateFlow<Map<OsmId, LocalOsmEdit>>? = null,
     private val onLocalOsmEditCheck: ((OsmId, Map<String, String>?, KeptDetails?) -> Unit)? = null,
     private val localCreatedOsmPlaces: StateFlow<List<LocalCreatedOsmPlace>>? = null,
+    private val fuelPrices: FuelPriceLookup? = null,
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
 
@@ -259,6 +264,8 @@ class PlacePageController(
     private var websiteJob: Job? = null
     private var localEditsJob: Job? = null
     private var localCreatedJob: Job? = null
+    private var fuelJob: Job? = null
+    private var fuelLookupKey: String? = null
 
     /** Per Nexus resource and stream (replies vs embeds): how many items it has and how many were loaded. */
     private val postPages = mutableMapOf<PostStream, PageProgress>()
@@ -319,10 +326,13 @@ class PlacePageController(
         websiteJob?.cancel()
         localEditsJob?.cancel()
         localCreatedJob?.cancel()
+        fuelJob?.cancel()
         localityJob = null
         websiteJob = null
         localEditsJob = null
         localCreatedJob = null
+        fuelJob = null
+        fuelLookupKey = null
         postPages.clear()
         beforeFollowed = null
         val initialCreated = localCreatedOsmPlaces?.value?.let { findMatchingCreatedPlace(place, it) }
@@ -384,11 +394,14 @@ class PlacePageController(
         websiteJob?.cancel()
         localEditsJob?.cancel()
         localCreatedJob?.cancel()
+        fuelJob?.cancel()
         job = null
         localityJob = null
         websiteJob = null
         localEditsJob = null
         localCreatedJob = null
+        fuelJob = null
+        fuelLookupKey = null
         beforeFollowed = null
         _state.value = null
     }
@@ -490,6 +503,7 @@ class PlacePageController(
     }
 
     private suspend fun load(place: PlaceRef) {
+        maybeLoadFuelPrices(place)
         // Coordinates the user typed or a pin dropped on the map never leave the phone (search's rule);
         // an Overture place with no Pubky URI has no shared target on Pinakes or Nexus either.
         if (place.source == PlaceSource.Coordinates || !place.hasPubkyUri) {
@@ -575,6 +589,7 @@ class PlacePageController(
         }
         val keptFacts = activeKept?.facts
         val checkedKept = needKeptEarly || needKept
+        maybeLoadFuelPrices(place)
         if (resolveLink == null) {
             place.osm?.let { osm ->
                 val freshCardFacts = if (answer is SourceAnswer.Answered) card?.facts else null
@@ -625,7 +640,34 @@ class PlacePageController(
             val freshCardFacts = if (resolved is SourceAnswer.Answered) card?.facts else null
             onLocalOsmEditCheck?.invoke(osm, freshCardFacts, keptDetails.takeIf { !resolvedHasOsm })
         }
+        maybeLoadFuelPrices(place)
         loadGuides(place, card, keptFacts, checkedKept = true, clearIfEmpty = resolved is SourceAnswer.Answered)
+    }
+
+    private fun maybeLoadFuelPrices(place: PlaceRef) {
+        val lookup = fuelPrices ?: return
+        val current = _state.value?.takeIf { it.place.uri == place.uri } ?: return
+        val point = place.point ?: current.card?.point ?: return
+        if (current.fuelPrices != null) return
+        val looksFuel =
+            place.source == PlaceSource.FuelPrice ||
+                isFuelStation(place.category, current.card?.category, current.osmFacts)
+        if (!looksFuel) return
+        val key = "${place.uri}|${current.card?.name ?: place.name}|${current.osmFacts?.get("brand")}|${point.lat},${point.lon}"
+        if (fuelLookupKey == key) return
+        fuelLookupKey = key
+        fuelJob?.cancel()
+        val queryPlace =
+            place.copy(
+                name = current.card?.name ?: place.name,
+                point = point,
+                facts = current.osmFacts ?: place.facts,
+            )
+        fuelJob =
+            scope.launch {
+                val found = runCatching { lookup.lookupForPlace(queryPlace) }.getOrNull() ?: return@launch
+                update(place) { it.copy(fuelPrices = found) }
+            }
     }
 
     private suspend fun loadGuides(

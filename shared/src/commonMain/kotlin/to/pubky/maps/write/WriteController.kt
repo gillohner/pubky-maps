@@ -398,7 +398,7 @@ class WriteController(
         return when (intent) {
             WriteIntent.Save -> settings().storage(DataKind.SavedPlaces) != StorageChoice.PhoneOnly
             WriteIntent.AddToList -> settings().storage(DataKind.Lists) != StorageChoice.PhoneOnly
-            WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo, WriteIntent.TypedPost -> true
+            WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo, WriteIntent.TypedPost, WriteIntent.AddLink -> true
         }
     }
 

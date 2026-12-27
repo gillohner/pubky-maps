@@ -442,6 +442,8 @@ fun rememberAlongRouteSearchUi(
                     }
                 }
             },
+        onToggleCheapestFuel = alongController::toggleCheapestFuel,
+        onFuelGradeChange = alongController::setFuelGrade,
         now = PlaceClock(now, TimeZone.currentSystemDefault(), tzVersion),
     )
 }

@@ -836,9 +836,13 @@ internal fun chargerFuelSummaryText(
     isFuelStation: Boolean,
     osm: OsmDetails?,
     includeMissingPlug: Boolean = true,
+    includeFuels: Boolean = true,
 ): String? {
     val sockets = osm?.sockets.orEmpty()
-    val fuels = osm?.fuels.orEmpty()
+    val fuels = if (includeFuels) osm?.fuels.orEmpty() else emptyList()
+    val operatorPart = osm?.operator?.takeIf { op -> !title.contains(op, ignoreCase = true) }
+    val feePart = osm?.fee
+    val payPart = osm?.let { (it.payments + it.bitcoin).distinct() }?.takeIf { it.isNotEmpty() }?.joinToString(", ")
     if (!isChargingStation && !isFuelStation && sockets.isEmpty() && fuels.isEmpty()) return null
     val plugsPart =
         when {
@@ -847,9 +851,6 @@ internal fun chargerFuelSummaryText(
             else -> null
         }
     val fuelsPart = fuels.takeIf { it.isNotEmpty() }?.joinToString(", ")
-    val operatorPart = osm?.operator?.takeIf { op -> !title.contains(op, ignoreCase = true) }
-    val feePart = osm?.fee
-    val payPart = osm?.let { (it.payments + it.bitcoin).distinct() }?.takeIf { it.isNotEmpty() }?.joinToString(", ")
     return listOfNotNull(plugsPart, fuelsPart, operatorPart, feePart, payPart)
         .joinToString(" · ")
         .ifEmpty { null }
@@ -866,8 +867,9 @@ internal fun placeDetailsSummaryText(
     isMotorhomePlace: Boolean,
     osm: OsmDetails?,
     includeMissingPlug: Boolean = true,
+    includeFuels: Boolean = true,
 ): String? {
-    val chargerFuel = chargerFuelSummaryText(title, isChargingStation, isFuelStation, osm, includeMissingPlug)
+    val chargerFuel = chargerFuelSummaryText(title, isChargingStation, isFuelStation, osm, includeMissingPlug, includeFuels)
     if (!isMotorhomePlace && osm?.hasMotorhomeFacts != true) return chargerFuel
     val feePart = if (chargerFuel != null) null else osm?.fee
     val mhParts =

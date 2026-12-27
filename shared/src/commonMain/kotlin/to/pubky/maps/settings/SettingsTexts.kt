@@ -33,6 +33,7 @@ internal val Service.title: String
             Service.Hiking -> "Hiking layer"
             Service.BtcMap -> "Bitcoin layer"
             Service.OpenMeteo -> "Foraging forecast"
+            Service.FuelPrices -> "Fuel prices"
             Service.PkarrRelay -> "Finding homeservers"
             Service.AuthRelay -> "Sign-in relay"
             Service.Passport -> "Pubky Passport"
@@ -141,6 +142,11 @@ internal val Service.description: String
             Service.OpenMeteo -> {
                 "Open-Meteo servers: the last 14 days of rain and temperature for the Foraging layer, asked by 0.1° " +
                     "grid cells (~11 km) rather than your exact view. Off in Offline mode."
+            }
+
+            Service.FuelPrices -> {
+                "Per-country fuel price feeds for France, Spain, Italy, Austria, Portugal, Slovenia and Croatia. " +
+                    "The phone downloads whole-country files and never sends your position. Off in Offline mode."
             }
 
             Service.Departures -> {

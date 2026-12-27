@@ -204,9 +204,12 @@ private fun roundDisplayUp(
     val display = toDisplayValue(canonicalValue, dimension, unit)
     val twoDecimals = usesTwoDecimals(dimension, unit)
     val decimals = if (twoDecimals) TWO_DECIMALS else ONE_DECIMAL
-    // Round up so displayed sizes (e.g. "Checked for 11.4 ft") never under-report the stored/checked limit.
+    // Round up so displayed sizes (e.g. "Checked for 11.4 ft") never under-report the stored/checked limit,
+    // capped at the inward edit-range ceiling when valid so max sizes never display or prefill past the accepted bound.
     val rounded = ceil(display * decimals - DISPLAY_ROUNDING_EPSILON).roundToInt() / decimals
-    return rounded to twoDecimals
+    val maxDisplay = displayRangeBounds(dimension, unit).second
+    val capped = if (canonicalValue <= dimension.maxCanonical) minOf(rounded, maxDisplay) else rounded
+    return capped to twoDecimals
 }
 
 /** Formats [canonicalValue] for [dimension] in [unit] (e.g. `"3.2 m"`, `"10.5 ft"`, `"3.44 t"`, `"3.9 tons"`). */

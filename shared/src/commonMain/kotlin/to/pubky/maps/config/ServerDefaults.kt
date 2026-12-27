@@ -280,6 +280,16 @@ object ServerDefaults {
     private val btcMap = AttributionLink("BTC Map", "https://btcmap.org", chipLabel = "BTC Map")
     private val openMeteo =
         AttributionLink("Open-Meteo (CC BY 4.0)", "https://open-meteo.com/en/terms", chipLabel = "Open-Meteo")
+    private val fuelPriceSources =
+        listOf(
+            AttributionLink("Prix des carburants (data.economie.gouv.fr)", "https://www.prix-carburants.gouv.fr/"),
+            AttributionLink("Ministerio para la Transición Ecológica", "https://geoportalgasolineras.es/"),
+            AttributionLink("MIMIT Osservaprezzi Carburanti", "https://carburanti.mise.gov.it/"),
+            AttributionLink("E-Control Spritpreisrechner", "https://www.e-control.at/spritpreisrechner"),
+            AttributionLink("DGEG Preços dos Combustíveis", "https://precoscombustiveis.dgeg.gov.pt/"),
+            AttributionLink("goriva.si", "https://goriva.si/"),
+            AttributionLink("Min2Go (mzoe-gor.hr)", "https://mzoe-gor.hr/"),
+        )
 
     /** Public source repository URL (also sent in Transitous' contact User-Agent). */
     const val APP_SOURCE_URL = "https://github.com/gillohner/pubky-maps"
@@ -1429,6 +1439,17 @@ object ServerDefaults {
                 // grid cell centroid (~11 km) for the past 14 days of rain and temperature, never the
                 // exact view or user point.
                 Service.OpenMeteo to listOf(ServerEntry("Open-Meteo", "https://api.open-meteo.com", listOf(openMeteo))),
+                // Official European fuel prices: compact per-country files built on a schedule from
+                // the seven keyless national feeds (FR, ES, IT, AT, PT, SI, HR). The phone downloads
+                // only the country file(s) needed and never sends its position.
+                Service.FuelPrices to
+                    listOf(
+                        ServerEntry(
+                            "Pubky Maps fuel prices (GitHub)",
+                            "https://github.com/gillohner/pubky-maps/releases/download/fuel-prices",
+                            fuelPriceSources,
+                        ),
+                    ),
                 // Departures from public transport stops: Opendata.ch's Transport API first inside the
                 // Swiss box (real-time data from opentransportdata.swiss), and Transitous (MOTIS 2,
                 // keyless, worldwide) outside Switzerland and as fallback inside the box. Transitous

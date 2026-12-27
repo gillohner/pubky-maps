@@ -1,0 +1,199 @@
+package to.pubky.maps.fuel
+
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import okio.ByteString.Companion.toByteString
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.offline.inflateZlibOrGzip
+import to.pubky.maps.search.CountryLanguages
+import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.registerSearchAssets
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.GZIPOutputStream
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class FuelCountryDetectionTest {
+    private fun registerBundledSearchAssets() {
+        registerSearchAssets { path ->
+            val file =
+                listOf(
+                    File("androidApp/src/main/assets/$path"),
+                    File("../androidApp/src/main/assets/$path"),
+                ).firstOrNull { it.isFile }
+            file?.readBytes()
+        }
+    }
+
+    private fun gzip(text: String): ByteArray {
+        val out = ByteArrayOutputStream()
+        GZIPOutputStream(out).use { it.write(text.encodeToByteArray()) }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun detectsSevenKeylessEuropeanCountriesAndSkipsAllOtherCitySetCities() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerBundledSearchAssets()
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Unreachable
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Unreachable
+                        },
+                    cache = null,
+                    servers = { emptyList() },
+                    gunzip = ::inflateZlibOrGzip,
+                    nowMillis = { 1_798_326_000_000L },
+                    io = dispatcher,
+                )
+
+            val supportedCities =
+                listOf(
+                    "fr" to GeoPoint(48.8566, 2.3522), // Paris
+                    "es" to GeoPoint(40.4168, -3.7038), // Madrid
+                    "it" to GeoPoint(41.9028, 12.4964), // Rome
+                    "at" to GeoPoint(48.2082, 16.3738), // Vienna
+                    "pt" to GeoPoint(38.7223, -9.1393), // Lisbon
+                    "si" to GeoPoint(46.0569, 14.5058), // Ljubljana
+                    "hr" to GeoPoint(45.8150, 15.9819), // Zagreb
+                )
+            for ((expectedCc, pt) in supportedCities) {
+                assertEquals(
+                    listOf(expectedCc),
+                    repo.countriesForArea(SearchArea(centre = pt, zoom = 14.0, halfDiagonalMeters = 2_000.0)),
+                    "Expected $expectedCc at $pt",
+                )
+            }
+
+            val unsupportedCitySet =
+                listOf(
+                    "Lucerne" to GeoPoint(47.0502, 8.3093),
+                    "Berlin" to GeoPoint(52.5200, 13.4050),
+                    "London" to GeoPoint(51.5074, -0.1278),
+                    "New York" to GeoPoint(40.7128, -74.0060),
+                    "São Paulo" to GeoPoint(-23.5505, -46.6333),
+                    "Nairobi" to GeoPoint(-1.2921, 36.8219),
+                    "Dubai" to GeoPoint(25.2048, 55.2708),
+                    "Bangkok" to GeoPoint(13.7563, 100.5018),
+                    "Tokyo" to GeoPoint(35.6762, 139.6503),
+                    "Sydney" to GeoPoint(-33.8688, 151.2093),
+                )
+            for ((city, pt) in unsupportedCitySet) {
+                assertEquals(
+                    emptyList(),
+                    repo.countriesForArea(SearchArea(centre = pt, zoom = 14.0, halfDiagonalMeters = 2_000.0)),
+                    "Expected no fuel-price country at $city",
+                )
+            }
+        }
+
+    @Test
+    fun diskCacheVerifiesSha256AndGunzipsCountryPayload() =
+        runTest {
+            val tmpDir = Files.createTempDirectory("fuel-cache-test").toFile()
+            try {
+                val payload =
+                    """
+                    {"country":"at","fetchedAt":1798326000,"stations":[
+                      {"id":"1135","lat":48.20462,"lon":16.33481,"name":"Brunnentankstelle","prices":[{"grade":"diesel","price":1.659}]}
+                    ]}
+                    """.trimIndent()
+                val gz = gzip(payload)
+                val sha = gz.toByteString().sha256().hex()
+                val meta =
+                    FuelCountryMeta(
+                        country = "at",
+                        sourceName = "E-Control Spritpreisrechner",
+                        sourceUrl = "https://www.e-control.at/spritpreisrechner",
+                        rhythmHours = 12,
+                        priceRhythmHours = 24,
+                        fetchedAt = 1_798_326_000L,
+                        file = "at.json.gz",
+                        sha256 = sha,
+                        sizeBytes = gz.size.toLong(),
+                    )
+                val manifest = FuelManifest(version = 1, builtAt = 1_798_326_000L, countries = listOf(meta))
+                val disk = FileFuelPriceDiskCache(FileSystem.SYSTEM, tmpDir.toOkioPath())
+                val source =
+                    object : FuelPriceSource {
+                        override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(manifest, "https://fuel.example")
+
+                        override suspend fun countryFile(
+                            servers: List<String>,
+                            file: String,
+                            expectedSha256: String,
+                        ) = SourceAnswer.Answered(gz, "https://fuel.example")
+                    }
+                val repo =
+                    FuelPriceRepository(
+                        source = source,
+                        cache = disk,
+                        servers = { listOf("https://fuel.example") },
+                        gunzip = ::inflateZlibOrGzip,
+                        nowMillis = { 1_798_326_000_000L },
+                        io = StandardTestDispatcher(testScheduler),
+                    )
+                val res = repo.loadCountries(listOf("at"))
+                assertFalse(res.failed)
+                assertEquals(
+                    1.659,
+                    res.countries["at"]
+                        ?.stations
+                        ?.single()
+                        ?.prices
+                        ?.single()
+                        ?.price,
+                )
+
+                // Second repo reads directly from disk offline.
+                val offlineRepo =
+                    FuelPriceRepository(
+                        source =
+                            object : FuelPriceSource {
+                                override suspend fun manifest(servers: List<String>) = SourceAnswer.Unreachable
+
+                                override suspend fun countryFile(
+                                    servers: List<String>,
+                                    file: String,
+                                    expectedSha256: String,
+                                ) = SourceAnswer.Unreachable
+                            },
+                        cache = FileFuelPriceDiskCache(FileSystem.SYSTEM, tmpDir.toOkioPath()),
+                        servers = { emptyList() },
+                        gunzip = ::inflateZlibOrGzip,
+                        nowMillis = { 1_798_326_000_000L },
+                        offlineMode = { true },
+                        io = StandardTestDispatcher(testScheduler),
+                    )
+                val cached = offlineRepo.loadCountries(listOf("at"))
+                assertTrue(cached.countries.containsKey("at"))
+                assertEquals(
+                    1.659,
+                    cached.countries["at"]
+                        ?.stations
+                        ?.single()
+                        ?.prices
+                        ?.single()
+                        ?.price,
+                )
+            } finally {
+                tmpDir.deleteRecursively()
+            }
+        }
+}

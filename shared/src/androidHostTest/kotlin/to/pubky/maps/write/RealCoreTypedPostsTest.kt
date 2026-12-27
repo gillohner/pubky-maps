@@ -39,7 +39,19 @@ class RealCoreTypedPostsTest {
                 TypedDraft.Paid(accepted = true, methods = listOf(PaidHow.Onchain)),
                 TypedDraft.Condition("amenity=shelter", ConditionIs.Dirty, "Leaves inside"),
                 TypedDraft.Rating(7, "Good espresso"),
-                TypedDraft.Facts(mapOf("wheelchair" to "yes", "toilets:wheelchair" to "no"), null),
+                TypedDraft.Facts(
+                    mapOf(
+                        "wheelchair" to "yes",
+                        "toilets:wheelchair" to "no",
+                        "website" to "https://cafe.example",
+                        "website:menu" to "https://cafe.example/menu_2026",
+                        "website:booking" to "https://book.cafe.example",
+                        "contact:instagram" to "https://www.instagram.com/cafe_zurich/",
+                        "contact:facebook" to "https://www.facebook.com/cafe_zurich",
+                        "contact:tripadvisor" to "https://www.tripadvisor.com/Restaurant_Review-g188113.html",
+                    ),
+                    null,
+                ),
                 TypedDraft.Found(
                     scientificName = "Cantharellus cibarius",
                     vernacularName = "Chanterelle",

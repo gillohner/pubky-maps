@@ -3,6 +3,8 @@ package to.pubky.maps.android
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -549,10 +551,11 @@ class AccountWiringTest {
         deps: AppDeps,
         onMapUi: (AppMapScreenUi) -> Unit,
     ) {
+        val settings by deps.settings.settings.collectAsState()
         PubkyMapsTheme {
             AppNavigation(
                 appInfo = AppInfo("0.4.0", 1),
-                settings = AppSettings(),
+                settings = settings ?: AppSettings(),
                 settingsRepository = deps.settings,
                 loadLicences = { "[]" },
                 updates = null,
@@ -803,5 +806,39 @@ class AccountWiringTest {
         assertEquals(PlaceSource.Coordinates, opened[0].second?.source)
         assertEquals("geo:47.36,8.55", opened[1].first)
         assertNull(opened[1].second)
+    }
+
+    @Test
+    fun typedPostDisabledDuringSignInPopsBackToMapDestination() {
+        val signInGate = CompletableDeferred<SignInStep>()
+        val deps = testAppDeps(signedIn = false, signInGate = signInGate, seedAccount = false)
+        deps.settings.update { it.copy(typedPosts = true) }
+        var latestUi: AppMapScreenUi? = null
+        compose.setContent { Harness(deps) { latestUi = it } }
+        compose.waitForIdle()
+        assertNotNull(latestUi)
+
+        val target = WriteTarget("https://www.openstreetmap.org/node/270803095", "Conditorei Schober")
+        compose.runOnUiThread { deps.writes.controller.signInFirst(target, WriteIntent.TypedPost) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Sign in to add a typed post about this place.").assertIsDisplayed()
+
+        compose.runOnUiThread { deps.settings.update { it.copy(typedPosts = false) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Sign in with Pubky Ring").performClick()
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            signInGate.complete(SignInStep.SignedIn(AccountSession(FakeCore.PUBLIC_KEY, "homeserver.example"), "secret"))
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            deps.writes.controller.signInFirst.value == null &&
+                compose.onAllNodesWithText("Test map").fetchSemanticsNodes().any {
+                    !it.boundsInRoot.isEmpty && it.layoutInfo.isPlaced
+                }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Test map").assertIsDisplayed()
+        assertNull(deps.writes.controller.signInFirst.value)
     }
 }

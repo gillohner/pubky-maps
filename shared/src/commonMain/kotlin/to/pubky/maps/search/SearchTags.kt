@@ -1,5 +1,6 @@
 package to.pubky.maps.search
 
+import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.write.LabelResult
 import to.pubky.maps.write.tagLabel
 
@@ -35,14 +36,21 @@ data class SearchFilters(
     val chargerPlug: String? = null,
     /** Selected minimum charger power output in kW (e.g. `50` for `50+ kW`). */
     val minPowerKw: Int? = null,
+    /** Sort fuel station results by cheapest price for [fuelGrade] (or the active default grade). */
+    val cheapestFuel: Boolean = false,
+    /** Selected fuel grade used for sorting by cheapest and highlighting prices on rows. */
+    val fuelGrade: FuelGrade? = null,
 ) {
-    val active: Boolean get() = type != null || tags.isNotEmpty() || hasChargerFilter
+    val active: Boolean get() = type != null || tags.isNotEmpty() || hasChargerFilter || hasFuelFilter
 
     /** True when the filter narrows to Pubky tags or events, so Photon and unmarked OSM tile badges are omitted. */
     val pinakesOnly: Boolean get() = tags.isNotEmpty() || type == SearchTypeFilter.Events
 
     /** True when an EV charging plug or minimum power filter is active. */
     val hasChargerFilter: Boolean get() = chargerPlug != null || minPowerKw != null
+
+    /** True when a fuel-price sort or fuel grade chip is active. */
+    val hasFuelFilter: Boolean get() = cheapestFuel || fuelGrade != null
 }
 
 /** Standard minimum kW thresholds offered in the EV charger filter chip. */

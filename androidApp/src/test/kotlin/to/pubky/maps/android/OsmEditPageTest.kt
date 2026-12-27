@@ -253,6 +253,14 @@ class OsmEditPageTest {
         compose.onNodeWithText("Review changes").assertExists()
         compose.onNodeWithText("Before: Mo-Fr 09:00-17:00").assertExists()
         compose.onNodeWithText("After: Mo-Fr 08:00-18:00").assertExists()
+        compose.onNodeWithContentDescription("Back").assertExists()
+        compose.onNodeWithContentDescription("Close").assertDoesNotExist()
+        compose.onNodeWithText("Edit changes").assertDoesNotExist()
+
+        compose.onNodeWithContentDescription("Back").performClick()
+        assertEquals(0, closed)
+        compose.onNodeWithText("Opening hours").assertExists()
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
 
         compose.onNodeWithText("Send").assertIsEnabled().performClick()
         compose.onNodeWithText("Thank you, your edit is on OpenStreetMap").assertExists()
@@ -676,10 +684,60 @@ class OsmEditPageTest {
         compose.onNodeWithText("Review changes").assertExists()
         compose.onNodeWithText("Your value: Mo-Fr 08:00-18:00").assertExists()
         compose.onNodeWithText("OpenStreetMap now: Mo-Sa 07:00-19:00").assertExists()
+        compose.onNodeWithText("Back to form").assertExists()
 
         compose.onNodeWithText("Use OpenStreetMap's values").performScrollTo().performClick()
         compose.waitForIdle()
         assertTrue(outbox.waiting().isEmpty())
+    }
+
+    @Test
+    fun conflictDetailsBackToFormReturnsToForm() {
+        val snapshot =
+            OsmElementSnapshot(
+                osm = bakery.osm,
+                version = 4,
+                latText = "47.3722",
+                lonText = "8.5446",
+                tags = mapOf("shop" to "bakery", "opening_hours" to "Mo-Fr 09:00-17:00"),
+            )
+        val conflict =
+            OsmEditAnswer.Conflict(
+                liveElement = snapshot.copy(version = 5, tags = mapOf("shop" to "bakery", "opening_hours" to "Mo-Sa 07:30-19:00")),
+                conflicts =
+                    listOf(
+                        OsmTagConflict(
+                            "opening_hours",
+                            "Opening hours",
+                            "Mo-Fr 09:00-17:00",
+                            "Mo-Fr 08:00-18:00",
+                            "Mo-Sa 07:30-19:00",
+                        ),
+                    ),
+            )
+        val fake = FakeEdits(OsmEditFetchResult.Loaded(snapshot), conflict)
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined))
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    target = bakery,
+                    onClose = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                )
+            }
+        }
+
+        compose.onNodeWithText("Opening hours").performTextReplacement("Mo-Fr 08:00-18:00")
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Back to form").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Opening hours").assertExists()
     }
 
     @Test

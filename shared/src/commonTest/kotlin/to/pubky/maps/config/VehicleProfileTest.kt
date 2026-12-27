@@ -134,4 +134,31 @@ class VehicleProfileTest {
             avoidPhrase(VehicleProfile(avoidTolls = true, avoidFerries = true, avoidMotorways = true)),
         )
     }
+
+    @Test
+    fun boundaryCanonicalValuesDisplayAndPrefillInsideAcceptedRangeAcrossUnits() {
+        assertEquals("32.8 ft", formatVehicleDimension(10.0, VehicleDimension.Height, DistanceUnit.MilesFeet))
+        assertEquals("16.4 ft", formatVehicleDimension(5.0, VehicleDimension.Width, DistanceUnit.MilesFeet))
+        assertEquals("98.4 ft", formatVehicleDimension(30.0, VehicleDimension.Length, DistanceUnit.MilesFeet))
+        assertEquals("110.2 tons", formatVehicleDimension(100.0, VehicleDimension.Weight, DistanceUnit.MilesFeet))
+        assertEquals("100 t", formatVehicleDimension(100.0, VehicleDimension.Weight, DistanceUnit.MilesYards))
+
+        for (dimension in VehicleDimension.entries) {
+            for (unit in DistanceUnit.entries) {
+                val minPrefill = editVehicleDimensionText(dimension.minCanonical, dimension, unit)
+                assertIs<ParseDimensionResult.Valid>(
+                    parseVehicleDimension(minPrefill, dimension, unit),
+                    "min prefill '$minPrefill' rejected for $dimension in $unit",
+                )
+                val maxPrefill = editVehicleDimensionText(dimension.maxCanonical, dimension, unit)
+                assertIs<ParseDimensionResult.Valid>(
+                    parseVehicleDimension(maxPrefill, dimension, unit),
+                    "max prefill '$maxPrefill' rejected for $dimension in $unit",
+                )
+            }
+        }
+
+        // Unsanitized values above maxCanonical are not silently clamped down to the edit ceiling.
+        assertEquals("39.4 ft", formatVehicleDimension(12.0, VehicleDimension.Height, DistanceUnit.MilesFeet))
+    }
 }

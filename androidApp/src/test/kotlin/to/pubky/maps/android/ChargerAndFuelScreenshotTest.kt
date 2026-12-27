@@ -22,6 +22,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -339,4 +344,161 @@ class ChargerAndFuelScreenshotTest {
 
     @Test
     fun fuelPageLargeFontPhoneLight() = capture("place-fuel", Device.Phone, dark = false, largeFont = true) { Screen(page = fuelPage) }
+
+    private val frMeta =
+        FuelCountryMeta(
+            country = "fr",
+            sourceName = "Prix des carburants (data.economie.gouv.fr)",
+            sourceUrl = "https://www.prix-carburants.gouv.fr/",
+            rhythmHours = 6,
+            priceRhythmHours = 24,
+            fetchedAt = 1_796_996_400L,
+            file = "fr.json.gz",
+        )
+
+    private val fuelCategory =
+        SearchCategory(
+            tags = listOf(OsmTag("amenity", "fuel")),
+            kind = PlaceKind.Fuel,
+            allowsUnnamed = true,
+        )
+
+    private val fuelPricesSearchState =
+        SearchState(
+            mode = SearchMode.Results,
+            query = "Petrol stations",
+            resultsQuery = "Petrol stations",
+            resultsCategory = fuelCategory,
+            resultsCategoryQuery = "Petrol stations",
+            filters = SearchFilters(cheapestFuel = true, fuelGrade = FuelGrade.Diesel),
+            availableFuelGrades = listOf(FuelGrade.Diesel, FuelGrade.E10, FuelGrade.Petrol95, FuelGrade.Petrol98),
+            activeFuelGrade = FuelGrade.Diesel,
+            overpass = SourceState.Answered,
+            photon = SourceState.Answered,
+            pinakes = SourceState.Answered,
+            results =
+                listOf(
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = "https://www.openstreetmap.org/node/301",
+                                name = "E.Leclerc Station-Service",
+                                point = GeoPoint(48.859, 2.349),
+                                osm = OsmId(OsmType.Node, 301),
+                                source = PlaceSource.Map,
+                                address = "Rue du Temple 44, Paris",
+                                category = "Petrol station",
+                                facts = mapOf("amenity" to "fuel", "brand" to "E.Leclerc"),
+                            ),
+                        osmDetails = OsmDetails.from(mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "fuel:e10" to "yes")),
+                        kind = PlaceKind.Fuel,
+                        fuelPrices =
+                            FuelStationPrices(
+                                FuelStation(
+                                    id = "75003001",
+                                    country = "fr",
+                                    lat = 48.859,
+                                    lon = 2.349,
+                                    brand = "E.Leclerc",
+                                    prices =
+                                        listOf(
+                                            FuelPriceEntry(FuelGrade.Diesel, 1.589, updatedAtEpochSec = 1_796_996_000L),
+                                            FuelPriceEntry(FuelGrade.E10, 1.679, updatedAtEpochSec = 1_796_996_000L),
+                                        ),
+                                ),
+                                frMeta,
+                            ),
+                    ),
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = "fuel:fr:75004002",
+                                name = "Intermarché Express",
+                                point = GeoPoint(48.854, 2.356),
+                                osm = null,
+                                source = PlaceSource.FuelPrice,
+                                address = "Boulevard Henri IV 18, Paris",
+                                category = "Petrol station",
+                                facts = mapOf("amenity" to "fuel", "brand" to "Intermarché"),
+                            ),
+                        osmDetails = OsmDetails.from(mapOf("amenity" to "fuel", "fuel:diesel" to "yes")),
+                        kind = PlaceKind.Fuel,
+                        fuelPrices =
+                            FuelStationPrices(
+                                FuelStation(
+                                    id = "75004002",
+                                    country = "fr",
+                                    lat = 48.854,
+                                    lon = 2.356,
+                                    brand = "Intermarché",
+                                    prices =
+                                        listOf(
+                                            FuelPriceEntry(FuelGrade.Diesel, 1.629, updatedAtEpochSec = 1_796_800_000L),
+                                        ),
+                                ),
+                                frMeta,
+                            ),
+                    ),
+                ),
+        )
+
+    private val fuelPricesPage =
+        fuelPage.copy(
+            place =
+                fuelPage.place.copy(
+                    name = "TotalEnergies Rivoli",
+                    point = GeoPoint(48.8566, 2.3522),
+                    address = "Rue de Rivoli 12, Paris",
+                ),
+            fuelPrices =
+                FuelStationPrices(
+                    FuelStation(
+                        id = "75001001",
+                        country = "fr",
+                        lat = 48.8566,
+                        lon = 2.3522,
+                        brand = "TotalEnergies",
+                        prices =
+                            listOf(
+                                FuelPriceEntry(FuelGrade.Diesel, 1.649, updatedAtEpochSec = 1_796_996_000L, selfServe = true),
+                                FuelPriceEntry(FuelGrade.E10, 1.729, updatedAtEpochSec = 1_796_996_000L, selfServe = true),
+                                FuelPriceEntry(FuelGrade.Petrol98, 1.839, updatedAtEpochSec = 1_796_800_000L, selfServe = false),
+                            ),
+                    ),
+                    frMeta,
+                ),
+        )
+
+    @Test
+    fun fuelPricesResultsPhoneLight() = capture("search-fuel-prices", Device.Phone, dark = false) { Screen(search = fuelPricesSearchState) }
+
+    @Test
+    fun fuelPricesResultsPhoneDark() = capture("search-fuel-prices", Device.Phone, dark = true) { Screen(search = fuelPricesSearchState) }
+
+    @Test
+    fun fuelPricesResultsTabletLight() =
+        capture("search-fuel-prices", Device.Tablet, dark = false) { Screen(search = fuelPricesSearchState) }
+
+    @Test
+    fun fuelPricesResultsTabletDark() = capture("search-fuel-prices", Device.Tablet, dark = true) { Screen(search = fuelPricesSearchState) }
+
+    @Test
+    fun fuelPricesResultsLargeFontPhoneLight() =
+        capture("search-fuel-prices", Device.Phone, dark = false, largeFont = true) { Screen(search = fuelPricesSearchState) }
+
+    @Test
+    fun fuelPricesPagePhoneLight() = capture("place-fuel-prices", Device.Phone, dark = false) { Screen(page = fuelPricesPage) }
+
+    @Test
+    fun fuelPricesPagePhoneDark() = capture("place-fuel-prices", Device.Phone, dark = true) { Screen(page = fuelPricesPage) }
+
+    @Test
+    fun fuelPricesPageTabletLight() = capture("place-fuel-prices", Device.Tablet, dark = false) { Screen(page = fuelPricesPage) }
+
+    @Test
+    fun fuelPricesPageTabletDark() = capture("place-fuel-prices", Device.Tablet, dark = true) { Screen(page = fuelPricesPage) }
+
+    @Test
+    fun fuelPricesPageLargeFontPhoneLight() =
+        capture("place-fuel-prices", Device.Phone, dark = false, largeFont = true) { Screen(page = fuelPricesPage) }
 }

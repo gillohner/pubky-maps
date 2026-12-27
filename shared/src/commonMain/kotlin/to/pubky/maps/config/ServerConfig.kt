@@ -184,6 +184,9 @@ enum class Service(
      * temperature per 0.1° grid cell centroid.
      */
     OpenMeteo("open_meteo"),
+
+    /** Built per-country official European fuel price feeds, fetched without sending the user's position. */
+    FuelPrices("fuel_prices"),
     Departures("departures"),
     PkarrRelay("pkarr_relay"),
     AuthRelay("auth_relay"),

@@ -78,7 +78,7 @@ fun mangroveSubjectFor(
     place: PlaceRef,
     card: PlaceCardInfo?,
 ): String? {
-    if (place.source == PlaceSource.Coordinates) return null
+    if (place.source == PlaceSource.Coordinates || place.source == PlaceSource.FuelPrice) return null
     if (place.source == PlaceSource.Overture && !place.hasPubkyUri) return null
     if (place.pointIsView || place.query != null || place.shortLinkUnfollowed) return null
     val isPubliclyKnown =

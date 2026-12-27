@@ -25,7 +25,7 @@ works without an OpenStreetMap account.
   you.
 - **Review before sending:** tapping **Review** shows each changed field's **Before** and **After**
   values, the plain-English changeset summary, and whether **I checked this in person**
-  (`source=survey`) is set.
+  (`source=survey`) is set. Tap the top-bar **Back** arrow (or system back) to return to the form.
 - **Safe updates and conflicts (`409`):** right before writing, the app reads the live OpenStreetMap
   object again, preserves every untouched tag, opens one changeset per nearby batch (within 5 km,
   with `created_by=Pubky Maps <version>`), and writes only your changes against the live version.

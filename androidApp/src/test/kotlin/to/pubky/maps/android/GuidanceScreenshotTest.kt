@@ -12,6 +12,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -471,4 +476,174 @@ class GuidanceScreenshotTest {
 
     @Test
     fun guidanceTappedPlaceTabletDark() = capture("guidance-tapped-place", Device.Tablet, dark = true) { Guiding(tappedPlaceUi) }
+
+    private val searchFuelUi =
+        guidance(onTheWay).copy(
+            onSearchAlongRoute = {},
+            alongRouteSearch =
+                GuidanceSearchUi(
+                    state =
+                        AlongRouteState(
+                            open = true,
+                            query = "Fuel",
+                            activeTile = AlongRouteTile.Fuel,
+                            sortByCheapest = true,
+                            availableFuelGrades = listOf(FuelGrade.Diesel, FuelGrade.Petrol95),
+                            activeFuelGrade = FuelGrade.Diesel,
+                            results =
+                                listOf(
+                                    AlongRoutePlace(
+                                        result =
+                                            SearchResult(
+                                                place =
+                                                    PlaceRef(
+                                                        uri = "osm:node/301",
+                                                        name = "Eni Station",
+                                                        point = GeoPoint(45.464, 9.190),
+                                                        osm = OsmId(OsmType.Node, 301),
+                                                        source = PlaceSource.Map,
+                                                        category = "Petrol station",
+                                                        address = "Corso Buenos Aires 14",
+                                                    ),
+                                                kind = PlaceKind.Fuel,
+                                                fuelPrices =
+                                                    FuelStationPrices(
+                                                        FuelStation(
+                                                            "it301",
+                                                            "it",
+                                                            45.464,
+                                                            9.190,
+                                                            brand = "Eni",
+                                                            prices =
+                                                                listOf(
+                                                                    FuelPriceEntry(FuelGrade.Diesel, 1.679, selfServe = true),
+                                                                    FuelPriceEntry(FuelGrade.Petrol95, 1.789, selfServe = true),
+                                                                ),
+                                                        ),
+                                                        FuelCountryMeta(
+                                                            country = "it",
+                                                            sourceName = "MIMIT Osservaprezzi Carburanti",
+                                                            sourceUrl = "https://carburanti.mise.gov.it/",
+                                                            rhythmHours = 36,
+                                                            priceRhythmHours = 168,
+                                                            fetchedAt = 1_796_996_400L,
+                                                            file = "it.json.gz",
+                                                        ),
+                                                    ),
+                                            ),
+                                        detourMeters = 120.0,
+                                        alongMeters = 850.0,
+                                        detourSeconds = 180.0,
+                                        fuelPrices =
+                                            FuelStationPrices(
+                                                FuelStation(
+                                                    "it301",
+                                                    "it",
+                                                    45.464,
+                                                    9.190,
+                                                    brand = "Eni",
+                                                    prices =
+                                                        listOf(
+                                                            FuelPriceEntry(FuelGrade.Diesel, 1.679, selfServe = true),
+                                                            FuelPriceEntry(FuelGrade.Petrol95, 1.789, selfServe = true),
+                                                        ),
+                                                ),
+                                                FuelCountryMeta(
+                                                    country = "it",
+                                                    sourceName = "MIMIT Osservaprezzi Carburanti",
+                                                    sourceUrl = "https://carburanti.mise.gov.it/",
+                                                    rhythmHours = 36,
+                                                    priceRhythmHours = 168,
+                                                    fetchedAt = 1_796_996_400L,
+                                                    file = "it.json.gz",
+                                                ),
+                                            ),
+                                    ),
+                                    AlongRoutePlace(
+                                        result =
+                                            SearchResult(
+                                                place =
+                                                    PlaceRef(
+                                                        uri = "fuel:it:it302",
+                                                        name = "Q8 Easy",
+                                                        point = GeoPoint(45.470, 9.200),
+                                                        osm = null,
+                                                        source = PlaceSource.FuelPrice,
+                                                        category = "Petrol station",
+                                                        address = "Via Padova 82",
+                                                    ),
+                                                kind = PlaceKind.Fuel,
+                                                fuelPrices =
+                                                    FuelStationPrices(
+                                                        FuelStation(
+                                                            "it302",
+                                                            "it",
+                                                            45.470,
+                                                            9.200,
+                                                            brand = "Q8",
+                                                            prices =
+                                                                listOf(
+                                                                    FuelPriceEntry(FuelGrade.Diesel, 1.729, selfServe = true),
+                                                                ),
+                                                        ),
+                                                        FuelCountryMeta(
+                                                            country = "it",
+                                                            sourceName = "MIMIT Osservaprezzi Carburanti",
+                                                            sourceUrl = "https://carburanti.mise.gov.it/",
+                                                            rhythmHours = 36,
+                                                            priceRhythmHours = 168,
+                                                            fetchedAt = 1_796_996_400L,
+                                                            file = "it.json.gz",
+                                                        ),
+                                                    ),
+                                            ),
+                                        detourMeters = 280.0,
+                                        alongMeters = 1_400.0,
+                                        detourSeconds = 240.0,
+                                        fuelPrices =
+                                            FuelStationPrices(
+                                                FuelStation(
+                                                    "it302",
+                                                    "it",
+                                                    45.470,
+                                                    9.200,
+                                                    brand = "Q8",
+                                                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.729, selfServe = true)),
+                                                ),
+                                                FuelCountryMeta(
+                                                    country = "it",
+                                                    sourceName = "MIMIT Osservaprezzi Carburanti",
+                                                    sourceUrl = "https://carburanti.mise.gov.it/",
+                                                    rhythmHours = 36,
+                                                    priceRhythmHours = 168,
+                                                    fetchedAt = 1_796_996_400L,
+                                                    file = "it.json.gz",
+                                                ),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                    onClose = {},
+                    onBackToTiles = {},
+                    onPickTile = {},
+                    onSubmitQuery = {},
+                    onPickPlace = {},
+                ),
+        )
+
+    @Test
+    fun guidanceSearchFuelPhoneLight() = capture("guidance-search-fuel", Device.Phone, dark = false) { Guiding(searchFuelUi) }
+
+    @Test
+    fun guidanceSearchFuelPhoneDark() = capture("guidance-search-fuel", Device.Phone, dark = true) { Guiding(searchFuelUi) }
+
+    @Test
+    fun guidanceSearchFuelTabletLight() = capture("guidance-search-fuel", Device.Tablet, dark = false) { Guiding(searchFuelUi) }
+
+    @Test
+    fun guidanceSearchFuelTabletDark() = capture("guidance-search-fuel", Device.Tablet, dark = true) { Guiding(searchFuelUi) }
+
+    @Test
+    fun guidanceSearchFuelLargeFontPhoneLight() =
+        capture("guidance-search-fuel", Device.Phone, dark = false, largeFont = true) { Guiding(searchFuelUi) }
 }

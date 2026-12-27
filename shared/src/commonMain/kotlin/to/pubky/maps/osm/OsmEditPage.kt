@@ -172,6 +172,7 @@ fun OsmEditPage(
         place = placeLabel,
         onClose = if (backToFormOnClose) onBackToForm else onClose,
         action = barAction,
+        navigationBack = backToFormOnClose,
     ) {
         when {
             send == OsmEditSend.Sent -> {
@@ -618,9 +619,6 @@ internal fun ReviewSection(
                 OutlinedButton(onClick = open) { Text("OpenStreetMap account") }
             }
         }
-    }
-    if (answer !is OsmEditAnswer.Conflict) {
-        OutlinedButton(onClick = onBackToForm, enabled = !sending) { Text("Edit changes") }
     }
 }
 

@@ -43,6 +43,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.BuiltPhotoSet
 import to.pubky.maps.write.BuiltWrite
 import to.pubky.maps.write.CollectionRevision
+import to.pubky.maps.write.FactLinkKind
 import to.pubky.maps.write.FoundChoices
 import to.pubky.maps.write.ListScan
 import to.pubky.maps.write.OutboxFiles
@@ -245,10 +246,61 @@ class WritePageActionTest {
             compose.onNodeWithText("Keep this note").assertExists()
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun addLinkModeOpensFactsFocusedAndPostsNormalizedOsmKey() =
+        runTest {
+            var closed = 0
+            val builtDrafts = mutableListOf<TypedDraft>()
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val controller =
+                routeController(
+                    buildRefused = false,
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    onBuildTypedPost = { builtDrafts += it },
+                )
+            show {
+                TypedPostRoute(
+                    writes = controller,
+                    target = WriteTarget("https://www.openstreetmap.org/node/1", "Conditorei Schober", GeoPoint(47.3722, 8.5446)),
+                    grant = TypedPostsGrant.Allowed,
+                    onSignInAgain = {},
+                    onClose = { closed++ },
+                    initialKind = TypedKind.Facts,
+                    focusLink = true,
+                )
+            }
+            runCurrent()
+            compose.onNodeWithText("Website address").assertExists()
+            compose.onNodeWithText("Post").assertIsNotEnabled()
+
+            compose.onNodeWithText("Instagram").performClick()
+            compose.onNodeWithText(FactLinkKind.Instagram.fieldLabel).performTextInput("bad link")
+            compose.onNodeWithText("Enter an Instagram link or @handle").assertExists()
+            compose.onNodeWithText("Post").assertIsNotEnabled()
+
+            compose.onNodeWithContentDescription("Clear link").performClick()
+            compose.onNodeWithText(FactLinkKind.Instagram.fieldLabel).performTextInput("@cafe_zurich")
+            compose.onNodeWithText("https://www.instagram.com/cafe_zurich/").assertExists()
+            compose.onNodeWithText("Post").assertIsEnabled()
+
+            compose.onNodeWithText("Post").performClick()
+            runCurrent()
+            compose.waitForIdle()
+
+            assertEquals(1, closed)
+            assertEquals(
+                listOf(TypedDraft.Facts(tags = mapOf("contact:instagram" to "https://www.instagram.com/cafe_zurich/"), note = null)),
+                builtDrafts,
+            )
+        }
+
     private fun routeController(
         buildRefused: Boolean,
         scope: kotlinx.coroutines.CoroutineScope = TestScope(),
         io: kotlinx.coroutines.CoroutineDispatcher = StandardTestDispatcher(),
+        onBuildTypedPost: (TypedDraft) -> Unit = {},
     ): WriteController {
         val pk = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
         val account =
@@ -302,6 +354,7 @@ class WritePageActionTest {
                     draft: TypedDraft,
                 ): BuiltWrite {
                     if (buildRefused) throw CoreFailure.Other("refused by core")
+                    onBuildTypedPost(draft)
                     return BuiltWrite("/pub/maps/v1/posts/1/1.json", "pubky://$author/pub/maps/v1/posts/1", "{}")
                 }
 

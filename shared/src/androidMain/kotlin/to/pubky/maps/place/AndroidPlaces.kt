@@ -12,6 +12,7 @@ import to.pubky.maps.config.DeparturesApi
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.phoneDistanceUnit
+import to.pubky.maps.fuel.FuelPriceLookup
 import to.pubky.maps.map.HttpTileProbe
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.StyleIcons
@@ -110,6 +111,8 @@ fun androidPlaceServices(
     onOsmUnauthorized: (String) -> Unit = {},
     /** Shared Overpass fallback across map layers, category search and offline details. */
     overpassFallback: ServerFallback = ServerFallback(backOffOnFailure = true),
+    /** Shared European fuel-price repository across place pages and search. */
+    fuelPrices: FuelPriceLookup? = null,
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     scope.launch { CountryLanguages.ensureLoaded() }
@@ -281,6 +284,7 @@ fun androidPlaceServices(
                 localOsmEdits = osmEdits.localEdits,
                 onLocalOsmEditCheck = osmEdits::reconcileWithCard,
                 localCreatedOsmPlaces = osmEdits.localCreatedPlaces,
+                fuelPrices = fuelPrices,
             ),
         layer = MapPlacesLayer(data, main, health = health, offline = offline, followed = followed, viewer = viewer),
         data = data,

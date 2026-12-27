@@ -122,6 +122,9 @@ import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.account.shortPubkyId
 import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.formatFuelTimestamp
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.routing.DirectionsUi
@@ -250,6 +253,8 @@ data class PlaceWriteActions(
     val busy: Boolean = false,
     /** Opens the typed post page (experimental); null while Settings > Experimental's switch is off. */
     val onTypedPost: (() -> Unit)? = null,
+    /** Opens "Add a link" in the typed post page's Facts kind; null while Settings > Experimental's switch is off. */
+    val onAddLink: (() -> Unit)? = null,
     /** Social posts deleted locally in this run (so stale Nexus results stay hidden). */
     val ownPostsDeleted: Set<String> = emptySet(),
 )
@@ -703,7 +708,17 @@ fun PlaceSections(
                 rowNotice = actions.departureRowNotice,
             )
         }
-        PlaceQuickLinksRow(page.osm, actions.onOpenLink)
+        PlaceQuickLinksRow(
+            page.osm,
+            actions.typed
+                ?.summary
+                ?.facts
+                ?.ownTags,
+            actions.onOpenLink,
+        )
+        page.fuelPrices?.let { fuel ->
+            FuelPricesSection(fuel, page.place.point ?: card?.point, context, actions.onOpenLink)
+        }
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
         PhotoStrip(
             cardImage = card?.image,
@@ -743,7 +758,14 @@ fun PlaceSections(
                 // stay, so its coordinates show at once: waiting for the fresh card would push every section
                 // under Details down by a row when it comes.
                 val coordinates = page.coordinatesText
-                if (osm?.hasDetailRows == true || showMissingPlug || organizer != null || coordinates != null || websiteUrl != null) {
+                val onAddLink = writes?.onAddLink
+                if (osm?.hasDetailRows == true ||
+                    showMissingPlug ||
+                    organizer != null ||
+                    coordinates != null ||
+                    websiteUrl != null ||
+                    onAddLink != null
+                ) {
                     DetailsSection(
                         placeUri = page.place.uri,
                         osm = osm,
@@ -755,6 +777,7 @@ fun PlaceSections(
                         websitePreviewAsked = page.isWebsitePreviewAsked(websiteUrl),
                         onWebsiteImageFailed = { websiteImageRejected = true },
                         onWebsiteVisible = { websiteUrl?.let(actions.onWebsitePreviewVisible) },
+                        onAddLink = onAddLink,
                         context = context,
                         actions = actions,
                     )
@@ -792,10 +815,24 @@ fun PlaceSections(
             }
         }
         // Typed posts (experimental): both are null while their switch is off.
-        if (writes?.onTypedPost != null || actions.typed != null) TypedPostsSection(writes, actions.typed, context)
+        if (writes?.onTypedPost != null || actions.typed != null) {
+            TypedPostsSection(writes, actions.typed, context, page.people, actions.onOpenLink)
+        }
         if (page.nothingOnPubky && writes == null) NothingOnPubky()
         val lookUpCategory = lookUpCategoryOf(page.place, card)
-        val lookUpLinks = if (!page.cardLoading) placeLookUpLinks(page, actions.lookUpSites) else emptyList()
+        val lookUpLinks =
+            if (!page.cardLoading) {
+                placeLookUpLinks(
+                    page,
+                    actions.lookUpSites,
+                    actions.typed
+                        ?.summary
+                        ?.facts
+                        ?.ownTags,
+                )
+            } else {
+                emptyList()
+            }
         val excludedAlsoOn = if (lookUpCategory != null) lookUpSitesFor(lookUpCategory).toSet() else emptySet()
         val alsoOn =
             card
@@ -819,7 +856,7 @@ fun PlaceSections(
         if (actions.streetPhotos.isNotEmpty()) StreetPhotosSection(actions.streetPhotos, actions.onOpenStreetPhoto, actions.onOpenLink)
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
         if (!page.cardLoading) {
-            if (page.place.source != PlaceSource.Overture) {
+            if (page.place.source != PlaceSource.Overture && page.place.source != PlaceSource.FuelPrice) {
                 if (actions.onEditPlace != null || actions.onAddPlace != null || actions.onReportProblem != null) {
                     Column(Modifier.padding(top = Space.lg)) {
                         actions.onEditPlace?.let { EditPlaceRow(it) }
@@ -827,7 +864,7 @@ fun PlaceSections(
                         actions.onReportProblem?.let { ReportProblemRow(it) }
                     }
                 }
-            } else {
+            } else if (page.place.source == PlaceSource.Overture) {
                 actions.onNotHere?.let {
                     Column(Modifier.padding(top = Space.lg)) { NotHereRow(it) }
                 }
@@ -1323,6 +1360,7 @@ private fun DetailsSection(
     websitePreviewAsked: Boolean,
     onWebsiteImageFailed: () -> Unit,
     onWebsiteVisible: () -> Unit,
+    onAddLink: (() -> Unit)? = null,
     context: PlacePageContext,
     actions: PlacePageActions,
 ) {
@@ -1357,7 +1395,104 @@ private fun DetailsSection(
                 )
             }
         }
+        onAddLink?.let { addLink ->
+            DetailRow(
+                icon = AppIcons.Add,
+                text = "Add a link",
+                clickLabel = "Add a link",
+                role = Role.Button,
+                onClick = addLink,
+            )
+        }
         coordinates?.let { CoordinatesRow(it) }
+    }
+}
+
+/**
+ * Live or cached fuel prices for a petrol station: each grade with its price, age indicator when
+ * older than the source's reporting rhythm, timestamp, and clickable source link.
+ */
+@Composable
+private fun FuelPricesSection(
+    prices: FuelStationPrices,
+    placePoint: GeoPoint?,
+    context: PlacePageContext,
+    onOpenLink: (String) -> Unit,
+) {
+    val nowEpochSec = context.nowMillis / 1000L
+    val zone = remember(placePoint, context.timeZone, context.zonesVersion) { placePoint?.let(::placeTimeZone) ?: context.timeZone }
+    val ordered = remember(prices) { prices.orderedPrices() }
+    if (ordered.isEmpty()) return
+    Column {
+        SectionTitle("Fuel prices")
+        for (entry in ordered) {
+            val isOld = entry.isOld(prices.meta, nowEpochSec)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.lg, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(Space.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    entry.gradeLabel(),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isOld) {
+                    Text(
+                        "Old",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Text(
+                    entry.formattedPrice(includeLiterUnit = true),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isOld) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        val ts = prices.latestTimestampEpochSec()
+        val timeOld = prices.isLatestTimestampOld(nowEpochSec)
+        val timeText =
+            ts?.let {
+                val formatted = formatFuelTimestamp(it, nowEpochSec, zone)
+                if (timeOld) "Old · $formatted" else "Updated $formatted"
+            }
+        if (timeText != null) {
+            Text(
+                timeText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (timeOld) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Space.lg, vertical = 2.dp),
+            )
+        }
+        val sourceUrl = remember(prices.meta.sourceUrl) { httpLink(prices.meta.sourceUrl) }
+        val sourceModifier =
+            if (sourceUrl != null) {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = TouchTarget)
+                    .clickable(onClickLabel = "Open fuel price source", role = Role.Button) {
+                        onOpenLink(sourceUrl)
+                    }.padding(horizontal = Space.lg, vertical = Space.xs)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.lg, vertical = Space.xs)
+            }
+        Row(
+            sourceModifier,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Source: ${prices.meta.sourceName}",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (sourceUrl != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -1764,7 +1899,7 @@ private fun HoursRow(
 }
 
 /** A person's name, else their short key. */
-private fun personName(
+internal fun personName(
     id: String,
     person: PlacePerson?,
 ): String = person?.name ?: shortPubkyId(id)
@@ -2679,10 +2814,10 @@ private fun DataCredits(
             else -> "Tags and posts: Pubky (Nexus)"
         }
     val mapLines =
-        if (page.place.source == PlaceSource.Overture) {
-            ServerDefaults.overtureAttribution.map { it.label }
-        } else {
-            listOfNotNull(page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" })
+        when (page.place.source) {
+            PlaceSource.Overture -> ServerDefaults.overtureAttribution.map { it.label }
+            PlaceSource.FuelPrice -> listOfNotNull(page.fuelPrices?.meta?.let { "Fuel prices: ${it.sourceName}" })
+            else -> listOfNotNull(page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" })
         }
     val pinakesLine =
         when {

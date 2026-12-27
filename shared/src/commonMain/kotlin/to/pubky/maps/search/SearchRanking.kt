@@ -1,5 +1,12 @@
 package to.pubky.maps.search
 
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.LoadedFuelCountry
+import to.pubky.maps.fuel.OsmFuelCandidate
+import to.pubky.maps.fuel.availableFuelGrades
+import to.pubky.maps.fuel.matchFuelStations
+import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
@@ -79,6 +86,8 @@ data class SearchResult(
     val event: EventTime? = null,
     /** OpenStreetMap details parsed from Overpass, Pinakes, or offline kept facts for this row. */
     val osmDetails: OsmDetails? = null,
+    /** Live or cached official fuel prices matched to this fuel station (or standalone feed pin). */
+    val fuelPrices: FuelStationPrices? = null,
 ) {
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
@@ -171,6 +180,8 @@ object SearchRanking {
         val farLeftOut: Boolean = false,
         val unknownChargerCount: Int = 0,
         val matchingCount: Int = results.size,
+        val availableFuelGrades: List<FuelGrade> = emptyList(),
+        val activeFuelGrade: FuelGrade? = null,
     )
 
     fun rank(
@@ -188,6 +199,7 @@ object SearchRanking {
         keptAskedPlugs: Set<OsmId> = emptySet(),
         showUnknownChargers: Boolean = false,
         preferredFuel: String? = null,
+        fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
     ): List<SearchResult> =
         rankWithMeta(
             query,
@@ -204,6 +216,7 @@ object SearchRanking {
             keptAskedPlugs,
             showUnknownChargers,
             preferredFuel,
+            fuelCountries,
         ).results
 
     internal fun rankWithMeta(
@@ -221,6 +234,8 @@ object SearchRanking {
         keptAskedPlugs: Set<OsmId> = emptySet(),
         showUnknownChargers: Boolean = false,
         preferredFuel: String? = null,
+        fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
+        precomputedFuel: PrecomputedFuelMatches? = null,
     ): RankedResults {
         val tagSearch = parseTagSearch(query)
         val isCategorySearch =
@@ -315,7 +330,7 @@ object SearchRanking {
                             .toSet()
 
                     fun isMatch(r: SearchResult): Boolean {
-                        if (r.onPubky) return true
+                        if (r.onPubky || r.place.source == PlaceSource.FuelPrice) return true
                         val osm = r.place.osm
                         if (osm != null && (osm in photonCategoryOsm || osm in offlineCategoryOsm)) return true
                         val pt = r.place.point
@@ -329,8 +344,38 @@ object SearchRanking {
                         return osm == null && pt != null && pt in exactSettlementPoints
                     }
                     val isFuelCategory = categoryTagPairs.any { it.first == "amenity" && it.second == "fuel" }
-                    merge(photon, byType, combinedOffline)
-                        .map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) }
+                    val mergedWithFuel =
+                        attachFuelPrices(
+                            merge(photon, byType, combinedOffline).map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) },
+                            fuelCountries,
+                            area,
+                            category,
+                            precomputedFuel,
+                        )
+                    val availableGrades = availableFuelGrades(mergedWithFuel.mapNotNull { it.fuelPrices })
+                    val activeGrade =
+                        filters.fuelGrade?.takeIf { it in availableGrades }
+                            ?: preferredFuelGradeForQuery(
+                                query,
+                                availableGrades,
+                                category.requiredFacts.keys + setOfNotNull(preferredFuel?.let { "fuel:$it" }),
+                            )
+                    val comparator =
+                        if (filters.cheapestFuel && activeGrade != null) {
+                            compareBy<Pair<SearchResult, Boolean>> {
+                                it.first.fuelPrices
+                                    ?.bestPriceFor(activeGrade)
+                                    ?.price ?: Double.POSITIVE_INFINITY
+                            }.thenByDescending { it.second }
+                                .thenByDescending { it.first.score }
+                                .thenBy { it.first.place.title }
+                        } else {
+                            compareBy<Pair<SearchResult, Boolean>> { it.first.place.source == PlaceSource.Overture }
+                                .thenByDescending { it.second }
+                                .thenByDescending { it.first.score }
+                                .thenBy { it.first.place.title }
+                        }
+                    mergedWithFuel
                         .map { row ->
                             val match = isMatch(row)
                             val rowScore =
@@ -340,12 +385,8 @@ object SearchRanking {
                                     score(q, area, row)
                                 }
                             row.copy(score = rowScore) to match
-                        }.sortedWith(
-                            compareBy<Pair<SearchResult, Boolean>> { it.first.place.source == PlaceSource.Overture }
-                                .thenByDescending { it.second }
-                                .thenByDescending { it.first.score }
-                                .thenBy { it.first.place.title },
-                        ).let { sorted ->
+                        }.sortedWith(comparator)
+                        .let { sorted ->
                             val matchesByUri = sorted.associate { (r, m) -> r.place.uri to m }
                             val cleaned = sorted.map { it.first }.withoutRepeatedStops()
                             val view = area.view
@@ -402,7 +443,12 @@ object SearchRanking {
                                 }
                             val shownMatching = selectByScope(keptMatching, view, scope, MAX_RESULTS)
                             if (!filters.hasChargerFilter) {
-                                return RankedResults(shownMatching, farLeftOut)
+                                return RankedResults(
+                                    results = shownMatching,
+                                    farLeftOut = farLeftOut,
+                                    availableFuelGrades = availableGrades,
+                                    activeFuelGrade = activeGrade,
+                                )
                             }
                             val keptUnknown =
                                 if (scope == SearchScope.Everywhere) {
@@ -420,6 +466,8 @@ object SearchRanking {
                                     farLeftOut = farLeftOut,
                                     unknownChargerCount = 0,
                                     matchingCount = shownMatching.size,
+                                    availableFuelGrades = availableGrades,
+                                    activeFuelGrade = activeGrade,
                                 )
                             } else {
                                 RankedResults(
@@ -427,6 +475,8 @@ object SearchRanking {
                                     farLeftOut = farLeftOut,
                                     unknownChargerCount = shownUnknown.size,
                                     matchingCount = shownMatching.size,
+                                    availableFuelGrades = availableGrades,
+                                    activeFuelGrade = activeGrade,
                                 )
                             }
                         }
@@ -435,14 +485,43 @@ object SearchRanking {
                 else -> {
                     val q = normalizeForMatch(query)
                     val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
-                    merge(photon, byType, combinedOffline)
-                        .map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) }
-                        .map { it.copy(score = score(q, area, it)) }
-                        .sortedWith(
+                    val withFuel =
+                        attachFuelPrices(
+                            merge(photon, byType, combinedOffline).map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) },
+                            fuelCountries,
+                            area,
+                            category = null,
+                            precomputed = precomputedFuel,
+                        )
+                    val availableGrades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
+                    val activeGrade =
+                        filters.fuelGrade?.takeIf { it in availableGrades }
+                            ?: preferredFuelGradeForQuery(query, availableGrades)
+                    val linearComparator =
+                        if (filters.cheapestFuel && activeGrade != null) {
+                            compareBy<SearchResult> {
+                                it.fuelPrices?.bestPriceFor(activeGrade)?.price ?: Double.POSITIVE_INFINITY
+                            }.thenByDescending { it.score }
+                                .thenBy { it.place.title }
+                        } else {
                             compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
                                 .thenByDescending { it.score }
-                                .thenBy { it.place.title },
-                        ).withoutRepeatedStops()
+                                .thenBy { it.place.title }
+                        }
+                    val linear =
+                        withFuel
+                            .map { it.copy(score = score(q, area, it)) }
+                            .sortedWith(linearComparator)
+                            .withoutRepeatedStops()
+                    return finishLinearRanking(
+                        linear,
+                        area.view,
+                        scope,
+                        filters,
+                        showUnknownChargers,
+                        availableGrades,
+                        activeGrade,
+                    )
                 }
             }
         return finishLinearRanking(ranked, area.view, scope, filters, showUnknownChargers)
@@ -454,6 +533,8 @@ object SearchRanking {
         scope: SearchScope,
         filters: SearchFilters,
         showUnknownChargers: Boolean,
+        availableFuelGrades: List<FuelGrade> = emptyList(),
+        activeFuelGrade: FuelGrade? = null,
     ): RankedResults {
         val marked =
             if (view == null) {
@@ -462,17 +543,134 @@ object SearchRanking {
                 ranked.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
             }
         if (!filters.hasChargerFilter) {
-            return RankedResults(selectByScope(marked, view, scope, MAX_RESULTS))
+            return RankedResults(
+                results = selectByScope(marked, view, scope, MAX_RESULTS),
+                availableFuelGrades = availableFuelGrades,
+                activeFuelGrade = activeFuelGrade,
+            )
         }
         val matching = marked.applyChargerFilter(filters)
         val unknown = marked.filter { it.isMissingChargerData(filters) }
         val shownMatching = selectByScope(matching, view, scope, MAX_RESULTS)
         val shownUnknown = selectByScope(unknown, view, scope, MAX_UNKNOWN_CHARGERS)
         return if (showUnknownChargers) {
-            RankedResults(results = shownMatching + shownUnknown, unknownChargerCount = 0, matchingCount = shownMatching.size)
+            RankedResults(
+                results = shownMatching + shownUnknown,
+                unknownChargerCount = 0,
+                matchingCount = shownMatching.size,
+                availableFuelGrades = availableFuelGrades,
+                activeFuelGrade = activeFuelGrade,
+            )
         } else {
-            RankedResults(results = shownMatching, unknownChargerCount = shownUnknown.size, matchingCount = shownMatching.size)
+            RankedResults(
+                results = shownMatching,
+                unknownChargerCount = shownUnknown.size,
+                matchingCount = shownMatching.size,
+                availableFuelGrades = availableFuelGrades,
+                activeFuelGrade = activeFuelGrade,
+            )
         }
+    }
+
+    /** Pre-matched fuel prices computed once off the main thread for a search snapshot. */
+    class PrecomputedFuelMatches internal constructor(
+        internal val matchedByOsmKey: Map<String, FuelStationPrices>,
+        internal val unmatchedFuelRows: List<SearchResult>,
+        val stationsExamined: Int = 0,
+    ) {
+        companion object {
+            internal val EMPTY = PrecomputedFuelMatches(emptyMap(), emptyList(), stationsExamined = 0)
+        }
+    }
+
+    /** Runs 1-to-1 fuel matching once for [rows] in [area] so repeated ranking/sorting never re-matches. */
+    fun precomputeFuelMatches(
+        rows: List<SearchResult>,
+        fuelCountries: Map<String, LoadedFuelCountry>,
+        area: SearchArea,
+        category: SearchCategory?,
+    ): PrecomputedFuelMatches? {
+        if (fuelCountries.isEmpty()) return null
+        val candidates =
+            rows.mapNotNull { row ->
+                val point = row.place.point ?: return@mapNotNull null
+                if (!row.isFuelStation) return@mapNotNull null
+                OsmFuelCandidate(
+                    key = row.place.uri,
+                    point = point,
+                    name = row.place.name,
+                    brand = row.place.facts["brand"],
+                    operator = row.place.facts["operator"],
+                )
+            }
+        val isFuelCategory = category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
+        if (candidates.isEmpty() && !isFuelCategory) {
+            return PrecomputedFuelMatches(emptyMap(), emptyList(), stationsExamined = 0)
+        }
+        val view = area.view
+        val nearbyRadius = maxOf(MAX_CATEGORY_RADIUS_METERS, area.halfDiagonalMeters * 2.0)
+        val unmatchedBox =
+            if (isFuelCategory) {
+                view ?: run {
+                    val dLat = nearbyRadius / 111_320.0
+                    val cosLat = kotlin.math.cos(area.centre.lat * kotlin.math.PI / 180.0).coerceAtLeast(0.1)
+                    val dLon = nearbyRadius / (111_320.0 * cosLat)
+                    GeoBox(
+                        west = (area.centre.lon - dLon).coerceAtLeast(-180.0),
+                        south = (area.centre.lat - dLat).coerceAtLeast(-89.9),
+                        east = (area.centre.lon + dLon).coerceAtMost(180.0),
+                        north = (area.centre.lat + dLat).coerceAtMost(89.9),
+                    )
+                }
+            } else {
+                null
+            }
+        val matchResult =
+            matchFuelStations(
+                osmCandidates = candidates,
+                countries = fuelCountries,
+                unmatchedBox = unmatchedBox,
+                includeUnmatched = isFuelCategory,
+            )
+        if (!isFuelCategory) {
+            return PrecomputedFuelMatches(matchResult.matchedByOsmKey, emptyList(), matchResult.stationsExamined)
+        }
+        val requiredLpg =
+            category.requiredFacts.containsKey("fuel:lpg") ||
+                category.tags.any { it.key == "fuel:lpg" || (it.key == "fuel" && it.value == "lpg") }
+        val unmatchedRows =
+            matchResult.unmatchedStations.mapNotNull { prices ->
+                val st = prices.station
+                val inView = view?.contains(st.point) == true
+                if (!inView && (view != null || distanceMeters(area.centre, st.point) > nearbyRadius)) return@mapNotNull null
+                if (requiredLpg && st.prices.none { it.grade == FuelGrade.Lpg }) return@mapNotNull null
+                val ref = st.toPlaceRef()
+                SearchResult(
+                    place = ref,
+                    kind = PlaceKind.Fuel,
+                    fuelPrices = prices,
+                    osmDetails = OsmDetails.from(ref.facts),
+                    inView = view?.let { inView },
+                )
+            }
+        return PrecomputedFuelMatches(matchResult.matchedByOsmKey, unmatchedRows, matchResult.stationsExamined)
+    }
+
+    private fun attachFuelPrices(
+        rows: List<SearchResult>,
+        fuelCountries: Map<String, LoadedFuelCountry>,
+        area: SearchArea,
+        category: SearchCategory?,
+        precomputed: PrecomputedFuelMatches? = null,
+    ): List<SearchResult> {
+        if (fuelCountries.isEmpty()) return rows
+        val matches = precomputed ?: precomputeFuelMatches(rows, fuelCountries, area, category) ?: return rows
+        val enriched =
+            rows.map { row ->
+                val matched = matches.matchedByOsmKey[row.place.uri]
+                if (matched != null) row.copy(fuelPrices = matched) else row
+            }
+        return if (matches.unmatchedFuelRows.isEmpty()) enriched else enriched + matches.unmatchedFuelRows
     }
 
     private fun selectByScope(

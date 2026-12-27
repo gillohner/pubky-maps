@@ -239,10 +239,11 @@ fun NoteText(
 }
 
 /**
- * A full page for a write: a bar with Close, the [title] and the [place] it is about, then [content]
- * (scrolling, above the keyboard). [action] is a filled button at the end of the bar (Post, Send),
- * in line with the fields' end: 16 dp from the screen's edge on a phone in portrait, at the 640 dp
- * column's end on a wider screen, where Close too lines up with the fields' start.
+ * A full page for a write: a bar with Close (or Back when [navigationBack] is true), the [title]
+ * and the [place] it is about, then [content] (scrolling, above the keyboard). [action] is a
+ * filled button at the end of the bar (Post, Send), in line with the fields' end: 16 dp from the
+ * screen's edge on a phone in portrait, at the 640 dp column's end on a wider screen, where the
+ * navigation button too lines up with the fields' start.
  */
 @Composable
 fun WritePage(
@@ -251,14 +252,15 @@ fun WritePage(
     onClose: () -> Unit,
     action: (@Composable RowScope.() -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null,
+    navigationBack: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         topBar = {
-            // Capped with the fields, so on a wide screen Close starts and Post ends where the fields
-            // do, not at the screen's edges.
-            WriteBar(title, place, onClose, action)
+            // Capped with the fields, so on a wide screen the navigation button starts and Post
+            // ends where the fields do, not at the screen's edges.
+            WriteBar(title, place, onClose, action, navigationBack)
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
@@ -276,13 +278,14 @@ fun WritePage(
     }
 }
 
-/** [WritePage]'s bar: Close, the title over the place, the action. */
+/** [WritePage]'s bar: Close or Back, the title over the place, the action. */
 @Composable
 private fun WriteBar(
     title: String,
     place: String?,
     onClose: () -> Unit,
     action: (@Composable RowScope.() -> Unit)?,
+    navigationBack: Boolean,
 ) {
     PageBar(
         maxWidth = MaxWriteWidth,
@@ -301,7 +304,12 @@ private fun WriteBar(
             }
         },
         navigationIcon = {
-            IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
+            IconButton(onClick = onClose) {
+                Icon(
+                    if (navigationBack) AppIcons.ArrowBack else AppIcons.Close,
+                    contentDescription = if (navigationBack) "Back" else "Close",
+                )
+            }
         },
         actions = {
             action?.let {

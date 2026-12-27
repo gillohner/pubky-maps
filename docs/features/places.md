@@ -125,7 +125,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 5. A horizontally scrollable row of quick action buttons for what the place offers (**Book** from
    `website:booking` or **Reserve** from `reservation:website`, **Menu** from `website:menu`,
    **Call**, **Website**, **Instagram** from `contact:instagram` / `instagram`, and **Facebook**
-   from `contact:facebook` / `facebook`), showing only the links the place has and sending nothing
+   from `contact:facebook` / `facebook`), showing only the links the place has (plus any missing
+   links from your own typed `facts` posts while Experimental typed posts are on) and sending nothing
    before you tap.
 6. The photo strip: the Pinakes card's photo first (and its credit), followed by public Nexus
    photos for the place when present (when only the card's photo is present it sits in the wide
@@ -166,7 +167,14 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    DKV, UTA, Bitcoin/Lightning), EV charging sockets with plug counts and output power in kW
    (showing **"Plug not known"** on a charging station when socket tags are missing and the active
    source queried plug tags), fuel types
-   (diesel, petrol grades, LPG, CNG, AdBlue, E85), motorhome facts (`caravans`/`motorhome` and
+   (diesel, petrol grades, LPG, CNG, AdBlue, E85), live or cached fuel prices (`Fuel prices` with
+   price per unit, fuel grade, update time, **`Old`** badge on stale grade rows and `Old · …` on the
+   summary timestamp when the feed or latest timestamp itself is older than that source's own
+   rhythm, and a tappable `Source: …` link) in supported European countries (`fr`, `es`, `it`, `at`,
+   `pt`, `si`, `hr`) when the station matches a feed entry by 1-to-1 distance and brand (or an
+   unambiguous single unbranded feed station within 100 m with none within 200 m) or opens from its
+   own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
+   actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
    station and grey water / chemical toilet support, max length and seasonal opening), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
@@ -194,6 +202,11 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    timezone boundaries (`place/timezones.tsv.gz`), falling back to the phone's zone over open
    ocean or when no point is known (and to Central European boxes while the file finishes loading at
    start).
+   In **Details**, when Experimental [typed posts](typed-posts.md) are switched on, **Add a link**
+   opens **Facts** directly on a link picker (`Website`, `Menu`, `Booking`, `Instagram`, `Facebook`,
+   `Tripadvisor`) so you can attach a normalized link under its OpenStreetMap key (`website`,
+   `website:menu`, `website:booking`, `contact:instagram`, `contact:facebook`, `contact:tripadvisor`)
+   as a public `facts` typed post.
 9. **Posts**: a single section holding a borderless **Share your experience** prompt row at the top (opening
    the composer bottom sheet when signed in, or sign-in when signed out) followed by the posts
    about the place from Nexus and your own posts written here, newest first. Each post card shows its author's picture and name,
@@ -202,8 +215,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 10. The same place on other services ("Also on"), as full-width rows.
 11. **Look it up on**: for hotels (Booking.com, Tripadvisor, Google Maps) and for food places and
     sights (Tripadvisor, Google Maps), once the place card has settled, as full-width rows. When an exact link is known
-    from Pinakes "Also on" or OpenStreetMap tags (`contact:tripadvisor`, `tripadvisor`, or a
-    `booking.com` link in `website:booking` or `reservation:website`), the row names the site
+    from Pinakes "Also on", OpenStreetMap tags, or your own typed `facts` posts (`contact:tripadvisor`,
+    `tripadvisor`, or a `booking.com` link in `website:booking` or `reservation:website`), the row
+    names the site
     (**Booking.com**, **Tripadvisor**, **Google Maps**) and opens that page. Otherwise it opens the
     site's search for the place's name and town and reads **Search on Booking.com**, **Search on
     Tripadvisor**, or **Search on Google Maps** (never shown as an exact match, and omitted when the
@@ -341,6 +355,7 @@ by `scripts/place/record-fixtures.py`).
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`, `place/WebsitePreview.kt`: loading, website preview resolution/filtering and layout.
+- `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`: per-country official fuel prices, station matching, and freshness checks.
 - `place/FollowedPlaces.kt`: bounded direct homeserver fallback for followed users' public Tags and Posts.
 - `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).
 - `place/MangroveReviews.kt`: read-only open reviews from Mangrove (`mangrove.reviews`).

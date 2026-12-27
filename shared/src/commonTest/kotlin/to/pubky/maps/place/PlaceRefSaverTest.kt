@@ -97,6 +97,21 @@ class PlaceRefSaverTest {
             )
         val savedOrgUrl = with(PlaceRefSaver) { SaverScope { true }.save(urlOnlyOrganizer) }
         assertEquals(urlOnlyOrganizer, PlaceRefSaver.restore(assertNotNull(savedOrgUrl)))
+
+        val standaloneFuel =
+            PlaceRef(
+                uri = "fuel:fr:75004002",
+                name = "Intermarché Express",
+                point = GeoPoint(48.854, 2.356),
+                osm = null,
+                source = PlaceSource.FuelPrice,
+                address = "Boulevard Henri IV 18, Paris",
+                category = "Petrol station",
+                hasPubkyUri = false,
+                facts = mapOf("amenity" to "fuel", "brand" to "Intermarché"),
+            )
+        val savedFuel = with(PlaceRefSaver) { SaverScope { true }.save(standaloneFuel) }
+        assertEquals(standaloneFuel, PlaceRefSaver.restore(assertNotNull(savedFuel)))
     }
 
     @Test
