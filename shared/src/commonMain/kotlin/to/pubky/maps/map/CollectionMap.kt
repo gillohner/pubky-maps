@@ -87,6 +87,7 @@ import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.formatDistance
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LazySidePanel
@@ -149,9 +150,9 @@ data class BookmarksMapRequest(
                         val sort = BookmarkSort.entries.firstOrNull { it.name == raw[0] } ?: BookmarkSort.Newest
                         val kindFilter = raw[1].takeIf { it.isNotEmpty() }
                         val query = raw[2]
-                        val lat = raw[3].toDoubleOrNull()?.takeIf { it.isFinite() }
-                        val lon = raw[4].toDoubleOrNull()?.takeIf { it.isFinite() }
-                        val point = if (lat != null && lon != null) GeoPoint(lat, lon) else null
+                        val lat = raw[3].toDoubleOrNull()
+                        val lon = raw[4].toDoubleOrNull()
+                        val point = if (lat != null && lon != null) geoPointOrNull(lat, lon) else null
                         BookmarksMapRequest(sort = sort, kindFilter = kindFilter, query = query, referencePoint = point)
                     }
                 },

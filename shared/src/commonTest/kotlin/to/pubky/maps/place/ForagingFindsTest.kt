@@ -31,6 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
@@ -407,9 +408,24 @@ class ForagingFindsTest {
         assertEquals(area, foragingFindOfPin(listOf(badges.features.single().properties), listOf(area)))
 
         val scope = SaverScope { true }
-        val saved = with(ForagingFindAreaSaver) { scope.save(area) }
-        assertNotNull(saved)
+        val saved = with(ForagingFindAreaSaver) { scope.save(area) } as List<*>
         assertEquals(area, ForagingFindAreaSaver.restore(saved))
+
+        assertNull(ForagingFindAreaSaver.restore(saved.take(2)))
+        assertNull(ForagingFindAreaSaver.restore(saved.toMutableList().also { it[0] = 9999 }))
+        assertNull(ForagingFindAreaSaver.restore(saved.toMutableList().also { it[1] = -18001 }))
+        assertNull(ForagingFindAreaSaver.restore(saved.toMutableList().also { it[2] = -1 }))
+        assertNull(ForagingFindAreaSaver.restore(saved.toMutableList().also { it[3] = -1 }))
+        assertNull(ForagingFindAreaSaver.restore(saved.toMutableList().also { it[3] = 50 }))
+        assertNull(ForagingFindAreaSaver.restore(saved.toMutableList().also { it[4] = 123 }))
+
+        val center = Position(longitude = 8.54, latitude = 47.37)
+        val cell = ForagingCell(473, 85)
+        assertNull(foragingPickerTarget(Position(longitude = Double.NaN, latitude = 47.37), cell, center, currentZoom = 14.0))
+        assertEquals(
+            center to 13.0,
+            foragingPickerTarget(Position(longitude = 190.0, latitude = 95.0), cell, center, currentZoom = 10.0),
+        )
     }
 
     @Test

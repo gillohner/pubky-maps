@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.maplibre.compose.camera.CameraMoveReason
@@ -163,8 +164,8 @@ internal fun rememberGuidance(
     LaunchedEffect(directions, guiding) {
         if (!guiding) return@LaunchedEffect
         snapshotFlow { locationState.lastLocation }
-            .filterNotNull()
-            .collect { directions.guide(it.point, it.accuracyMeters, it.measuredAt) }
+            .mapNotNull { loc -> loc?.point?.let { it to loc } }
+            .collect { (pt, loc) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt) }
     }
     // The first value is the reason of the move that is already over.
     LaunchedEffect(guiding) {
@@ -289,7 +290,7 @@ internal fun rememberGuidance(
             if (open.mode == TravelMode.Transit) {
                 directions.replanTransit()
             } else {
-                locationState.lastLocation?.let { directions.routeAgainFrom(it.point) }
+                locationState.lastLocation?.let { loc -> loc.point?.let(directions::routeAgainFrom) }
             }
         },
         onEnd = directions::endGuidance,
@@ -334,9 +335,12 @@ internal fun arrivalText(
     return "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
 }
 
-private val LocationMeasurement.point: GeoPoint get() = GeoPoint(position.latitude, position.longitude)
+private val LocationMeasurement.point: GeoPoint? get() = position.toGeoPointOrNull()
 
-private val LocationMeasurement.accuracyMeters: Double? get() = horizontalAccuracy?.inMeters
+private val LocationMeasurement.accuracyMeters: Double? get() = guidanceAccuracyMeters(horizontalAccuracy?.inMeters)
+
+/** Returns [meters] when finite and non-negative, or null for corrupt sensor accuracy readings. */
+internal fun guidanceAccuracyMeters(meters: Double?): Double? = meters?.takeIf { it.isFinite() && it >= 0.0 }
 
 /**
  * Polls live transit updates only while [active] and [started] (lifecycle at least `STARTED`),

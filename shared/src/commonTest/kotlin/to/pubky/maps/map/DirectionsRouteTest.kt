@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.maplibre.compose.location.LocationPermission
 import org.maplibre.compose.util.DpPadding
+import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
@@ -655,5 +656,19 @@ class DirectionsRouteTest {
         assertTrue(shouldDismissSnackbarOnDirectionsClose("Removed Central"))
         assertTrue(shouldDismissSnackbarOnDirectionsClose("Stops reordered"))
         assertTrue(shouldDismissSnackbarOnDirectionsClose("Already in best order"))
+    }
+
+    @Test
+    fun positionToGeoPointOrNullAcceptsWgs84AndRejectsNaNInfinityAndOutOfRange() {
+        assertEquals(GeoPoint(47.37, 8.54), Position(longitude = 8.54, latitude = 47.37).toGeoPointOrNull())
+        assertNull(Position(longitude = Double.NaN, latitude = 47.37).toGeoPointOrNull())
+        assertNull(Position(longitude = 8.54, latitude = Double.POSITIVE_INFINITY).toGeoPointOrNull())
+        assertNull(Position(longitude = 8.54, latitude = 90.01).toGeoPointOrNull())
+        assertNull(Position(longitude = -180.01, latitude = 47.37).toGeoPointOrNull())
+        assertEquals(12.5, guidanceAccuracyMeters(12.5))
+        assertEquals(0.0, guidanceAccuracyMeters(0.0))
+        assertNull(guidanceAccuracyMeters(-1.0))
+        assertNull(guidanceAccuracyMeters(Double.NaN))
+        assertNull(guidanceAccuracyMeters(Double.POSITIVE_INFINITY))
     }
 }

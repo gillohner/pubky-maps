@@ -426,4 +426,23 @@ class CollectionMapTest {
         assertEquals("500 places", bookmarksMapCountText(shown))
         assertEquals(500, bookmarksPinFeatures(shown.places).features.size)
     }
+
+    @Test
+    fun bookmarksMapRequestSaverIgnoresOutOfRangeAndNonFiniteReferencePoints() {
+        val restored =
+            assertNotNull(
+                BookmarksMapRequest.Saver.restore(
+                    listOf("Nearest", "", "Cafe", "95.0", "190.0"),
+                ),
+            )
+        assertNull(restored.referencePoint)
+        val nanRestored =
+            assertNotNull(
+                BookmarksMapRequest.Saver.restore(
+                    listOf("Newest", "", "", "NaN", "8.5"),
+                ),
+            )
+        assertNull(nanRestored.referencePoint)
+        assertNull(BookmarksMapRequest.Saver.restore(listOf("Newest")))
+    }
 }

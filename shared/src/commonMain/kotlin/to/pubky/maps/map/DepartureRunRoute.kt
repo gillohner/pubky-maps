@@ -37,6 +37,7 @@ import to.pubky.maps.routing.TransitLeg
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.fromStopToEndBounds
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.ui.SheetStop
 import kotlin.time.Instant
 
@@ -498,16 +499,22 @@ fun clearDepartureRunNavigation(
     departures?.closeRun()
 }
 
+private const val MAX_SAVED_EPOCH_SECONDS = 253_402_300_799L
+
+private fun instantFromSavedSeconds(raw: Any?): Instant? =
+    (raw as? Long)?.takeIf { it in 0L..MAX_SAVED_EPOCH_SECONDS }?.let(Instant::fromEpochSeconds)
+
 private fun saveCamera(cam: SavedCameraView): List<Any?> = listOf(cam.lat, cam.lon, cam.zoom, cam.bearing, cam.pitch)
 
-private fun restoreCamera(saved: List<Any?>): SavedCameraView? {
+private fun restoreCamera(saved: List<*>): SavedCameraView? {
     if (saved.size < 5) return null
     val lat = saved[0] as? Double ?: return null
     val lon = saved[1] as? Double ?: return null
-    val zoom = saved[2] as? Double ?: return null
-    val bearing = saved[3] as? Double ?: return null
-    val pitch = saved[4] as? Double ?: return null
-    return SavedCameraView(lat, lon, zoom, bearing, pitch)
+    val point = geoPointOrNull(lat, lon) ?: return null
+    val zoom = (saved[2] as? Double)?.takeIf { it.isFinite() } ?: return null
+    val bearing = (saved[3] as? Double)?.takeIf { it.isFinite() } ?: return null
+    val pitch = (saved[4] as? Double)?.takeIf { it.isFinite() } ?: return null
+    return SavedCameraView(point.lat, point.lon, zoom, bearing, pitch)
 }
 
 internal val DepartureActiveHostSaver: Saver<DepartureActiveHost?, Any> =
@@ -526,7 +533,7 @@ internal val DepartureActiveHostSaver: Saver<DepartureActiveHost?, Any> =
                 val uri = saved[0] as? String ?: return@listSaver null
                 val stopName = saved[1] as? String ?: return@listSaver null
                 val stop = SheetStop.entries.firstOrNull { it.name == stopName } ?: SheetStop.Lowest
-                val scroll = (saved[2] as? Int) ?: 0
+                val scroll = ((saved[2] as? Int) ?: 0).coerceAtLeast(0)
                 val cam = restoreCamera(saved.subList(3, 8)) ?: return@listSaver null
                 DepartureActiveHost(uri, stop, scroll, cam)
             }
@@ -551,27 +558,25 @@ private fun saveStopPoint(stop: TransitStopPoint): List<Any?> =
     )
 
 private fun restoreStopPoint(raw: Any?): TransitStopPoint? {
-    // listSaver encodes each stop as a positional List<Any?>.
-    @Suppress("UNCHECKED_CAST")
-    val list = raw as? List<Any?> ?: return null
+    val list = raw as? List<*> ?: return null
     if (list.size < 13) return null
     val name = list[0] as? String ?: return null
     val lat = list[1] as? Double
     val lon = list[2] as? Double
-    val point = if (lat != null && lon != null) GeoPoint(lat, lon) else null
+    val point = if (lat != null && lon != null) geoPointOrNull(lat, lon) else null
     return TransitStopPoint(
         name = name,
         point = point,
         track = list[3] as? String,
         scheduledTrack = list[4] as? String,
-        time = (list[5] as? Long)?.let(Instant::fromEpochSeconds),
-        scheduledTime = (list[6] as? Long)?.let(Instant::fromEpochSeconds),
+        time = instantFromSavedSeconds(list[5]),
+        scheduledTime = instantFromSavedSeconds(list[6]),
         delayMinutes = list[7] as? Int,
         timeZoneId = list[8] as? String,
         cancelled = list[9] as? Boolean ?: false,
         stopId = list[10] as? String,
-        arrivalTime = (list[11] as? Long)?.let(Instant::fromEpochSeconds),
-        scheduledArrivalTime = (list[12] as? Long)?.let(Instant::fromEpochSeconds),
+        arrivalTime = instantFromSavedSeconds(list[11]),
+        scheduledArrivalTime = instantFromSavedSeconds(list[12]),
     )
 }
 
@@ -602,15 +607,14 @@ private fun saveTransitLeg(leg: TransitLeg): List<Any?> {
 }
 
 private fun restoreTransitLeg(raw: Any?): TransitLeg? {
-    // listSaver encodes the leg as a positional List<Any?>.
-    @Suppress("UNCHECKED_CAST")
-    val list = raw as? List<Any?> ?: return null
+    val list = raw as? List<*> ?: return null
     if (list.size < 15) return null
     val modeName = list[0] as? String ?: return null
     val mode = TransitLegMode.entries.firstOrNull { it.name == modeName } ?: TransitLegMode.Other
     val rawStops = list[13] as? List<*> ?: return null
     val stops = rawStops.mapNotNull(::restoreStopPoint)
-    if (stops.isEmpty()) return null
+    // Reject truncated or partially corrupt stop lists so boardStopIndex never shifts to a wrong stop.
+    if (stops.size < 2 || stops.size != rawStops.size) return null
     val rawPts = list[14] as? List<*> ?: emptyList<Any?>()
     val pts =
         buildList {
@@ -618,7 +622,7 @@ private fun restoreTransitLeg(raw: Any?): TransitLeg? {
             while (i + 1 < rawPts.size) {
                 val lat = rawPts[i] as? Double
                 val lon = rawPts[i + 1] as? Double
-                if (lat != null && lon != null) add(GeoPoint(lat, lon))
+                if (lat != null && lon != null) geoPointOrNull(lat, lon)?.let(::add)
                 i += 2
             }
         }
@@ -632,8 +636,8 @@ private fun restoreTransitLeg(raw: Any?): TransitLeg? {
         agencyName = list[6] as? String,
         from = stops.first(),
         to = stops.last(),
-        durationSeconds = list[7] as? Long ?: 0L,
-        distanceMeters = list[8] as? Double,
+        durationSeconds = (list[7] as? Long)?.coerceAtLeast(0L) ?: 0L,
+        distanceMeters = (list[8] as? Double)?.takeIf { it.isFinite() && it >= 0.0 },
         points = pts,
         intermediateStops = if (stops.size > 2) stops.subList(1, stops.lastIndex) else emptyList(),
         realTime = list[9] as? Boolean ?: false,
@@ -684,12 +688,13 @@ private fun saveRunRestoreData(restore: DepartureRunRestore): List<Any?> =
         restore.focusedName,
     )
 
-private fun restoreRunRestoreData(saved: List<Any?>): DepartureRunRestore? {
+private fun restoreRunRestoreData(saved: List<*>): DepartureRunRestore? {
     if (saved.size < 37) return null
     val hostLat = saved[1] as? Double ?: return null
     val hostLon = saved[2] as? Double ?: return null
+    val hostPoint = geoPointOrNull(hostLat, hostLon) ?: return null
     val hostKind = (saved[3] as? String)?.let { k -> StopKind.entries.firstOrNull { it.name == k } }
-    val hostStop = TransitStop(saved[0] as? String, GeoPoint(hostLat, hostLon), hostKind)
+    val hostStop = TransitStop(saved[0] as? String, hostPoint, hostKind)
     val boardStop = saved[4] as? String ?: return null
     val creditLabel = saved[6] as? String
     val creditUrl = saved[7] as? String
@@ -706,7 +711,7 @@ private fun restoreRunRestoreData(saved: List<Any?>): DepartureRunRestore? {
             server = saved[8] as? String,
             api = boardApi,
             stopId = saved[10] as? String,
-            stopPoint = if (boardLat != null && boardLon != null) GeoPoint(boardLat, boardLon) else null,
+            stopPoint = if (boardLat != null && boardLon != null) geoPointOrNull(boardLat, boardLon) else null,
         )
     val depLine = saved[13] as? String ?: return null
     val depTo = saved[14] as? String ?: return null
@@ -729,7 +734,7 @@ private fun restoreRunRestoreData(saved: List<Any?>): DepartureRunRestore? {
             headsign = saved[23] as? String,
             boardStopId = saved[24] as? String,
             boardStopName = saved[25] as? String,
-            boardStopPoint = if (depBoardLat != null && depBoardLon != null) GeoPoint(depBoardLat, depBoardLon) else null,
+            boardStopPoint = if (depBoardLat != null && depBoardLon != null) geoPointOrNull(depBoardLat, depBoardLon) else null,
         )
     val leg = restoreTransitLeg(saved[28]) ?: return null
     val focLat = saved[34] as? Double
@@ -739,12 +744,12 @@ private fun restoreRunRestoreData(saved: List<Any?>): DepartureRunRestore? {
         hostBoard = hostBoard,
         departure = departure,
         leg = leg,
-        boardStopIndex = saved[29] as? Int,
+        boardStopIndex = (saved[29] as? Int)?.takeIf { it in leg.allStops().indices },
         hasShape = saved[30] as? Boolean ?: false,
         tripId = saved[31] as? String,
         server = saved[32] as? String,
         fittedRunKey = saved[33] as? String,
-        focusedPoint = if (focLat != null && focLon != null) GeoPoint(focLat, focLon) else null,
+        focusedPoint = if (focLat != null && focLon != null) geoPointOrNull(focLat, focLon) else null,
         focusedName = saved[36] as? String,
     )
 }
@@ -776,23 +781,14 @@ internal val DepartureBackStackSaver: Saver<List<DepartureBackEntry>, Any> =
         restore = { saved ->
             saved.mapNotNull { row ->
                 if (row.size < 8) return@mapNotNull null
-                val stopPlace = with(PlaceRefSaver) { restore(row[0]!!) } ?: return@mapNotNull null
-                val hostPlace = with(PlaceRefSaver) { restore(row[1]!!) } ?: return@mapNotNull null
-
-                // listSaver encodes nested restore fields as positional List<Any?>.
-                @Suppress("UNCHECKED_CAST")
-                val restoreData = (row[2] as? List<Any?>)?.let(::restoreRunRestoreData) ?: return@mapNotNull null
+                val stopPlace = row[0]?.let { with(PlaceRefSaver) { restore(it) } } ?: return@mapNotNull null
+                val hostPlace = row[1]?.let { with(PlaceRefSaver) { restore(it) } } ?: return@mapNotNull null
+                val restoreData = (row[2] as? List<*>)?.let(::restoreRunRestoreData) ?: return@mapNotNull null
                 val hostStopName = row[3] as? String ?: return@mapNotNull null
                 val hostStop = SheetStop.entries.firstOrNull { it.name == hostStopName } ?: SheetStop.Lowest
-                val hostScroll = row[4] as? Int ?: 0
-
-                // listSaver encodes camera snapshots as positional List<Any?>.
-                @Suppress("UNCHECKED_CAST")
-                val hostCam = (row[5] as? List<Any?>)?.let(::restoreCamera) ?: return@mapNotNull null
-
-                // listSaver encodes camera snapshots as positional List<Any?>.
-                @Suppress("UNCHECKED_CAST")
-                val runCam = (row[6] as? List<Any?>)?.let(::restoreCamera) ?: return@mapNotNull null
+                val hostScroll = (row[4] as? Int ?: 0).coerceAtLeast(0)
+                val hostCam = (row[5] as? List<*>)?.let(::restoreCamera) ?: return@mapNotNull null
+                val runCam = (row[6] as? List<*>)?.let(::restoreCamera) ?: return@mapNotNull null
                 val runStopName = row[7] as? String ?: return@mapNotNull null
                 val runStop = SheetStop.entries.firstOrNull { it.name == runStopName } ?: SheetStop.Half
                 DepartureBackEntry(

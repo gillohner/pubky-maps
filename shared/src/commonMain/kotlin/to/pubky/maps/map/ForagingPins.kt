@@ -81,7 +81,6 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.reaches
-import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.CellRegionLookup
@@ -103,6 +102,7 @@ import to.pubky.maps.place.SpeciesForecast
 import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingRuleFor
 import to.pubky.maps.place.formatForagingPoint
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ECO_GLYPH
 import to.pubky.maps.ui.Elevation
@@ -694,25 +694,25 @@ internal val ForagingForecastSaver: Saver<ForagingForecast?, Any> =
             }
         },
         restore = { list ->
-            if (list.isEmpty()) {
+            if (list.size < 10) {
                 null
             } else {
                 var i = 0
-                val latTenths = list[i++] as Int
-                val lonTenths = list[i++] as Int
-                val score = list[i++] as Int
-                val rating = ForagingRating.entries[list[i++] as Int]
-                val rain14dMm = list[i++] as Double
-                val rainRecent5dMm = list[i++] as Double
-                val tempMean7dC = list[i++] as Double
-                val tempMin7dC = list[i++] as Double
-                val fetchedAt = list[i++] as Long
-                val speciesCount = list[i++] as Int
+                val latTenths = (list[i++] as? Int)?.takeIf { it in -900..899 } ?: return@listSaver null
+                val lonTenths = (list[i++] as? Int)?.takeIf { it in -1800..1799 } ?: return@listSaver null
+                val score = (list[i++] as? Int)?.takeIf { it in 0..100 } ?: return@listSaver null
+                val rating = (list[i++] as? Int)?.let { ForagingRating.entries.getOrNull(it) } ?: return@listSaver null
+                val rain14dMm = (list[i++] as? Double)?.takeIf { it.isFinite() && it >= 0.0 } ?: return@listSaver null
+                val rainRecent5dMm = (list[i++] as? Double)?.takeIf { it.isFinite() && it >= 0.0 } ?: return@listSaver null
+                val tempMean7dC = (list[i++] as? Double)?.takeIf { it.isFinite() } ?: return@listSaver null
+                val tempMin7dC = (list[i++] as? Double)?.takeIf { it.isFinite() } ?: return@listSaver null
+                val fetchedAt = list[i++] as? Long ?: return@listSaver null
+                val speciesCount = (list[i++] as? Int)?.takeIf { it >= 0 && it <= (list.size - i) / 3 } ?: return@listSaver null
                 val inSeason =
                     List(speciesCount) {
-                        val species = ForagingSpecies.entries[list[i++] as Int]
-                        val speciesScore = list[i++] as Int
-                        val speciesRating = ForagingRating.entries[list[i++] as Int]
+                        val species = (list[i++] as? Int)?.let { ForagingSpecies.entries.getOrNull(it) } ?: return@listSaver null
+                        val speciesScore = (list[i++] as? Int)?.takeIf { it in 0..100 } ?: return@listSaver null
+                        val speciesRating = (list[i++] as? Int)?.let { ForagingRating.entries.getOrNull(it) } ?: return@listSaver null
                         SpeciesForecast(species, speciesScore, speciesRating)
                     }
                 ForagingForecast(
@@ -748,16 +748,17 @@ internal val ForagingForestSaver: Saver<ForagingForest?, Any> =
             }
         },
         restore = { list ->
-            if (list.isEmpty()) {
+            if (list.size < 6) {
                 null
             } else {
-                val osmType = OsmType.entries[list[0] as Int]
-                val osmId = list[1] as Long
-                val lat = list[2] as Double
-                val lon = list[3] as Double
-                val name = list[4] as String?
-                val leafType = ForestType.entries[list[5] as Int]
-                ForagingForest(OsmId(osmType, osmId), lat, lon, name, leafType)
+                val osmType = (list[0] as? Int)?.let { OsmType.entries.getOrNull(it) } ?: return@listSaver null
+                val osmId = (list[1] as? Long)?.takeIf { it > 0L } ?: return@listSaver null
+                val lat = list[2] as? Double ?: return@listSaver null
+                val lon = list[3] as? Double ?: return@listSaver null
+                val point = geoPointOrNull(lat, lon) ?: return@listSaver null
+                val name = if (list[4] == null) null else (list[4] as? String ?: return@listSaver null)
+                val leafType = (list[5] as? Int)?.let { ForestType.entries.getOrNull(it) } ?: return@listSaver null
+                ForagingForest(OsmId(osmType, osmId), point.lat, point.lon, name, leafType)
             }
         },
     )
@@ -779,15 +780,15 @@ internal val ForagingFindAreaSaver: Saver<ForagingFindArea?, Any> =
             }
         },
         restore = { list ->
-            if (list.isEmpty()) {
+            if (list.size < 4) {
                 null
             } else {
                 var i = 0
-                val latHundredths = list[i++] as Int
-                val lonHundredths = list[i++] as Int
-                val count = list[i++] as Int
-                val hintCount = list[i++] as Int
-                val hints = List(hintCount) { list[i++] as String }
+                val latHundredths = (list[i++] as? Int)?.takeIf { it in -9000..9000 } ?: return@listSaver null
+                val lonHundredths = (list[i++] as? Int)?.takeIf { it in -18000..18000 } ?: return@listSaver null
+                val count = (list[i++] as? Int)?.takeIf { it >= 0 } ?: return@listSaver null
+                val hintCount = (list[i++] as? Int)?.takeIf { it in 0..(list.size - i) } ?: return@listSaver null
+                val hints = List(hintCount) { list[i++] as? String ?: return@listSaver null }
                 ForagingFindArea(ForagingFindCell(latHundredths, lonHundredths), count, hints)
             }
         },
@@ -1397,7 +1398,8 @@ internal fun foragingPickerTarget(
     currentZoom: Double,
 ): Pair<Position, Double>? {
     val zoom = if (currentZoom reaches FORAGING_PICKER_MIN_ZOOM) currentZoom else FORAGING_PICKER_MIN_ZOOM
-    if (userPosition != null && cell?.box?.contains(GeoPoint(userPosition.latitude, userPosition.longitude)) == true) {
+    val userPoint = userPosition?.toGeoPointOrNull()
+    if (userPoint != null && cell?.box?.contains(userPoint) == true) {
         return userPosition to zoom
     }
     if (!(currentZoom reaches FORAGING_PICKER_MIN_ZOOM)) {

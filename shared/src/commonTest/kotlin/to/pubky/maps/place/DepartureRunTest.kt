@@ -946,4 +946,113 @@ class DepartureRunTest {
             stateJob.cancel()
             runJob.cancel()
         }
+
+    @Test
+    fun departureSaversRejectCorruptCoordinatesNegativesAndNullBackStackSlots() {
+        val saverScope = SaverScope { true }
+        val validPoint = GeoPoint(52.37, 4.89)
+        val stopA = TransitStopPoint("A", validPoint, time = Instant.parse("2026-12-26T06:11:00Z"))
+        val stopB = TransitStopPoint("B", validPoint, arrivalTime = Instant.parse("2026-12-26T06:17:00Z"))
+        val leg =
+            TransitLeg(
+                mode = TransitLegMode.Tram,
+                routeShortName = "17",
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = "B",
+                agencyName = null,
+                from = stopA,
+                to = stopB,
+                durationSeconds = 600L,
+                distanceMeters = 1200.0,
+                points = listOf(validPoint),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val dep = Departure("17", "B", 1_766_729_460L, mode = TransitLegMode.Tram)
+        val board = StopBoard("A", listOf(dep), stopPoint = validPoint)
+        val restore =
+            DepartureRunState(
+                hostStop = TransitStop("A", validPoint, StopKind.Bus),
+                hostBoard = board,
+                departure = dep,
+                key = DepartureTapKey.of(dep),
+                itinerary = TransitItinerary("t1", stopA.time!!, stopB.arrivalTime!!, 600L, 0, listOf(leg)),
+                leg = leg,
+                boardStopIndex = 0,
+                hasShape = true,
+                tripId = "t1",
+                server = "https://api.transitous.org",
+                fittedRunKey = "t1",
+            ).toRestore().copy(focusedPoint = validPoint)
+
+        val savedRun = (with(DepartureRunRestoreSaver) { saverScope.save(restore) }!! as List<*>).toMutableList()
+        // Corrupt optional board/focused coordinates and negative leg duration/distance do not crash.
+        val legList = (savedRun[28] as List<*>).toMutableList()
+        legList[7] = -10L
+        legList[8] = Double.NaN
+        @Suppress("UNCHECKED_CAST")
+        val stopList = (legList[13] as List<List<Any?>>).map { it.toMutableList() }
+        stopList[0][1] = Double.NaN
+        stopList[0][5] = Long.MAX_VALUE
+        legList[13] = stopList
+        legList[14] = listOf(95.0, 4.89, 52.37, 4.89)
+        savedRun[28] = legList
+        savedRun[11] = 91.0
+        savedRun[26] = Double.POSITIVE_INFINITY
+        savedRun[29] = 99
+        savedRun[34] = -95.0
+        val sanitizedRun = assertNotNull(DepartureRunRestoreSaver.restore(savedRun))
+        assertNull(sanitizedRun.hostBoard.stopPoint)
+        assertNull(sanitizedRun.departure.boardStopPoint)
+        assertNull(sanitizedRun.focusedPoint)
+        assertNull(sanitizedRun.leg.from.point)
+        assertNull(sanitizedRun.leg.from.time)
+        assertEquals(listOf(validPoint), sanitizedRun.leg.points)
+        assertEquals(0L, sanitizedRun.leg.durationSeconds)
+        assertNull(sanitizedRun.leg.distanceMeters)
+        assertNull(sanitizedRun.boardStopIndex)
+
+        // A leg with a dropped or malformed stop returns null instead of creating a 1-stop leg or shifting indices.
+        val shortStopLeg = legList.toMutableList().also { it[13] = listOf(stopList[0], listOf("bad")) }
+        assertNull(DepartureRunRestoreSaver.restore(savedRun.toMutableList().also { it[28] = shortStopLeg }))
+
+        // Corrupt host coordinates return null instead of throwing in GeoPoint.
+        val badHostRun = savedRun.toMutableList().also { it[1] = 95.0 }
+        assertNull(DepartureRunRestoreSaver.restore(badHostRun))
+
+        // Corrupt camera coordinates or non-finite zoom/bearing/pitch return null; negative scroll clamps to 0.
+        val host =
+            DepartureActiveHost(
+                "https://www.openstreetmap.org/node/1",
+                SheetStop.Full,
+                10,
+                SavedCameraView(52.37, 4.89, 15.0, 0.0, 0.0),
+            )
+        val savedHost = (with(DepartureActiveHostSaver) { saverScope.save(host) }!! as List<*>).toMutableList()
+        assertEquals(0, assertNotNull(DepartureActiveHostSaver.restore(savedHost.toMutableList().also { it[2] = -5 })).hostScrollOffset)
+        assertNull(DepartureActiveHostSaver.restore(savedHost.toMutableList().also { it[3] = 95.0 }))
+        assertNull(DepartureActiveHostSaver.restore(savedHost.toMutableList().also { it[5] = Double.NaN }))
+
+        // Null PlaceRef slots in DepartureBackStackSaver do not throw NPE; negative host scroll clamps to 0.
+        val hostPlace = PlaceRef("https://www.openstreetmap.org/node/1", "A", validPoint, null, PlaceSource.Map)
+        val entry =
+            DepartureBackEntry(
+                stopPlace = hostPlace,
+                hostPlace = hostPlace,
+                restore = restore,
+                hostSheetStop = SheetStop.Full,
+                hostScrollOffset = 0,
+                hostCamera = host.hostCamera,
+                runCamera = host.hostCamera,
+                runSheetStop = SheetStop.Half,
+            )
+        val savedStack = with(DepartureBackStackSaver) { saverScope.save(listOf(entry)) }!! as List<*>
+        val corruptRow = (savedStack.single() as List<*>).toMutableList().also { it[0] = null }
+        assertEquals(emptyList<DepartureBackEntry>(), DepartureBackStackSaver.restore(listOf(corruptRow)))
+        val negScrollRow = (savedStack.single() as List<*>).toMutableList().also { it[4] = -12 }
+        assertEquals(0, DepartureBackStackSaver.restore(listOf(negScrollRow))!!.single().hostScrollOffset)
+    }
 }
