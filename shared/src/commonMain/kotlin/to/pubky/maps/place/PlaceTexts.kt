@@ -184,43 +184,56 @@ internal fun formatStopVehicles(vehicles: List<StopVehicle>): String {
     }
 }
 
+/**
+ * The page's proper name for display and saved write targets (`WriteTarget.name`): checks a named
+ * local OpenStreetMap creation, then `card?.name ?: place.name` with bare house numbers resolved on
+ * addresses and buildings; returns null when the place has no proper name (never falls back to
+ * [categoryText] or coordinates).
+ */
+internal fun PlacePageState.resolvedPlaceName(): String? {
+    val created = localCreatedOsmPlace
+    if (card?.name == null && place.source == PlaceSource.Coordinates && created != null) {
+        val createdName =
+            osmFacts?.get("name")?.trim()?.ifEmpty { null }
+                ?: created.tags["name"]?.trim()?.ifEmpty { null }
+        if (createdName != null) return createdName
+    }
+    val facts = transitFacts()
+    val resolvedCategory = card?.category ?: place.category
+    val cardOrPlaceName = card?.name ?: place.name
+    if (cardOrPlaceName != null) {
+        val resolved =
+            resolveAddressPlaceName(
+                name = cardOrPlaceName,
+                address = streetAddress,
+                facts = facts,
+                category = resolvedCategory,
+                schemaType = card?.type,
+            )
+        if (resolved != null && !isBareHouseNumber(resolved)) return resolved
+        if (card != null &&
+            isBareHouseNumber(cardOrPlaceName) &&
+            isAddressOrBuildingPlace(facts = facts, category = resolvedCategory, schemaType = card.type) &&
+            facts["addr:housenumber"]?.trim()?.takeIf { it.isNotEmpty() }?.equals(cardOrPlaceName.trim(), ignoreCase = true) != false &&
+            !isBareHouseNumber(place.title) &&
+            (place.name != null || place.query != null)
+        ) {
+            return place.title
+        }
+        return resolved ?: cardOrPlaceName
+    }
+    return null
+}
+
 /** The page's title: the card's name, else what the place was opened as, replacing a bare house number on an address/building with `"Street <number>"` when known. */
 val PlacePageState.title: String
-    get() {
-        val created = localCreatedOsmPlace
-        if (card?.name == null && place.source == PlaceSource.Coordinates && created != null) {
-            val createdName =
-                osmFacts?.get("name")?.trim()?.ifEmpty { null }
-                    ?: created.tags["name"]?.trim()?.ifEmpty { null }
-                    ?: categoryText()
-            if (createdName != null) return createdName
-        }
-        val facts = transitFacts()
-        val resolvedCategory = card?.category ?: place.category
-        val cardOrPlaceName = card?.name ?: place.name
-        if (cardOrPlaceName != null) {
-            val resolved =
-                resolveAddressPlaceName(
-                    name = cardOrPlaceName,
-                    address = streetAddress,
-                    facts = facts,
-                    category = resolvedCategory,
-                    schemaType = card?.type,
-                )
-            if (resolved != null && !isBareHouseNumber(resolved)) return resolved
-            if (card != null &&
-                isBareHouseNumber(cardOrPlaceName) &&
-                isAddressOrBuildingPlace(facts = facts, category = resolvedCategory, schemaType = card.type) &&
-                facts["addr:housenumber"]?.trim()?.takeIf { it.isNotEmpty() }?.equals(cardOrPlaceName.trim(), ignoreCase = true) != false &&
-                !isBareHouseNumber(place.title) &&
-                (place.name != null || place.query != null)
-            ) {
-                return place.title
+    get() =
+        resolvedPlaceName()
+            ?: if (card?.name == null && place.source == PlaceSource.Coordinates && localCreatedOsmPlace != null) {
+                categoryText() ?: place.title
+            } else {
+                place.title
             }
-            return resolved ?: cardOrPlaceName
-        }
-        return place.title
-    }
 
 /**
  * The GPX file's description to show when neither Wikipedia nor the card brings text of its own:

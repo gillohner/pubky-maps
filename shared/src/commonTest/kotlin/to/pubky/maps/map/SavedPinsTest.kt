@@ -7,6 +7,7 @@ import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.writeTarget
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
 import kotlin.test.Test

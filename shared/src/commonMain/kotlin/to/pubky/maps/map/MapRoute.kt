@@ -155,7 +155,6 @@ import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTimeZones
-import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.StreetPhotoTiles
 import to.pubky.maps.place.StreetViewStart
@@ -171,15 +170,16 @@ import to.pubky.maps.place.foragingFindCellOf
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.place.isForagingSeason
 import to.pubky.maps.place.isTransitStop
+import to.pubky.maps.place.ownLinks
 import to.pubky.maps.place.placeActionPoint
 import to.pubky.maps.place.placePageNow
 import to.pubky.maps.place.placePagePoint
+import to.pubky.maps.place.placeWriteActions
 import to.pubky.maps.place.stopKindOf
 import to.pubky.maps.place.summarizeForests
-import to.pubky.maps.place.summary
-import to.pubky.maps.place.summaryPartial
 import to.pubky.maps.place.title
 import to.pubky.maps.place.transitFacts
+import to.pubky.maps.place.writeTarget
 import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
@@ -2178,29 +2178,6 @@ internal val PlacePageState.noteTarget: NoteTarget?
     }
 
 /**
- * The page's place as the user's writes name it: its link, its name, where it is, whether it is a point
- * of its own, what and where it is in words.
- */
-internal val PlacePageState.writeTarget: WriteTarget
-    get() = writeTarget(departures = null)
-
-internal fun PlacePageState.writeTarget(departures: DeparturesState? = null): WriteTarget =
-    WriteTarget(
-        place.uri,
-        card?.name ?: place.name,
-        placePoint,
-        pointPage = place.source == PlaceSource.Coordinates,
-        summary = summary(departures),
-        summaryPartial = summaryPartial,
-    )
-
-/** Every link of [page]'s place, spelled as the core stores places: the keys of the user's own data about it. */
-private fun ownLinks(
-    page: PlacePageState,
-    writes: WriteController,
-): Set<String> = PlacePageController.placeLinks(page.place, page.card).map(writes::normalize).toSet()
-
-/**
  * A place the user saved, tagged or listed keeps the name, point and summary its page shows, when the
  * phone has none for it ([WriteController.remember] decides; the first one kept stays, a summary taken
  * without Pinakes only until a full one comes); asked again when the page or the user's entries for it
@@ -2285,61 +2262,6 @@ private fun rememberTypedPlace(
 
 /** How many of a place's links the Experimental Nexus is asked about. */
 private const val MAX_TYPED_LINKS = 3
-
-/** The place page's writes: what the user has about [page]'s place (by every link of it) and what they can do. */
-internal fun placeWriteActions(
-    page: PlacePageState,
-    departures: DeparturesState? = null,
-    own: OwnData,
-    writes: WriteController,
-    onWrite: (WriteTarget, WriteIntent) -> Unit,
-    typedPosts: Boolean = false,
-    onOpenComposer: () -> Unit = {},
-): PlaceWriteActions {
-    val links = ownLinks(page, writes)
-    val ownPlace = own.forPlace(links)
-    val target = page.writeTarget(departures)
-    val signInToTag = writes.needsSignIn(WriteIntent.Tag)
-
-    fun open(intent: WriteIntent) = if (writes.needsSignIn(intent)) writes.signInFirst(target, intent) else onWrite(target, intent)
-
-    fun openComposer(intent: WriteIntent) = if (writes.needsSignIn(intent)) writes.signInFirst(target, intent) else onOpenComposer()
-    return PlaceWriteActions(
-        own = ownPlace,
-        viewer = own.viewer,
-        onToggleSave = {
-            when {
-                ownPlace.isSaved -> writes.unsave(target, links)
-                writes.needsSignIn(WriteIntent.Save) -> writes.signInFirst(target, WriteIntent.Save)
-                else -> writes.save(target)
-            }
-        },
-        onTag = { if (signInToTag) writes.signInFirst(target, WriteIntent.Tag) },
-        signInToTag = signInToTag,
-        onToggleTag = { label ->
-            when {
-                writes.needsSignIn(WriteIntent.Tag) -> {
-                    writes.signInFirst(target, WriteIntent.Tag, tagLabel = label)
-                }
-
-                ownPlace.labels?.contains(label) == true || (ownPlace.labels == null && page.tags.any { it.label == label && it.mine }) -> {
-                    writes.untag(target, links, label)
-                }
-
-                else -> {
-                    writes.tag(target, label)
-                }
-            }
-        },
-        onPost = { openComposer(WriteIntent.Post) },
-        onPhoto = { openComposer(WriteIntent.Photo) },
-        onAddToList = { open(WriteIntent.AddToList) },
-        waiting = own.offline,
-        busy = own.busy,
-        onTypedPost = if (typedPosts) ({ open(WriteIntent.TypedPost) }) else null,
-        ownPostsDeleted = own.deletedPosts,
-    )
-}
 
 /** A phone screen's half diagonal in dp, for a map whose size is not known yet. */
 private const val FALLBACK_HALF_DIAGONAL_DP = 500.0
