@@ -80,6 +80,7 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -1395,11 +1396,11 @@ internal fun foragingPickerTarget(
     cameraCenter: Position,
     currentZoom: Double,
 ): Pair<Position, Double>? {
-    val zoom = maxOf(currentZoom, FORAGING_PICKER_MIN_ZOOM)
+    val zoom = if (currentZoom reaches FORAGING_PICKER_MIN_ZOOM) currentZoom else FORAGING_PICKER_MIN_ZOOM
     if (userPosition != null && cell?.box?.contains(GeoPoint(userPosition.latitude, userPosition.longitude)) == true) {
         return userPosition to zoom
     }
-    if (currentZoom < FORAGING_PICKER_MIN_ZOOM) {
+    if (!(currentZoom reaches FORAGING_PICKER_MIN_ZOOM)) {
         return cameraCenter to FORAGING_PICKER_MIN_ZOOM
     }
     return null

@@ -398,7 +398,7 @@ fun showNoSharperImageryNote(
     density: Float = 1f,
 ): Boolean {
     if (!satelliteActive || winner == null || center == null) return false
-    if (zoom <= SENTINEL_SHARP_LIMIT_ZOOM) return false
+    if (!(zoom isPast SENTINEL_SHARP_LIMIT_ZOOM)) return false
     if (!isSentinel2Url(winner.url)) return false
     return servers.none { entry ->
         val spec = satelliteSpecOf(entry)

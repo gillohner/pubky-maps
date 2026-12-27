@@ -1173,6 +1173,7 @@ class SatelliteImageryTest {
     fun noSharperImageryNoteShowsOnlyPastZoom14WhereOnlySentinel2Exists() {
         assertFalse(showNoSharperImageryNote(false, defaultList, sentinel2, nairobi, 16.0))
         assertFalse(showNoSharperImageryNote(true, defaultList, sentinel2, nairobi, 14.0))
+        assertFalse(showNoSharperImageryNote(true, defaultList, sentinel2, nairobi, 14.0 + 2e-9))
         assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, nairobi, 14.1))
         assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, copenhagen, 15.0))
         assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, lisbon, 15.0))

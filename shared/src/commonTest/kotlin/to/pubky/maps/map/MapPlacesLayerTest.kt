@@ -277,6 +277,29 @@ class MapPlacesLayerTest {
         }
 
     @Test
+    fun theMapsTryAgainReasksTheLastViewWhenAFlightRestedAHairUnderMinZoom() =
+        runTest {
+            val data = AreaData().apply { down = true }
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, TestClock(), health = health)
+            // A flight to zoom 12 can rest a rounding error under 12.0 while MapLibre draws zoom-12 layers.
+            layer.onCameraIdle(oldTown, zoom = MapPlacesLayer.MIN_ZOOM - 2e-9)
+            advanceUntilIdle()
+            assertFalse(layer.state.value.hidden)
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+
+            val askedBefore = data.asked.size
+            data.down = false
+            health.tryAgain()
+            advanceUntilIdle()
+            assertEquals(askedBefore + 1, data.asked.size)
+            val expectedArea = oldTown.expandedBy(0.5).snappedOutward(MapPlacesLayer.GRID_DEGREES)
+            assertEquals(expectedArea, data.asked.last().first)
+            assertEquals(emptySet<ServicePart>(), health.missing.value)
+            assertEquals(11, layer.state.value.places.size)
+        }
+
+    @Test
     fun theMapsTryAgainAsksWhetherPinakesAnswersFurtherOutThanTheLayer() =
         runTest {
             val data = AreaData().apply { down = true }

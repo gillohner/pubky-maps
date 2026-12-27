@@ -107,7 +107,7 @@ class MapPlacesLayer(
     /** Re-asks the last resting view (or probes Pinakes when zoomed out / before first view). */
     fun retry(): Boolean {
         val last = lastView
-        if (last != null && last.second >= MIN_ZOOM) {
+        if (last != null && last.second reaches MIN_ZOOM) {
             asked = null
             onCameraIdle(last.first, last.second, forceFollowed = true)
         } else {

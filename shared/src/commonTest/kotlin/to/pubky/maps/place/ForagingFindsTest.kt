@@ -487,4 +487,16 @@ class ForagingFindsTest {
         // User inside cell already at zoom 15: keeps zoom 15.
         assertEquals(insideUser to 15.0, foragingPickerTarget(insideUser, cell, cameraCenter, 15.0))
     }
+
+    @Test
+    fun pickerTargetDoesNotZoomWhenAFlightRestedAHairUnderThirteen() {
+        val cell = ForagingCell(473, 85)
+        val cameraCenter = Position(longitude = 8.54, latitude = 47.37)
+        val insideUser = Position(longitude = 8.55, latitude = 47.35)
+        val outsideUser = Position(longitude = 8.70, latitude = 47.50)
+        val zoom = 13.0 - 2e-9
+
+        assertEquals(null, foragingPickerTarget(outsideUser, cell, cameraCenter, zoom))
+        assertEquals(insideUser to zoom, foragingPickerTarget(insideUser, cell, cameraCenter, zoom))
+    }
 }
