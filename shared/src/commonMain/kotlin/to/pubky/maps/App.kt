@@ -1435,8 +1435,6 @@ fun AppNavigation(
                     LaunchedEffect(Unit) { navController.popBackStack() }
                 } else {
                     val activeOsm = settings.servers[Service.OsmApi].firstOrNull() ?: osmAccount?.activeServer()
-                    val lang =
-                        androidx.compose.ui.text.intl.Locale.current.language
                     OsmAddPlaceRoute(
                         osmEdits = osmEdits,
                         point = point,
@@ -1452,7 +1450,6 @@ fun AppNavigation(
                         activeServerName = activeOsm?.name ?: "OpenStreetMap",
                         activeServerUrl = activeOsm?.url.orEmpty(),
                         waitingEditId = route.waitingEditId,
-                        languages = { listOf(lang, "en").distinct() },
                     )
                 }
             }

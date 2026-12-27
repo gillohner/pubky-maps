@@ -255,13 +255,15 @@ class SearchCategoriesTest {
                 assertFalse(unloadedCategories.any { it.tag == OsmTag("amenity", "pharmacy") })
                 assertEquals(emptyList(), reads, "ifLoaded helpers must not read bundled assets before ensureLoaded")
 
-                val versionBefore = CategoryPresets.version.value
+                val presetsVersionBefore = CategoryPresets.version.value
+                val countriesVersionBefore = CountryLanguages.version.value
                 CategoryPresets.ensureLoaded(Dispatchers.Default)
                 CountryLanguages.ensureLoaded(Dispatchers.Default)
 
                 assertTrue(CategoryPresets.isLoaded())
                 assertTrue(CountryLanguages.isLoaded())
-                assertTrue(CategoryPresets.version.value > versionBefore)
+                assertTrue(CategoryPresets.version.value > presetsVersionBefore)
+                assertTrue(CountryLanguages.version.value > countriesVersionBefore)
                 assertEquals(listOf(OsmTag("amenity", "pharmacy")), CategoryPresets.lookupIfLoaded("apotheke", listOf("de")))
                 assertEquals(listOf(OsmTag("amenity", "pharmacy")), searchCategoryIfLoaded("apotheke", listOf("de"))?.tags)
                 assertEquals(listOf("en", "de"), CountryLanguages.languagesForIfLoaded(berlin, "en"))

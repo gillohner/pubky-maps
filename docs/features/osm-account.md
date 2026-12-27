@@ -63,10 +63,10 @@ works without an OpenStreetMap account.
   to **Correct this place** for that existing OpenStreetMap element. If a nearby place looks like
   the same place, you must confirm **This is a different place** before continuing.
 - **Place type, name and details:** pick a place type (searchable by name and OpenStreetMap preset
-  translations), enter the name (optional for utilities such as toilets, ATMs, benches or drinking
-  water), and fill any optional opening hours, phone, website, wheelchair, diet, payment and
-  in-person verification fields. Never prefills from private pin names, Pinakes, Overture or
-  Mangrove.
+  translations in your phone's and the pin's local languages), enter the name (optional for utilities
+  such as toilets, ATMs, benches or drinking water), and fill any optional opening hours, phone,
+  website, wheelchair, diet, payment and in-person verification fields. Never prefills from private
+  pin names, Pinakes, Overture or Mangrove.
 - **Live check and outbox:** right before creating (`PUT /api/0.6/node/create`), the app checks
   `/api/0.6/map?bbox=...` again. Offline creations wait in `note-outbox.db` (`local_created_osm_place`
   and `waiting_osm_edit`), group into nearby changesets (within 5 km), hold as nearby duplicates if

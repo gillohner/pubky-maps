@@ -31,6 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import to.pubky.maps.account.SecretStore
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.registerBundledAssets
@@ -71,6 +72,7 @@ import to.pubky.maps.place.PlacePanel
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.CategoryPresets
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.ui.PubkyMapsTheme
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -797,6 +799,125 @@ class OsmAddPlacePageTest {
         } finally {
             gate.countDown()
             CategoryPresets.clearLoadedForTest()
+            registerBundledAssets { path -> app.assets.open(path).use { it.readBytes() } }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun filteringPlaceTypesLoadsCountryLanguagesOffMainThreadAndMatchesLocalLanguage() {
+        verifyCountryLanguageLazyLoad(
+            placePoint = pin,
+            localQuery = "apotheke",
+            expectedLabel = "Pharmacy",
+            presetsFirst = true,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun filteringPlaceTypesMatchesTokyoJapaneseAfterCountriesLoadFirstAndPresetsFinishLater() {
+        verifyCountryLanguageLazyLoad(
+            placePoint = GeoPoint(35.6812, 139.7671),
+            localQuery = "薬局",
+            expectedLabel = "Pharmacy",
+            presetsFirst = false,
+        )
+    }
+
+    private fun verifyCountryLanguageLazyLoad(
+        placePoint: GeoPoint,
+        localQuery: String,
+        expectedLabel: String,
+        presetsFirst: Boolean,
+    ) {
+        val mainThread = Thread.currentThread()
+        val mainThreadReads = CopyOnWriteArrayList<String>()
+        val anyReads = CopyOnWriteArrayList<String>()
+        val presetsGate = CountDownLatch(1)
+        val countriesGate = CountDownLatch(1)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        CategoryPresets.clearLoadedForTest()
+        CountryLanguages.clearLoadedForTest()
+        val presetsVersionBefore = CategoryPresets.version.value
+        val countriesVersionBefore = CountryLanguages.version.value
+        registerBundledAssets { path ->
+            anyReads += path
+            if (Thread.currentThread() === mainThread) {
+                mainThreadReads += path
+            } else {
+                when (path) {
+                    "search/id-presets.tsv.gz" -> presetsGate.await(5, TimeUnit.SECONDS)
+                    "search/countries.tsv.gz" -> countriesGate.await(5, TimeUnit.SECONDS)
+                }
+            }
+            listOf(
+                File("../androidApp/src/main/assets/$path"),
+                File("androidApp/src/main/assets/$path"),
+                File("src/main/assets/$path"),
+            ).firstOrNull { it.isFile }?.readBytes()
+        }
+        try {
+            val outbox = MemoryEditOutbox()
+            val edits =
+                FakeEdits(
+                    OsmNearbyFetchResult.Loaded(emptyList()),
+                    OsmEditAnswer.Sent(1L, mapOf("amenity" to "pharmacy"), OsmId(OsmType.Node, 999)),
+                )
+            val controller =
+                OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = outbox, io = Dispatchers.Unconfined)
+            compose.setContent {
+                PubkyMapsTheme {
+                    OsmAddPlaceRoute(
+                        osmEdits = controller,
+                        point = placePoint,
+                        onClose = {},
+                        onSwitchToEdit = {},
+                        onOpenOsmAccount = {},
+                        osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                        activeServerName = "OpenStreetMap dev",
+                        activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                    )
+                }
+            }
+            compose.waitForIdle()
+            compose
+                .onNode(hasSetTextAction() and hasText("Search place type", substring = true))
+                .performScrollTo()
+                .performTextReplacement(localQuery)
+            compose.waitForIdle()
+            compose.onNodeWithText(expectedLabel).assertDoesNotExist()
+            assertEquals(emptyList<String>(), mainThreadReads)
+
+            if (presetsFirst) {
+                presetsGate.countDown()
+                compose.waitUntil(timeoutMillis = 5_000) {
+                    CategoryPresets.version.value > presetsVersionBefore && "search/id-presets.tsv.gz" in anyReads
+                }
+                compose.waitForIdle()
+                compose.onNodeWithText(expectedLabel).assertDoesNotExist()
+                countriesGate.countDown()
+            } else {
+                countriesGate.countDown()
+                compose.waitUntil(timeoutMillis = 5_000) {
+                    CountryLanguages.version.value > countriesVersionBefore && "search/countries.tsv.gz" in anyReads
+                }
+                compose.waitForIdle()
+                compose.onNodeWithText(expectedLabel).assertDoesNotExist()
+                presetsGate.countDown()
+            }
+
+            compose.waitUntil(timeoutMillis = 5_000) {
+                compose.onAllNodesWithText(expectedLabel).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(emptyList<String>(), mainThreadReads)
+            assertTrue("search/id-presets.tsv.gz" in anyReads)
+            assertTrue("search/countries.tsv.gz" in anyReads)
+        } finally {
+            presetsGate.countDown()
+            countriesGate.countDown()
+            CategoryPresets.clearLoadedForTest()
+            CountryLanguages.clearLoadedForTest()
             registerBundledAssets { path -> app.assets.open(path).use { it.readBytes() } }
         }
     }

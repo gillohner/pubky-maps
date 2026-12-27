@@ -34,12 +34,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.intl.Locale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.search.CategoryPresets
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.OsmPlaceCategory
 import to.pubky.maps.search.filterOsmPlaceCategories
 import to.pubky.maps.search.osmPlaceCategories
@@ -522,7 +524,11 @@ private val OsmAddPlaceFormSaver: Saver<OsmAddPlaceFormState, Any> =
         },
     )
 
-/** Live OpenStreetMap missing-place screen wired to [osmEdits], [osmAccount], and [onClose]. */
+/**
+ * Live OpenStreetMap missing-place screen wired to [osmEdits], [osmAccount], and [onClose].
+ * When [languages] is null, category matching uses the phone's locale and the pin country's
+ * languages as loaded asynchronously by [CountryLanguages].
+ */
 @Composable
 fun OsmAddPlaceRoute(
     osmEdits: OsmEditController,
@@ -534,7 +540,7 @@ fun OsmAddPlaceRoute(
     activeServerName: String = "OpenStreetMap",
     activeServerUrl: String = "",
     waitingEditId: String? = null,
-    languages: () -> List<String> = { listOf("en") },
+    languages: (() -> List<String>)? = null,
 ) {
     val allCategories = remember { osmPlaceCategories() }
     val waitingEdit = remember(waitingEditId) { waitingEditId?.let { osmEdits.waitingEdit(it) } }
@@ -668,11 +674,18 @@ fun OsmAddPlaceRoute(
     SystemBack(onBack = if (backToFormOnSystemBack) returnToForm else close)
 
     val presetsVersion by CategoryPresets.version.collectAsStateWithLifecycle()
+    val countriesVersion by CountryLanguages.version.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { CategoryPresets.ensureLoaded() }
-    val activeLanguages = languages()
+    LaunchedEffect(Unit) { CountryLanguages.ensureLoaded() }
+    val phoneLanguageTag = Locale.current.toLanguageTag()
+    val activeLanguages =
+        languages?.invoke()
+            ?: remember(point, phoneLanguageTag, countriesVersion) {
+                CountryLanguages.languagesForIfLoaded(point, phoneLanguageTag)
+            }
 
     val filteredCategories =
-        remember(categoryQuery, allCategories, presetsVersion, activeLanguages) {
+        remember(categoryQuery, allCategories, presetsVersion, countriesVersion, activeLanguages) {
             filterOsmPlaceCategories(categoryQuery, allCategories, activeLanguages, onlyIfLoaded = true)
         }
 

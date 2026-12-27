@@ -3,6 +3,10 @@ package to.pubky.maps.search
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,7 +22,7 @@ import kotlin.concurrent.Volatile
  * Looks up the country code and official languages of any coordinate on Earth from the bundled
  * Natural Earth 50m/10m country polygons and CLDR territory languages (`countries.tsv.gz`).
  */
-internal object CountryLanguages {
+object CountryLanguages {
     private const val ASSET_NAME = "countries.tsv.gz"
 
     private class Country(
@@ -32,10 +36,18 @@ internal object CountryLanguages {
     @Volatile
     private var loaded: List<Country>? = null
 
+    private val _version = MutableStateFlow(0)
+
+    /** Increments once country polygons and languages finish loading, so open UI filters re-evaluate. */
+    val version: StateFlow<Int> = _version.asStateFlow()
+
     private fun countries(): List<Country> {
         loaded?.let { return it }
         val text = readSearchAssetText(ASSET_NAME) ?: return emptyList()
-        return parse(text).also { loaded = it }
+        return parse(text).also {
+            loaded = it
+            _version.update { v -> v + 1 }
+        }
     }
 
     suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) {
@@ -43,19 +55,23 @@ internal object CountryLanguages {
         loadMutex.withLock {
             if (loaded != null) return
             val parsed = withContext(io) { readSearchAssetText(ASSET_NAME)?.let(::parse) }
-            if (parsed != null) loaded = parsed
+            if (parsed != null) {
+                loaded = parsed
+                _version.update { v -> v + 1 }
+            }
         }
     }
 
     /** ISO 3166-1 alpha-2 country code for [point], or null over open ocean. */
-    fun countryCodeOf(point: GeoPoint): String? = findCountry(point)?.code
+    internal fun countryCodeOf(point: GeoPoint): String? = findCountry(point)?.code
 
     /** ISO 3166-1 alpha-2 country code for [point] when polygons are already loaded, or null. */
-    fun countryCodeIfLoaded(point: GeoPoint): String? = findCountryIfLoaded(point)?.code
+    internal fun countryCodeIfLoaded(point: GeoPoint): String? = findCountryIfLoaded(point)?.code
 
     internal fun isLoaded(): Boolean = loaded != null
 
-    internal fun clearLoadedForTest() {
+    /** Clears cached country polygons; intended for tests verifying lazy/off-main loading. */
+    fun clearLoadedForTest() {
         loaded = null
     }
 
@@ -65,14 +81,16 @@ internal object CountryLanguages {
      * 2. the official languages of the country at [centre] (regional dialect first),
      * 3. English (`"en"`).
      */
-    fun languagesFor(
+    internal fun languagesFor(
         centre: GeoPoint,
         phoneLanguage: String,
     ): List<String> = languagesFor(phoneLanguage, findCountry(centre))
 
     /**
-     * Same as [languagesFor], using country polygons only when already loaded in memory so
-     * callers on the main thread or after a failed background load never read bundled assets.
+     * Ordered language codes to match category words in (1) [phoneLanguage] (regional tag + base
+     * language), (2) the official languages of the country at [centre] (regional dialect first),
+     * and (3) `"en"`, using country polygons only when already loaded in memory so callers on
+     * the main thread or after a failed background load never read bundled assets.
      */
     fun languagesForIfLoaded(
         centre: GeoPoint,
