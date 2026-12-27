@@ -38,6 +38,7 @@ import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
@@ -326,14 +327,16 @@ class PlaceQuickLinksUiTest {
         }
         compose.waitForIdle()
 
-        compose.onNodeWithText("Menu").performScrollTo().performClick()
-        assertEquals(listOf("https://antica.example/menu_2026"), openedLinks)
+        // A stranger's link must not become a quick-action button when viewer is signed out.
+        assertTrue(compose.onAllNodesWithText("Menu").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Instagram").fetchSemanticsNodes().isEmpty())
 
         compose.onNodeWithText("Add a link").performScrollTo().performClick()
         assertEquals(1, addLinkClicks)
 
         compose.onNodeWithText("Menu: antica.example/menu_2026").performScrollTo().performClick()
         assertEquals("https://antica.example/menu_2026", openedLinks.last())
+        assertEquals(2, compose.onAllNodesWithText("Posted by 8pin…5ewo").fetchSemanticsNodes().size)
 
         compose.onNodeWithText("Instagram: www.instagram.com/antica_roma").performScrollTo().performClick()
         assertEquals("https://www.instagram.com/antica_roma/", openedLinks.last())
@@ -342,5 +345,131 @@ class PlaceQuickLinksUiTest {
             "unsafe link must not render",
             compose.onAllNodesWithText("Website: javascript:alert(1)").fetchSemanticsNodes().isEmpty(),
         )
+    }
+
+    @Test
+    fun strangerBookingLinkStaysInFactsWithAuthorWhileOwnLinkFillsQuickButtonAndLookUp() {
+        val uri = "https://www.openstreetmap.org/node/317024417"
+        val me = "8pinxsr5ctu1ou5ruzomw4fiz4fe1jybsr6o9dnb8jxcc7bpc3wo"
+        val anna = "w36y3s9xx5s37y6xn3hkam6pz66wui8cwek6swg3x13c6bc1nu8y"
+        val strangerUrl = "https://www.booking.com/hotel/ch/stranger.html"
+        val ownUrl = "https://www.booking.com/hotel/ch/hotel-limmat.html"
+        val strangerPost =
+            TypedPostView(
+                uri = "pubky://$anna/pub/maps/v1/posts/1",
+                author = anna,
+                createdAt = 1_795_600_000_000L,
+                parent = uri,
+                content = TypedContent.Facts(mapOf("website:booking" to strangerUrl), null),
+            )
+        val ownPost =
+            TypedPostView(
+                uri = "pubky://$me/pub/maps/v1/posts/2",
+                author = me,
+                createdAt = 1_795_590_000_000L,
+                parent = uri,
+                content = TypedContent.Facts(mapOf("website:booking" to ownUrl), null),
+            )
+        val typedState =
+            androidx.compose.runtime.mutableStateOf(
+                typedPlaceUi(
+                    links = setOf(uri),
+                    normalize = { it },
+                    index = listOf(strangerPost),
+                    own = emptyList(),
+                    deleted = emptySet(),
+                    nexus = null,
+                    viewer = me,
+                    now = 1_795_608_000_000L,
+                    onDelete = {},
+                ),
+            )
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = uri,
+                        name = "Hotel Limmat",
+                        point = GeoPoint(47.3722, 8.5446),
+                        osm = OsmId(OsmType.Node, 317024417),
+                        source = PlaceSource.Pinakes,
+                        address = "Limmatquai 1, 8001 Zürich",
+                        category = "Hotel",
+                    ),
+                card =
+                    PlaceCardInfo(
+                        id = "limmat",
+                        uri = uri,
+                        name = "Hotel Limmat",
+                        type = "Hotel",
+                        category = "tourism/hotel",
+                        address = "Limmatquai 1, 8001 Zürich",
+                        lat = 47.3722,
+                        lon = 8.5446,
+                        description = null,
+                        image = null,
+                        credits = emptyList(),
+                        attribution = "© OpenStreetMap contributors (ODbL)",
+                        alsoOn = emptyList(),
+                        refs = listOf(uri),
+                        collections = 0,
+                        facts = emptyMap(),
+                    ),
+                people = mapOf(anna to PlacePerson(anna, "Anna", null, followed = true)),
+                loading = emptySet(),
+            )
+        openedLinks.clear()
+        compose.setContent {
+            PubkyMapsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaceSections(
+                        page = page,
+                        context = context,
+                        actions =
+                            PlacePageActions(
+                                onClose = {},
+                                onShare = null,
+                                openIn = emptyList(),
+                                onOpenIn = {},
+                                onOpenLink = { openedLinks += it },
+                                onLoadMorePosts = {},
+                                typed = typedState.value,
+                            ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodesWithText("Book").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Booking.com").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Search on Booking.com").performScrollTo().assertExists()
+        compose.onNodeWithText("Booking: www.booking.com/hotel/ch/stranger.html").performScrollTo().performClick()
+        assertEquals(listOf(strangerUrl), openedLinks)
+        compose.onNodeWithText("Posted by Anna").assertExists()
+
+        // Same link in the viewer's own facts post fills the quick button and Look it up on exact match.
+        compose.runOnIdle {
+            typedState.value =
+                typedPlaceUi(
+                    links = setOf(uri),
+                    normalize = { it },
+                    index = listOf(ownPost),
+                    own = emptyList(),
+                    deleted = emptySet(),
+                    nexus = null,
+                    viewer = me,
+                    now = 1_795_608_000_000L,
+                    onDelete = {},
+                )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Book").performScrollTo().performClick()
+        assertEquals(ownUrl, openedLinks.last())
+        compose.onNodeWithText("Booking.com").performScrollTo().performClick()
+        assertEquals(ownUrl, openedLinks.last())
+        assertTrue(compose.onAllNodesWithText("Search on Booking.com").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Posted by you").performScrollTo().assertExists()
     }
 }

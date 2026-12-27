@@ -32,7 +32,11 @@ internal data class PlaceQuickLink(
     val clickLabel: String,
 )
 
-/** Builds the quick-action buttons available for [osm] and fallback [typedFacts] in order: Book/Reserve, Menu, Call, Website, Instagram, Facebook. */
+/**
+ * Builds the quick-action buttons available for [osm] and fallback [typedFacts] (from the
+ * viewer's own `facts` posts only, never other people's posts) in order: Book/Reserve, Menu, Call,
+ * Website, Instagram, Facebook.
+ */
 internal fun placeQuickLinks(
     osm: OsmDetails?,
     typedFacts: Map<String, String>? = null,

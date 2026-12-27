@@ -28,6 +28,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
@@ -293,7 +294,7 @@ class TypedPostsScreenshotTest {
                 writes =
                     PlaceWriteActions(
                         own = own,
-                        viewer = "me",
+                        viewer = me,
                         onToggleSave = {},
                         onTag = {},
                         onToggleTag = {},
@@ -308,7 +309,12 @@ class TypedPostsScreenshotTest {
             )
         Surface(Modifier.fillMaxSize()) {
             PlaceSections(
-                page = PlacePageState(place, loading = emptySet()),
+                page =
+                    PlacePageState(
+                        place,
+                        people = mapOf(anna to PlacePerson(anna, "Anna", null, followed = true)),
+                        loading = emptySet(),
+                    ),
                 context =
                     PlacePageContext(
                         now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),

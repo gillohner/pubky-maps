@@ -26,7 +26,7 @@ data class LookUpLink(
     val site: LookUpSite,
     val label: String,
     val url: String,
-    /** True when [url] opens the place's own page from Pinakes or OSM, false for a name+town search fallback. */
+    /** True when [url] opens the place's own page from Pinakes, OSM or the viewer's own `facts` post, false for a name+town search fallback. */
     val isExactMatch: Boolean,
     val clickLabel: String,
 )
@@ -144,7 +144,10 @@ private fun categoryFromTypePath(typePath: List<String>): LookUpCategory? =
         }
     }
 
-/** Builds the "Look it up on" rows for [page] that are enabled in [enabledSites]. */
+/**
+ * Builds the "Look it up on" rows for [page] that are enabled in [enabledSites]. [typedFacts] must
+ * come only from the viewer's own `facts` posts, never from other people's posts.
+ */
 internal fun placeLookUpLinks(
     page: PlacePageState,
     enabledSites: Set<LookUpSite>,

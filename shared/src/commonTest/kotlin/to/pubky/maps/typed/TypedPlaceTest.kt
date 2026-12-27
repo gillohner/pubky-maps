@@ -1,6 +1,14 @@
 package to.pubky.maps.typed
 
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.exactLookUpUrl
+import to.pubky.maps.place.placeQuickLinks
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.PaidHow
@@ -133,5 +141,69 @@ class TypedPlaceTest {
             )
         val mixedSummary = summarize(listOf(mixed), now)
         assertEquals(mapOf("website:menu" to "https://cafe.example/menu"), mixedSummary.facts?.tags)
+    }
+
+    @Test
+    fun strangerFactLinksStayOutOfQuickLinksAndLookUpWhileOwnLinksFillThem() {
+        val strangerBooking = "https://www.booking.com/hotel/ch/stranger.html"
+        val ownBooking = "https://www.booking.com/hotel/ch/limmat.html"
+        val hotel =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = NODE,
+                        name = "Hotel Limmat",
+                        point = GeoPoint(47.37, 8.54),
+                        osm = OsmId(OsmType.Node, 1),
+                        source = PlaceSource.Pinakes,
+                        category = "Hotel",
+                    ),
+                loading = emptySet(),
+            )
+        val strangerOnly =
+            typedPlaceUi(
+                links = setOf(NODE),
+                normalize = { it },
+                index = listOf(post(FRIEND, "F1", TypedContent.Facts(mapOf("website:booking" to strangerBooking), null), at = 20)),
+                own = emptyList(),
+                deleted = emptySet(),
+                nexus = null,
+                viewer = ME,
+                now = now,
+                onDelete = {},
+            )
+        assertEquals(emptyMap<String, String>(), strangerOnly.summary.facts?.ownTags)
+        assertEquals(
+            listOf(FactLinkLine("website:booking", strangerBooking, FRIEND)),
+            strangerOnly.summary.facts?.links,
+        )
+        assertEquals(emptyList(), placeQuickLinks(osm = null, typedFacts = strangerOnly.summary.facts?.ownTags))
+        assertEquals(null, exactLookUpUrl(LookUpSite.BookingCom, hotel, strangerOnly.summary.facts?.ownTags))
+
+        val withOwnEvenOlderThanStranger =
+            typedPlaceUi(
+                links = setOf(NODE),
+                normalize = { it },
+                index =
+                    listOf(
+                        post(FRIEND, "F1", TypedContent.Facts(mapOf("website:booking" to strangerBooking), null), at = 30),
+                        post(ME, "M1", TypedContent.Facts(mapOf("website:booking" to ownBooking), null), at = 10),
+                    ),
+                own = emptyList(),
+                deleted = emptySet(),
+                nexus = null,
+                viewer = ME,
+                now = now,
+                onDelete = {},
+            )
+        assertEquals(mapOf("website:booking" to ownBooking), withOwnEvenOlderThanStranger.summary.facts?.ownTags)
+        assertEquals(
+            listOf("Book" to ownBooking),
+            placeQuickLinks(osm = null, typedFacts = withOwnEvenOlderThanStranger.summary.facts?.ownTags).map { it.label to it.url },
+        )
+        assertEquals(
+            ownBooking,
+            exactLookUpUrl(LookUpSite.BookingCom, hotel, withOwnEvenOlderThanStranger.summary.facts?.ownTags),
+        )
     }
 }

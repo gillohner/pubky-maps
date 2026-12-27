@@ -710,7 +710,7 @@ fun PlaceSections(
             actions.typed
                 ?.summary
                 ?.facts
-                ?.tags,
+                ?.ownTags,
             actions.onOpenLink,
         )
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
@@ -810,7 +810,7 @@ fun PlaceSections(
         }
         // Typed posts (experimental): both are null while their switch is off.
         if (writes?.onTypedPost != null || actions.typed != null) {
-            TypedPostsSection(writes, actions.typed, context, actions.onOpenLink)
+            TypedPostsSection(writes, actions.typed, context, page.people, actions.onOpenLink)
         }
         if (page.nothingOnPubky && writes == null) NothingOnPubky()
         val lookUpCategory = lookUpCategoryOf(page.place, card)
@@ -822,7 +822,7 @@ fun PlaceSections(
                     actions.typed
                         ?.summary
                         ?.facts
-                        ?.tags,
+                        ?.ownTags,
                 )
             } else {
                 emptyList()
@@ -1594,7 +1594,7 @@ private fun WebsitePreviewCard(
 }
 
 @Composable
-internal fun DetailRow(
+private fun DetailRow(
     icon: ImageVector,
     text: String,
     /** What TalkBack says a tap does ("Call"); set with [onClick]. */
@@ -1805,7 +1805,7 @@ private fun HoursRow(
 }
 
 /** A person's name, else their short key. */
-private fun personName(
+internal fun personName(
     id: String,
     person: PlacePerson?,
 ): String = person?.name ?: shortPubkyId(id)

@@ -63,6 +63,8 @@ data class TypedPlaceUi(
     /** The sign-in may delete `/pub/maps/v1/posts/` typed posts (false only when the app knows it may not). */
     val canDelete: Boolean,
     val onDelete: (uri: String) -> Unit,
+    /** The signed-in viewer's pubky id used when summarizing [summary], or null when signed out. */
+    val viewer: String? = null,
 )
 
 /**
@@ -91,12 +93,13 @@ fun typedPlaceUi(
             deleted = deleted,
         )
     return TypedPlaceUi(
-        summary = summarize(posts, now, fromNexus?.counts.orEmpty()),
+        summary = summarize(posts, now, fromNexus?.counts.orEmpty(), viewer = viewer),
         mine = if (viewer == null) emptyList() else posts.filter { it.author == viewer },
         loading = fromNexus?.loading == true,
         unreachable = fromNexus?.unreachable == true,
         canDelete = canDelete,
         onDelete = onDelete,
+        viewer = viewer,
     )
 }
 
