@@ -93,31 +93,94 @@ val PlaceRefSaver: Saver<PlaceRef?, Any> =
                     place.description,
                     place.overtureId,
                     place.hasPubkyUri,
+                    place.query,
+                    place.offline,
+                    place.shortLinkUnfollowed,
+                    place.pointIsView,
+                    place.askedPlugs,
+                    place.event?.startMillis,
+                    place.event?.endMillis,
+                    place.event?.allDay,
+                    place.event?.zone,
+                    place.event?.status?.name,
+                    place.event?.venue,
+                    place.event?.organizer?.name,
+                    place.event?.organizer?.url,
+                    place.facts.toFlatPairListOrNull(),
                 )
             }
         },
         restore = { saved ->
-            if (saved.size < 10) {
+            val uri = saved.getOrNull(0) as? String
+            if (saved.size < 10 || uri == null) {
                 null
             } else {
-                val lat = saved[2] as? Double
-                val lon = saved[3] as? Double
+                val lat = (saved[2] as? Double)?.takeIf { it.isFinite() && it in -90.0..90.0 }
+                val lon = (saved[3] as? Double)?.takeIf { it.isFinite() && it in -180.0..180.0 }
                 val osmType = (saved[4] as? String)?.let { name -> OsmType.entries.firstOrNull { it.name == name } }
                 val osmId = saved[5] as? Long
                 PlaceRef(
-                    uri = saved[0] as String,
+                    uri = uri,
                     name = saved[1] as? String,
                     point = if (lat != null && lon != null) GeoPoint(lat, lon) else null,
                     osm = if (osmType != null && osmId != null) OsmId(osmType, osmId) else null,
                     source = PlaceSource.entries.firstOrNull { it.name == saved[6] } ?: PlaceSource.Map,
-                    zoom = saved[7] as? Double,
+                    zoom = (saved[7] as? Double)?.takeIf { it.isFinite() },
+                    query = saved.getOrNull(14) as? String,
+                    offline = saved.getOrNull(15) as? Boolean ?: false,
+                    shortLinkUnfollowed = saved.getOrNull(16) as? Boolean ?: false,
+                    pointIsView = saved.getOrNull(17) as? Boolean ?: false,
                     address = saved[8] as? String,
                     category = saved[9] as? String,
                     locality = saved.getOrNull(10) as? String,
                     description = saved.getOrNull(11) as? String,
                     overtureId = saved.getOrNull(12) as? String,
                     hasPubkyUri = saved.getOrNull(13) as? Boolean ?: true,
+                    event = restoreSavedEvent(saved),
+                    facts = restoreSavedFacts(saved.getOrNull(27) as? List<*>),
+                    askedPlugs = saved.getOrNull(18) as? Boolean ?: false,
                 )
             }
         },
     )
+
+private fun Map<String, String>.toFlatPairListOrNull(): ArrayList<String>? {
+    if (isEmpty()) return null
+    val flat = ArrayList<String>(size * 2)
+    for ((key, value) in this) {
+        flat.add(key)
+        flat.add(value)
+    }
+    return flat
+}
+
+private fun restoreSavedEvent(saved: List<Any?>): CardEvent? {
+    val startMillis = saved.getOrNull(19) as? Long ?: return null
+    val organizerName = saved.getOrNull(25) as? String
+    val organizerUrl = saved.getOrNull(26) as? String
+    val organizer = if (organizerName != null || organizerUrl != null) EventOrganizer(organizerName, organizerUrl) else null
+    val status =
+        (saved.getOrNull(23) as? String)?.let { name -> EventStatus.entries.firstOrNull { it.name == name } } ?: EventStatus.Scheduled
+    return CardEvent(
+        startMillis = startMillis,
+        endMillis = saved.getOrNull(20) as? Long,
+        allDay = saved.getOrNull(21) as? Boolean ?: false,
+        zone = saved.getOrNull(22) as? String,
+        status = status,
+        venue = saved.getOrNull(24) as? String,
+        organizer = organizer,
+    )
+}
+
+private fun restoreSavedFacts(rawFacts: List<*>?): Map<String, String> {
+    if (rawFacts.isNullOrEmpty()) return emptyMap()
+    return buildMap(rawFacts.size / 2) {
+        var i = 0
+        while (i + 1 < rawFacts.size) {
+            val key = rawFacts[i] as? String
+            val value = rawFacts[i + 1] as? String
+            if (key != null && value != null) put(key, value)
+            i += 2
+        }
+    }
+}

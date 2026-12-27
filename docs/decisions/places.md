@@ -80,6 +80,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-25 **Base map taps open the element from the tile feature id (`osm_id × 10 + 1/2/3` for node, way, relation) with a 12 dp tap slop; the page shows the map's name and class until Pinakes answers.** OpenMapTiles and Shortbread both use this id, checked on Zürich tiles against OSM.
 - 2026-11-27 **A long-press anywhere on the map (also on a point of interest) drops a pin whose page is named by its coordinates and asks no server; it opens at the lowest stop with haptic feedback, and does nothing while the area picker is open.** Google Maps' dropped pin works the same, and a pressed point can be your home.
 - 2026-11-27 **A Bookmarked `geo:` point reopens as a private point only when this phone marked it as Bookmarked from a dropped pin or typed coordinates.** `geo:` links from other apps and Pubky places with `geo:` URIs are public places whose card and Tags you expect back, and the homeserver's bookmark has no room for the mark.
+- 2026-12-26 **`PlaceRefSaver` preserves every `PlaceRef` field across activity recreation and departure back-stack saves, encoding `facts` as a flat `ArrayList<String>` of key-value pairs and `CardEvent` fields as scalar slots.** Dropping `event`, `facts`, `askedPlugs`, `query`, `offline`, `shortLinkUnfollowed` or `pointIsView` previously caused `PlacePageController.open` on rotation or process restore to erase event timings, EV plug and transit facts, and link flags.
 
 ## Map notes
 
