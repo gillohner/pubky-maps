@@ -477,4 +477,16 @@ class PlaceParsersTest {
         assertFailsWith<IllegalArgumentException> { parseMapPlaces("""{"error":"bad"}""") }
         assertFailsWith<IllegalArgumentException> { parseMapPlaces("""[]""") }
     }
+
+    @Test
+    fun batchParsersFailWhenNoElementCanBeReadSoTheNextServerIsAsked() {
+        assertFailsWith<IllegalArgumentException> { parsePinakesCards("""[{"other":1}]""") }
+        assertFailsWith<IllegalArgumentException> { parseNexusResourceViews("""[null,{"other":1}]""") }
+        assertFailsWith<IllegalArgumentException> { parseNexusPosts("""[{"other":1}]""", PlaceFixtures.NEXUS) }
+        assertFailsWith<IllegalArgumentException> { parseNexusUsers("""[{"other":1}]""", PlaceFixtures.NEXUS) }
+        assertFailsWith<IllegalArgumentException> { parseMapPlaces("""{"items":[{"other":1}]}""") }
+        assertEquals(emptyList(), parsePinakesCards("[]"))
+        assertEquals(emptyList(), parseNexusResourceViews("[]"))
+        assertEquals(emptyList(), parseMapPlaces("""{"items":[]}""").places)
+    }
 }

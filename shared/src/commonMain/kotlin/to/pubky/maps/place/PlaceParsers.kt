@@ -3,7 +3,6 @@ package to.pubky.maps.place
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -256,7 +255,8 @@ fun parseNexusUsers(
 /**
  * Decodes a top-level JSON array element by element, preserving valid entries when individual
  * elements are null or malformed while still failing on non-array responses so [ServerFallback]
- * can hand over to the next server.
+ * can hand over to the next server. When no object of the array can be read, the server speaks
+ * another format: that fails too, or it would read as "nothing here".
  */
 private fun <T> decodeJsonArrayItems(
     json: String,
@@ -266,17 +266,22 @@ private fun <T> decodeJsonArrayItems(
 private fun <T> decodeJsonArray(
     array: JsonArray,
     serializer: KSerializer<T>,
-): List<T> =
-    array.mapNotNull { element ->
-        if (element !is JsonObject) return@mapNotNull null
-        try {
-            SearchJson.decodeFromJsonElement(serializer, element)
-        } catch (_: SerializationException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
+): List<T> {
+    // SerializationException is an IllegalArgumentException.
+    var malformed: IllegalArgumentException? = null
+    val items =
+        array.mapNotNull { element ->
+            if (element !is JsonObject) return@mapNotNull null
+            try {
+                SearchJson.decodeFromJsonElement(serializer, element)
+            } catch (e: IllegalArgumentException) {
+                malformed = e
+                null
+            }
         }
-    }
+    malformed?.let { if (items.isEmpty()) throw it }
+    return items
+}
 
 @Serializable
 private data class PinakesCardRead(
