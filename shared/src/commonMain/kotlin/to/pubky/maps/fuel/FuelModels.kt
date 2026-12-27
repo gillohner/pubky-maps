@@ -11,8 +11,10 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.distanceMeters
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToLong
@@ -172,7 +174,8 @@ data class FuelManifest(
 )
 
 private const val FUEL_GRID_STEP_DEG = 0.02
-private const val METERS_PER_DEG_LAT = 111_320.0
+private const val EARTH_RADIUS_METERS = 6_371_008.8
+private const val METERS_PER_DEG_LAT = EARTH_RADIUS_METERS * PI / 180.0
 
 /**
  * Spatial index bucketing a country's fuel stations into 0.02° (~2.2 km) cells once on decode so
@@ -197,49 +200,75 @@ class FuelStationGrid private constructor(
         marginMeters: Double = 200.0,
     ): List<FuelStation> {
         if (cells.isEmpty()) return emptyList()
+        val out = ArrayList<FuelStation>()
+        collectCellsInBox(box, marginMeters, seenKeys = null, out)
+        return out
+    }
+
+    /** Returns deduplicated stations from grid cells within [radiusMeters] along the polyline [points]. */
+    fun stationsNearPoints(
+        points: List<GeoPoint>,
+        radiusMeters: Double,
+    ): List<FuelStation> {
+        if (cells.isEmpty() || points.isEmpty()) return emptyList()
+        val seenKeys = HashSet<Long>()
+        val out = ArrayList<FuelStation>()
+        if (points.size == 1) {
+            val pt = points[0]
+            collectCellsInBox(GeoBox(pt.lon, pt.lat, pt.lon, pt.lat), radiusMeters, seenKeys, out)
+            return out
+        }
+        val stepMeters = (radiusMeters * 0.5).coerceAtLeast(1_000.0)
+        for (i in 0 until points.lastIndex) {
+            val a = points[i]
+            val b = points[i + 1]
+            val segMeters = distanceMeters(a, b)
+            val steps = if (segMeters <= stepMeters) 1 else ceil(segMeters / stepMeters).toInt()
+            var prev = a
+            for (step in 1..steps) {
+                val next =
+                    if (step == steps) {
+                        b
+                    } else {
+                        val t = step.toDouble() / steps
+                        GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+                    }
+                val box =
+                    GeoBox(
+                        west = minOf(prev.lon, next.lon),
+                        south = minOf(prev.lat, next.lat),
+                        east = maxOf(prev.lon, next.lon),
+                        north = maxOf(prev.lat, next.lat),
+                    )
+                collectCellsInBox(box, radiusMeters, seenKeys, out)
+                prev = next
+            }
+        }
+        return out
+    }
+
+    private fun collectCellsInBox(
+        box: GeoBox,
+        marginMeters: Double,
+        seenKeys: HashSet<Long>?,
+        out: MutableList<FuelStation>,
+    ) {
         val dLat = marginMeters / METERS_PER_DEG_LAT
-        val maxLatAbs = maxOf(abs(box.south), abs(box.north)).coerceAtMost(85.0)
+        val maxLatAbs = (maxOf(abs(box.south), abs(box.north)) + dLat).coerceAtMost(85.0)
         val cosLat = cos(maxLatAbs * PI / 180.0).coerceAtLeast(0.1)
         val dLon = marginMeters / (METERS_PER_DEG_LAT * cosLat)
         val minLatCell = cellCoord((box.south - dLat).coerceAtLeast(-90.0))
         val maxLatCell = cellCoord((box.north + dLat).coerceAtMost(90.0))
         val minLonCell = cellCoord((box.west - dLon).coerceAtLeast(-180.0))
         val maxLonCell = cellCoord((box.east + dLon).coerceAtMost(180.0))
-        val out = ArrayList<FuelStation>()
         for (latC in minLatCell..maxLatCell) {
             for (lonC in minLonCell..maxLonCell) {
-                cells[cellKey(latC, lonC)]?.let { out.addAll(it) }
-            }
-        }
-        return out
-    }
-
-    /** Returns deduplicated stations from grid cells within [radiusMeters] of any point in [points]. */
-    fun stationsNearPoints(
-        points: List<GeoPoint>,
-        radiusMeters: Double,
-    ): List<FuelStation> {
-        if (cells.isEmpty() || points.isEmpty()) return emptyList()
-        val dLat = radiusMeters / METERS_PER_DEG_LAT
-        val seenKeys = HashSet<Long>()
-        val out = ArrayList<FuelStation>()
-        for (pt in points) {
-            val cosLat = cos(pt.lat * PI / 180.0).coerceAtLeast(0.1)
-            val dLon = radiusMeters / (METERS_PER_DEG_LAT * cosLat)
-            val minLatCell = cellCoord((pt.lat - dLat).coerceAtLeast(-90.0))
-            val maxLatCell = cellCoord((pt.lat + dLat).coerceAtMost(90.0))
-            val minLonCell = cellCoord((pt.lon - dLon).coerceAtLeast(-180.0))
-            val maxLonCell = cellCoord((pt.lon + dLon).coerceAtMost(180.0))
-            for (latC in minLatCell..maxLatCell) {
-                for (lonC in minLonCell..maxLonCell) {
-                    val key = cellKey(latC, lonC)
-                    if (seenKeys.add(key)) {
-                        cells[key]?.let { out.addAll(it) }
-                    }
+                val key = cellKey(latC, lonC)
+                if (seenKeys == null || seenKeys.add(key)) {
+                    cells[key]?.let { out.addAll(it) }
                 }
             }
         }
-        return out
     }
 
     companion object {

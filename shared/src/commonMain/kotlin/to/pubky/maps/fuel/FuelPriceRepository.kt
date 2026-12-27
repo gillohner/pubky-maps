@@ -2,6 +2,7 @@ package to.pubky.maps.fuel
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.isSuccess
@@ -52,6 +53,8 @@ sealed interface FuelFileFetch {
     ) : FuelFileFetch
 
     data object ChecksumMismatch : FuelFileFetch
+
+    data object NotFound : FuelFileFetch
 
     data object Unreachable : FuelFileFetch
 }
@@ -169,7 +172,7 @@ class HttpFuelPriceSource(
     ): SourceAnswer<ByteArray> =
         when (val res = fetchCountryFile(servers, file, expectedSha256)) {
             is FuelFileFetch.Downloaded -> SourceAnswer.Answered(res.bytes, res.server)
-            FuelFileFetch.ChecksumMismatch, FuelFileFetch.Unreachable -> SourceAnswer.Unreachable
+            FuelFileFetch.ChecksumMismatch, FuelFileFetch.NotFound, FuelFileFetch.Unreachable -> SourceAnswer.Unreachable
         }
 
     override suspend fun fetchCountryFile(
@@ -178,6 +181,7 @@ class HttpFuelPriceSource(
         expectedSha256: String,
     ): FuelFileFetch {
         var sawChecksumMismatch = false
+        var sawNotFound = false
         for (server in servers) {
             val attempt =
                 fallback.attempt(server) {
@@ -188,6 +192,10 @@ class HttpFuelPriceSource(
                     client.getLimited(url, ResponseLimits.BULK_FEED_BYTES, {
                         timeout { requestTimeoutMillis = FETCH_TIMEOUT_MS }
                     }) { response ->
+                        if (response.status == HttpStatusCode.NotFound) {
+                            sawNotFound = true
+                            throw IOException("HTTP 404")
+                        }
                         if (!response.status.isSuccess()) throw IOException("HTTP ${response.status.value}")
                         response.readLimitedBytes(ResponseLimits.BULK_FEED_BYTES)
                     }
@@ -206,7 +214,11 @@ class HttpFuelPriceSource(
                 sawChecksumMismatch = true
             }
         }
-        return if (sawChecksumMismatch) FuelFileFetch.ChecksumMismatch else FuelFileFetch.Unreachable
+        return when {
+            sawChecksumMismatch -> FuelFileFetch.ChecksumMismatch
+            sawNotFound -> FuelFileFetch.NotFound
+            else -> FuelFileFetch.Unreachable
+        }
     }
 }
 
@@ -357,7 +369,8 @@ class FuelPriceRepository(
         val out = LinkedHashMap<String, LoadedFuelCountry>()
 
         for (cc in wanted) {
-            val meta = manifest?.countries?.firstOrNull { it.country.equals(cc, ignoreCase = true) }
+            val currentManifest = mutex.withLock { cachedManifest } ?: manifest
+            val meta = currentManifest?.countries?.firstOrNull { it.country.equals(cc, ignoreCase = true) }
             val loaded = loadOneCountry(cc, meta, offline)
             if (loaded != null) {
                 out[cc] = loaded
@@ -471,8 +484,8 @@ class FuelPriceRepository(
                 return saveAndDecodeCountry(country, meta, firstFetch.bytes) ?: kept
             }
 
-            FuelFileFetch.ChecksumMismatch -> {
-                // Re-read the manifest once before counting a sha mismatch as a failure.
+            FuelFileFetch.ChecksumMismatch, FuelFileFetch.NotFound -> {
+                // Re-read the manifest once before counting a sha mismatch or missing file as a failure.
                 val refreshed = loadManifest(offline = false, forceRefresh = true).first
                 val newMeta = refreshed?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
                 if (newMeta != null && (newMeta.file != meta.file || !newMeta.sha256.equals(meta.sha256, ignoreCase = true))) {

@@ -1,5 +1,9 @@
 package to.pubky.maps.fuel
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -7,6 +11,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
 import okio.ByteString.Companion.toByteString
+import okio.IOException
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -44,6 +49,8 @@ import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchRanking
 import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.distanceMeters
+import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -1660,6 +1667,196 @@ class FuelPricesTest {
                     ),
             )
         assertTrue(staleLatest.isLatestTimestampOld(now))
+    }
+
+    @Test
+    fun notFoundCountryFileWithKeptManifestRefreshesOnceAndUnreachableDoesNot() =
+        runTest {
+            val now = 1_798_326_000L
+
+            fun bundle(
+                country: String,
+                price: Double,
+            ): ByteArray =
+                """
+                {"country":"$country","fetchedAt":$now,"stations":[
+                  {"id":"1","lat":45.4642,"lon":9.1900,"brand":"Eni","prices":[{"grade":"diesel","price":$price}]}
+                ]}
+                """.trimIndent().encodeToByteArray()
+
+            fun meta(
+                country: String,
+                bytes: ByteArray,
+                tag: String,
+            ): FuelCountryMeta {
+                val sha = bytes.toByteString().sha256().hex()
+                return FuelCountryMeta(
+                    country = country,
+                    sourceName = "Test",
+                    sourceUrl = "https://fuel.example/",
+                    rhythmHours = 6,
+                    priceRhythmHours = 24,
+                    fetchedAt = now,
+                    file = "$country-$tag.json.gz",
+                    sha256 = sha,
+                )
+            }
+
+            val frV1 = bundle("fr", 1.81)
+            val itV2 = bundle("it", 1.72)
+            val esV2 = bundle("es", 1.54)
+            val m1 =
+                FuelManifest(
+                    version = 1,
+                    builtAt = now,
+                    countries =
+                        listOf(
+                            meta("fr", frV1, "11111111"),
+                            meta("it", itV2, "11111111"),
+                            meta("es", esV2, "11111111"),
+                        ),
+                )
+            val m2 =
+                FuelManifest(
+                    version = 1,
+                    builtAt = now + 1200,
+                    countries =
+                        listOf(
+                            meta("fr", frV1, "22222222"),
+                            meta("it", itV2, "22222222"),
+                            meta("es", esV2, "22222222"),
+                            meta("pt", bundle("pt", 1.62), "22222222"),
+                        ),
+                )
+
+            var manifestCalls = 0
+            val requestedPaths = ArrayList<String>()
+            var activeManifest = m1
+            var ptUnreachable = false
+            val engine =
+                MockEngine { request ->
+                    val path = request.url.encodedPath.trimStart('/')
+                    requestedPaths += path
+                    when (path) {
+                        "fuel-manifest.json" -> {
+                            manifestCalls++
+                            respond(
+                                content =
+                                    kotlinx.serialization.json.Json
+                                        .encodeToString(FuelManifest.serializer(), activeManifest),
+                                status = HttpStatusCode.OK,
+                            )
+                        }
+
+                        "fr-11111111.json.gz" -> {
+                            respond(frV1, HttpStatusCode.OK)
+                        }
+
+                        "it-11111111.json.gz" -> {
+                            respond(ByteArray(0), HttpStatusCode.NotFound)
+                        }
+
+                        "it-22222222.json.gz" -> {
+                            respond(itV2, HttpStatusCode.OK)
+                        }
+
+                        "es-22222222.json.gz" -> {
+                            respond(esV2, HttpStatusCode.OK)
+                        }
+
+                        "pt-22222222.json.gz" -> {
+                            if (ptUnreachable) {
+                                throw IOException("connection timed out")
+                            } else {
+                                respond(ByteArray(0), HttpStatusCode.NotFound)
+                            }
+                        }
+
+                        else -> {
+                            respond(ByteArray(0), HttpStatusCode.NotFound)
+                        }
+                    }
+                }
+            var clockMs = now * 1000L
+            val repo =
+                FuelPriceRepository(
+                    source = HttpFuelPriceSource(HttpClient(engine)),
+                    cache = ShaCheckingFakeDiskCache(),
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { clockMs },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            // 1. Initial load caches M1 in memory.
+            val first = repo.loadCountries(listOf("fr"))
+            assertFalse(first.failed)
+            assertEquals(1, manifestCalls)
+
+            // 2. 20 minutes later (within 30-min manifest TTL), CI replaced M1 -> M2 and pruned old files.
+            activeManifest = m2
+            clockMs += 20L * 60L * 1000L
+            val second = repo.loadCountries(listOf("it", "es"))
+            assertFalse(second.failed)
+            assertEquals(2, manifestCalls)
+            assertEquals(
+                1.72,
+                second.countries["it"]
+                    ?.stations
+                    ?.single()
+                    ?.prices
+                    ?.single()
+                    ?.price,
+            )
+            assertEquals(
+                1.54,
+                second.countries["es"]
+                    ?.stations
+                    ?.single()
+                    ?.prices
+                    ?.single()
+                    ?.price,
+            )
+            assertFalse("es-11111111.json.gz" in requestedPaths)
+
+            // 3. A server that does not answer at all (Unreachable) does NOT re-read the manifest.
+            ptUnreachable = true
+            clockMs += 5L * 60L * 1000L // still within 30-min manifest TTL since refresh
+            val third = repo.loadCountries(listOf("pt"))
+            assertTrue(third.failed)
+            assertEquals(2, manifestCalls)
+        }
+
+    @Test
+    fun stationsNearPointsStepsAlongLongStraightSegmentAndMatchesDistanceMeters() {
+        val midStation =
+            FuelStation(
+                id = "mid",
+                country = "it",
+                lat = 45.08,
+                lon = 9.12,
+                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.75)),
+            )
+        val borderStation =
+            FuelStation(
+                id = "border",
+                country = "it",
+                lat = 45.02005,
+                lon = 9.01,
+                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.79)),
+            )
+        val grid = FuelStationGrid.build(listOf(midStation, borderStation))
+
+        // Straight 26 km diagonal segment from (45.0, 9.0) to (45.16, 9.24): midStation is in the middle.
+        val along = grid.stationsNearPoints(listOf(GeoPoint(45.0, 9.0), GeoPoint(45.16, 9.24)), radiusMeters = 5_000.0)
+        assertTrue(along.any { it.id == "mid" }, "Expected midpoint station along > 10 km segment, got ${along.map { it.id }}")
+
+        // Station 149.9 m north across the 45.02° cell boundary must be found for a 150 m query.
+        val metersPerDeg = 6_371_008.8 * PI / 180.0
+        val queryPt = GeoPoint(borderStation.lat - 149.9 / metersPerDeg, borderStation.lon)
+        assertTrue(distanceMeters(queryPt, borderStation.point) < 150.0)
+        val near = grid.stationsNear(queryPt, 150.0)
+        assertTrue(near.any { it.id == "border" }, "Expected station at 149.9 m across 0.02° boundary, got ${near.map { it.id }}")
     }
 
     private class ShaCheckingFakeDiskCache : FuelPriceDiskCache {

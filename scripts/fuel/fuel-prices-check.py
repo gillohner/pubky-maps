@@ -278,6 +278,7 @@ class BuildFuelPricesTest(unittest.TestCase):
         prune_pos = text.index("prune-fuel-assets.py")
         self.assertLess(bundle_pos, manifest_pos)
         self.assertLess(manifest_pos, prune_pos)
+        self.assertIn("--previous-manifest prev/fuel-manifest.json", text)
         self.assertIn("--min-age-seconds 3600", text)
 
     def test_prune_keeps_active_and_recent_assets(self):
@@ -297,6 +298,35 @@ class BuildFuelPricesTest(unittest.TestCase):
             min_age_seconds=3600,
         )
         self.assertEqual(["fr-old00000.json.gz", "it-old00000.json.gz"], obsolete)
+
+    def test_prune_keeps_previous_manifest_files_even_when_old(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prev_manifest = root / "prev-manifest.json"
+            prev_manifest.write_text(
+                json.dumps({"version": 1, "countries": [{"country": "it", "file": "it-prev0000.json.gz"}]}),
+                encoding="utf-8",
+            )
+            previous_files = PRUNE_MOD.read_manifest_files(prev_manifest)
+            self.assertEqual({"it-prev0000.json.gz"}, previous_files)
+            self.assertEqual(set(), PRUNE_MOD.read_manifest_files(root / "missing.json"))
+
+            assets = [
+                {"name": "fuel-manifest.json", "updatedAt": "2020-01-01T00:00:00Z"},
+                {"name": "it-curr0000.json.gz", "updatedAt": "2026-12-27T01:00:00Z"},
+                {"name": "it-prev0000.json.gz", "updatedAt": "2026-12-26T22:00:00Z"},  # 3h old, in prev: keep
+                {"name": "it-old00000.json.gz", "updatedAt": "2026-12-26T22:00:00Z"},  # 3h old, in neither: prune
+            ]
+            now_epoch = PRUNE_MOD.parse_iso_epoch("2026-12-27T01:00:00Z")
+            assert now_epoch is not None
+            obsolete = PRUNE_MOD.select_obsolete_assets(
+                assets,
+                active_files={"it-curr0000.json.gz"},
+                now_epoch=now_epoch,
+                min_age_seconds=3600,
+                previous_files=previous_files,
+            )
+            self.assertEqual(["it-old00000.json.gz"], obsolete)
 
 
 if __name__ == "__main__":
