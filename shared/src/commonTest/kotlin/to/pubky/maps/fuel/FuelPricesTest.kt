@@ -50,6 +50,7 @@ import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchRanking
 import to.pubky.maps.search.SearchScope
+import to.pubky.maps.search.SearchTypeFilter
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.registerTestSearchAssets
@@ -2178,6 +2179,407 @@ class FuelPricesTest {
                     ),
                 )
             assertEquals(listOf("fr"), countries)
+        }
+
+    @Test
+    fun italyDailyFeedStaysFreshFor49And59HoursAndTurnsOldAfter60Hours() {
+        // MIMIT publishes ~07:45Z with the previous day's 07:00Z snapshot (25 h..49 h old before the next file).
+        val extractAt = 1_798_182_000L // 2026-12-25 07:00Z
+        val itMeta =
+            FuelCountryMeta(
+                country = "it",
+                sourceName = "MIMIT Osservaprezzi Carburanti",
+                sourceUrl = "https://carburanti.mise.gov.it/",
+                rhythmHours = 60,
+                priceRhythmHours = 168,
+                fetchedAt = extractAt + 25L * 3600L,
+                sourceUpdatedAt = extractAt,
+                file = "it-a696a4ec.json.gz",
+            )
+        val price = FuelPriceEntry(FuelGrade.Diesel, 1.729, updatedAtEpochSec = extractAt)
+        val station = FuelStation("385139806", "it", 41.9, 12.48, brand = "Eni", prices = listOf(price))
+        val prices = FuelStationPrices(station, itMeta)
+
+        val beforeNextRelease = extractAt + 49L * 3600L
+        assertFalse(prices.isFeedOld(beforeNextRelease))
+        assertFalse(price.isOld(itMeta, beforeNextRelease))
+        assertFalse(prices.isLatestTimestampOld(beforeNextRelease))
+
+        val inside60hMargin = extractAt + 59L * 3600L
+        assertFalse(prices.isFeedOld(inside60hMargin))
+        assertFalse(price.isOld(itMeta, inside60hMargin))
+        assertFalse(prices.isLatestTimestampOld(inside60hMargin))
+
+        val missedRelease = extractAt + 61L * 3600L
+        assertTrue(prices.isFeedOld(missedRelease))
+        assertTrue(price.isOld(itMeta, missedRelease))
+        assertTrue(prices.isLatestTimestampOld(missedRelease))
+    }
+
+    @Test
+    fun repositoryReportsManifestOmittedCountriesAcrossLoadSearchAlongRouteAndPlacePage() =
+        runTest {
+            val now = 1_798_350_000L
+            assertEquals("Fuel prices for Spain are not available now", formatFuelUnavailableMessage(setOf("es")))
+            assertEquals("Fuel prices for Spain and France are not available now", formatFuelUnavailableMessage(listOf("es", "fr", "es")))
+            assertEquals(
+                "Fuel prices for France, Italy and Spain are not available now",
+                formatFuelUnavailableMessage(listOf("fr", "it", "es")),
+            )
+            assertNull(formatFuelUnavailableMessage(setOf("de")))
+
+            val frJson =
+                """
+                {"country":"fr","fetchedAt":$now,"stations":[
+                  {"id":"1","lat":48.8566,"lon":2.3522,"prices":[{"grade":"diesel","price":1.75}]}
+                ]}
+                """.trimIndent()
+            val manifestAnswer: SourceAnswer<FuelManifest> =
+                SourceAnswer.Answered(FuelManifest(version = 1, builtAt = now, countries = listOf(frMeta)), "https://fuel.example")
+            val source =
+                object : FuelPriceSource {
+                    override suspend fun manifest(servers: List<String>) = manifestAnswer
+
+                    override suspend fun countryFile(
+                        servers: List<String>,
+                        file: String,
+                        expectedSha256: String,
+                    ) = SourceAnswer.Answered(frJson.encodeToByteArray(), "https://fuel.example")
+                }
+
+            var offline = false
+            val disk = FakeDiskCache()
+            val repo =
+                FuelPriceRepository(
+                    source = source,
+                    cache = disk,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { now * 1000L },
+                    offlineMode = { offline },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            // 1. Live manifest omits Spain ("es"): unavailableCountries reports "es", failed stays false.
+            val esOnly = repo.loadCountries(listOf("es"))
+            assertFalse(esOnly.failed)
+            assertTrue(esOnly.countries.isEmpty())
+            assertEquals(setOf("es"), esOnly.unavailableCountries)
+
+            // 2. Border query requesting both France and Spain loads France and still flags Spain unavailable.
+            val border = repo.loadCountries(listOf("fr", "es"))
+            assertFalse(border.failed)
+            assertEquals(setOf("fr"), border.countries.keys)
+            assertEquals(setOf("es"), border.unavailableCountries)
+
+            // 3. Offline mode never emits online manifest-omission warnings.
+            offline = true
+            val offlineRes = repo.loadCountries(listOf("es"))
+            assertFalse(offlineRes.failed)
+            assertTrue(offlineRes.countries.isEmpty())
+            assertTrue(offlineRes.unavailableCountries.isEmpty())
+            offline = false
+
+            // 4. When manifest refresh fails with a stale disk manifest missing "es", it is a server failure (not omission).
+            val failingRepo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Unreachable
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Unreachable
+                        },
+                    cache = disk,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { now * 1000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val failedRes = failingRepo.loadCountries(listOf("es"))
+            assertTrue(failedRes.failed)
+            assertTrue(failedRes.unavailableCountries.isEmpty())
+
+            // 4b. Cached Spain bundle on disk is kept even if the live manifest omits Spain.
+            val cachedEsDisk = ShaCheckingFakeDiskCache()
+            val esMeta =
+                FuelCountryMeta(
+                    country = "es",
+                    sourceName = "MITECO",
+                    sourceUrl = "https://geoportalgasolineras.es/",
+                    rhythmHours = 6,
+                    priceRhythmHours = 24,
+                    fetchedAt = now,
+                    file = "es-11111111.json.gz",
+                )
+            val esJson =
+                """
+                {"country":"es","fetchedAt":$now,"stations":[
+                  {"id":"4375","lat":40.4168,"lon":-3.7038,"prices":[{"grade":"diesel","price":1.539}]}
+                ]}
+                """.trimIndent()
+            cachedEsDisk.writeCountryGz("es", esJson.encodeToByteArray())
+            cachedEsDisk.writeCountryMeta("es", esMeta)
+            val cachedOmittedRepo =
+                FuelPriceRepository(
+                    source = source,
+                    cache = cachedEsDisk,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { now * 1000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val keptEs = cachedOmittedRepo.loadCountries(listOf("es"))
+            assertFalse(keptEs.failed)
+            assertTrue(keptEs.unavailableCountries.isEmpty())
+            assertEquals(1, keptEs.countries["es"]?.stations?.size)
+
+            // 4c. When a manifest initially lists "es", bundle returns 404, and forced refresh omits "es", it is unavailable.
+            var manifestCalls = 0
+            val transitionRepo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>): SourceAnswer<FuelManifest> {
+                                manifestCalls++
+                                val list = if (manifestCalls == 1) listOf(esMeta) else listOf(frMeta)
+                                return SourceAnswer.Answered(FuelManifest(1, now, list), "https://fuel.example")
+                            }
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Unreachable
+
+                            override suspend fun fetchCountryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = FuelFileFetch.NotFound
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { now * 1000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val transitioned = transitionRepo.loadCountries(listOf("es"))
+            assertFalse(transitioned.failed)
+            assertEquals(setOf("es"), transitioned.unavailableCountries)
+
+            // 5. SearchController surfaces fuelUnavailableCountries for Madrid fuel searches.
+            val madridLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea) = listOf("es")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
+
+                    override suspend fun loadCountries(countries: List<String>) = repo.loadCountries(countries)
+
+                    override suspend fun lookupForPlace(place: PlaceRef) = repo.lookupForPlace(place)
+
+                    override suspend fun lookupForPlaceResult(place: PlaceRef): FuelPlaceLookupResult {
+                        val ans = repo.loadCountries(listOf("es"))
+                        return if ("es" in ans.unavailableCountries) {
+                            FuelPlaceLookupResult.CountryUnavailable("es")
+                        } else {
+                            FuelPlaceLookupResult.NotFound
+                        }
+                    }
+                }
+            val madridArea = SearchArea(madrid, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(-3.72, 40.40, -3.68, 40.43))
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(
+                        listOf(
+                            OfflinePlace(
+                                osm = OsmId(OsmType.Node, 4375),
+                                name = "Repsol Madrid",
+                                point = madrid,
+                                category = "Petrol station",
+                                key = "amenity",
+                                value = "fuel",
+                                facts = mapOf("amenity" to "fuel"),
+                            ),
+                        ),
+                        "https://ovp.example",
+                    )
+                }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val searchController =
+                SearchController(
+                    search = search,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    fuelPrices = madridLookup,
+                    io = dispatcher,
+                )
+            searchController.searchKind(
+                to.pubky.maps.search
+                    .SearchGridKind("Petrol stations"),
+                madridArea,
+            )
+            advanceUntilIdle()
+            assertEquals(setOf("es"), searchController.state.value.fuelUnavailableCountries)
+            assertFalse(searchController.state.value.fuelPricesFailed)
+
+            // 5b. Switching to Events (pinakesOnly) clears fuelUnavailableCountries while loading and after.
+            searchController.setTypeFilter(SearchTypeFilter.Events)
+            assertTrue(
+                searchController.state.value.fuelUnavailableCountries
+                    .isEmpty(),
+            )
+            advanceUntilIdle()
+            assertTrue(
+                searchController.state.value.fuelUnavailableCountries
+                    .isEmpty(),
+            )
+
+            // 5c. Named fuel search ("Repsol") without category also reports omitted Spain via countriesForPoints.
+            val repsolSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(
+                        listOf(
+                            PhotonPlace(
+                                osm = OsmId(OsmType.Node, 4375),
+                                name = "Repsol Madrid",
+                                point = madrid,
+                                osmKey = "amenity",
+                                osmValue = "fuel",
+                                type = "other",
+                                street = null,
+                                houseNumber = null,
+                                postcode = null,
+                                city = "Madrid",
+                                state = null,
+                                country = "Spain",
+                                rank = 1,
+                            ),
+                        ),
+                        "https://photon.example",
+                    )
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+                }
+            val namedController =
+                SearchController(
+                    search = repsolSearch,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    fuelPrices = madridLookup,
+                    io = dispatcher,
+                )
+            namedController.onQueryChange("Repsol", madridArea)
+            namedController.submit(madridArea)
+            advanceUntilIdle()
+            assertEquals(setOf("es"), namedController.state.value.fuelUnavailableCountries)
+
+            // 6. AlongRouteController surfaces fuelUnavailableCountries on Fuel tile in Spain.
+            val madridRoute =
+                Route(
+                    points = listOf(madrid, GeoPoint(40.4368, -3.7038)),
+                    meters = 2_200.0,
+                    seconds = 180.0,
+                    steps = emptyList(),
+                )
+            val madridDirs =
+                Directions(
+                    placeUri = "osm:node/4375",
+                    place = GeoPoint(40.4368, -3.7038),
+                    mode = TravelMode.Car,
+                    position = madrid,
+                    status = RouteStatus.Found(madridRoute, "https://valhalla.example"),
+                )
+            val alongController =
+                AlongRouteController(
+                    sources = AlongRouteSearch(search, fuelPrices = madridLookup, io = dispatcher),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                )
+            alongController.pickTile(AlongRouteTile.Fuel, madridDirs)
+            advanceUntilIdle()
+            assertEquals(setOf("es"), alongController.state.value.fuelUnavailableCountries)
+
+            // 7. PlacePageController records fuelPricesUnavailableCountry for a Madrid petrol station.
+            val data =
+                object : PlaceData {
+                    override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> =
+                        SourceAnswer.Answered(null, "https://pinakes.example")
+
+                    override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> =
+                        SourceAnswer.Answered(emptyList(), "https://pinakes.example")
+
+                    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> =
+                        SourceAnswer.Answered(null, "https://pinakes.example")
+
+                    override suspend fun placesIn(
+                        bbox: GeoBox,
+                        cursor: String?,
+                    ): SourceAnswer<MapPlacesPage> = SourceAnswer.Answered(MapPlacesPage(emptyList(), null), "https://pinakes.example")
+
+                    override suspend fun views(
+                        uris: List<String>,
+                        viewer: String?,
+                    ): SourceAnswer<List<ResourceView>> = SourceAnswer.Answered(emptyList(), "https://nexus.example")
+
+                    override suspend fun posts(
+                        resourceId: String,
+                        embeds: Boolean,
+                        skip: Int,
+                        limit: Int,
+                    ): SourceAnswer<List<PlacePost>> = SourceAnswer.Answered(emptyList(), "https://nexus.example")
+
+                    override suspend fun people(
+                        ids: List<String>,
+                        viewer: String?,
+                    ): SourceAnswer<List<PlacePerson>> = SourceAnswer.Answered(emptyList(), "https://nexus.example")
+                }
+            val pages = PlacePageController(data, cache = null, scope = this, io = dispatcher, fuelPrices = madridLookup)
+            pages.open(
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/4375",
+                    name = "Repsol Madrid",
+                    point = madrid,
+                    osm = OsmId(OsmType.Node, 4375),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel"),
+                ),
+            )
+            advanceUntilIdle()
+            assertNull(pages.state.value?.fuelPrices)
+            assertEquals("es", pages.state.value?.fuelPricesUnavailableCountry)
         }
 
     private class ShaCheckingFakeDiskCache : FuelPriceDiskCache {

@@ -42,7 +42,7 @@ SOURCES = {
     "it": {
         "sourceName": "MIMIT Osservaprezzi Carburanti",
         "sourceUrl": "https://carburanti.mise.gov.it/",
-        "rhythmHours": 36,
+        "rhythmHours": 60,
         "priceRhythmHours": 168,
     },
     "at": {

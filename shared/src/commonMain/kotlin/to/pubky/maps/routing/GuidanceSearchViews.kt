@@ -58,6 +58,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.formatFuelUnavailableMessage
 import to.pubky.maps.fuel.fuelSummaryText
 import to.pubky.maps.place.OpeningSchedule
 import to.pubky.maps.place.openingLine
@@ -180,6 +181,24 @@ fun GuidanceSearchOverlay(
                     if (state.computingDetours) {
                         Text(
                             "Checking detour times…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    val fuelNotice =
+                        if (!state.loading && (state.results.isNotEmpty() || !state.unreachable)) {
+                            formatFuelUnavailableMessage(state.fuelUnavailableCountries)
+                                ?: if (state.fuelPricesFailed && state.availableFuelGrades.isEmpty()) {
+                                    "Fuel prices are not answering"
+                                } else {
+                                    null
+                                }
+                        } else {
+                            null
+                        }
+                    if (fuelNotice != null) {
+                        Text(
+                            fuelNotice,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

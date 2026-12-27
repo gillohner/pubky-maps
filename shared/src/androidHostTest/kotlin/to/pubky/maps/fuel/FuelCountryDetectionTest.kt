@@ -6,7 +6,11 @@ import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.inflateZlibOrGzip
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SourceAnswer
@@ -195,5 +199,51 @@ class FuelCountryDetectionTest {
             } finally {
                 tmpDir.deleteRecursively()
             }
+        }
+
+    @Test
+    fun repositoryLookupForPlaceReportsUnavailableWhenManifestOmitsSpain() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerBundledSearchAssets()
+            val manifest = FuelManifest(version = 1, builtAt = 1_798_350_000L, countries = emptyList())
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(manifest, "https://fuel.example")
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Unreachable
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = ::inflateZlibOrGzip,
+                    nowMillis = { 1_798_350_000_000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val madridStation =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/4375",
+                    name = "Repsol Madrid",
+                    point = GeoPoint(40.4168, -3.7038),
+                    osm = OsmId(OsmType.Node, 4375),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel"),
+                )
+            assertEquals(FuelPlaceLookupResult.CountryUnavailable("es"), repo.lookupForPlaceResult(madridStation))
+
+            val tokyoStation =
+                madridStation.copy(
+                    uri = "https://www.openstreetmap.org/node/802",
+                    name = "ENEOS Tokyo",
+                    point = GeoPoint(35.6762, 139.6503),
+                    osm = OsmId(OsmType.Node, 802),
+                )
+            assertEquals(FuelPlaceLookupResult.NotFound, repo.lookupForPlaceResult(tokyoStation))
         }
 }

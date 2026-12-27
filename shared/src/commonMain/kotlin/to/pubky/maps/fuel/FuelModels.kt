@@ -23,6 +23,36 @@ import kotlin.time.Instant
 /** Supported keyless European countries whose fuel-price feeds are built into per-country files. */
 val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr")
 
+private val FUEL_COUNTRY_NAMES =
+    mapOf(
+        "fr" to "France",
+        "es" to "Spain",
+        "it" to "Italy",
+        "at" to "Austria",
+        "pt" to "Portugal",
+        "si" to "Slovenia",
+        "hr" to "Croatia",
+    )
+
+/** English display name for a supported fuel-price ISO 3166-1 alpha-2 country code. */
+fun fuelCountryName(countryCode: String): String? = FUEL_COUNTRY_NAMES[countryCode.lowercase()]
+
+/** Plain user message naming supported countries omitted from the live fuel-price manifest. */
+fun formatFuelUnavailableMessage(countries: Collection<String>): String? {
+    val names =
+        countries
+            .mapNotNull(::fuelCountryName)
+            .distinct()
+    if (names.isEmpty()) return null
+    val joined =
+        when (names.size) {
+            1 -> names[0]
+            2 -> "${names[0]} and ${names[1]}"
+            else -> "${names.dropLast(1).joinToString(", ")} and ${names.last()}"
+        }
+    return "Fuel prices for $joined are not available now"
+}
+
 /** Minimum plausible fuel price in EUR/unit (drops 0.001 placeholders such as goriva.si). */
 internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
 
