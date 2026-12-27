@@ -1,21 +1,25 @@
 package to.pubky.maps.place
 
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import okio.BufferedSource
 import okio.EOFException
 import okio.IOException
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.distanceMeters
-import kotlin.math.floor
 import kotlin.math.roundToLong
 import kotlin.time.Instant
 
 /** Freshness window for a live charger status feed before showing an `"Old"` indicator (30 minutes). */
 internal const val CHARGER_STATUS_STALE_MS: Long = 30L * 60L * 1000L
 
+/** Threshold past which a cached live charger status shows its check timestamp on search rows (5 minutes). */
+internal const val CHARGER_STATUS_ROW_TIME_MS: Long = 5L * 60L * 1000L
+
 private const val MIN_CHARGER_POWER_KW = 0.1
 private const val MAX_CHARGER_POWER_KW = 1000.0
-private const val GRID_STEP_DEG = 0.02
+private const val NO_UPDATED_EPOCH_SEC = Long.MIN_VALUE
 
 /** Availability counts for one connector group (plug kind and max kW) at an EV charging station. */
 data class ChargerConnectorAvailability(
@@ -63,6 +67,20 @@ data class LiveChargerStatus(
 
     /** Short availability summary for search rows (`"4 of 6 available"`). */
     fun availabilitySummaryText(): String = "$availableCount of $totalCount available"
+
+    /** Check timestamp `"HH:mm"` shown on search/corridor rows when age is 5..30 min; null otherwise. */
+    internal fun rowCheckTimeText(
+        point: GeoPoint?,
+        nowMillis: Long?,
+        phoneZone: TimeZone = TimeZone.currentSystemDefault(),
+    ): String? {
+        val nowMs = nowMillis ?: return null
+        val ageMs = nowMs - fetchedAtMs
+        if (ageMs < CHARGER_STATUS_ROW_TIME_MS || isOld(nowMs)) return null
+        val zone = point?.let(::placeTimeZone) ?: phoneZone
+        val checkedAt = Instant.fromEpochMilliseconds(fetchedAtMs).toLocalDateTime(zone)
+        return clock(checkedAt.hour * 60 + checkedAt.minute)
+    }
 
     /**
      * Converts live connector groups into [ChargerSocket]s ordered fastest-first so stations
@@ -131,22 +149,140 @@ data class LiveChargerStatus(
     }
 }
 
-/** Spatial grid index of [LiveChargerStatus] stations for O(1) area and nearby-point queries. */
-class ChargerStatusIndex(
-    val stations: List<LiveChargerStatus>,
+internal class CompactChargerStorage(
+    val size: Int,
+    val ids: Array<String>,
+    val lats: DoubleArray,
+    val lons: DoubleArray,
+    val operatorIds: IntArray,
+    val operatorTable: Array<String>,
+    val addresses: Array<String?>,
+    val lastUpdatedSec: LongArray,
+    val connStart: IntArray,
+    val connPlugIdx: ShortArray,
+    val plugKeyTable: Array<String>,
+    val plugLabelTable: Array<String>,
+    val connTotal: IntArray,
+    val connAvailable: IntArray,
+    val connPowerKw: FloatArray,
+    val cellKeys: LongArray,
+    val cellStarts: IntArray,
+    val gridStationIndices: IntArray,
+)
+
+/**
+ * Compact spatial grid index of NDW EV charging locations backed by shared primitive arrays.
+ * [fetchedAtMs], [sourceName], and [sourceUrl] live once on the index so 304 revalidations take O(1)
+ * without copying ~76k station entries, and [LiveChargerStatus] objects are materialized only for
+ * queried results.
+ */
+class ChargerStatusIndex private constructor(
+    private val storage: CompactChargerStorage,
     val fetchedAtMs: Long,
     val sourceName: String,
     val sourceUrl: String,
 ) {
-    private val grid: Map<Long, List<LiveChargerStatus>>
+    constructor(
+        stations: List<LiveChargerStatus>,
+        fetchedAtMs: Long,
+        sourceName: String,
+        sourceUrl: String,
+    ) : this(buildStorageFromList(stations), fetchedAtMs, sourceName, sourceUrl)
 
-    init {
-        val map = HashMap<Long, MutableList<LiveChargerStatus>>(stations.size / 2 + 16)
-        for (station in stations) {
-            val key = cellKey(cellOf(station.point.lat), cellOf(station.point.lon))
-            map.getOrPut(key) { ArrayList(2) }.add(station)
+    /** Total number of indexed stations. */
+    val size: Int get() = storage.size
+
+    /** Materializes every station on demand (intended for tests; use [forEachInBox]/[forEachNear] in production). */
+    val stations: List<LiveChargerStatus>
+        get() = List(storage.size) { stationAt(it) }
+
+    /** Returns a shallow copy sharing all station arrays with updated [fetchedAtMs], [sourceName], and [sourceUrl]. */
+    fun withFetchedAt(
+        fetchedAtMs: Long,
+        sourceName: String = this.sourceName,
+        sourceUrl: String = this.sourceUrl,
+    ): ChargerStatusIndex = ChargerStatusIndex(storage, fetchedAtMs, sourceName, sourceUrl)
+
+    internal fun stationIdAt(index: Int): String = storage.ids[index]
+
+    internal fun latAt(index: Int): Double = storage.lats[index]
+
+    internal fun lonAt(index: Int): Double = storage.lons[index]
+
+    internal fun operatorAt(index: Int): String? {
+        val opId = storage.operatorIds[index]
+        return if (opId < 0) null else storage.operatorTable[opId]
+    }
+
+    /** Materializes a single [LiveChargerStatus] for station [index]. */
+    internal fun stationAt(index: Int): LiveChargerStatus {
+        val cStart = storage.connStart[index]
+        val cEnd = storage.connStart[index + 1]
+        val connectors =
+            List(cEnd - cStart) { offset ->
+                val ci = cStart + offset
+                val pi = storage.connPlugIdx[ci].toInt()
+                val kw = storage.connPowerKw[ci]
+                ChargerConnectorAvailability(
+                    plugKey = storage.plugKeyTable[pi],
+                    label = storage.plugLabelTable[pi],
+                    total = storage.connTotal[ci],
+                    available = storage.connAvailable[ci],
+                    powerKw = if (kw.isNaN()) null else kw.toDouble(),
+                )
+            }
+        val updated = storage.lastUpdatedSec[index]
+        return LiveChargerStatus(
+            stationId = storage.ids[index],
+            point = GeoPoint(storage.lats[index], storage.lons[index]),
+            operator = operatorAt(index),
+            address = storage.addresses[index],
+            connectors = connectors,
+            lastUpdatedEpochSec = if (updated == NO_UPDATED_EPOCH_SEC) null else updated,
+            fetchedAtMs = fetchedAtMs,
+            sourceName = sourceName,
+            sourceUrl = sourceUrl,
+        )
+    }
+
+    /** Visits every station index inside [box] (expanded by [padDeg] degrees). */
+    internal inline fun forEachInBox(
+        box: GeoBox,
+        padDeg: Double = 0.0,
+        visitor: (index: Int) -> Unit,
+    ) {
+        if (storage.size == 0) return
+        val range = spatialCellRangeForDegrees(box, padDeg, DEFAULT_SPATIAL_GRID_STEP_DEG)
+        for (latC in range.minLatCell..range.maxLatCell) {
+            for (lonC in range.minLonCell..range.maxLonCell) {
+                val cellPos = findCell(spatialCellKey(latC, lonC))
+                if (cellPos < 0) continue
+                val start = storage.cellStarts[cellPos]
+                val end = storage.cellStarts[cellPos + 1]
+                for (g in start until end) {
+                    val idx = storage.gridStationIndices[g]
+                    val lat = storage.lats[idx]
+                    val lon = storage.lons[idx]
+                    if (lat in range.south..range.north && lon in range.west..range.east) {
+                        visitor(idx)
+                    }
+                }
+            }
         }
-        grid = map
+    }
+
+    /** Visits every station index within [radiusMeters] of [point]. */
+    internal inline fun forEachNear(
+        point: GeoPoint,
+        radiusMeters: Double,
+        visitor: (index: Int, distanceMeters: Double) -> Unit,
+    ) {
+        if (storage.size == 0) return
+        val box = spatialExpandBox(point, radiusMeters)
+        forEachInBox(box) { idx ->
+            val d = distanceMeters(point, GeoPoint(storage.lats[idx], storage.lons[idx]))
+            if (d <= radiusMeters) visitor(idx, d)
+        }
     }
 
     /** Returns stations inside or near [box] (with optional [padDeg] margin). */
@@ -154,26 +290,9 @@ class ChargerStatusIndex(
         box: GeoBox,
         padDeg: Double = 0.0,
     ): List<LiveChargerStatus> {
-        if (stations.isEmpty()) return emptyList()
-        val south = (box.south - padDeg).coerceAtLeast(-90.0)
-        val north = (box.north + padDeg).coerceAtMost(90.0)
-        val west = (box.west - padDeg).coerceAtLeast(-180.0)
-        val east = (box.east + padDeg).coerceAtMost(180.0)
-        val minLatCell = cellOf(south)
-        val maxLatCell = cellOf(north)
-        val minLonCell = cellOf(west)
-        val maxLonCell = cellOf(east)
+        if (storage.size == 0) return emptyList()
         val out = ArrayList<LiveChargerStatus>()
-        for (latC in minLatCell..maxLatCell) {
-            for (lonC in minLonCell..maxLonCell) {
-                val bucket = grid[cellKey(latC, lonC)] ?: continue
-                for (station in bucket) {
-                    if (station.point.lat in south..north && station.point.lon in west..east) {
-                        out.add(station)
-                    }
-                }
-            }
-        }
+        forEachInBox(box, padDeg) { idx -> out.add(stationAt(idx)) }
         return out
     }
 
@@ -182,26 +301,270 @@ class ChargerStatusIndex(
         point: GeoPoint,
         radiusMeters: Double,
     ): List<LiveChargerStatus> {
-        val latPad = radiusMeters / 111_000.0 + 0.002
-        val lonPad = radiusMeters / 60_000.0 + 0.002
-        val candidates =
-            inBox(
-                GeoBox(
-                    west = point.lon - lonPad,
-                    south = point.lat - latPad,
-                    east = point.lon + lonPad,
-                    north = point.lat + latPad,
-                ),
-            )
-        return candidates.filter { distanceMeters(point, it.point) <= radiusMeters }
+        if (storage.size == 0) return emptyList()
+        val out = ArrayList<LiveChargerStatus>()
+        forEachNear(point, radiusMeters) { idx, _ -> out.add(stationAt(idx)) }
+        return out
     }
 
-    private fun cellOf(deg: Double): Int = floor(deg / GRID_STEP_DEG).toInt()
+    private fun findCell(key: Long): Int {
+        val keys = storage.cellKeys
+        var lo = 0
+        var hi = keys.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val midVal = keys[mid]
+            if (midVal < key) {
+                lo = mid + 1
+            } else if (midVal > key) {
+                hi = mid - 1
+            } else {
+                return mid
+            }
+        }
+        return -1
+    }
 
-    private fun cellKey(
-        latCell: Int,
-        lonCell: Int,
-    ): Long = (latCell.toLong() shl 32) or (lonCell.toLong() and 0xFFFF_FFFFL)
+    internal companion object {
+        internal fun fromStorage(
+            storage: CompactChargerStorage,
+            fetchedAtMs: Long,
+            sourceName: String,
+            sourceUrl: String,
+        ): ChargerStatusIndex = ChargerStatusIndex(storage, fetchedAtMs, sourceName, sourceUrl)
+    }
+}
+
+private fun buildStorageFromList(stations: List<LiveChargerStatus>): CompactChargerStorage {
+    val builder = ChargerIndexBuilder(initialCapacity = stations.size.coerceAtLeast(16))
+    for (st in stations) {
+        builder.addStation(
+            id = st.stationId,
+            lat = st.point.lat,
+            lon = st.point.lon,
+            operator = st.operator,
+            address = st.address,
+            lastUpdatedEpochSec = st.lastUpdatedEpochSec,
+            connectors = st.connectors,
+        )
+    }
+    return builder.build()
+}
+
+private class ChargerIndexBuilder(
+    initialCapacity: Int = 4096,
+) {
+    private var size = 0
+    private var ids = arrayOfNulls<String>(initialCapacity)
+    private var lats = DoubleArray(initialCapacity)
+    private var lons = DoubleArray(initialCapacity)
+    private var operatorIds = IntArray(initialCapacity)
+    private var addresses = arrayOfNulls<String>(initialCapacity)
+    private var lastUpdatedSec = LongArray(initialCapacity)
+    private var connStart = IntArray(initialCapacity + 1)
+
+    private var connSize = 0
+    private var connPlugIdx = ShortArray(initialCapacity)
+    private var connTotal = IntArray(initialCapacity)
+    private var connAvailable = IntArray(initialCapacity)
+    private var connPowerKw = FloatArray(initialCapacity)
+
+    private val operatorMap = HashMap<String, Int>(256)
+    private val operatorList = ArrayList<String>(256)
+    private val plugMap = HashMap<Pair<String, String>, Short>(32)
+    private val plugKeys = ArrayList<String>(32)
+    private val plugLabels = ArrayList<String>(32)
+
+    fun addStation(
+        id: String,
+        lat: Double,
+        lon: Double,
+        operator: String?,
+        address: String?,
+        lastUpdatedEpochSec: Long?,
+        connectors: List<ChargerConnectorAvailability>,
+    ) {
+        if (size == ids.size) growStations()
+        val idx = size++
+        ids[idx] = id
+        lats[idx] = lat
+        lons[idx] = lon
+        operatorIds[idx] =
+            if (operator == null) {
+                -1
+            } else {
+                operatorMap.getOrPut(operator) {
+                    val next = operatorList.size
+                    operatorList.add(operator)
+                    next
+                }
+            }
+        addresses[idx] = address
+        lastUpdatedSec[idx] = lastUpdatedEpochSec ?: NO_UPDATED_EPOCH_SEC
+        connStart[idx] = connSize
+        for (c in connectors) {
+            if (connSize == connPlugIdx.size) growConnectors()
+            val ci = connSize++
+            val pIdx =
+                plugMap.getOrPut(c.plugKey to c.label) {
+                    val next = plugKeys.size.toShort()
+                    plugKeys.add(c.plugKey)
+                    plugLabels.add(c.label)
+                    next
+                }
+            connPlugIdx[ci] = pIdx
+            connTotal[ci] = c.total
+            connAvailable[ci] = c.available
+            connPowerKw[ci] = c.powerKw?.toFloat() ?: Float.NaN
+        }
+        connStart[size] = connSize
+    }
+
+    fun build(): CompactChargerStorage {
+        val finalIds = Array(size) { ids[it]!! }
+        val finalLats = lats.copyOf(size)
+        val finalLons = lons.copyOf(size)
+        val finalOpIds = operatorIds.copyOf(size)
+        val finalAddrs = addresses.copyOf(size)
+        val finalUpdated = lastUpdatedSec.copyOf(size)
+        val finalConnStart = connStart.copyOf(size + 1)
+        val (cellKeys, cellStarts, gridIndices) = buildCsrGrid(size, finalLats, finalLons)
+        return CompactChargerStorage(
+            size = size,
+            ids = finalIds,
+            lats = finalLats,
+            lons = finalLons,
+            operatorIds = finalOpIds,
+            operatorTable = operatorList.toTypedArray(),
+            addresses = finalAddrs,
+            lastUpdatedSec = finalUpdated,
+            connStart = finalConnStart,
+            connPlugIdx = connPlugIdx.copyOf(connSize),
+            plugKeyTable = plugKeys.toTypedArray(),
+            plugLabelTable = plugLabels.toTypedArray(),
+            connTotal = connTotal.copyOf(connSize),
+            connAvailable = connAvailable.copyOf(connSize),
+            connPowerKw = connPowerKw.copyOf(connSize),
+            cellKeys = cellKeys,
+            cellStarts = cellStarts,
+            gridStationIndices = gridIndices,
+        )
+    }
+
+    private fun growStations() {
+        val newCap = (ids.size * 2).coerceAtLeast(16)
+        ids = ids.copyOf(newCap)
+        lats = lats.copyOf(newCap)
+        lons = lons.copyOf(newCap)
+        operatorIds = operatorIds.copyOf(newCap)
+        addresses = addresses.copyOf(newCap)
+        lastUpdatedSec = lastUpdatedSec.copyOf(newCap)
+        connStart = connStart.copyOf(newCap + 1)
+    }
+
+    private fun growConnectors() {
+        val newCap = (connPlugIdx.size * 2).coerceAtLeast(16)
+        connPlugIdx = connPlugIdx.copyOf(newCap)
+        connTotal = connTotal.copyOf(newCap)
+        connAvailable = connAvailable.copyOf(newCap)
+        connPowerKw = connPowerKw.copyOf(newCap)
+    }
+}
+
+private fun buildCsrGrid(
+    size: Int,
+    lats: DoubleArray,
+    lons: DoubleArray,
+): Triple<LongArray, IntArray, IntArray> {
+    if (size == 0) return Triple(LongArray(0), IntArray(1), IntArray(0))
+    val stationKeys = LongArray(size)
+    // Open-addressing hash table to discover unique cells without boxing Long keys.
+    var tableCap = 16
+    while (tableCap < size / 2 + 16) tableCap = tableCap shl 1
+    val emptyMarker = Long.MIN_VALUE
+    var hashKeys = LongArray(tableCap) { emptyMarker }
+    var cellCount = 0
+    for (i in 0 until size) {
+        var key = spatialCellKey(spatialCellCoord(lats[i]), spatialCellCoord(lons[i]))
+        if (key == emptyMarker) key = emptyMarker + 1L
+        stationKeys[i] = key
+        if (cellCount * 2 >= tableCap) {
+            tableCap = tableCap shl 1
+            val next = LongArray(tableCap) { emptyMarker }
+            val mask = tableCap - 1
+            for (k in hashKeys) {
+                if (k == emptyMarker) continue
+                var s = mix64(k) and mask
+                while (next[s] != emptyMarker) s = (s + 1) and mask
+                next[s] = k
+            }
+            hashKeys = next
+        }
+        val mask = tableCap - 1
+        var s = mix64(key) and mask
+        while (true) {
+            val cur = hashKeys[s]
+            if (cur == emptyMarker) {
+                hashKeys[s] = key
+                cellCount++
+                break
+            }
+            if (cur == key) break
+            s = (s + 1) and mask
+        }
+    }
+    val cellKeys = LongArray(cellCount)
+    var pos = 0
+    for (k in hashKeys) {
+        if (k != emptyMarker) cellKeys[pos++] = k
+    }
+    cellKeys.sort()
+
+    val counts = IntArray(cellCount)
+    val stationCellIdx = IntArray(size)
+    for (i in 0 until size) {
+        val ci = binarySearchLong(cellKeys, stationKeys[i])
+        stationCellIdx[i] = ci
+        counts[ci]++
+    }
+    val cellStarts = IntArray(cellCount + 1)
+    for (c in 0 until cellCount) {
+        cellStarts[c + 1] = cellStarts[c] + counts[c]
+    }
+    val offsets = cellStarts.copyOf(cellCount)
+    val gridIndices = IntArray(size)
+    for (i in 0 until size) {
+        val ci = stationCellIdx[i]
+        gridIndices[offsets[ci]++] = i
+    }
+    return Triple(cellKeys, cellStarts, gridIndices)
+}
+
+private fun mix64(z: Long): Int {
+    var x = z xor (z ushr 30)
+    x *= -4658895280553007687L
+    x = x xor (x ushr 27)
+    return (x xor (x ushr 31)).toInt()
+}
+
+private fun binarySearchLong(
+    arr: LongArray,
+    target: Long,
+): Int {
+    var lo = 0
+    var hi = arr.size - 1
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        val v = arr[mid]
+        if (v < target) {
+            lo = mid + 1
+        } else if (v > target) {
+            hi = mid - 1
+        } else {
+            return mid
+        }
+    }
+    return -1
 }
 
 /** Maps an OCPI `connector_type` + `connector_format` pair to a normalized [ChargerPlug] key and label. */
@@ -259,8 +622,8 @@ fun parseNdwChargerGeoJsonStream(
     val safeUrl = httpLink(sourceUrl) ?: ServerDefaults.ndwChargers.url
     val defaultName = ServerDefaults.ndwChargers.chipLabel ?: ServerDefaults.ndwChargers.label
     val safeName = sourceName.trim().ifEmpty { defaultName }
-    val stations = ArrayList<LiveChargerStatus>(4096)
-    val internedOperators = HashMap<String, String>(256)
+    val builder = ChargerIndexBuilder(initialCapacity = 4096)
+    val connBuffer = ArrayList<ChargerConnectorAvailability>(4)
     var sawFeatures = false
 
     reader.expectChar('{')
@@ -273,7 +636,7 @@ fun parseNdwChargerGeoJsonStream(
                 reader.expectChar('[')
                 if (reader.peekNonWhitespace() != ']'.code) {
                     while (true) {
-                        parseFeature(reader, fetchedAtMs, safeName, safeUrl, internedOperators)?.let(stations::add)
+                        parseFeatureInto(reader, connBuffer, builder)
                         val sep = reader.readNextPunctuation()
                         if (sep == ']'.code) break
                         if (sep != ','.code) throw IOException("Expected ',' or ']' in features array")
@@ -292,21 +655,20 @@ fun parseNdwChargerGeoJsonStream(
         reader.readByte()
     }
     if (!sawFeatures) throw IOException("GeoJSON missing features array")
-    return ChargerStatusIndex(
-        stations = stations,
+    return ChargerStatusIndex.fromStorage(
+        storage = builder.build(),
         fetchedAtMs = fetchedAtMs,
         sourceName = safeName,
         sourceUrl = safeUrl,
     )
 }
 
-private fun parseFeature(
+private fun parseFeatureInto(
     reader: StreamingJsonReader,
-    fetchedAtMs: Long,
-    sourceName: String,
-    sourceUrl: String,
-    internedOperators: MutableMap<String, String>,
-): LiveChargerStatus? {
+    connBuffer: MutableList<ChargerConnectorAvailability>,
+    builder: ChargerIndexBuilder,
+) {
+    connBuffer.clear()
     var id: String? = null
     var lat: Double? = null
     var lon: Double? = null
@@ -315,7 +677,6 @@ private fun parseFeature(
     var ownerName: String? = null
     var address: String? = null
     var lastUpdatedSec: Long? = null
-    val connectors = ArrayList<ChargerConnectorAvailability>(2)
 
     reader.expectChar('{')
     if (reader.peekNonWhitespace() != '}'.code) {
@@ -369,7 +730,7 @@ private fun parseFeature(
                                     }
 
                                     "availabilities" -> {
-                                        parseAvailabilities(reader, connectors)
+                                        parseAvailabilities(reader, connBuffer)
                                     }
 
                                     else -> {
@@ -398,23 +759,20 @@ private fun parseFeature(
         reader.readByte()
     }
 
-    val safeLat = lat?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: return null
-    val safeLon = lon?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return null
-    val mergedConnectors = mergeAndSortConnectors(connectors)
-    if (mergedConnectors.isEmpty()) return null
-    val rawOp = operatorName ?: suboperatorName ?: ownerName
-    val operator = rawOp?.let { internedOperators.getOrPut(it) { it } }
+    val safeLat = lat?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: return
+    val safeLon = lon?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return
+    val mergedConnectors = mergeAndSortConnectors(connBuffer)
+    if (mergedConnectors.isEmpty()) return
+    val operator = operatorName ?: suboperatorName ?: ownerName
     val stationId = id?.trim()?.takeIf { it.isNotEmpty() } ?: "${safeLat}_$safeLon"
-    return LiveChargerStatus(
-        stationId = stationId,
-        point = GeoPoint(safeLat, safeLon),
+    builder.addStation(
+        id = stationId,
+        lat = safeLat,
+        lon = safeLon,
         operator = operator,
         address = address,
-        connectors = mergedConnectors,
         lastUpdatedEpochSec = lastUpdatedSec,
-        fetchedAtMs = fetchedAtMs,
-        sourceName = sourceName,
-        sourceUrl = sourceUrl,
+        connectors = mergedConnectors,
     )
 }
 
@@ -560,6 +918,7 @@ private fun parseAvailabilities(
 
 private fun mergeAndSortConnectors(raw: List<ChargerConnectorAvailability>): List<ChargerConnectorAvailability> {
     if (raw.isEmpty()) return emptyList()
+    if (raw.size == 1) return listOf(raw[0])
     val grouped = LinkedHashMap<Pair<String, Long>, ChargerConnectorAvailability>(raw.size)
     for (entry in raw) {
         val powerTenths = entry.powerKw?.let { (it * 10.0).roundToLong() } ?: -1L

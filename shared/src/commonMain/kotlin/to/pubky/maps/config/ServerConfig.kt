@@ -261,6 +261,9 @@ data class ServerLists(
 
     /** The credits of the search servers (Photon's data is OpenStreetMap's), each once. */
     fun searchAttribution(): List<AttributionLink> = get(Service.Photon).flatMap { it.attribution }.distinct()
+
+    /** The credits of the live EV charger status feeds, each once. */
+    fun chargerStatusAttribution(): List<AttributionLink> = get(Service.ChargerStatus).flatMap { it.attribution }.distinct()
 }
 
 /** Update feed addresses per channel, in the order the updater tries them. */

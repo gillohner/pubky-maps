@@ -2,6 +2,7 @@ package to.pubky.maps.fuel
 
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.selectGreedyOneToOne
 import to.pubky.maps.search.distanceMeters
 
 /** Maximum distance (in meters) allowed when matching an official fuel station with a matching brand. */
@@ -424,12 +425,9 @@ fun matchFuelStations(
     }
     pairs.sortBy { it.score }
 
-    val matchedOsm = HashSet<Int>()
-    val matchedOfficial = HashSet<String>()
-    val byOsmKey = LinkedHashMap<String, FuelStationPrices>()
-    for (pair in pairs) {
-        if (pair.candIndex in matchedOsm || pair.officialKey in matchedOfficial) continue
-        matchedOsm += pair.candIndex
+    val matchedOfficial = HashSet<String>(pairs.size)
+    val byOsmKey = LinkedHashMap<String, FuelStationPrices>(osmCandidates.size)
+    selectGreedyOneToOne(pairs, osmCandidates.size, { it.candIndex }, { it.officialKey }) { pair ->
         matchedOfficial += pair.officialKey
         byOsmKey[osmCandidates[pair.candIndex].key] = officialByKey.getValue(pair.officialKey)
     }
@@ -507,16 +505,11 @@ fun matchSingleFuelStation(
     }
     pairs.sortBy { it.score }
 
-    val matchedOsm = HashSet<Int>()
-    val matchedOfficial = HashSet<String>()
+    val matchedOfficial = HashSet<String>(pairs.size)
     var targetPair: MatchPair? = null
-    for (pair in pairs) {
-        if (pair.candIndex in matchedOsm || pair.officialKey in matchedOfficial) continue
-        matchedOsm += pair.candIndex
+    selectGreedyOneToOne(pairs, allCandidates.size, { it.candIndex }, { it.officialKey }) { pair ->
         matchedOfficial += pair.officialKey
-        if (pair.candIndex == 0) {
-            targetPair = pair
-        }
+        if (pair.candIndex == 0) targetPair = pair
     }
     val chosen = targetPair ?: return null
     val chosenStation = byId.getValue(chosen.officialKey)

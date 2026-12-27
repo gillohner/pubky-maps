@@ -13,8 +13,6 @@ internal const val MAX_CHARGER_DISTANCE_ONLY_METERS = 60.0
 /** Maximum distance (meters) allowed when both sides explicitly name different operators. */
 internal const val MAX_CHARGER_CONFLICT_METERS = 15.0
 
-private const val CHARGER_BRAND_MATCH_BONUS = 200.0
-
 private val OPERATOR_STRIP_SUFFIXES =
     setOf(
         "b.v.",
@@ -83,6 +81,7 @@ data class OsmChargerCandidate(
 data class ChargerMatchResult(
     val matchedByOsmKey: Map<String, LiveChargerStatus>,
     val unmatchedStations: List<LiveChargerStatus>,
+    val stationsExamined: Int = 0,
 )
 
 /** Normalizes a charging operator/brand string across OSM and NDW feeds. */
@@ -122,40 +121,27 @@ private fun candidateOperators(candidate: OsmChargerCandidate): List<String> =
         normalizeChargerOperator(candidate.name),
     ).distinct()
 
-private fun matchScore(
-    candidate: OsmChargerCandidate,
-    station: LiveChargerStatus,
-    dist: Double,
-): Double? {
-    val stationOp = normalizeChargerOperator(station.operator)
-    val candOps = candidateOperators(candidate)
-    return when {
-        stationOp != null && candOps.any { chargerOperatorsMatch(it, stationOp) } -> {
-            if (dist <= MAX_CHARGER_BRAND_MATCH_METERS) dist - CHARGER_BRAND_MATCH_BONUS else null
-        }
+private fun explicitCandidateOperators(candidate: OsmChargerCandidate): List<String> =
+    listOfNotNull(
+        normalizeChargerOperator(candidate.operator),
+        normalizeChargerOperator(candidate.brand),
+    ).distinct()
 
-        stationOp != null && (candidate.operator != null || candidate.brand != null) -> {
-            val explicitOps =
-                listOfNotNull(
-                    normalizeChargerOperator(candidate.operator),
-                    normalizeChargerOperator(candidate.brand),
-                )
-            if (explicitOps.isNotEmpty()) {
-                if (dist <= MAX_CHARGER_CONFLICT_METERS) dist else null
-            } else {
-                if (dist <= MAX_CHARGER_DISTANCE_ONLY_METERS) dist else null
-            }
-        }
+private data class ChargerCandidatePair(
+    val candIdx: Int,
+    val stationIdx: Int,
+    val dist: Double,
+)
 
-        else -> {
-            if (dist <= MAX_CHARGER_DISTANCE_ONLY_METERS) dist else null
-        }
-    }
-}
+private data class NearbyStationCandidate(
+    val stationIdx: Int,
+    val dist: Double,
+    val stationOp: String?,
+)
 
 /**
- * Matches [candidates] 1-to-1 against nearby [LiveChargerStatus] entries in [index], and returns
- * any remaining unmatched stations inside [box] (up to [maxUnmatched], nearest to [box] centre).
+ * Matches [candidates] 1-to-1 against nearby live stations in [index], and returns any remaining
+ * unmatched stations inside [box] (up to [maxUnmatched], nearest to [box] centre).
  */
 fun matchChargers(
     candidates: List<OsmChargerCandidate>,
@@ -163,66 +149,139 @@ fun matchChargers(
     box: GeoBox? = null,
     maxUnmatched: Int = 100,
 ): ChargerMatchResult {
-    if (index.stations.isEmpty()) return ChargerMatchResult(emptyMap(), emptyList())
+    if (index.size == 0) return ChargerMatchResult(emptyMap(), emptyList(), stationsExamined = 0)
 
-    data class PairScore(
-        val candIdx: Int,
-        val station: LiveChargerStatus,
-        val score: Double,
-        val dist: Double,
-    )
-    val pairs = ArrayList<PairScore>(candidates.size * 2)
+    val candOpsByIdx = Array(candidates.size) { candidateOperators(candidates[it]) }
+    val explicitOpsByIdx = Array(candidates.size) { explicitCandidateOperators(candidates[it]) }
+    val nearby60ByCand = Array(candidates.size) { ArrayList<NearbyStationCandidate>(4) }
+    val brandPairs = ArrayList<ChargerCandidatePair>(candidates.size * 2)
+    val examinedIds = HashSet<Int>(candidates.size * 4)
+
     for (i in candidates.indices) {
         val candidate = candidates[i]
-        val nearby = index.near(candidate.point, MAX_CHARGER_BRAND_MATCH_METERS)
-        for (station in nearby) {
-            val dist = distanceMeters(candidate.point, station.point)
-            val score = matchScore(candidate, station, dist) ?: continue
-            pairs.add(PairScore(i, station, score, dist))
+        val candOps = candOpsByIdx[i]
+        index.forEachNear(candidate.point, MAX_CHARGER_BRAND_MATCH_METERS) { stationIdx, dist ->
+            examinedIds.add(stationIdx)
+            val stationOp = normalizeChargerOperator(index.operatorAt(stationIdx))
+            if (stationOp != null && candOps.any { chargerOperatorsMatch(it, stationOp) }) {
+                if (dist <= MAX_CHARGER_BRAND_MATCH_METERS) {
+                    brandPairs.add(ChargerCandidatePair(i, stationIdx, dist))
+                }
+            }
+            if (dist <= MAX_CHARGER_DISTANCE_ONLY_METERS) {
+                nearby60ByCand[i].add(NearbyStationCandidate(stationIdx, dist, stationOp))
+            }
         }
     }
-    pairs.sortWith(compareBy<PairScore> { it.score }.thenBy { it.dist })
+    brandPairs.sortBy { it.dist }
 
     val matchedCand = BooleanArray(candidates.size)
-    val usedStationIds = HashSet<String>(pairs.size)
+    val matchedStationIndices = HashSet<Int>(brandPairs.size + candidates.size)
     val matched = LinkedHashMap<String, LiveChargerStatus>(candidates.size)
-    for (pair in pairs) {
-        if (matchedCand[pair.candIdx]) continue
-        if (pair.station.stationId in usedStationIds) continue
+    selectGreedyOneToOne(
+        sortedPairs = brandPairs,
+        candCount = candidates.size,
+        candIndexOf = { it.candIdx },
+        officialKeyOf = { it.stationIdx },
+    ) { pair ->
         matchedCand[pair.candIdx] = true
-        usedStationIds.add(pair.station.stationId)
-        matched[candidates[pair.candIdx].key] = pair.station
+        matchedStationIndices.add(pair.stationIdx)
+        matched[candidates[pair.candIdx].key] = index.stationAt(pair.stationIdx)
+    }
+
+    val fallbackPairs = ArrayList<ChargerCandidatePair>(candidates.size)
+    for (i in candidates.indices) {
+        if (matchedCand[i]) continue
+        val unclaimedNearby =
+            nearby60ByCand[i].filter { it.stationIdx !in matchedStationIndices }
+        // Only match without operator agreement when a single official station lies within 60 m.
+        if (unclaimedNearby.size != 1) continue
+        val only = unclaimedNearby[0]
+        val isExplicitConflict = only.stationOp != null && explicitOpsByIdx[i].isNotEmpty()
+        if (isExplicitConflict) {
+            if (only.dist > MAX_CHARGER_CONFLICT_METERS) continue
+            val stationPoint = GeoPoint(index.latAt(only.stationIdx), index.lonAt(only.stationIdx))
+            val competingOsmWithin60 =
+                candidates.indices.any { j ->
+                    j != i &&
+                        !matchedCand[j] &&
+                        distanceMeters(candidates[j].point, stationPoint) <= MAX_CHARGER_DISTANCE_ONLY_METERS
+                }
+            if (competingOsmWithin60) continue
+        }
+        fallbackPairs.add(ChargerCandidatePair(i, only.stationIdx, only.dist))
+    }
+    fallbackPairs.sortBy { it.dist }
+    selectGreedyOneToOne(
+        sortedPairs = fallbackPairs,
+        candCount = candidates.size,
+        candIndexOf = { it.candIdx },
+        officialKeyOf = { it.stationIdx },
+    ) { pair ->
+        if (pair.stationIdx !in matchedStationIndices && !matchedCand[pair.candIdx]) {
+            matchedCand[pair.candIdx] = true
+            matchedStationIndices.add(pair.stationIdx)
+            matched[candidates[pair.candIdx].key] = index.stationAt(pair.stationIdx)
+        }
     }
 
     val unmatched =
         if (box != null && maxUnmatched > 0) {
             val centre = box.center
-            index
-                .inBox(box)
-                .asSequence()
-                .filter { it.stationId !in usedStationIds }
-                .sortedBy { distanceMeters(centre, it.point) }
-                .take(maxUnmatched)
-                .toList()
+            val unmatchedCandidates = ArrayList<Pair<Int, Double>>()
+            index.forEachInBox(box) { stationIdx ->
+                examinedIds.add(stationIdx)
+                if (stationIdx !in matchedStationIndices) {
+                    val dist = distanceMeters(centre, GeoPoint(index.latAt(stationIdx), index.lonAt(stationIdx)))
+                    unmatchedCandidates.add(stationIdx to dist)
+                }
+            }
+            unmatchedCandidates.sortBy { it.second }
+            val limit = minOf(maxUnmatched, unmatchedCandidates.size)
+            List(limit) { index.stationAt(unmatchedCandidates[it].first) }
         } else {
             emptyList()
         }
 
-    return ChargerMatchResult(matched, unmatched)
+    return ChargerMatchResult(
+        matchedByOsmKey = matched,
+        unmatchedStations = unmatched,
+        stationsExamined = examinedIds.size,
+    )
 }
 
-/** Matches a single opened charging station to its nearest compatible [LiveChargerStatus] in [index]. */
+/** Matches a single opened charging station against nearby OSM chargers 1-to-1 in [index]. */
 fun matchSingleCharger(
     point: GeoPoint,
     name: String? = null,
     operator: String? = null,
     brand: String? = null,
     stationId: String? = null,
+    nearbyOsmCandidates: List<OsmChargerCandidate> = emptyList(),
+    targetKey: String? = null,
     index: ChargerStatusIndex,
 ): LiveChargerStatus? {
     if (stationId != null) {
-        index.near(point, 50.0).firstOrNull { it.stationId == stationId }?.let { return it }
+        var foundIdx = -1
+        index.forEachNear(point, 50.0) { idx, _ ->
+            if (foundIdx < 0 && index.stationIdAt(idx) == stationId) {
+                foundIdx = idx
+            }
+        }
+        return if (foundIdx >= 0) index.stationAt(foundIdx) else null
     }
-    val candidate = OsmChargerCandidate(key = "single", point = point, name = name, operator = operator, brand = brand)
-    return matchChargers(listOf(candidate), index, box = null, maxUnmatched = 0).matchedByOsmKey["single"]
+    val key = targetKey ?: "single"
+    val target = OsmChargerCandidate(key = key, point = point, name = name, operator = operator, brand = brand)
+    val candidates =
+        if (nearbyOsmCandidates.isEmpty()) {
+            listOf(target)
+        } else {
+            buildList(nearbyOsmCandidates.size + 1) {
+                add(target)
+                for (other in nearbyOsmCandidates) {
+                    if (other.key != key) add(other)
+                }
+            }
+        }
+    return matchChargers(candidates, index, box = null, maxUnmatched = 0).matchedByOsmKey[key]
 }

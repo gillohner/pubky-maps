@@ -141,6 +141,7 @@ import to.pubky.maps.place.ForagingForestLayerState
 import to.pubky.maps.place.ForagingLayerState
 import to.pubky.maps.place.ForestSummary
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.MotorhomeLayerState
 import to.pubky.maps.place.MotorhomePlace
 import to.pubky.maps.place.OpenInApps
@@ -265,11 +266,25 @@ internal fun searchCredits(
 ): List<AttributionLink> {
     val hasOverture = state.listed.any { it.place.source == PlaceSource.Overture }
     val hasOfflineOnly = state.offlineMaps == SourceState.Answered && state.photon != SourceState.Answered
-    if (!hasOfflineOnly && !hasOverture) return servers.searchAttribution()
+    val chargerStatuses = state.listed.mapNotNull { it.chargerStatus }
+    val chargerCredits =
+        if (chargerStatuses.isNotEmpty()) {
+            servers
+                .chargerStatusAttribution()
+                .ifEmpty {
+                    chargerStatuses
+                        .map { AttributionLink(label = it.sourceName, url = it.sourceUrl, chipLabel = it.sourceName) }
+                        .distinct()
+                }
+        } else {
+            emptyList()
+        }
+    if (!hasOfflineOnly && !hasOverture && chargerCredits.isEmpty()) return servers.searchAttribution()
     return buildList {
         if (state.photon == SourceState.Answered) addAll(servers.searchAttribution())
         if (hasOfflineOnly) addAll(servers.mapAttribution())
         if (hasOverture) addAll(ServerDefaults.overtureAttribution)
+        addAll(chargerCredits)
     }.distinct()
 }
 
@@ -975,6 +990,8 @@ private fun MapRouteSessionAndOverlays(
                             tapped = routeHostPlace
                         }
                     },
+                    initialChargerStatus = selected.chargerStatus,
+                    chargerStatusResolved = selected.chargerStatusResolved,
                 )
             }
 
@@ -1661,6 +1678,8 @@ class ShownPlace(
     val initialStop: SheetStop,
     val onClose: () -> Unit,
     val provider: LinkProvider? = null,
+    val initialChargerStatus: LiveChargerStatus? = null,
+    val chargerStatusResolved: Boolean = false,
 )
 
 /**
@@ -1782,9 +1801,17 @@ fun rememberPlacePage(
             if (composer.pickingPlaceUri != currentPlaceUri) return@rememberLaunchers
             composer.onPhotoResult(result)
         }
-    LaunchedEffect(shown?.place) {
-        val place = shown?.place
-        if (place != null) places.pages.open(place) else places.pages.close()
+    LaunchedEffect(shown?.place, shown?.initialChargerStatus, shown?.chargerStatusResolved) {
+        val currentShown = shown
+        if (currentShown != null) {
+            places.pages.open(
+                place = currentShown.place,
+                initialChargerStatus = currentShown.initialChargerStatus,
+                chargerStatusResolved = currentShown.chargerStatusResolved,
+            )
+        } else {
+            places.pages.close()
+        }
     }
     val pageState by places.pages.state.collectAsStateWithLifecycle()
     val photoPoint = pageState?.takeIf { shown != null && it.place.uri == shown.place.uri }?.streetPhotoPoint

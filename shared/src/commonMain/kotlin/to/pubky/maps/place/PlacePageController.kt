@@ -269,6 +269,7 @@ class PlacePageController(
     private var localCreatedJob: Job? = null
     private var fuelJob: Job? = null
     private var fuelLookupKey: String? = null
+    private var chargerResolvedForOpen: Boolean = false
 
     /** Per Nexus resource and stream (replies vs embeds): how many items it has and how many were loaded. */
     private val postPages = mutableMapOf<PostStream, PageProgress>()
@@ -299,12 +300,20 @@ class PlacePageController(
 
     /**
      * Opens the page of [place]; the same place again keeps what is loaded, its district and town
-     * too (a search result's, when the same place is then tapped on the map).
+     * too (a search result's, when the same place is then tapped on the map). When [chargerStatusResolved]
+     * or [initialChargerStatus] carries a 1-to-1 resolved search result, preserves it so unmatched
+     * neighbors never steal a nearby NDW station.
      */
-    fun open(place: PlaceRef) {
+    fun open(
+        place: PlaceRef,
+        initialChargerStatus: LiveChargerStatus? = null,
+        chargerStatusResolved: Boolean = false,
+    ) {
+        val resolvedStatus = initialChargerStatus != null || chargerStatusResolved
         val current = _state.value
         if (current != null && current.place.uri == place.uri) {
-            if (current.place != place) {
+            if (resolvedStatus) chargerResolvedForOpen = true
+            if (current.place != place || (resolvedStatus && current.chargerStatus != initialChargerStatus)) {
                 val locality = current.locality ?: current.place.locality
                 val lookUp = locality == null && localityJob?.isActive != true && needsLocality(place)
                 val matchCreated = localCreatedOsmPlaces?.value?.let { findMatchingCreatedPlace(place, it) }
@@ -318,6 +327,7 @@ class PlacePageController(
                         localityLoading = current.localityLoading || lookUp,
                         localCreatedOsmPlace = matchCreated,
                         localOsmEdit = matchEdit,
+                        chargerStatus = if (resolvedStatus) initialChargerStatus else current.chargerStatus,
                     )
                 if (lookUp) localityJob = scope.launch { loadLocality(place) }
             }
@@ -336,6 +346,7 @@ class PlacePageController(
         localCreatedJob = null
         fuelJob = null
         fuelLookupKey = null
+        chargerResolvedForOpen = resolvedStatus
         postPages.clear()
         beforeFollowed = null
         val initialCreated = localCreatedOsmPlaces?.value?.let { findMatchingCreatedPlace(place, it) }
@@ -346,6 +357,7 @@ class PlacePageController(
                 viewer = viewer(),
                 localOsmEdit = initialEditOsm?.let { localOsmEdits?.value?.get(it) },
                 localCreatedOsmPlace = initialCreated,
+                chargerStatus = initialChargerStatus,
             )
         if (localOsmEdits != null && (place.osm != null || localCreatedOsmPlaces != null)) {
             localEditsJob =
@@ -659,6 +671,7 @@ class PlacePageController(
         card: PlaceCardInfo?,
         keptFacts: Map<String, String>?,
     ) {
+        if (chargerResolvedForOpen) return
         val lookup = chargerStatus ?: return
         val point = place.point ?: card?.point ?: return
         val facts = card?.facts ?: keptFacts ?: place.facts
@@ -667,7 +680,9 @@ class PlacePageController(
                 isChargingStation(category = place.category, osmCategory = card?.category, facts = facts)
         if (!isCharger) return
         val status = lookup.lookupForPlace(place.copy(point = point), facts) ?: return
-        update(place) { it.copy(chargerStatus = status) }
+        if (!chargerResolvedForOpen) {
+            update(place) { it.copy(chargerStatus = status) }
+        }
     }
 
     private fun maybeLoadFuelPrices(place: PlaceRef) {

@@ -343,18 +343,31 @@ fun SearchList(
                     ) { actions.onSelect(result) }
                 }
             }
-            if (state.listed.isNotEmpty() && state.unknownChargerCount > 0) {
+            val showUnknownLine = showsUnknownChargersLine(state)
+            if (state.listed.isNotEmpty() && showUnknownLine) {
                 item(key = UNKNOWN_CHARGERS_KEY) {
-                    UnknownChargersLine(state.unknownChargerCount, actions.onShowUnknownChargers, Modifier.rowMotion(this))
+                    UnknownChargersLine(
+                        count = state.unknownChargerCount,
+                        availableOnly = state.filters.availableOnly,
+                        missingPlugPower = state.unknownHasMissingPlugPower,
+                        onClick = actions.onShowUnknownChargers,
+                        modifier = Modifier.rowMotion(this),
+                    )
                 }
             }
             // After the results: what is missing is said once, under what was found.
             statusLine(state, reach)?.let { line ->
                 item(key = STATUS_KEY) { StatusLine(line, offline = state.linesOffline, Modifier.rowMotion(this)) }
             }
-            if (state.listed.isEmpty() && state.unknownChargerCount > 0) {
+            if (state.listed.isEmpty() && showUnknownLine) {
                 item(key = UNKNOWN_CHARGERS_KEY) {
-                    UnknownChargersLine(state.unknownChargerCount, actions.onShowUnknownChargers, Modifier.rowMotion(this))
+                    UnknownChargersLine(
+                        count = state.unknownChargerCount,
+                        availableOnly = state.filters.availableOnly,
+                        missingPlugPower = state.unknownHasMissingPlugPower,
+                        onClick = actions.onShowUnknownChargers,
+                        modifier = Modifier.rowMotion(this),
+                    )
                 }
             }
             // The list may cover the map and its credits: the results' sources are named under them.
@@ -368,6 +381,9 @@ private fun Modifier.rowMotion(scope: LazyItemScope): Modifier =
     with(scope) {
         this@rowMotion.animateItem(fadeInSpec = Motion.effects(), placementSpec = Motion.spatialFast(), fadeOutSpec = Motion.effects())
     }
+
+private fun showsUnknownChargersLine(state: SearchState): Boolean =
+    state.unknownChargerCount > 0 && !(state.filters.availableOnly && state.chargerStatusFailed)
 
 /** Grey rows hold the results' place while a search runs with nothing listed yet. */
 internal fun showsSkeleton(state: SearchState): Boolean = state.searching && state.listed.isEmpty()
@@ -400,7 +416,7 @@ internal fun firstRowKey(
             "skeleton:0"
         }
 
-        state.unknownChargerCount > 0 -> {
+        showsUnknownChargersLine(state) -> {
             UNKNOWN_CHARGERS_KEY
         }
 
@@ -935,9 +951,17 @@ private fun StatusLine(
 @Composable
 private fun UnknownChargersLine(
     count: Int,
+    availableOnly: Boolean,
+    missingPlugPower: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val label =
+        when {
+            !availableOnly -> "$count more without plug or power data"
+            missingPlugPower -> "$count more without live status or plug data"
+            else -> "$count more without live status"
+        }
     Box(
         modifier =
             modifier
@@ -948,7 +972,7 @@ private fun UnknownChargersLine(
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
-            text = "$count more without plug or power data",
+            text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -1107,7 +1131,13 @@ private fun ResultRow(
         end = if (result.onPubky) ({ PubkyMark() }) else null,
     ) {
         if (facts.isNotEmpty() || opening != null || result.chargerStatus != null) {
-            FactsLine(facts, opening, result.chargerStatus, now?.now?.toEpochMilliseconds())
+            FactsLine(
+                facts = facts,
+                opening = opening,
+                chargerStatus = result.chargerStatus,
+                point = place.point,
+                now = now,
+            )
         }
         fuelSummary?.let { RowLine(it) }
         detailSummary?.let { RowLine(it) }
@@ -1121,11 +1151,19 @@ private fun FactsLine(
     facts: String,
     opening: OpeningLine?,
     chargerStatus: LiveChargerStatus? = null,
-    nowMillis: Long? = null,
+    point: GeoPoint? = null,
+    now: PlaceClock? = null,
 ) {
     val hoursColor = if (opening?.open == true) successColor else MaterialTheme.colorScheme.error
     val statusColor = if (chargerStatus?.hasAvailable == true) successColor else MaterialTheme.colorScheme.error
+    val nowMillis = now?.now?.toEpochMilliseconds()
     val isOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
+    val checkTime =
+        if (chargerStatus != null && now != null) {
+            chargerStatus.rowCheckTimeText(point, nowMillis, now.phoneZone)
+        } else {
+            null
+        }
     val text =
         buildAnnotatedString {
             append(facts)
@@ -1139,6 +1177,9 @@ private fun FactsLine(
                 if (isOld) {
                     append(" · ")
                     withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
+                } else if (checkTime != null) {
+                    append(" · ")
+                    append(checkTime)
                 }
             }
         }

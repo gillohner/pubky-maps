@@ -346,6 +346,12 @@ private fun AlongRouteResultRow(
     val chargerStatus = item.result.chargerStatus
     val nowMillis = now?.now?.toEpochMilliseconds()
     val statusOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
+    val statusTime =
+        if (chargerStatus != null && now != null) {
+            chargerStatus.rowCheckTimeText(place.point, nowMillis, now.phoneZone)
+        } else {
+            null
+        }
     Row(
         Modifier
             .fillMaxWidth()
@@ -394,6 +400,9 @@ private fun AlongRouteResultRow(
                             if (statusOld) {
                                 append(" · ")
                                 withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
+                            } else if (statusTime != null) {
+                                append(" · ")
+                                append(statusTime)
                             }
                         }
                     }

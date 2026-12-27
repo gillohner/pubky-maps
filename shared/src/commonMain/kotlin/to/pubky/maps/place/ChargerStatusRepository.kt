@@ -9,9 +9,15 @@ import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -34,12 +40,14 @@ import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.throwIfNotSuccess
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 
 private const val NDW_DEFAULT_FILE = "charging_point_locations.geojson.gz"
 private const val CACHE_DATA_FILE = "ndw-chargers.geojson.gz"
 private const val CACHE_META_FILE = "ndw-chargers.meta.json"
 private const val REFRESH_TTL_MS: Long = 5L * 60L * 1000L
+private const val METERED_REFRESH_TTL_MS: Long = 15L * 60L * 1000L
 private const val FAILURE_COOLDOWN_MS: Long = 2L * 60L * 1000L
 private const val FETCH_TIMEOUT_MS: Long = 60_000L
 
@@ -126,7 +134,12 @@ interface ChargerStatusDiskCache {
 /** Resolves the download URL for a [Service.ChargerStatus] [serverUrl]. */
 internal fun chargerStatusFeedUrl(serverUrl: String): String {
     val trimmed = serverUrl.trimEnd('/')
-    return if (trimmed.endsWith(".gz", ignoreCase = true) || trimmed.endsWith(".json", ignoreCase = true)) {
+    val path = trimmed.substringBefore('#').substringBefore('?').trimEnd('/')
+    return if (
+        path.endsWith(".gz", ignoreCase = true) ||
+        path.endsWith(".geojson", ignoreCase = true) ||
+        path.endsWith(".json", ignoreCase = true)
+    ) {
         trimmed
     } else {
         URLBuilder(trimmed)
@@ -226,13 +239,19 @@ class FileChargerStatusDiskCache(
     }
 }
 
+private data class CachedChargerIndex(
+    val index: ChargerStatusIndex,
+    val meta: ChargerStatusCacheMeta?,
+)
+
 /**
  * Privacy-preserving repository for live EV charger availability (Netherlands NDW GeoJSON first).
  *
  * Only downloads the national dataset when the queried map area, route, or opened charging station
  * touches `"NL"`. Never sends coordinates or queries to the server; caches parsed data in memory and
- * raw `.geojson.gz` bytes on disk with a 5-minute TTL, `ETag` / `If-Modified-Since` revalidation,
- * and a failure cooldown so NDW is never hammered. In [OfflineMode], reads only the local disk cache.
+ * raw `.geojson.gz` bytes on disk with a 5-minute Wi-Fi / 15-minute metered TTL, `ETag` /
+ * `If-Modified-Since` revalidation, and a failure cooldown so NDW is never hammered. In [OfflineMode],
+ * reads only the local disk cache.
  */
 class ChargerStatusRepository(
     private val source: ChargerStatusSource,
@@ -240,21 +259,33 @@ class ChargerStatusRepository(
     private val servers: () -> List<ServerEntry>,
     private val openFeedSource: (ByteArray) -> BufferedSource,
     private val offlineMode: () -> Boolean = { OfflineMode.on },
+    private val isMetered: () -> Boolean = { false },
     private val clock: Clock = Clock.System,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val work: CoroutineDispatcher = Dispatchers.Default,
+    private val downloadScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val countryOf: suspend (GeoPoint) -> String? = { point ->
         CountryLanguages.ensureLoaded(io)
         CountryLanguages.countryCodeOf(point)
     },
+    private val nearbyOsmChargers: suspend (GeoPoint) -> List<OsmChargerCandidate> = { emptyList() },
     private val refreshTtlMs: Long = REFRESH_TTL_MS,
+    private val meteredRefreshTtlMs: Long = METERED_REFRESH_TTL_MS,
     private val failureCooldownMs: Long = FAILURE_COOLDOWN_MS,
 ) : ChargerStatusLookup {
     private val mutex = Mutex()
-    private val fetchMutex = Mutex()
-    private var inMemory: ChargerStatusIndex? = null
-    private var lastFetchedAtMs: Long = 0L
+
+    @Volatile
+    private var memoryCache: CachedChargerIndex? = null
     private var lastFailureAtMs: Long = Long.MIN_VALUE
+    private var activeLoad: Deferred<ChargerStatusLoadResult>? = null
+
+    /** Releases the in-memory index under memory pressure; disk cache remains available to reload. */
+    fun trimMemory() {
+        memoryCache = null
+    }
+
+    private fun currentRefreshTtlMs(): Long = if (isMetered()) meteredRefreshTtlMs else refreshTtlMs
 
     override suspend fun touchesSupportedCountry(area: SearchArea): Boolean {
         val samples =
@@ -296,83 +327,101 @@ class ChargerStatusRepository(
         facts: Map<String, String>?,
     ): LiveChargerStatus? {
         val point = place.point ?: return null
+        val activeFacts = facts ?: place.facts
         val isCharger =
             place.source == PlaceSource.ChargerStatus ||
-                isChargingStation(category = place.category, facts = facts ?: place.facts)
+                isChargingStation(category = place.category, facts = activeFacts)
         if (!isCharger) return null
-        val code = countryOf(point)
+        val code = withContext(work) { countryOf(point) }
         if (code == null || code.uppercase() !in SUPPORTED_CHARGER_STATUS_COUNTRIES) return null
         val index = loadIndex().index ?: return null
-        val activeFacts = facts ?: place.facts
         val stationId = place.uri.removePrefix("charger:ndw:").takeIf { place.source == PlaceSource.ChargerStatus }
-        return matchSingleCharger(
-            point = point,
-            name = place.name,
-            operator = activeFacts["operator"],
-            brand = activeFacts["brand"],
-            stationId = stationId,
-            index = index,
-        )
+        val nearby = if (stationId != null) emptyList() else nearbyOsmChargers(point)
+        val targetKey = place.osm?.url ?: "pt:${point.lat},${point.lon}"
+        return withContext(work) {
+            matchSingleCharger(
+                point = point,
+                name = place.name,
+                operator = activeFacts["operator"],
+                brand = activeFacts["brand"],
+                stationId = stationId,
+                nearbyOsmCandidates = nearby,
+                targetKey = targetKey,
+                index = index,
+            )
+        }
     }
 
-    private suspend fun loadIndex(): ChargerStatusLoadResult =
-        fetchMutex.withLock {
+    private suspend fun loadIndex(): ChargerStatusLoadResult {
+        val now = clock.now().toEpochMilliseconds()
+        val offline = offlineMode()
+        val ttlMs = currentRefreshTtlMs()
+        memoryCache?.let { hot ->
+            if (offline || now - hot.index.fetchedAtMs in 0L until ttlMs) {
+                return ChargerStatusLoadResult(index = hot.index, failed = false)
+            }
+        }
+
+        val deferred =
+            mutex.withLock {
+                val lockNow = clock.now().toEpochMilliseconds()
+                val lockOffline = offlineMode()
+                val lockTtl = currentRefreshTtlMs()
+                memoryCache?.let { hot ->
+                    if (lockOffline || lockNow - hot.index.fetchedAtMs in 0L until lockTtl) {
+                        return@withLock CompletableDeferred(ChargerStatusLoadResult(index = hot.index, failed = false))
+                    }
+                }
+                activeLoad?.takeIf { it.isActive }
+                    ?: downloadScope
+                        .async { performLoad() }
+                        .also { activeLoad = it }
+            }
+        return deferred.await()
+    }
+
+    private suspend fun performLoad(): ChargerStatusLoadResult {
+        try {
             val now = clock.now().toEpochMilliseconds()
             val offline = offlineMode()
-            var current: ChargerStatusIndex?
-            var currentFetchedAt: Long
-            var diskMeta: ChargerStatusCacheMeta? = null
+            val ttlMs = currentRefreshTtlMs()
+            var cached = memoryCache
 
-            mutex.withLock {
-                current = inMemory
-                currentFetchedAt = lastFetchedAtMs
-            }
-
-            if (current == null && cache != null) {
-                diskMeta = withContext(io) { cache.readMeta() }
+            if (cached == null && cache != null) {
+                val diskMeta = withContext(io) { cache.readMeta() }
                 if (diskMeta != null) {
                     val diskBytes = withContext(io) { cache.readFeedBytes() }
                     val parsed = if (diskBytes != null) parseFeed(diskBytes, diskMeta) else null
                     if (parsed != null) {
-                        mutex.withLock {
-                            inMemory = parsed
-                            lastFetchedAtMs = diskMeta.fetchedAtMs
-                        }
-                        current = parsed
-                        currentFetchedAt = diskMeta.fetchedAtMs
-                    } else {
-                        // Do not send an ETag/Last-Modified if the cached payload is missing or unreadable.
-                        diskMeta = null
+                        cached = CachedChargerIndex(parsed, diskMeta)
+                        memoryCache = cached
                     }
                 }
-            } else if (cache != null) {
-                diskMeta = withContext(io) { cache.readMeta() }
             }
 
             if (offline) {
-                return ChargerStatusLoadResult(index = current, failed = false)
+                return ChargerStatusLoadResult(index = cached?.index, failed = false)
             }
-            if (current != null && now - currentFetchedAt in 0L until refreshTtlMs) {
-                return ChargerStatusLoadResult(index = current, failed = false)
+            if (cached != null && now - cached.index.fetchedAtMs in 0L until ttlMs) {
+                return ChargerStatusLoadResult(index = cached.index, failed = false)
             }
-            val recentFailure = mutex.withLock { now - lastFailureAtMs in 0L until failureCooldownMs }
-            if (recentFailure) {
-                return ChargerStatusLoadResult(index = current, failed = current == null)
+            if (now - lastFailureAtMs in 0L until failureCooldownMs) {
+                return ChargerStatusLoadResult(index = cached?.index, failed = cached == null)
             }
 
             val activeServers = servers()
             if (activeServers.isEmpty()) {
-                return ChargerStatusLoadResult(index = current, failed = current == null)
+                return ChargerStatusLoadResult(index = cached?.index, failed = cached == null)
             }
 
-            val condMeta = diskMeta?.takeIf { current != null }
-            val etag = condMeta?.etag
-            val lastMod = condMeta?.lastModified
-            return when (val ans = source.fetchFeed(activeServers, etag = etag, lastModified = lastMod)) {
+            val condMeta = cached?.meta
+            return when (
+                val ans = source.fetchFeed(activeServers, etag = condMeta?.etag, lastModified = condMeta?.lastModified)
+            ) {
                 is SourceAnswer.Answered -> {
                     when (val resp = ans.value) {
                         is ChargerFeedResponse.NotModified -> {
-                            val existing = current
+                            val existing = cached?.index
                             if (existing != null) {
                                 val nextMeta =
                                     ChargerStatusCacheMeta(
@@ -385,19 +434,15 @@ class ChargerStatusRepository(
                                     )
                                 withContext(io) { runCatching { cache?.writeMeta(nextMeta) } }
                                 val refreshed =
-                                    ChargerStatusIndex(
-                                        stations = existing.stations.map { it.copy(fetchedAtMs = now) },
+                                    existing.withFetchedAt(
                                         fetchedAtMs = now,
-                                        sourceName = existing.sourceName,
-                                        sourceUrl = existing.sourceUrl,
+                                        sourceName = nextMeta.sourceName,
+                                        sourceUrl = nextMeta.sourceUrl,
                                     )
-                                mutex.withLock {
-                                    inMemory = refreshed
-                                    lastFetchedAtMs = now
-                                }
+                                memoryCache = CachedChargerIndex(refreshed, nextMeta)
                                 ChargerStatusLoadResult(index = refreshed, failed = false)
                             } else {
-                                mutex.withLock { lastFailureAtMs = now }
+                                lastFailureAtMs = now
                                 ChargerStatusLoadResult(index = null, failed = true)
                             }
                         }
@@ -415,25 +460,29 @@ class ChargerStatusRepository(
                             val parsed = parseFeed(resp.bytes, nextMeta)
                             if (parsed != null) {
                                 withContext(io) { runCatching { cache?.write(resp.bytes, nextMeta) } }
-                                mutex.withLock {
-                                    inMemory = parsed
-                                    lastFetchedAtMs = now
-                                }
+                                memoryCache = CachedChargerIndex(parsed, nextMeta)
                                 ChargerStatusLoadResult(index = parsed, failed = false)
                             } else {
-                                mutex.withLock { lastFailureAtMs = now }
-                                ChargerStatusLoadResult(index = current, failed = current == null)
+                                lastFailureAtMs = now
+                                ChargerStatusLoadResult(index = cached?.index, failed = cached == null)
                             }
                         }
                     }
                 }
 
                 SourceAnswer.Unreachable -> {
-                    mutex.withLock { lastFailureAtMs = now }
-                    ChargerStatusLoadResult(index = current, failed = current == null)
+                    lastFailureAtMs = now
+                    ChargerStatusLoadResult(index = cached?.index, failed = cached == null)
+                }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    activeLoad = null
                 }
             }
         }
+    }
 
     private suspend fun parseFeed(
         bytes: ByteArray,

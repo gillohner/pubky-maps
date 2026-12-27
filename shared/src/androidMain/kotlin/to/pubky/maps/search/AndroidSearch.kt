@@ -105,7 +105,16 @@ fun androidSearchServices(
         start = controller(health = null),
         checkPinakes = ServerChecker("Pinakes") { url -> checkPinakesServer(client, url) },
         pinakesShapes = pinakesShapes,
-        alongRoute = AlongRouteSearch(search, offline, hours, viewer, phoneLanguages, fuelPrices = fuelPrices, chargerStatus = chargerStatus),
+        alongRoute =
+            AlongRouteSearch(
+                search,
+                offline,
+                hours,
+                viewer,
+                phoneLanguages,
+                fuelPrices = fuelPrices,
+                chargerStatus = chargerStatus,
+            ),
         geocodeStop = { query, area ->
             val top = (search.photon(query, area) as? SourceAnswer.Answered)?.value?.firstOrNull()
             top?.let {

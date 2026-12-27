@@ -1,7 +1,9 @@
 package to.pubky.maps.place
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import okio.Buffer
 import okio.BufferedSource
 import okio.FileSystem
@@ -11,8 +13,17 @@ import okio.Path.Companion.toOkioPath
 import okio.Source
 import okio.buffer
 import okio.source
-import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.Service
+import to.pubky.maps.fuel.findNearbyOsmPlaces
+import to.pubky.maps.net.NetworkKind
+import to.pubky.maps.net.PhoneConnection
+import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.search.CountryLanguages
+import to.pubky.maps.search.NearbyOsmCategoryLookup
+import to.pubky.maps.search.OsmTag
+import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.SearchCategory
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.searchHttpClient
 import java.io.ByteArrayInputStream
@@ -25,23 +36,52 @@ private const val MAX_CHARGER_FEED_UNCOMPRESSED_BYTES: Long = 64L * 1024L * 1024
 fun androidChargerStatusRepository(
     context: Context,
     appVersion: String,
-    servers: () -> List<ServerEntry>,
+    scope: CoroutineScope,
+    settings: StateFlow<AppSettings?>,
+    offline: OfflinePlaceSearch? = null,
+    overpassFallback: ServerFallback? = null,
     hasNetwork: () -> Boolean = { true },
-): ChargerStatusRepository =
-    ChargerStatusRepository(
-        source = HttpChargerStatusSource(searchHttpClient(appVersion), ServerFallback(backOffOnFailure = true, hasNetwork = hasNetwork)),
+): ChargerStatusRepository {
+    val client = searchHttpClient(appVersion)
+    val chargerCategory = SearchCategory(tags = listOf(OsmTag("amenity", "charging_station")), kind = PlaceKind.Other, allowsUnnamed = true)
+    val overpassLookup =
+        overpassFallback?.let { fb ->
+            NearbyOsmCategoryLookup(
+                client = client,
+                fallback = fb,
+                servers = { (settings.value ?: AppSettings()).servers[Service.Overpass].map { it.url } },
+                category = chargerCategory,
+            )
+        }
+    val meteredKind = PhoneConnection.kind(context)
+    return ChargerStatusRepository(
+        source = HttpChargerStatusSource(client, ServerFallback(backOffOnFailure = true, hasNetwork = hasNetwork)),
         cache =
             FileChargerStatusDiskCache(
                 fileSystem = FileSystem.SYSTEM,
                 dir = File(context.noBackupFilesDir, "charger-status").toOkioPath(),
             ),
-        servers = servers,
+        servers = { (settings.value ?: AppSettings()).servers[Service.ChargerStatus] },
         openFeedSource = ::openChargerFeedSource,
+        isMetered = { meteredKind.value == NetworkKind.Metered },
+        downloadScope = scope,
         countryOf = { point ->
             CountryLanguages.ensureLoaded(Dispatchers.IO)
             CountryLanguages.countryCodeOf(point)
         },
+        nearbyOsmChargers = { point ->
+            findNearbyOsmPlaces(point, chargerCategory, offline, overpassLookup).map {
+                OsmChargerCandidate(
+                    key = it.osm?.url ?: "pt:${it.point.lat},${it.point.lon}",
+                    point = it.point,
+                    name = it.name,
+                    operator = it.facts["operator"],
+                    brand = it.facts["brand"],
+                )
+            }
+        },
     )
+}
 
 /** Opens gzipped or plain GeoJSON bytes as a bounded [BufferedSource] without allocating a 38 MB String. */
 internal fun openChargerFeedSource(bytes: ByteArray): BufferedSource {

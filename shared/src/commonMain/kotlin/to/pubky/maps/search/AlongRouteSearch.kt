@@ -373,8 +373,7 @@ class AlongRouteController(
                 val withFacts = merged.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
                 val hasCharging =
                     tile == AlongRouteTile.Charging ||
-                        category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true ||
-                        withFacts.any { it.isChargingStation }
+                        category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
                 val chargerIndex =
                     if (hasCharging) {
                         sources.chargerStatus?.loadIndexForPoints(ahead)?.index
@@ -383,12 +382,14 @@ class AlongRouteController(
                     }
                 val withLiveStatus =
                     if (chargerIndex != null) {
-                        attachChargerStatus(
-                            rows = withFacts,
-                            index = chargerIndex,
-                            viewBox = null,
-                            appendUnmatched = false,
-                        )
+                        withContext(sources.io) {
+                            attachChargerStatus(
+                                rows = withFacts,
+                                index = chargerIndex,
+                                viewBox = null,
+                                appendUnmatched = false,
+                            )
+                        }
                     } else {
                         withFacts
                     }

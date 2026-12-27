@@ -205,12 +205,15 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   kept offline details also carry plug counts and output power (`socket:*`, `socket:*:output`),
   fuel types (`fuel:*` including `lpg` and `adblue`), `operator`, `fee`/`charge`, and `payment:*`
   tags into the search list (and along-route search) and onto the opened place page while the card
-  loads or when Pinakes has no card. Inside the Netherlands, EV charging searches also fetch the
-  country's live availability feed (`Service.ChargerStatus`, NDW Open Data, cached for 5 minutes
-  and skipped in Offline mode except to read cached data), show live counts (`"4 of 6 available"`,
-  or `"Old"` when the cached snapshot is over 30 minutes old), fill in missing plug and operator
-  summaries, include unmatched NDW stations in the searched box, and never request the feed for
-  points outside the Netherlands. Charging station searches also offer **Plug** (`Any plug`,
+  loads or when Pinakes has no card. Inside the Netherlands, EV charging category searches,
+  charging along-route searches, and opened charger pages also fetch the country's live availability
+  feed (`Service.ChargerStatus`, NDW Open Data, cached in memory for 5 minutes on Wi-Fi or 15
+  minutes on metered networks, released under Android memory pressure, and skipped in Offline mode
+  except to read cached data — never loaded for plain name searches), show live counts (`"4 of 6
+  available"`, with check time `HH:mm` past 5 minutes or `"Old"` past 30 minutes), fill in missing
+  plug and operator summaries, credit `NDW Open Data` in Map data when shown, match OpenStreetMap stations
+  1-to-1 off the main thread without re-matching on chip toggles, include unmatched NDW stations in
+  the searched box, and never request the feed for points outside the Netherlands. Charging station searches also offer **Plug** (`Any plug`,
   `CCS`, `Type 2`, `Type 2 cable`, `CHAdeMO`, `Tesla Supercharger`, `Schuko`, `CEE blue`, `Type 1`,
   `CCS1`, `NACS`), **Min kW** (`Any power`, `11+`, `22+`, `50+`, `100+`, `150+`, `300+ kW`), and
   (when live charger status is available for any station in the list) **Available now**
@@ -228,7 +231,10 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   When a plug, power or **Available now**
   filter omits stations that lack live status or plug/kW tags (`"No available charging stations
   in this area"` or `"No available charging stations match your filter"` when nothing matches
-  **Available now**), one short line under the list (`"N more without plug or power data"`) shows
+  **Available now**, excluding stations whose OpenStreetMap tags already rule out a selected plug or
+  power filter), one short line under the list (`"N more without plug or power data"`, `"N more
+  without live status"`, or `"N more without live status or plug data"` — hidden when **Available
+  now** is active and the live status feed could not be reached) shows
   how many were hidden, and tapping it appends them after the matching results (empty filter
   messages appear before `"Pubky places are not answering"` when Overpass or offline maps answered).
 - If an EV plug is saved in **Settings → My vehicle**, charging station searches pre-select its
