@@ -231,7 +231,9 @@ internal class AccountLoader(
      * The tags folder is shared with other apps: tags on a pubky.app post or profile are left out by the
      * core's rule ([PubkyCore.mayBeMapPlace]), as the core leaves out such bookmarks. A tag file names
      * its target only inside, so every listed file [known] does not hold is read, at most
-     * [MAX_TAG_READS] of them. A known file whose target the rule now judges otherwise is read again.
+     * [MAX_TAG_READS] of them. A known file whose target the rule now judges otherwise is read again;
+     * on upgrade from v12 (`12.sqm`), `other_tag` rows pointing at `/pub/maps/v1/posts/` are cleared
+     * once so confirmation tags move to `post_tag` while other labels on maps posts stay in `others`.
      * Files that hold no tag, and tags on web pages Pinakes answered no place (left out of the cached
      * tags by [withoutPagesOf], not other files: the answer can change), are read on each refresh.
      */
@@ -257,9 +259,7 @@ internal class AccountLoader(
                     postTags += postTag
                 }
 
-                path in knownOthers &&
-                    !core.mayBeMapPlace(knownOthers.getValue(path)) &&
-                    !isMapsTypedPostUri(knownOthers.getValue(path)) -> {
+                path in knownOthers && !core.mayBeMapPlace(knownOthers.getValue(path)) -> {
                     others[path] = knownOthers.getValue(path)
                 }
 

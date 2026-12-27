@@ -402,8 +402,16 @@ class WriteController(
         if (signedIn != null) return false
         return when (intent) {
             WriteIntent.Save -> settings().storage(DataKind.SavedPlaces) != StorageChoice.PhoneOnly
+
             WriteIntent.AddToList -> settings().storage(DataKind.Lists) != StorageChoice.PhoneOnly
-            WriteIntent.Tag, WriteIntent.ConfirmCondition, WriteIntent.Post, WriteIntent.Photo, WriteIntent.TypedPost, WriteIntent.AddLink -> true
+
+            WriteIntent.Tag,
+            WriteIntent.ConfirmCondition,
+            WriteIntent.Post,
+            WriteIntent.Photo,
+            WriteIntent.TypedPost,
+            WriteIntent.AddLink,
+            -> true
         }
     }
 

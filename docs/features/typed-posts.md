@@ -160,8 +160,10 @@ copy of what a post says is never used. They come from two sources, merged by th
   people you follow before others (long-press or TalkBack **See who confirmed** opens the full list),
   and works with any sign-in without requiring `/pub/maps/v1/posts/` permission. Confirmations are
   read from Experimental Nexus `by_ids`, falling back to direct homeserver scans of people you
-  follow when Nexus does not answer, merged with your own cached and pending tags (`account-cache.db`
-  `post_tag`, kept separate from place **Tags** on **You**).
+  follow only when Nexus does not answer or does not know the route (`404` / `405`) — an empty
+  `200` answer from Nexus means nobody confirmed yet and does not scan followed homeservers —
+  merged with your own cached and pending tags (`account-cache.db` `post_tag`, kept separate from
+  place **Tags** on **You**).
 - **The Experimental Nexus**: for the open place, the newest `maps` typed posts about each of its
   links (at most 3 links, 50 posts each) and how many of each kind there are, asked once per place
   and not again while its page stays open. Nexus keeps no content: the app reads each post it does

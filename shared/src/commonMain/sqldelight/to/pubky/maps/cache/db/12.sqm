@@ -6,3 +6,5 @@ CREATE TABLE post_tag (
     label TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
+
+DELETE FROM other_tag WHERE LOWER(TRIM(place)) LIKE 'pubky://%/pub/maps/v1/posts/%';

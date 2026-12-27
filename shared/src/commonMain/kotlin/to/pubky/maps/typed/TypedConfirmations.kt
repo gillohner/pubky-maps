@@ -76,9 +76,7 @@ fun mergeConditionConfirmations(
             ownForPost != null && (ownKnown || ownForPost.isNotEmpty()) -> ownForPost.any { it.label == GONE_TAG }
             else -> null
         }
-    val pending =
-        ownForPost?.any { it.pending } == true ||
-            (ownPostTags?.any { canonicalConfirmPostUri(it.postUri) == canonical && it.pending } == true)
+    val pending = ownForPost?.any { it.pending } == true
 
     val still =
         mergeOneSide(

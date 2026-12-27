@@ -193,10 +193,10 @@ class ConditionConfirmationTest {
         compose.onNodeWithText("and 1 other").assertIsDisplayed()
         val hasAction =
             compose.onAllNodes(
-                SemanticsMatcher("has custom action") { node ->
+                SemanticsMatcher("has OnLongClick") { node ->
                     node.config.contains(SemanticsActions.OnLongClick)
                 },
             )
-        hasAction.assertCountEquals(hasAction.fetchSemanticsNodes().size)
+        hasAction.assertCountEquals(1)
     }
 }

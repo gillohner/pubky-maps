@@ -37,6 +37,20 @@ data class NexusTypedPost(
 /** How many typed posts of each kind Nexus has about a place. */
 typealias TypedCounts = Map<TypedKind, Int>
 
+/** Result of asking Experimental Nexus `by_ids` for social tags on typed condition posts. */
+sealed interface PostTagsAnswer {
+    /** Nexus answered 200 with [views] (empty when nobody tagged those posts yet). */
+    data class Answered(
+        val views: List<ResourceView>,
+    ) : PostTagsAnswer
+
+    /** At least one server returned 404 or 405 (does not know `by_ids`) and no server answered 200. */
+    data object NotKnown : PostTagsAnswer
+
+    /** No server answered usably (network error, timeout, or 5xx/refusal). */
+    data object Unreachable : PostTagsAnswer
+}
+
 /** The Experimental Nexus list's typed-post reads (the fork's `/v1` routes for namespaced posts). */
 interface TypedNexus {
     /** The newest [limit] typed posts whose `parent` is [parent] (a place link), newest first. */
@@ -52,7 +66,7 @@ interface TypedNexus {
     suspend fun postTags(
         uris: List<String>,
         viewer: String?,
-    ): SourceAnswer<List<ResourceView>> = SourceAnswer.Answered(emptyList(), "none")
+    ): PostTagsAnswer = PostTagsAnswer.Answered(emptyList())
 }
 
 /**
@@ -96,33 +110,38 @@ class HttpTypedNexus(
     override suspend fun postTags(
         uris: List<String>,
         viewer: String?,
-    ): SourceAnswer<List<ResourceView>> {
+    ): PostTagsAnswer {
         val batch = uris.distinct().take(BATCH)
-        if (batch.isEmpty()) return SourceAnswer.Answered(emptyList(), "none")
-        return fallback.first(servers()) { server ->
-            val url =
-                URLBuilder(server)
-                    .apply {
-                        appendPathSegments("v1", "stream", "resources", "by_ids")
-                        parameters.append("limit_tags", TAGS_PER_POST.toString())
-                        parameters.append("limit_taggers", TAGGERS_PER_TAG.toString())
-                    }.buildString()
-            val body =
-                JsonObject(
-                    buildMap {
-                        put("uris", JsonArray(batch.map(::JsonPrimitive)))
-                        if (viewer != null) put("viewer_id", JsonPrimitive(viewer))
-                    },
-                )
-            try {
-                parseNexusResourceViews(post(url, body.toString()))
-            } catch (e: SearchHttpException) {
-                if (e.status == HttpStatusCode.NotFound.value || e.status == HttpStatusCode.MethodNotAllowed.value) {
-                    emptyList()
-                } else {
+        if (batch.isEmpty()) return PostTagsAnswer.Answered(emptyList())
+        var sawNotKnown = false
+        val answer =
+            fallback.first(servers()) { server ->
+                val url =
+                    URLBuilder(server)
+                        .apply {
+                            appendPathSegments("v1", "stream", "resources", "by_ids")
+                            parameters.append("limit_tags", TAGS_PER_POST.toString())
+                            parameters.append("limit_taggers", TAGGERS_PER_TAG.toString())
+                        }.buildString()
+                val body =
+                    JsonObject(
+                        buildMap {
+                            put("uris", JsonArray(batch.map(::JsonPrimitive)))
+                            if (viewer != null) put("viewer_id", JsonPrimitive(viewer))
+                        },
+                    )
+                try {
+                    parseNexusResourceViews(post(url, body.toString()))
+                } catch (e: SearchHttpException) {
+                    if (e.status == HttpStatusCode.NotFound.value || e.status == HttpStatusCode.MethodNotAllowed.value) {
+                        sawNotKnown = true
+                    }
                     throw e
                 }
             }
+        return when (answer) {
+            is SourceAnswer.Answered -> PostTagsAnswer.Answered(answer.value)
+            SourceAnswer.Unreachable -> if (sawNotKnown) PostTagsAnswer.NotKnown else PostTagsAnswer.Unreachable
         }
     }
 

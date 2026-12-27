@@ -755,13 +755,28 @@ class SqlWriteStoreTest {
         driver.execute(null, "DROP TABLE post_tag", 0)
         driver.execute(null, "INSERT INTO account VALUES ('$USER', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO tag VALUES ('/pub/social/v1/tags/a.json', 'geo:47.1,8.5', 'bench', 10)", 0)
+        driver.execute(
+            null,
+            "INSERT INTO other_tag VALUES ('/pub/social/v1/tags/p1.json', 'pubky://$USER/pub/maps/v1/posts/0034GTJ9NFM00')",
+            0,
+        )
+        driver.execute(
+            null,
+            "INSERT INTO other_tag VALUES ('/pub/social/v1/tags/o1.json', 'pubky://$USER/pub/pubky.app/posts/0034A0000001')",
+            0,
+        )
         assertEquals(13L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 12, CacheDatabase.Schema.version)
 
         val cache = SqlAccountCache(driver)
-        assertEquals(listOf("bench"), cache.read()!!.tags.map { it.label })
-        assertEquals(emptyList(), cache.read()!!.postTags)
+        val migrated = cache.read()!!
+        assertEquals(listOf("bench"), migrated.tags.map { it.label })
+        assertEquals(emptyList(), migrated.postTags)
+        assertEquals(
+            mapOf("/pub/social/v1/tags/o1.json" to "pubky://$USER/pub/pubky.app/posts/0034A0000001"),
+            migrated.otherTags,
+        )
         val postTag =
             to.pubky.maps.cache.CachedTag(
                 "/pub/social/v1/tags/p1.json",
@@ -769,7 +784,7 @@ class SqlWriteStoreTest {
                 "still-there",
                 20,
             )
-        cache.replace(cache.read()!!.copy(postTags = listOf(postTag)))
+        cache.replace(migrated.copy(postTags = listOf(postTag)))
         assertEquals(listOf(postTag), cache.read()!!.postTags)
         driver.close()
     }

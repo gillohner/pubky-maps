@@ -74,7 +74,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | BTC Map (Bitcoin layer on) | That the layer is on, when the map shows it online and the list on the phone is a day old (again after a failed try); nothing about where you are or look (the whole list comes to the phone) |
 | Fuel prices | That a fuel search, along-route fuel search, or fuel place page ran in one of the seven covered countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`), when online and the manifest cache (`30 min` in memory) refreshes or the country bundle changed: the phone fetches only `fuel-manifest.json` and the whole `<country>-<hash>.json.gz` file, never coordinates, tiles, or search queries (off in Offline mode) |
 | Open-Meteo (Foraging layer on) | Online from zoom 10 (off in Offline mode), the 0.1° grid cell centres (~11 km) in view, never your exact point or view |
-| Experimental Nexus (typed posts on) | The places you open |
+| Experimental Nexus (typed posts on) | The places you open, the addresses of the condition posts shown on them, and your public key (`viewer_id`) when signed in |
 | The homeservers of people you follow, and of any author the Experimental Nexus lists for a place you open (typed posts on); the Pkarr relays that find them | That this phone reads their typed posts, so which places you open |
 
 Details are on each feature page: [Search](search.md), [Offline maps](offline.md),

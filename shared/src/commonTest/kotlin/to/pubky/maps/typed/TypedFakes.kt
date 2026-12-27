@@ -86,6 +86,7 @@ class FakeTypedNexus : TypedNexus {
     val counts = mutableMapOf<String, TypedCounts>()
     val postTags = mutableMapOf<String, to.pubky.maps.place.ResourceView>()
     var postTagsDown = false
+    var postTagsNotKnown = false
     var down = false
     val asked = mutableListOf<String>()
 
@@ -105,12 +106,12 @@ class FakeTypedNexus : TypedNexus {
     override suspend fun postTags(
         uris: List<String>,
         viewer: String?,
-    ): SourceAnswer<List<to.pubky.maps.place.ResourceView>> {
+    ): PostTagsAnswer {
         asked += "postTags(${uris.joinToString(",")})"
-        return if (down || postTagsDown) {
-            SourceAnswer.Unreachable
-        } else {
-            SourceAnswer.Answered(uris.mapNotNull { postTags[it] }, "nexus")
+        return when {
+            down || postTagsDown -> PostTagsAnswer.Unreachable
+            postTagsNotKnown -> PostTagsAnswer.NotKnown
+            else -> PostTagsAnswer.Answered(uris.mapNotNull { postTags[it] })
         }
     }
 }

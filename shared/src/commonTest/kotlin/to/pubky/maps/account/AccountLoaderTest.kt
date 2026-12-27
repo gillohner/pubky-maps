@@ -398,35 +398,22 @@ class AccountLoaderTest {
         }
 
     @Test
-    fun conditionConfirmationsGoIntoPostTagsAndMigrateFromOtherTagsOnce() =
+    fun otherLabelTagOnMapsTypedPostStaysInOtherTagsWithoutRereading() =
         runTest {
             val postUri = "pubky://$OTHER_USER/pub/maps/v1/posts/0034GTJ9NFM00"
-            tag("p", postUri, "still-there", 50)
-            tag("g", "geo:47.1,8.5", "bench", 10)
-            core.tagPaths = listOf(path("p"), path("g"))
-            // Simulate a v12 cache that kept the typed post confirmation in otherTags.
-            val v12 =
-                CachedAccount(
-                    USER,
-                    null,
-                    100L,
-                    tags = listOf(CachedTag(path("g"), "geo:47.1,8.5", "bench", 10)),
-                    bookmarks = emptyList(),
-                    otherTags = mapOf(path("p") to postUri),
-                )
+            tag("u", postUri, "useful", 40)
+            tag("c", postUri, "still-there", 50)
+            core.tagPaths = listOf(path("u"), path("c"))
 
-            val loaded = AccountLoader(core) { 200L }.load(USER, known = v12)
+            val first = AccountLoader(core) { 100L }.load(USER)
+            assertEquals(mapOf(path("u") to postUri), first.otherTags)
+            assertEquals(listOf(CachedTag(path("c"), postUri, "still-there", 50)), first.postTags)
 
-            assertEquals(listOf(path("p")), core.gets)
-            assertEquals(listOf("bench"), loaded.tags.map { it.label })
-            assertEquals(emptyMap(), loaded.otherTags)
-            assertEquals(listOf(CachedTag(path("p"), postUri, "still-there", 50)), loaded.postTags)
-
-            // Subsequent refresh does not re-read the migrated post confirmation tag.
             core.gets.clear()
-            val next = AccountLoader(core) { 300L }.load(USER, known = loaded)
-            assertEquals(emptyList(), core.gets)
-            assertEquals(loaded.postTags, next.postTags)
+            val second = AccountLoader(core) { 200L }.load(USER, known = first)
+            assertEquals(emptyList(), core.gets, "known non-confirmation tag on a maps post must not be re-read on every refresh")
+            assertEquals(first.otherTags, second.otherTags)
+            assertEquals(first.postTags, second.postTags)
         }
 }
 
