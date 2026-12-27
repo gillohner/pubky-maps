@@ -10,7 +10,8 @@ name: baseline-profile
 #   the artifact `startup-benchmark`.
 # Run it by hand (Actions > baseline-profile > Run workflow, on any branch) after a change to what the
 # start runs; it also runs on a push that changes baselineprofile/, this workflow, a version, the
-# benchmark runner scripts or the summary script.
+# benchmark runner scripts or the summary script. Each job runs once more on a new boot when the
+# first boot's phone has no network (scripts/ci/benchmark-run.sh --boot-again-without-network).
 on:
   workflow_dispatch:
   push:
@@ -133,6 +134,7 @@ jobs:
           disable-animations: false
           script: echo "AVD snapshot created"
       - name: ${{ matrix.job }} on the emulator
+        id: benchmark
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
@@ -143,7 +145,20 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: bash scripts/ci/benchmark-run.sh /tmp/baseline-profile "the ${{ matrix.job }} run failed; see the ${{ matrix.job }}-reports artifact" ${{ matrix.run }}
+          script: bash scripts/ci/benchmark-run.sh --boot-again-without-network /tmp/baseline-profile/run "the ${{ matrix.job }} run failed; see the ${{ matrix.job }}-reports artifact" ${{ matrix.run }}
+      - name: ${{ matrix.job }} on the emulator, on a new boot
+        if: ${{ !cancelled() && steps.benchmark.outputs.network == 'missing' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.TARGET }}
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          force-avd-creation: false
+          ram-size: 4096M
+          emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: true
+          script: bash scripts/ci/benchmark-run.sh /tmp/baseline-profile/run-new-boot "the ${{ matrix.job }} run failed; see the ${{ matrix.job }}-reports artifact" ${{ matrix.run }}
       # The table goes to the summary also when the step fails because a start was left out.
       - name: startup times
         id: startup

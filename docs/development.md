@@ -79,8 +79,12 @@ profile saves and how many of the ten starts were read from their traces
 `logcat.txt` in its reports artifact (`generate-reports` on failure, `measure-reports` always), and
 any failure or Pubky Maps ANR prints the app's last log lines into the job log. Before starting either run, `scripts/ci/benchmark-run.sh` waits up to 120 s (via
 `scripts/ci/tile_hosts_wait.py`) for `tiles.openfreemap.org` and `tiles.versatiles.org` to keep
-resolving on the phone for 10 s, and fails naming the missing network and the Wi-Fi state when
-they do not (`scripts/ci/benchmark-run-check.py`). The job fails when Macrobenchmark left a start out (its trace
+resolving on the phone for 10 s. With `--boot-again-without-network` (passed in
+`baseline-profile.yml`), a first boot without network saves `logcat.txt`, writes `network=missing`,
+and ends 0 without running the command so the job runs once more on a new boot (which runs without
+the flag and fails naming the missing network and the Wi-Fi state if DNS still fails;
+`scripts/ci/benchmark-run-check.py`), keeping both boots' logs under `/tmp/baseline-profile/` in the
+reports artifact. The job fails when Macrobenchmark left a start out (its trace
 holds no fully drawn), after writing the summary. Each start is traced in `StartupTraceConfig.kt`:
 Macrobenchmark's own config without its `track_event` source, which app processes serve.
 The emulator draws with a software GPU and the tiles come over the network, so these are slower than
@@ -218,11 +222,13 @@ check them against a fake adb).
   for the `search-place` and `sign-in-pois` parts, which also draw live map tiles) waits up to 120 s
   (via `scripts/ci/tile_hosts_wait.py`) until `tiles.openfreemap.org` and `tiles.versatiles.org` keep
   resolving on the phone for 10 s. When they do not, with `--boot-again-without-network` (passed
-  through `scripts/ci/emulator-suite.sh` in `android.yml`'s `emulator-smoke` job) it saves
+  through `scripts/ci/emulator-suite.sh` in `android.yml`'s `emulator-smoke` job, and directly in
+  `release.yml`'s `install-published` job) it saves
   `logcat.txt` (or `<boot>-dns-logcat.txt`), warns with the Wi-Fi state, writes `network=missing` to
   `$GITHUB_OUTPUT`, and ends without running the part's tests; `emulator-suite.sh` ends 0 so the
   workflow runs that part once more on a new boot (which runs without the flag and fails naming the
-  missing network if DNS still fails; checked by `scripts/ci/emulator-smoke-check.py`).
+  missing network if DNS still fails; checked by `scripts/ci/emulator-smoke-check.py`). Both boots'
+  files stay in the uploaded artifact (`/tmp/smoke/` or `/tmp/published/`).
 - The map draws, Settings opens, back returns.
 - After a map link moved the map to Zürich, the next start opens it there.
 - A theme switch during a pan (the finger still down), a second theme switch right after a fast
@@ -714,7 +720,9 @@ channel (`update-edge.json`, `update.json`, `update-dev.json`).
   `release/release-cert.sha256` (dev builds: `release/release-cert-dev.sha256`). Compare it with
   `apksigner verify --print-certs`.
 - After publishing, the release workflow downloads the APK from the release, checks that
-  certificate and `SHA256SUMS`, installs it on an emulator and runs the smoke test.
+  certificate and `SHA256SUMS`, installs it on an emulator and runs the smoke test (running once
+  more on a new boot if the first boot's phone has no network, keeping both boots' files in
+  `install-published-api35`).
 
 How the app uses the feed: [Updates](features/updates.md). Rules for keys and tags:
 [AGENTS.md](../AGENTS.md#releases).

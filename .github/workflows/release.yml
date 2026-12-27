@@ -8,7 +8,8 @@ name: release
 #
 # After publishing (when a build was published), install-published downloads the APK from the
 # release, checks its signing certificate (release/release-cert.sha256; dev: release-cert-dev.sha256)
-# and the release's SHA256SUMS, installs it on the API 35 emulator and runs the smoke test on it.
+# and the release's SHA256SUMS, installs it on the API 35 emulator and runs the smoke test on it
+# (running once more on a new boot if the first boot's phone has no network).
 #
 # Each release has the signed APK (`direct`, with the in-app updater), the signed .aab for app stores
 # (`store`, no updater), SHA256SUMS, and the signed update feed the APK reads:
@@ -329,6 +330,7 @@ jobs:
           disable-animations: false
           script: echo "AVD snapshot created"
       - name: install and smoke-test the published APK
+        id: smoke
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
@@ -339,7 +341,20 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: bash scripts/ci/emulator-smoke.sh published/app.apk /tmp/published
+          script: bash scripts/ci/emulator-smoke.sh published/app.apk /tmp/published/smoke --boot-again-without-network
+      - name: install and smoke-test the published APK, on a new boot
+        if: ${{ !cancelled() && steps.smoke.outputs.network == 'missing' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.TARGET }}
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          force-avd-creation: false
+          ram-size: 4096M
+          emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: true
+          script: bash scripts/ci/emulator-smoke.sh published/app.apk /tmp/published/smoke-new-boot
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

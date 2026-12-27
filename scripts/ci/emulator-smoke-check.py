@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Checks scripts/ci/emulator-smoke.sh, scripts/ci/emulator-suite.sh and the shared tile-host DNS
 wait (scripts/ci/tile_hosts_wait.py) against a fake adb (including disconnected-device logcat
-guards and isolated /tmp/smoke paths), plus .github/workflows/android.yml's emulator-smoke new-boot
-wiring.
+guards and isolated /tmp/smoke paths), plus .github/workflows/android.yml's emulator-smoke and
+.github/workflows/release.yml's install-published new-boot wiring.
 
 With --boot-again-without-network and GITHUB_OUTPUT set, a boot whose phone never resolves the tile
 hosts saves logcat.txt, writes network=missing to GITHUB_OUTPUT, warns naming the missing network and
@@ -33,6 +33,7 @@ SMOKE = HERE / "emulator-smoke.sh"
 SUITE = HERE / "emulator-suite.sh"
 BENCHMARK_RUN = HERE / "benchmark-run.sh"
 ANDROID_YML = ROOT / ".github/workflows/android.yml"
+RELEASE_YML = ROOT / ".github/workflows/release.yml"
 failures = []
 
 
@@ -401,7 +402,7 @@ if os.environ.get("STUB_FAIL_SCRIPT") == name:
         line_codes = []
         rc = 0
         for line in script_lines:
-            isolated = line.replace("/tmp/smoke", smoke_root)
+            isolated = line.replace("/tmp/smoke", smoke_root).replace("/tmp/published", smoke_root)
             done = subprocess.run(
                 ["sh", "-c", isolated],
                 cwd=tmp,
@@ -418,7 +419,10 @@ if os.environ.get("STUB_FAIL_SCRIPT") == name:
             for path in smoke_dir.iterdir():
                 if path.is_file():
                     captured_files[path.name] = path.read_text()
-        ran = [entry.replace(smoke_root, "/tmp/smoke") for entry in log.read_text().splitlines()]
+        ran = [
+            entry.replace(smoke_root, "/tmp/published" if any("/tmp/published" in line for line in script_lines) else "/tmp/smoke")
+            for entry in log.read_text().splitlines()
+        ]
         return rc, line_codes, ran, out_file.read_text()
 
 
@@ -663,6 +667,79 @@ if len(smoke_steps) == 2:
 build_job = re.split(r"\n  [a-z-]+:\n", yml.split("\n  build:\n", 1)[1], maxsplit=1)[0]
 expect(any(line.strip() == "python3 -I scripts/ci/emulator-smoke-check.py" for line in build_job.splitlines()),
        "android.yml build job does not run scripts/ci/emulator-smoke-check.py")
+
+
+def check_release_wiring(release_text):
+    """Guards release.yml's install-published two-boot smoke test wiring and artifact upload."""
+    problems = []
+    if "\n  install-published:\n" not in release_text:
+        return ["release.yml missing install-published job"]
+    job = re.split(r"\n  [a-z-]+:\n", release_text.split("\n  install-published:\n", 1)[1], maxsplit=1)[0]
+    steps = [step for step in job.split("\n      - ") if any(
+        "emulator-smoke.sh" in line and not line.lstrip().startswith("#") for line in step.splitlines()
+    )]
+    if len(steps) != 2:
+        problems.append(f"release.yml install-published expected 2 emulator-smoke.sh steps, found {len(steps)}")
+        return problems
+    first, again = steps
+    if not re.search(r"(?m)^\s*id:\s*smoke\b", first):
+        problems.append("release.yml install-published first smoke step missing id: smoke")
+    if "if: ${{ !cancelled() && steps.smoke.outputs.network == 'missing' }}" not in again:
+        problems.append(f"release.yml install-published new-boot smoke step missing network=missing condition: {again!r}")
+    first_lines = extract_script_lines(first)
+    again_lines = extract_script_lines(again)
+    want_first = ["bash scripts/ci/emulator-smoke.sh published/app.apk /tmp/published/smoke --boot-again-without-network"]
+    want_again = ["bash scripts/ci/emulator-smoke.sh published/app.apk /tmp/published/smoke-new-boot"]
+    if first_lines != want_first:
+        problems.append(f"release.yml install-published first smoke script wrong: {first_lines!r}")
+    if again_lines != want_again:
+        problems.append(f"release.yml install-published new-boot smoke script wrong: {again_lines!r}")
+    if not re.search(r"(?ms)name:\s+install-published-api\$\{\{\s*env\.API_LEVEL\s*\}\}\s*\n\s+path:\s+/tmp/published/\s*$", job):
+        problems.append("release.yml install-published upload-artifact missing path: /tmp/published/")
+    return problems
+
+
+release_yml = RELEASE_YML.read_text()
+release_problems = check_release_wiring(release_yml)
+failures.extend(release_problems)
+if not release_problems:
+    rel_job = re.split(r"\n  [a-z-]+:\n", release_yml.split("\n  install-published:\n", 1)[1], maxsplit=1)[0]
+    rel_first, rel_again = [
+        extract_script_lines(step)
+        for step in rel_job.split("\n      - ")
+        if any("emulator-smoke.sh" in line and not line.lstrip().startswith("#") for line in step.splitlines())
+    ]
+    rc, codes, ran, output_text = run_step_script_lines(rel_first, network_missing=True)
+    expect(rc == 0 and all(c == 0 for c in codes) and output_text == "network=missing\n"
+           and ran == ["emulator-smoke.sh published/app.apk /tmp/published/smoke --boot-again-without-network"],
+           f"release.yml first smoke network=missing wrong: rc={rc} codes={codes} ran={ran} out={output_text!r}")
+    rc, codes, ran, output_text = run_step_script_lines(rel_first, network_missing=False)
+    expect(rc == 0 and all(c == 0 for c in codes) and output_text == ""
+           and ran == ["emulator-smoke.sh published/app.apk /tmp/published/smoke --boot-again-without-network"],
+           f"release.yml first smoke pass wrong: rc={rc} codes={codes} ran={ran} out={output_text!r}")
+    rc, codes, ran, _ = run_step_script_lines(rel_again, network_missing=True, initial_output="network=missing\n")
+    expect(rc == 0 and all(c == 0 for c in codes)
+           and ran == ["emulator-smoke.sh published/app.apk /tmp/published/smoke-new-boot"],
+           f"release.yml new-boot smoke wrong: rc={rc} codes={codes} ran={ran}")
+    rc, _, ran, _ = run_step_script_lines(rel_first, fail_script="emulator-smoke.sh")
+    expect(rc != 0 and ran == ["emulator-smoke.sh published/app.apk /tmp/published/smoke --boot-again-without-network"],
+           f"release.yml failing first smoke wrong: rc={rc} ran={ran}")
+
+expect(any("expected 2 emulator-smoke.sh steps" in p for p in check_release_wiring(
+    release_yml.replace("      - name: install and smoke-test the published APK, on a new boot\n", "", 1)
+               .replace("        script: bash scripts/ci/emulator-smoke.sh published/app.apk /tmp/published/smoke-new-boot\n", "", 1))),
+    "release wiring check passed missing new-boot step")
+expect(any("missing id: smoke" in p for p in check_release_wiring(release_yml.replace("        id: smoke\n", "", 1))),
+       "release wiring check passed missing id: smoke")
+expect(any("missing network=missing condition" in p for p in check_release_wiring(
+    release_yml.replace("        if: ${{ !cancelled() && steps.smoke.outputs.network == 'missing' }}\n", "", 1))),
+    "release wiring check passed missing network=missing condition")
+expect(any("first smoke script wrong" in p for p in check_release_wiring(
+    release_yml.replace("/tmp/published/smoke --boot-again-without-network", "/tmp/published/smoke", 1))),
+    "release wiring check passed missing --boot-again-without-network")
+expect(any("new-boot smoke script wrong" in p for p in check_release_wiring(
+    release_yml.replace("/tmp/published/smoke-new-boot", "/tmp/published/smoke-new-boot --boot-again-without-network", 1))),
+    "release wiring check passed --boot-again-without-network on new boot")
 
 
 # Extracted helpers for theme-switch save-on-leaving checks (finger down + after-lift fling).
