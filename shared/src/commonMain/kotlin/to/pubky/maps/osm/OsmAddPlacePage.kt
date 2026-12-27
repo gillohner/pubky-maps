@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.search.CategoryPresets
 import to.pubky.maps.search.OsmPlaceCategory
 import to.pubky.maps.search.filterOsmPlaceCategories
 import to.pubky.maps.search.osmPlaceCategories
@@ -666,9 +667,13 @@ fun OsmAddPlaceRoute(
             )
     SystemBack(onBack = if (backToFormOnSystemBack) returnToForm else close)
 
+    val presetsVersion by CategoryPresets.version.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { CategoryPresets.ensureLoaded() }
+    val activeLanguages = languages()
+
     val filteredCategories =
-        remember(categoryQuery, allCategories) {
-            filterOsmPlaceCategories(categoryQuery, allCategories, languages())
+        remember(categoryQuery, allCategories, presetsVersion, activeLanguages) {
+            filterOsmPlaceCategories(categoryQuery, allCategories, activeLanguages, onlyIfLoaded = true)
         }
 
     val switchToEdit: (OsmEditTarget) -> Unit = { editTarget ->

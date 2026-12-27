@@ -4489,4 +4489,44 @@ class SearchControllerTest {
             assertTrue(controller.state.value.offlineMissingFactKeys)
             assertEquals("Your offline maps don't say who sells LPG", statusLine(controller.state.value))
         }
+
+    @Test
+    fun failedAssetLoadDoesNotRetryReadingAssetsSynchronouslyDuringSearchOrScopeEvaluation() =
+        runTest {
+            val reads = mutableListOf<String>()
+            CategoryPresets.clearLoadedForTest()
+            CountryLanguages.clearLoadedForTest()
+            registerSearchAssets { path ->
+                reads += path
+                null
+            }
+            try {
+                val search = FakeSearch()
+                val recents = InMemoryRecentSearchStore()
+                val berlin = SearchArea(GeoPoint(52.5200, 13.4050), zoom = 15.0, halfDiagonalMeters = 1_200.0)
+                val controller =
+                    SearchController(
+                        search,
+                        recents,
+                        this,
+                        languagesFor = { a -> CountryLanguages.languagesForIfLoaded(a.centre, "en") },
+                        io = UnconfinedTestDispatcher(testScheduler),
+                    )
+                controller.startEditing()
+                controller.onQueryChange("apotheke", berlin)
+                controller.submit(berlin)
+                advanceUntilIdle()
+
+                val readsAfterRun = reads.size
+                assertTrue(readsAfterRun > 0)
+                val state = controller.state.value
+                assertNull(state.resolvedCategory())
+                assertNull(state.categoryOnMap)
+                assertEquals(SearchScope.AreaFirst, state.listedScope)
+                controller.resultsFitted("apotheke")
+                assertEquals(readsAfterRun, reads.size, "State evaluation and resultsFitted() must not re-read failed assets")
+            } finally {
+                registerTestSearchAssets()
+            }
+        }
 }

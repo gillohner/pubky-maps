@@ -23,7 +23,7 @@ data class SearchGridKind(
     val label: String,
 ) {
     /** The kind of place the tile's search marks on the map: its [label] is a category's word ([searchCategoryOf]). */
-    val category: SearchCategory get() = checkNotNull(searchCategoryOf(label)) { "$label names no category" }
+    val category: SearchCategory get() = checkNotNull(searchCategoryIfLoaded(label)) { "$label names no category" }
 }
 
 /**
@@ -45,6 +45,21 @@ val SEARCH_GRID: List<SearchGridKind> =
 fun searchCategoryOf(
     text: String,
     languages: List<String> = listOf("en"),
+): SearchCategory? = searchCategoryOf(text, languages, onlyIfLoaded = false)
+
+/**
+ * Same as [searchCategoryOf], consulting [CategoryPresets] only when already loaded in memory so
+ * Compose UI and main-thread state getters never trigger synchronous bundled-asset disk reads.
+ */
+fun searchCategoryIfLoaded(
+    text: String,
+    languages: List<String> = listOf("en"),
+): SearchCategory? = searchCategoryOf(text, languages, onlyIfLoaded = true)
+
+private fun searchCategoryOf(
+    text: String,
+    languages: List<String>,
+    onlyIfLoaded: Boolean,
 ): SearchCategory? {
     val norm = normalizeForMatch(text)
     if (norm.length < 2) return null
@@ -54,9 +69,13 @@ fun searchCategoryOf(
         if (base == "en") {
             CATEGORIES_BY_WORDS[norm]?.let { return it }
         }
-        CategoryPresets.lookup(norm, listOf(lang))?.let { tags ->
-            return searchCategoryForTags(tags)
-        }
+        val tags =
+            if (onlyIfLoaded) {
+                CategoryPresets.lookupIfLoaded(norm, listOf(lang))
+            } else {
+                CategoryPresets.lookup(norm, listOf(lang))
+            }
+        tags?.let { return searchCategoryForTags(it) }
     }
     return null
 }
@@ -315,6 +334,13 @@ private val CATEGORIES_BY_WORDS: Map<String, SearchCategory> =
         for (word in LPG_WORDS) put(normalizeForMatch(word), LPG_CATEGORY)
     }
 
+internal fun SearchState.effectiveResultsCategory(): SearchCategory? =
+    if (resultsCategoryQuery.isNotEmpty() && resultsCategoryQuery.trim() == resultsQuery.trim()) {
+        resultsCategory
+    } else {
+        searchCategoryIfLoaded(resultsQuery)
+    }
+
 /**
  * The category a search resolved for the current results, even when active charger filters suppress
  * unmarked base-tile badges on the map ([categoryOnMap]).
@@ -329,11 +355,7 @@ internal fun SearchState.resolvedCategory(): SearchCategory? {
     if (!shown || filters.pinakesOnly || (photon == SourceState.Idle && pinakes == SourceState.Idle && overpass == SourceState.Idle)) {
         return null
     }
-    return if (resultsCategoryQuery.isNotEmpty() && resultsCategoryQuery.trim() == resultsQuery.trim()) {
-        resultsCategory
-    } else {
-        searchCategoryOf(resultsQuery)
-    }
+    return effectiveResultsCategory()
 }
 
 /**
@@ -394,6 +416,7 @@ fun filterOsmPlaceCategories(
     query: String,
     categories: List<OsmPlaceCategory> = osmPlaceCategories(),
     languages: List<String> = listOf("en"),
+    onlyIfLoaded: Boolean = false,
 ): List<OsmPlaceCategory> {
     val norm = normalizeForMatch(query)
     if (norm.isEmpty()) {
@@ -401,7 +424,7 @@ fun filterOsmPlaceCategories(
         val quick = QUICK_OSM_PLACE_TAGS.mapNotNull { tag -> categories.firstOrNull { it.tag == tag } }
         return quick + categories.filterNot { it.tag in quickSet }
     }
-    val presetTags = searchCategoryOf(query, languages)?.tags?.toSet().orEmpty()
+    val presetTags = searchCategoryOf(query, languages, onlyIfLoaded)?.tags?.toSet().orEmpty()
     return categories
         .mapNotNull { cat ->
             val labelNorm = normalizeForMatch(cat.label)

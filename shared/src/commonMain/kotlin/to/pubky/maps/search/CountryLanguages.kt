@@ -51,10 +51,9 @@ internal object CountryLanguages {
     fun countryCodeOf(point: GeoPoint): String? = findCountry(point)?.code
 
     /** ISO 3166-1 alpha-2 country code for [point] when polygons are already loaded, or null. */
-    fun countryCodeIfLoaded(point: GeoPoint): String? {
-        val all = loaded ?: return null
-        return findContainingOrNearest(all, point.lon, point.lat) { it.polygons }?.code
-    }
+    fun countryCodeIfLoaded(point: GeoPoint): String? = findCountryIfLoaded(point)?.code
+
+    internal fun isLoaded(): Boolean = loaded != null
 
     internal fun clearLoadedForTest() {
         loaded = null
@@ -69,13 +68,27 @@ internal object CountryLanguages {
     fun languagesFor(
         centre: GeoPoint,
         phoneLanguage: String,
+    ): List<String> = languagesFor(phoneLanguage, findCountry(centre))
+
+    /**
+     * Same as [languagesFor], using country polygons only when already loaded in memory so
+     * callers on the main thread or after a failed background load never read bundled assets.
+     */
+    fun languagesForIfLoaded(
+        centre: GeoPoint,
+        phoneLanguage: String,
+    ): List<String> = languagesFor(phoneLanguage, findCountryIfLoaded(centre))
+
+    private fun languagesFor(
+        phoneLanguage: String,
+        country: Country?,
     ): List<String> {
         val out = LinkedHashSet<String>()
         addLanguageVariants(out, phoneLanguage)
-        findCountry(centre)?.let { country ->
+        country?.let {
             // Prefer regional variant (e.g. pt-BR over pt, en-GB over en) before base code.
             val ordered =
-                country.languages.sortedBy { lang ->
+                it.languages.sortedBy { lang ->
                     if (lang.contains('-')) 0 else 1
                 }
             for (lang in ordered) addLanguageVariants(out, lang)
@@ -84,8 +97,14 @@ internal object CountryLanguages {
         return out.toList()
     }
 
-    private fun findCountry(point: GeoPoint): Country? {
-        val all = countries()
+    private fun findCountry(point: GeoPoint): Country? = findCountryIn(countries(), point)
+
+    private fun findCountryIfLoaded(point: GeoPoint): Country? = loaded?.let { findCountryIn(it, point) }
+
+    private fun findCountryIn(
+        all: List<Country>,
+        point: GeoPoint,
+    ): Country? {
         if (all.isEmpty()) return null
         return findContainingOrNearest(all, point.lon, point.lat) { it.polygons }
     }
