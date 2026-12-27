@@ -57,7 +57,7 @@ read on any map style, and the same thing has the same colour everywhere.
 | Blue `#1A73E8` | The route (edge `#0B4FB3`) and the user's location dot (accuracy circle 8 % fill, 22 % edge). Blue, so it reads apart from the teal Pubky places |
 | Purple `#7B1FA2` | Bookmarks |
 | Purple `#8E24AA` | A track and its waypoints (edge `#4A148C`) |
-| Orange `#FF6F00` | Where street-level photos were taken |
+| Blue `#1E88E5` | Where street-level photos were taken |
 | Green `#188038` | A place in working order |
 
 ## Containers and shadows

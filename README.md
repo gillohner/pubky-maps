@@ -22,7 +22,7 @@ app updates itself from it: see [Updates](docs/features/updates.md).
   higher, also without a connection. [Search](docs/features/search.md)
 - **Offline maps:** download areas with their places, details and Tags.
   [Offline maps](docs/features/offline.md)
-- **Place pages:** details, opening hours, Tags, Posts, photos, Collections and "Also on".
+- **Place pages:** details, opening hours, introductions, Tags, Posts, photos, "Also on", "Look it up on" and reviews.
   [Place pages](docs/features/places.md)
 - **You:** your Profile, Bookmarks, Collections, Posts and Tags in one place, also offline,
   with Settings on its top bar. [You](docs/features/you.md)
