@@ -5,6 +5,7 @@ import okio.Path.Companion.toPath
 import to.pubky.maps.search.SearchJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -401,5 +402,79 @@ class PlaceParsersTest {
         assertNull(parsePinakesCard(noStart).event, "a start Pinakes could not read")
         val place = """{"id": "p", "uri": "https://lu.ma/p", "type": "Place", "start": "2026-12-19T00:00:00Z"}"""
         assertNull(parsePinakesCard(place).event, "only an event's card")
+    }
+
+    @Test
+    fun batchParsersSkipMalformedElementsAndRejectOutOfRangeCardPoint() {
+        val badPointCard =
+            parsePinakesCard(
+                """{"id":"c1","uri":"https://www.openstreetmap.org/node/1","name":"Bad","point":{"lat":95.0,"lon":200.0}}""",
+            )
+        assertNull(badPointCard.lat)
+        assertNull(badPointCard.lon)
+        assertNull(badPointCard.point)
+
+        val cards =
+            parsePinakesCards(
+                """[
+                    null,
+                    {"uri":"https://example.org/missing-id"},
+                    {"id":"ok","uri":"https://www.openstreetmap.org/node/2","name":"Valid Cafe","point":{"lat":47.37,"lon":8.54}}
+                ]""",
+            )
+        assertEquals(listOf("ok"), cards.map { it.id })
+
+        val views =
+            parseNexusResourceViews(
+                """[
+                    null,
+                    {"tags":[]},
+                    {"details":{"id":"r1","uri":"https://www.openstreetmap.org/node/2"},"tags":[],"replies_count":1,"embeds_count":0}
+                ]""",
+            )
+        assertEquals(listOf("r1"), views.map { it.id })
+
+        val posts =
+            parseNexusPosts(
+                """[
+                    null,
+                    {"details":{"kind":"note"}},
+                    {"details":{"uri":"pubky://${PlaceFixtures.TESTER}/pub/social/v1/posts/1","author":"${PlaceFixtures.TESTER}","kind":"note","content":"Hello","indexed_at":1000,"deleted":false}}
+                ]""",
+                PlaceFixtures.NEXUS,
+            )
+        assertEquals(listOf("Hello"), posts.map { it.content })
+
+        val users =
+            parseNexusUsers(
+                """[
+                    null,
+                    {"unexpected":true},
+                    {"details":{"id":"${PlaceFixtures.TESTER}","name":"Alice","deleted":false}}
+                ]""",
+                PlaceFixtures.NEXUS,
+            )
+        assertEquals(listOf("Alice"), users.map { it.name })
+
+        val mapPage =
+            parseMapPlaces(
+                """{
+                    "items":[
+                        null,
+                        {"name":"Missing URI"},
+                        {"id":"m1","uri":"https://www.openstreetmap.org/node/3","name":"Good Place","point":{"lat":47.38,"lon":8.55}}
+                    ],
+                    "cursor":"next-1"
+                }""",
+            )
+        assertEquals(listOf("Good Place"), mapPage.places.map { it.name })
+        assertEquals("next-1", mapPage.cursor)
+
+        assertFailsWith<IllegalArgumentException> { parsePinakesCards("""{"error":"bad"}""") }
+        assertFailsWith<IllegalArgumentException> { parseNexusResourceViews("""{"error":"bad"}""") }
+        assertFailsWith<IllegalArgumentException> { parseNexusPosts("""{"error":"bad"}""", PlaceFixtures.NEXUS) }
+        assertFailsWith<IllegalArgumentException> { parseNexusUsers("""{"error":"bad"}""", PlaceFixtures.NEXUS) }
+        assertFailsWith<IllegalArgumentException> { parseMapPlaces("""{"error":"bad"}""") }
+        assertFailsWith<IllegalArgumentException> { parseMapPlaces("""[]""") }
     }
 }

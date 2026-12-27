@@ -11,9 +11,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.net.ResponseLimits
@@ -761,9 +761,7 @@ internal fun parseWikipediaQuery(
         page.title?.trim()?.ifEmpty { null }
             ?: return WikipediaQueryResult(summary = null, langLinkTitle = langLinkTitle)
     val wikibaseItem =
-        page.pageprops
-            ?.get("wikibase_item")
-            ?.jsonPrimitive
+        (page.pageprops?.get("wikibase_item") as? JsonPrimitive)
             ?.contentOrNull
             ?.let(::parseWikidataId)
     return WikipediaQueryResult(
@@ -783,18 +781,13 @@ internal fun parseWikidataSitelinks(
         root["entities"] as? JsonObject
             ?: throw IllegalStateException("Missing entities in Wikidata response")
     val sitelinks =
-        entities[qid]
-            ?.jsonObject
-            ?.get("sitelinks")
-            ?.jsonObject
+        (entities[qid] as? JsonObject)
+            ?.get("sitelinks") as? JsonObject
             ?: return emptyMap()
     return buildMap {
         for (lang in languages) {
             val title =
-                sitelinks["$lang${site.sitelinkSuffix}"]
-                    ?.jsonObject
-                    ?.get("title")
-                    ?.jsonPrimitive
+                ((sitelinks["$lang${site.sitelinkSuffix}"] as? JsonObject)?.get("title") as? JsonPrimitive)
                     ?.contentOrNull
                     ?.trim()
                     ?.ifEmpty { null }

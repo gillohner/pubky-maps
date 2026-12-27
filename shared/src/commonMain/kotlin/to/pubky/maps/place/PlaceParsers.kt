@@ -1,13 +1,16 @@
 package to.pubky.maps.place
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.isEventType
@@ -38,8 +41,7 @@ fun parseKnownCard(json: String): PlaceCardInfo? {
  * Reads the cards of a Pinakes lookup (`POST /v1/resources/lookup`): those it knows, in the order
  * asked. A lookup's card is shorter than a read's (no address, category or facts).
  */
-fun parsePinakesCards(json: String): List<PlaceCardInfo> =
-    SearchJson.decodeFromString(ListSerializer(PinakesCardRead.serializer()), json).map { it.info() }
+fun parsePinakesCards(json: String): List<PlaceCardInfo> = decodeJsonArrayItems(json, PinakesCardRead.serializer()).map { it.info() }
 
 /**
  * Reads the card Pinakes made of a link it did not know (`POST /v1/resolve`); null unless it could
@@ -54,6 +56,7 @@ fun parseResolvedCard(json: String): PlaceCardInfo? =
 
 private fun PinakesCardRead.info(): PlaceCardInfo {
     val card = this
+    val validPoint = card.point?.let { geoPointOrNull(it.lat, it.lon) }
     return PlaceCardInfo(
         id = card.id,
         uri = card.uri,
@@ -61,8 +64,8 @@ private fun PinakesCardRead.info(): PlaceCardInfo {
         type = card.type,
         category = card.category,
         address = card.address?.let { fields -> addressLine(fields.textValues()) },
-        lat = card.point?.lat,
-        lon = card.point?.lon,
+        lat = validPoint?.lat,
+        lon = validPoint?.lon,
         description = card.description?.trim()?.ifEmpty { null },
         image = card.image?.takeIf { it.startsWith("https://") },
         credits =
@@ -157,7 +160,7 @@ data class ViewTag(
 )
 
 fun parseNexusResourceViews(json: String): List<ResourceView> =
-    SearchJson.decodeFromString(ListSerializer(NexusResourceView.serializer()), json).map { view ->
+    decodeJsonArrayItems(json, NexusResourceView.serializer()).map { view ->
         ResourceView(
             id = view.details.id,
             uri = view.details.uri,
@@ -207,7 +210,7 @@ fun parseNexusPosts(
     json: String,
     server: String,
 ): List<PlacePost> =
-    SearchJson.decodeFromString(ListSerializer(NexusPostView.serializer()), json).mapNotNull { view ->
+    decodeJsonArrayItems(json, NexusPostView.serializer()).mapNotNull { view ->
         val post = view.details
         if (post.deleted || post.kind !in POST_KINDS) return@mapNotNull null
         PlacePost(
@@ -236,11 +239,7 @@ fun parseNexusUsers(
     json: String,
     server: String,
 ): List<PlacePerson> =
-    SearchJson
-        .parseToJsonElement(json)
-        .jsonArray
-        .filterIsInstance<JsonObject>()
-        .map { SearchJson.decodeFromJsonElement(NexusUserView.serializer(), it) }
+    decodeJsonArrayItems(json, NexusUserView.serializer())
         .filterNot { it.details.deleted }
         .map { user ->
             PlacePerson(
@@ -253,6 +252,31 @@ fun parseNexusUsers(
                 followed = user.relationship?.following == true,
             )
         }
+
+/**
+ * Decodes a top-level JSON array element by element, preserving valid entries when individual
+ * elements are null or malformed while still failing on non-array responses so [ServerFallback]
+ * can hand over to the next server.
+ */
+private fun <T> decodeJsonArrayItems(
+    json: String,
+    serializer: KSerializer<T>,
+): List<T> = decodeJsonArray(SearchJson.parseToJsonElement(json).jsonArray, serializer)
+
+private fun <T> decodeJsonArray(
+    array: JsonArray,
+    serializer: KSerializer<T>,
+): List<T> =
+    array.mapNotNull { element ->
+        if (element !is JsonObject) return@mapNotNull null
+        try {
+            SearchJson.decodeFromJsonElement(serializer, element)
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
 
 @Serializable
 private data class PinakesCardRead(
@@ -407,23 +431,20 @@ data class MapPlacesPage(
 
 /** Reads a Pinakes search answer (`GET /v1/search?bbox=…&type=Place&referenced=true`); cards without a point are dropped. */
 fun parseMapPlaces(json: String): MapPlacesPage {
-    val page = SearchJson.decodeFromString(PinakesSearchPage.serializer(), json)
+    val root = SearchJson.parseToJsonElement(json).jsonObject
+    val itemsArray = root["items"]?.jsonArray ?: throw IllegalArgumentException("Missing items in Pinakes places response")
+    val cursor = (root["cursor"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.ifEmpty { null }
+    val cards = decodeJsonArray(itemsArray, PinakesSearchCard.serializer())
     val places =
-        page.items.mapNotNull { card ->
+        cards.mapNotNull { card ->
             val point = card.point ?: return@mapNotNull null
             if (geoPointOrNull(point.lat, point.lon) == null) return@mapNotNull null
             MapPlace(card.uri, card.name?.trim()?.ifEmpty { null }, point.lat, point.lon, card.type, card.category, card.typePath)
         }
     val kept = places.mapTo(HashSet()) { it.uri }
-    val refs = page.items.filter { it.uri in kept && it.refs.isNotEmpty() }.associate { it.uri to it.refs }
-    return MapPlacesPage(places, page.cursor, refs)
+    val refs = cards.filter { it.uri in kept && it.refs.isNotEmpty() }.associate { it.uri to it.refs }
+    return MapPlacesPage(places, cursor, refs)
 }
-
-@Serializable
-private data class PinakesSearchPage(
-    val items: List<PinakesSearchCard> = emptyList(),
-    val cursor: String? = null,
-)
 
 @Serializable
 private data class PinakesSearchCard(

@@ -55,6 +55,7 @@ import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.TRANSIT_TAGS
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.getSearchText
 import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.search.placeKindOf
@@ -661,11 +662,15 @@ fun parseStationboard(json: String): StationboardAnswer {
         board.mapNotNull { element ->
             val journey = element as? JsonObject ?: return@mapNotNull null
             val stop = journey["stop"] as? JsonObject ?: return@mapNotNull null
-            val planned = (stop["departureTimestamp"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
+            val planned =
+                epochSecondsOrNull((stop["departureTimestamp"] as? JsonPrimitive)?.longOrNull)?.epochSeconds ?: return@mapNotNull null
             val to = journey.string("to")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val platform =
                 ((stop["prognosis"] as? JsonObject)?.string("platform") ?: stop.string("platform"))?.trim()?.takeIf { it.isNotEmpty() }
-            val delay = (stop["delay"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+            val delay =
+                (stop["delay"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.takeIf {
+                    it in -MAX_DEPARTURE_DELAY_MIN..MAX_DEPARTURE_DELAY_MIN
+                }
             val category = journey.string("category")
             val passList = parseStationboardPassList(journey["passList"] as? JsonArray)
             Departure(
@@ -694,9 +699,13 @@ private fun parseStationboardPassList(passList: JsonArray?): List<TransitStopPoi
         val station = entry["station"] as? JsonObject ?: return@mapNotNull null
         val name = station.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
         val point = parseTransportCoordinate(station["coordinate"] as? JsonObject)
-        val schedDep = (entry["departureTimestamp"] as? JsonPrimitive)?.longOrNull?.let(Instant::fromEpochSeconds)
-        val schedArr = (entry["arrivalTimestamp"] as? JsonPrimitive)?.longOrNull?.let(Instant::fromEpochSeconds)
-        val delay = (entry["delay"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+        val schedDep = epochSecondsOrNull((entry["departureTimestamp"] as? JsonPrimitive)?.longOrNull)
+        val schedArr = epochSecondsOrNull((entry["arrivalTimestamp"] as? JsonPrimitive)?.longOrNull)
+        val delay =
+            (entry["delay"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.takeIf {
+                it in
+                    -MAX_DEPARTURE_DELAY_MIN..MAX_DEPARTURE_DELAY_MIN
+            }
         val expDep = schedDep?.let { if (delay != null) it + delay.minutes else it }
         val expArr = schedArr?.let { if (delay != null) it + delay.minutes else it }
         val schedPlatform = entry.string("platform")?.trim()?.takeIf { it.isNotEmpty() }
@@ -717,11 +726,17 @@ private fun parseStationboardPassList(passList: JsonArray?): List<TransitStopPoi
     }
 }
 
+private fun epochSecondsOrNull(seconds: Long?): Instant? =
+    seconds?.takeIf { it in 0L..MAX_TRANSIT_EPOCH_SECONDS }?.let(Instant::fromEpochSeconds)
+
+private const val MAX_TRANSIT_EPOCH_SECONDS = 253_402_300_799L
+private const val MAX_DEPARTURE_DELAY_MIN = 10_080
+
 private fun parseTransportCoordinate(coord: JsonObject?): GeoPoint? {
     if (coord == null) return null
     val lat = (coord["x"] as? JsonPrimitive)?.doubleOrNull ?: return null
     val lon = (coord["y"] as? JsonPrimitive)?.doubleOrNull ?: return null
-    return if (lat in -90.0..90.0 && lon in -180.0..180.0) GeoPoint(lat, lon) else null
+    return geoPointOrNull(lat, lon)
 }
 
 /**
@@ -812,8 +827,7 @@ fun parseMotisStops(
         val name = obj.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
         val lat = (obj["lat"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
         val lon = (obj["lon"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
-        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return@mapNotNull null
-        val point = GeoPoint(lat, lon)
+        val point = geoPointOrNull(lat, lon) ?: return@mapNotNull null
         val modes =
             (obj["modes"] as? JsonArray)
                 ?.mapNotNull {
@@ -1178,12 +1192,7 @@ fun parseMotisStoptimes(json: String): MotisStoptimesAnswer {
             val mode = parseMotisDepartureMode(item.string("mode"))
             val stopLat = (place["lat"] as? JsonPrimitive)?.doubleOrNull
             val stopLon = (place["lon"] as? JsonPrimitive)?.doubleOrNull
-            val stopPoint =
-                if (stopLat != null && stopLon != null && stopLat in -90.0..90.0 && stopLon in -180.0..180.0) {
-                    GeoPoint(stopLat, stopLon)
-                } else {
-                    null
-                }
+            val stopPoint = if (stopLat != null && stopLon != null) geoPointOrNull(stopLat, stopLon) else null
             Departure(
                 line = line,
                 to = to,

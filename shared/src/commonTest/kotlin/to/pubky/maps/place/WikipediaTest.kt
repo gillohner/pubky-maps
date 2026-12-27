@@ -800,4 +800,48 @@ class WikipediaTest {
             assertEquals("en", tagAnswer.value?.lang)
             assertTrue(tagAnswer.value?.partialFallback == true)
         }
+
+    @Test
+    fun malformedPagepropsAndSitelinkFieldsDoNotAbortValidSummariesOrLanguages() {
+        val wikiJson =
+            """
+            {
+              "query": {
+                "pages": [
+                  {
+                    "title": "Kunsthaus Zürich",
+                    "pagelanguage": "en",
+                    "fullurl": "https://en.wikipedia.org/wiki/Kunsthaus_Z%C3%BCrich",
+                    "extract": "Art museum in Zurich.",
+                    "pageprops": {"wikibase_item": {"unexpected": true}}
+                  }
+                ]
+              }
+            }
+            """.trimIndent()
+        val parsed = parseWikipediaQuery(wikiJson, "en", fallbackUrl = null)
+        assertEquals("Kunsthaus Zürich", parsed.summary?.title)
+        assertNull(parsed.summary?.wikibaseItem)
+
+        assertEquals(emptyMap(), parseWikidataSitelinks("""{"entities":{"Q1":null}}""", "Q1", listOf("en")))
+        assertEquals(emptyMap(), parseWikidataSitelinks("""{"entities":{"Q1":{"sitelinks":null}}}""", "Q1", listOf("en")))
+        val partialSitelinks =
+            """
+            {
+              "entities": {
+                "Q1": {
+                  "sitelinks": {
+                    "frwiki": null,
+                    "dewiki": {"title": {"bad": 1}},
+                    "enwiki": {"title": "Zurich"}
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        assertEquals(
+            mapOf("en" to "Zurich"),
+            parseWikidataSitelinks(partialSitelinks, "Q1", listOf("fr", "de", "en")),
+        )
+    }
 }

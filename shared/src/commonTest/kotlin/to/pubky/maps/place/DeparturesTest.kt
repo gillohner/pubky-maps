@@ -1887,4 +1887,62 @@ class DeparturesTest {
             assertEquals(listOf(damBus, damBus, damRenamedBus), askedStops)
             assertEquals(DeparturesState(damRenamedRail, later, loading = false), controller.state.value)
         }
+
+    @Test
+    fun parseStationboardIgnoresOutOfRangePassListTimestampsAndCoordinates() {
+        val json =
+            """
+            {
+              "station": {"name": "Zürich HB", "coordinate": {"x": 47.3779, "y": 8.5402}},
+              "stationboard": [
+                {
+                  "category": "S",
+                  "number": "99",
+                  "to": "Bad Planned",
+                  "stop": {"departureTimestamp": 9223372036854775807, "delay": 0, "platform": "1"}
+                },
+                {
+                  "category": "S",
+                  "number": "2",
+                  "to": "Ziegelbrücke",
+                  "stop": {"departureTimestamp": 1766700000, "delay": 2147483647, "platform": "11"},
+                  "passList": [
+                    {
+                      "station": {"id": "8503000", "name": "Bad Timestamp", "coordinate": {"x": 95.0, "y": 8.5}},
+                      "departureTimestamp": 9223372036854775807,
+                      "arrivalTimestamp": -9223372036854775807,
+                      "delay": 2147483647
+                    },
+                    {
+                      "station": {"id": "8503002", "name": "Extreme Delay", "coordinate": {"x": 47.37, "y": 8.54}},
+                      "departureTimestamp": 1766700120,
+                      "delay": 2147483647
+                    },
+                    {
+                      "station": {"id": "8503001", "name": "Zürich Stadelhofen", "coordinate": {"x": 47.3666, "y": 8.5485}},
+                      "departureTimestamp": 1766700180,
+                      "delay": 2
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val parsed = parseStationboard(json)
+        assertEquals(1, parsed.departures.size)
+        val departure = parsed.departures.single()
+        assertNull(departure.delay)
+        assertEquals(1766700000L, departure.expected)
+        val passList = departure.passList
+        assertEquals(3, passList.size)
+        assertNull(passList[0].point)
+        assertNull(passList[0].scheduledTime)
+        assertNull(passList[0].time)
+        assertNull(passList[0].delayMinutes)
+        assertNull(passList[1].delayMinutes)
+        assertEquals(Instant.fromEpochSeconds(1766700120), passList[1].scheduledTime)
+        assertEquals(passList[1].scheduledTime, passList[1].time)
+        assertEquals(GeoPoint(47.3666, 8.5485), passList[2].point)
+        assertEquals(Instant.fromEpochSeconds(1766700300), passList[2].time)
+    }
 }
