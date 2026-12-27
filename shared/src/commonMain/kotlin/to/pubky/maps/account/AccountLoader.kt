@@ -18,6 +18,9 @@ import kotlinx.serialization.json.longOrNull
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
+import to.pubky.maps.typed.canonicalConfirmPostUri
+import to.pubky.maps.typed.isConfirmTagLabel
+import to.pubky.maps.typed.isMapsTypedPostUri
 
 /** The profile, where Pubky social specs v1 keeps it, then where older apps did. */
 internal val PROFILE_PATHS = listOf("/pub/social/v1/profile.json", "/pub/pubky.app/profile.json")
@@ -102,6 +105,7 @@ internal class AccountLoader(
                         tags = read.tags,
                         bookmarks = bookmarks.await(),
                         otherTags = read.others,
+                        postTags = read.postTags,
                     ),
                 avatarUrl = avatar,
             )
@@ -235,16 +239,33 @@ internal class AccountLoader(
         // Every listed file, up to MAX_PAGE_READS pages: a known file costs no read.
         val paths = pages(Int.MAX_VALUE) { core.list(TAGS_DIR, it) }.filter { it.endsWith(".json") }
         val knownTags = known?.tags?.associateBy { it.path }.orEmpty()
+        val knownPostTags = known?.postTags?.associateBy { it.path }.orEmpty()
         val knownOthers = known?.otherTags.orEmpty()
         val tags = ArrayList<CachedTag>()
+        val postTags = ArrayList<CachedTag>()
         val others = LinkedHashMap<String, String>()
         val unread = ArrayList<String>()
         for (path in paths) {
             val tag = knownTags[path]
+            val postTag = knownPostTags[path]
             when {
-                tag != null && core.mayBeMapPlace(tag.place) -> tags += tag
-                path in knownOthers && !core.mayBeMapPlace(knownOthers.getValue(path)) -> others[path] = knownOthers.getValue(path)
-                else -> unread += path
+                tag != null && core.mayBeMapPlace(tag.place) -> {
+                    tags += tag
+                }
+
+                postTag != null && isMapsTypedPostUri(postTag.place) && isConfirmTagLabel(postTag.label) -> {
+                    postTags += postTag
+                }
+
+                path in knownOthers &&
+                    !core.mayBeMapPlace(knownOthers.getValue(path)) &&
+                    !isMapsTypedPostUri(knownOthers.getValue(path)) -> {
+                    others[path] = knownOthers.getValue(path)
+                }
+
+                else -> {
+                    unread += path
+                }
             }
         }
         val permits = Semaphore(PARALLEL_READS)
@@ -279,6 +300,10 @@ internal class AccountLoader(
                     tags += tag
                 }
 
+                isMapsTypedPostUri(tag.place) && isConfirmTagLabel(tag.label) -> {
+                    postTags += tag.copy(place = canonicalConfirmPostUri(tag.place))
+                }
+
                 else -> {
                     others[path] = tag.place
                 }
@@ -286,14 +311,16 @@ internal class AccountLoader(
         }
         return TagFiles(
             tags = tags.sortedWith(compareByDescending<CachedTag> { it.createdAt }.thenBy { it.path }),
+            postTags = postTags.sortedWith(compareByDescending<CachedTag> { it.createdAt }.thenBy { it.path }),
             others = others,
             complete = unread.size <= MAX_TAG_READS,
         )
     }
 
-    /** The place tags and the other tag files read, and whether every listed file was. */
+    /** The place tags, post confirmation tags, and other tag files read, and whether every listed file was. */
     private class TagFiles(
         val tags: List<CachedTag>,
+        val postTags: List<CachedTag>,
         val others: Map<String, String>,
         val complete: Boolean,
     )

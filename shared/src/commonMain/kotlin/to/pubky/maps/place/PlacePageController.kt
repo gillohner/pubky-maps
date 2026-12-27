@@ -1065,7 +1065,7 @@ private fun mergeFollowedSocial(
     return base.copy(tags = byLabel.values.toList())
 }
 
-private fun mergePeople(
+internal fun mergePeople(
     existing: Map<String, PlacePerson>,
     incoming: Map<String, PlacePerson>,
 ): Map<String, PlacePerson> {

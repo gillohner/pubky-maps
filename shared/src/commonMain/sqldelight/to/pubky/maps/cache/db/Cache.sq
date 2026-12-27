@@ -23,6 +23,14 @@ CREATE TABLE other_tag (
     place TEXT NOT NULL
 );
 
+-- Confirmation tags (`still-there`, `gone`) the user wrote on typed posts under /pub/social/v1/tags/.
+CREATE TABLE post_tag (
+    path TEXT NOT NULL PRIMARY KEY,
+    post_uri TEXT NOT NULL,
+    label TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
 CREATE TABLE bookmark (
     path TEXT NOT NULL PRIMARY KEY,
     place TEXT NOT NULL,
@@ -96,6 +104,15 @@ SELECT * FROM other_tag;
 
 putOtherTag:
 INSERT OR REPLACE INTO other_tag(path, place) VALUES (?, ?);
+
+postTags:
+SELECT * FROM post_tag ORDER BY created_at DESC, path;
+
+putPostTag:
+INSERT OR REPLACE INTO post_tag(path, post_uri, label, created_at) VALUES (?, ?, ?, ?);
+
+deletePostTags:
+DELETE FROM post_tag;
 
 bookmarks:
 SELECT * FROM bookmark ORDER BY place;

@@ -31,6 +31,7 @@ class UniffiFollowedPlaceReader(
                 user = scan.user,
                 name = scan.name,
                 tags = scan.tags.map { FollowedTagItem(place = it.place, label = it.label, createdAtMs = it.createdAtMs) },
+                postTags = scan.postTags.map { FollowedTagItem(place = it.place, label = it.label, createdAtMs = it.createdAtMs) },
                 posts =
                     scan.posts.map {
                         FollowedPostItem(

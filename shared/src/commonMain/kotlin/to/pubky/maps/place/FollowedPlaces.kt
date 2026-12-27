@@ -21,6 +21,9 @@ import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.search.GeoInput
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.parseGeoInput
+import to.pubky.maps.typed.canonicalConfirmPostUri
+import to.pubky.maps.typed.isConfirmTagLabel
+import to.pubky.maps.typed.isMapsTypedPostUri
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -44,7 +47,7 @@ data class FollowedPostItem(
     val createdAtMs: Long,
 )
 
-/** Bounded scan of one followed user's public place tags, posts, and profile name. */
+/** Bounded scan of one followed user's public place tags, post confirmations, posts, and profile name. */
 data class FollowedUserScan(
     val user: String,
     val name: String?,
@@ -55,6 +58,7 @@ data class FollowedUserScan(
     val postsRangeComplete: Boolean = true,
     val postsFolderEnded: Boolean = true,
     val postsOldestMs: Long? = null,
+    val postTags: List<FollowedTagItem> = emptyList(),
 )
 
 /** Direct Pubky SDK reader for the people the signed-in user follows. */
@@ -87,6 +91,12 @@ data class KnownPlacePoint(
     val category: String? = null,
 )
 
+/** Confirmation tags (`still-there`, `gone`) and profile names read directly from followed users' homeservers. */
+data class FollowedConfirmations(
+    val byPost: Map<String, List<ViewTag>>,
+    val people: Map<String, PlacePerson>,
+)
+
 /**
  * Fallback source that reads public tags and posts directly from the homeservers of people the
  * signed-in user follows when Pinakes and/or Nexus cannot be reached.
@@ -103,6 +113,12 @@ interface FollowedPlaceSource {
         viewer: String,
         force: Boolean = false,
     ): SourceAnswer<List<MapPlace>>
+
+    suspend fun confirmationsOf(
+        postUris: Set<String>,
+        viewer: String,
+        force: Boolean = false,
+    ): SourceAnswer<FollowedConfirmations> = SourceAnswer.Unreachable
 }
 
 /** Bounds for direct followed-homeserver scans so fallback stays fast and finite. */
@@ -228,6 +244,55 @@ class FollowedPlaceIndex(
                 embedCount = 0,
             )
         return SourceAnswer.Answered(FollowedPlaceSocial(social, sortedPosts, people), "homeservers")
+    }
+
+    override suspend fun confirmationsOf(
+        postUris: Set<String>,
+        viewer: String,
+        force: Boolean,
+    ): SourceAnswer<FollowedConfirmations> {
+        val canonicalUris =
+            postUris
+                .asSequence()
+                .map(::canonicalConfirmPostUri)
+                .filter(::isMapsTypedPostUri)
+                .toSet()
+        if (canonicalUris.isEmpty()) {
+            return SourceAnswer.Answered(FollowedConfirmations(emptyMap(), emptyMap()), "homeservers")
+        }
+        val scan = ensureScan(viewer, force) ?: return SourceAnswer.Unreachable
+        val byPostAndLabel = linkedMapOf<String, LinkedHashMap<String, MutableList<String>>>()
+        val people = linkedMapOf<String, PlacePerson>()
+
+        for ((user, userScan) in scan.scans) {
+            var matched = false
+            for (tag in userScan.postTags) {
+                val uri = canonicalConfirmPostUri(tag.place)
+                if (uri in canonicalUris && isConfirmTagLabel(tag.label)) {
+                    byPostAndLabel
+                        .getOrPut(uri) { linkedMapOf() }
+                        .getOrPut(tag.label) { mutableListOf() }
+                        .add(user)
+                    matched = true
+                }
+            }
+            if (matched) {
+                people[user] = PlacePerson(id = user, name = userScan.name, avatarUrl = null, followed = true)
+            }
+        }
+        val byPost =
+            byPostAndLabel.mapValues { (_, byLabel) ->
+                byLabel.map { (label, taggers) ->
+                    val distinct = taggers.distinct()
+                    ViewTag(
+                        label = label,
+                        taggers = distinct,
+                        count = distinct.size,
+                        tagUri = null,
+                    )
+                }
+            }
+        return SourceAnswer.Answered(FollowedConfirmations(byPost, people), "homeservers")
     }
 
     override suspend fun placesIn(
@@ -462,6 +527,12 @@ class FollowedPlaceIndex(
             } else {
                 (previous.tags + incoming.tags).distinctBy { it.place to it.label }
             }
+        val mergedPostTags =
+            if (fullTagsRead) {
+                incoming.postTags.distinctBy { it.place to it.label }
+            } else {
+                (previous.postTags + incoming.postTags).distinctBy { it.place to it.label }
+            }
         // Replace posts inside the range read when the range completed cleanly:
         // - folder ended -> replace all (deleted posts gone);
         // - range completed with older folders beyond postsOldestMs -> replace >= postsOldestMs, keep < postsOldestMs;
@@ -495,6 +566,7 @@ class FollowedPlaceIndex(
             name = incoming.name ?: previous.name,
             tags = mergedTags,
             posts = mergedPosts,
+            postTags = mergedPostTags,
         )
     }
 }

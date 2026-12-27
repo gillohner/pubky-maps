@@ -1,9 +1,18 @@
 package to.pubky.maps.typed
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.place.FollowedConfirmations
+import to.pubky.maps.place.PlacePerson
+import to.pubky.maps.place.ResourceView
+import to.pubky.maps.place.ViewTag
+import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.TypedKind
 import kotlin.test.Test
@@ -145,4 +154,82 @@ class PlaceTypedPostsTest {
             parseNexusTypedCounts("""{"namespace":"maps","counts":{"condition":1,"payment":3,"tip":2},"latest":{}}"""),
         )
     }
+
+    @Test
+    fun conditionConfirmationsReadFromNexusAndFallBackToFollowsWithPeopleNames() =
+        runTest {
+            val cond = post(OTHER, "0034GTJ9NFM00", TypedContent.Condition("amenity=bench", ConditionIs.Broken, null, 99_000))
+            nexus.posts[NODE] = listOf(listed(cond))
+            reader.versions[listed(cond).versionUri] = cond
+            nexus.postTagsDown = true
+            val place =
+                PlaceTypedPosts(
+                    nexus,
+                    reader = { reader },
+                    enabled = { true },
+                    scope = backgroundScope,
+                    followedConfirmations = { _, uris ->
+                        assertEquals(setOf(cond.uri), uris)
+                        SourceAnswer.Answered(
+                            FollowedConfirmations(
+                                byPost = mapOf(cond.uri to listOf(ViewTag("still-there", listOf(FRIEND), 1, null))),
+                                people = mapOf(FRIEND to PlacePerson(FRIEND, "Anna", avatarUrl = null, followed = true)),
+                            ),
+                            "homeservers",
+                        )
+                    },
+                    peopleLoader = { ids, _ ->
+                        SourceAnswer.Answered(ids.map { PlacePerson(it, "Loaded-$it", avatarUrl = null, followed = false) }, "nexus")
+                    },
+                )
+
+            place.open(listOf(NODE), known = emptySet(), viewer = ME)
+            runCurrent()
+
+            val state = place.state.value!!
+            assertEquals(listOf(ViewTag("still-there", listOf(FRIEND), 1, null)), state.followedTags[cond.uri])
+            assertEquals("Anna", state.people[FRIEND]?.name)
+        }
+
+    @Test
+    fun httpTypedNexusPostTagsReadsByIdsAndTreatsMissingRouteAsEmpty() =
+        runTest {
+            val condUri = "pubky://$FRIEND/pub/maps/v1/posts/0034GTJ9NFM00"
+            val missingRoute =
+                HttpClient(MockEngine) {
+                    engine { addHandler { respond("not found", HttpStatusCode.NotFound) } }
+                }
+            val missing = HttpTypedNexus(missingRoute) { listOf("https://nexus.example") }
+            val emptyAnswer = missing.postTags(listOf(condUri), ME)
+            assertTrue(emptyAnswer is SourceAnswer.Answered && emptyAnswer.value.isEmpty())
+
+            val validJson =
+                """
+                [{"details":{"id":"r1","uri":"$condUri","author":"$FRIEND","indexed_at":1,"kind":"post","content":"{}"},
+                  "counts":{"tags":1,"unique_tags":1,"replies":0,"reposts":0},
+                  "tags":[{"label":"still-there","taggers":["$FRIEND"],"taggers_count":2,"relationship":{"tagged":false}}]}]
+                """.trimIndent()
+            val okClient =
+                HttpClient(MockEngine) {
+                    engine { addHandler { respond(validJson, HttpStatusCode.OK) } }
+                }
+            val ok = HttpTypedNexus(okClient) { listOf("https://nexus.example") }
+            val parsed = ok.postTags(listOf(condUri), ME) as SourceAnswer.Answered<List<ResourceView>>
+            assertEquals(
+                2,
+                parsed.value
+                    .single()
+                    .tags
+                    .single()
+                    .count,
+            )
+            assertEquals(
+                "still-there",
+                parsed.value
+                    .single()
+                    .tags
+                    .single()
+                    .label,
+            )
+        }
 }

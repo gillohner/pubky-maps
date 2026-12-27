@@ -33,6 +33,7 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
+import to.pubky.maps.place.ViewTag
 import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.SignInAgainDialog
 import to.pubky.maps.settings.TypedPostsGrant
@@ -45,6 +46,7 @@ import to.pubky.maps.write.FactLinkKind
 import to.pubky.maps.write.FoundChoice
 import to.pubky.maps.write.FoundChoices
 import to.pubky.maps.write.OwnPlace
+import to.pubky.maps.write.OwnPostTag
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedDraft
@@ -190,6 +192,7 @@ class TypedPostsScreenshotTest {
             )
         val now = 1_795_608_000_000
         val hour = 3_600_000L
+        val dryConditionUri = "pubky://$anna/pub/maps/v1/posts/0034GTJ9NFM01"
         val typed =
             if (!withReads) {
                 null
@@ -200,7 +203,7 @@ class TypedPostsScreenshotTest {
                     index =
                         listOf(
                             TypedPostView(
-                                "pubky://$anna/pub/maps/v1/posts/1",
+                                dryConditionUri,
                                 anna,
                                 now - 2 * hour,
                                 osm,
@@ -213,7 +216,7 @@ class TypedPostsScreenshotTest {
                                     ),
                             ),
                             TypedPostView(
-                                "pubky://$anna/pub/maps/v1/posts/2",
+                                "pubky://$anna/pub/maps/v1/posts/0034GTJ9NFM02",
                                 anna,
                                 now - 80 * hour,
                                 osm,
@@ -226,7 +229,7 @@ class TypedPostsScreenshotTest {
                                     ),
                             ),
                             TypedPostView(
-                                "pubky://$anna/pub/maps/v1/posts/3",
+                                "pubky://$anna/pub/maps/v1/posts/0034GTJ9NFM03",
                                 anna,
                                 now - 30 * hour,
                                 osm,
@@ -238,14 +241,14 @@ class TypedPostsScreenshotTest {
                                     ),
                             ),
                             TypedPostView(
-                                "pubky://$anna/pub/social/v1/posts/4",
+                                "pubky://$anna/pub/social/v1/posts/0034GTJ9NFM04",
                                 anna,
                                 now - 40 * hour,
                                 osm,
                                 content = TypedContent.Rating(10, null),
                             ),
                             TypedPostView(
-                                "pubky://$anna/pub/maps/v1/posts/5",
+                                "pubky://$anna/pub/maps/v1/posts/0034GTJ9NFM05",
                                 anna,
                                 now - 50 * hour,
                                 osm,
@@ -260,7 +263,7 @@ class TypedPostsScreenshotTest {
                                     ),
                             ),
                             TypedPostView(
-                                "pubky://$anna/pub/maps/v1/posts/6",
+                                "pubky://$anna/pub/maps/v1/posts/0034GTJ9NFM06",
                                 anna,
                                 now - 60 * hour,
                                 osm,
@@ -277,9 +280,25 @@ class TypedPostsScreenshotTest {
                         ),
                     own = own.typedPosts,
                     deleted = emptySet(),
-                    nexus = NexusTypedState(setOf(osm), counts = mapOf(TypedKind.Paid to 4), loading = false),
+                    nexus =
+                        NexusTypedState(
+                            setOf(osm),
+                            counts = mapOf(TypedKind.Paid to 4),
+                            postTags =
+                                mapOf(
+                                    dryConditionUri to
+                                        listOf(
+                                            ViewTag("still-there", listOf(me, anna), 2, tagUri = "pubky://$me/pub/social/v1/tags/t1.json"),
+                                        ),
+                                ),
+                            people = mapOf(anna to PlacePerson(anna, "Anna", avatarUrl = null, followed = true)),
+                            loading = false,
+                        ),
                     viewer = me,
                     now = now,
+                    follows = setOf(anna),
+                    ownPostTags = listOf(OwnPostTag(dryConditionUri, "still-there", pending = false)),
+                    onConfirmCondition = { _, _, _ -> },
                     onDelete = {},
                 )
             }

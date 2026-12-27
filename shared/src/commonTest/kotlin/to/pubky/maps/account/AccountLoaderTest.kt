@@ -396,6 +396,38 @@ class AccountLoaderTest {
             assertEquals(500L, byPath.getValue(firstPath).savedAt)
             assertEquals(2_500L, byPath.getValue(secondPath).savedAt)
         }
+
+    @Test
+    fun conditionConfirmationsGoIntoPostTagsAndMigrateFromOtherTagsOnce() =
+        runTest {
+            val postUri = "pubky://$OTHER_USER/pub/maps/v1/posts/0034GTJ9NFM00"
+            tag("p", postUri, "still-there", 50)
+            tag("g", "geo:47.1,8.5", "bench", 10)
+            core.tagPaths = listOf(path("p"), path("g"))
+            // Simulate a v12 cache that kept the typed post confirmation in otherTags.
+            val v12 =
+                CachedAccount(
+                    USER,
+                    null,
+                    100L,
+                    tags = listOf(CachedTag(path("g"), "geo:47.1,8.5", "bench", 10)),
+                    bookmarks = emptyList(),
+                    otherTags = mapOf(path("p") to postUri),
+                )
+
+            val loaded = AccountLoader(core) { 200L }.load(USER, known = v12)
+
+            assertEquals(listOf(path("p")), core.gets)
+            assertEquals(listOf("bench"), loaded.tags.map { it.label })
+            assertEquals(emptyMap(), loaded.otherTags)
+            assertEquals(listOf(CachedTag(path("p"), postUri, "still-there", 50)), loaded.postTags)
+
+            // Subsequent refresh does not re-read the migrated post confirmation tag.
+            core.gets.clear()
+            val next = AccountLoader(core) { 300L }.load(USER, known = loaded)
+            assertEquals(emptyList(), core.gets)
+            assertEquals(loaded.postTags, next.postTags)
+        }
 }
 
 private class MemoryAvatarStore : AvatarStore {

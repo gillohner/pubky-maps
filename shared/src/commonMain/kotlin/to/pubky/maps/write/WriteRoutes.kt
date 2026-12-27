@@ -65,6 +65,7 @@ val WriteIntent.signInReason: String
         when (this) {
             WriteIntent.Save -> "Sign in to bookmark this place."
             WriteIntent.Tag -> "Sign in to tag this place."
+            WriteIntent.ConfirmCondition -> "Sign in to confirm this condition."
             WriteIntent.Post -> "Sign in to write about this place."
             WriteIntent.Photo -> "Sign in to add a photo of this place."
             WriteIntent.AddToList -> "Sign in to add this place to a collection."

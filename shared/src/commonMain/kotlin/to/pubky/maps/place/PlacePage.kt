@@ -1031,10 +1031,10 @@ private val SectionTitleStart = 16.dp
 val SectionActionInset = ButtonDefaults.TextButtonContentPadding.calculateStartPadding(LayoutDirection.Ltr)
 
 /** Where a tag pill's or `+ Tag`'s leading icon starts: Material's chip with a leading icon. */
-private val ChipIconStart = 8.dp
+internal val ChipIconStart = 8.dp
 
 /** The gap between a tag pill's or `+ Tag`'s leading icon and its words, as Material's chips. */
-private val ChipIconGap = 8.dp
+internal val ChipIconGap = 8.dp
 
 /** A section's add button beside its title ("Add", "Add to collection"). */
 @Composable
@@ -2217,7 +2217,7 @@ private fun TagChip(
 }
 
 @Composable
-private fun TaggerRow(
+internal fun TaggerRow(
     person: PlacePerson?,
     name: String,
 ) {

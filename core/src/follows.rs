@@ -5,7 +5,9 @@ use std::future::Future;
 use std::time::Duration;
 
 use pubky_social_specs::traits::Validatable;
-use pubky_social_specs::{PUB_CTX, PubkySocialPost, PubkySocialPostKind, PubkySocialTag};
+use pubky_social_specs::{
+    PUB_CTX, PubkySocialPost, PubkySocialPostKind, PubkySocialTag, validate_timestamp_id_format,
+};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
@@ -56,12 +58,14 @@ pub struct PublicPlacePost {
     pub created_at_ms: i64,
 }
 
-/// One followed user's public place tags, posts, and optional profile name.
+/// One followed user's public place tags, post confirmations, posts, and optional profile name.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PublicPlaceScan {
     pub user: String,
     pub name: Option<String>,
     pub tags: Vec<PublicPlaceTag>,
+    /// Condition confirmation tags (`still-there` / `gone`) targeting `/pub/maps/v1/posts/` URIs.
+    pub post_tags: Vec<PublicPlaceTag>,
     /// Next listing cursor for `/pub/social/v1/tags/`, or `None` when the folder's end was reached.
     pub tags_next_cursor: Option<String>,
     /// `true` when reading `/pub/social/v1/tags/` finished without hitting the time budget or a read error.
@@ -128,6 +132,7 @@ struct ProfilePartial {
 
 struct TagsPartial {
     tags: Vec<PublicPlaceTag>,
+    post_tags: Vec<PublicPlaceTag>,
     next_cursor: Option<String>,
     complete: bool,
     any_success: bool,
@@ -196,7 +201,10 @@ pub(crate) async fn scan_public_place_social_in<F: PublicSocialFolder>(
         read_public_posts(folder, user, max_posts, deadline),
     );
 
-    let any_data = profile.name.is_some() || !tags.tags.is_empty() || !posts.posts.is_empty();
+    let any_data = profile.name.is_some()
+        || !tags.tags.is_empty()
+        || !tags.post_tags.is_empty()
+        || !posts.posts.is_empty();
     let any_success = profile.any_success || tags.any_success || posts.any_success;
     if !any_data && !any_success {
         return Err(tags
@@ -212,6 +220,7 @@ pub(crate) async fn scan_public_place_social_in<F: PublicSocialFolder>(
         user: user.to_string(),
         name: profile.name,
         tags: tags.tags,
+        post_tags: tags.post_tags,
         tags_next_cursor: tags.next_cursor,
         tags_complete: tags.complete,
         posts: posts.posts,
@@ -284,6 +293,7 @@ async fn read_public_tags<F: PublicSocialFolder>(
     if limit == 0 {
         return TagsPartial {
             tags: Vec::new(),
+            post_tags: Vec::new(),
             next_cursor: cursor,
             complete: true,
             any_success: true,
@@ -291,6 +301,7 @@ async fn read_public_tags<F: PublicSocialFolder>(
         };
     }
     let mut tags = Vec::new();
+    let mut post_tags = Vec::new();
     let mut planned = 0usize;
     let mut next_cursor = cursor.clone();
     let mut complete = false;
@@ -404,10 +415,12 @@ async fn read_public_tags<F: PublicSocialFolder>(
             }
             done.sort_by_key(|(index, _)| *index);
             for (_, bytes) in done {
-                if let Some(bytes) = bytes
-                    && let Some(tag) = parse_public_tag(&bytes)
-                {
-                    tags.push(tag);
+                if let Some(bytes) = bytes {
+                    match parse_public_tag(&bytes) {
+                        Some(ParsedPublicTag::Place(tag)) => tags.push(tag),
+                        Some(ParsedPublicTag::PostConfirmation(tag)) => post_tags.push(tag),
+                        None => {}
+                    }
                 }
             }
             if let Some(err) = retryable_err {
@@ -431,6 +444,7 @@ async fn read_public_tags<F: PublicSocialFolder>(
 
     TagsPartial {
         tags,
+        post_tags,
         next_cursor,
         complete,
         any_success,
@@ -438,18 +452,53 @@ async fn read_public_tags<F: PublicSocialFolder>(
     }
 }
 
-fn parse_public_tag(bytes: &[u8]) -> Option<PublicPlaceTag> {
+enum ParsedPublicTag {
+    Place(PublicPlaceTag),
+    PostConfirmation(PublicPlaceTag),
+}
+
+fn is_confirm_post_tag(uri: &str, label: &str) -> bool {
+    if label != "still-there" && label != "gone" {
+        return false;
+    }
+    let Some(rest) = uri.strip_prefix("pubky://") else {
+        return false;
+    };
+    let Some((author, path)) = rest.split_once('/') else {
+        return false;
+    };
+    if pubky::PublicKey::try_from(author).is_err() {
+        return false;
+    }
+    let Some(id) = path.strip_prefix("pub/maps/v1/posts/") else {
+        return false;
+    };
+    let id = id.strip_suffix('/').unwrap_or(id);
+    !id.contains('/') && validate_timestamp_id_format(id).is_ok()
+}
+
+fn parse_public_tag(bytes: &[u8]) -> Option<ParsedPublicTag> {
     let tag: PubkySocialTag = serde_json::from_slice(bytes).ok()?;
-    if tag.validate(None, &PUB_CTX).is_err() || !may_be_map_place(&tag.uri) {
+    if tag.validate(None, &PUB_CTX).is_err() {
         return None;
     }
-    let place = normalize_place_uri(tag.uri).ok()?;
+    let target = normalize_place_uri(tag.uri).ok()?;
     let created_at_ms = tag.created_at / 1000;
-    Some(PublicPlaceTag {
-        place,
-        label: tag.label,
-        created_at_ms,
-    })
+    if may_be_map_place(&target) {
+        Some(ParsedPublicTag::Place(PublicPlaceTag {
+            place: target,
+            label: tag.label,
+            created_at_ms,
+        }))
+    } else if is_confirm_post_tag(&target, &tag.label) {
+        Some(ParsedPublicTag::PostConfirmation(PublicPlaceTag {
+            place: target,
+            label: tag.label,
+            created_at_ms,
+        }))
+    } else {
+        None
+    }
 }
 
 async fn read_public_posts<F: PublicSocialFolder>(
@@ -918,7 +967,7 @@ mod tests {
         let geo_tag =
             build_tag(AUTHOR.into(), "geo:47.3769,8.5417".into(), "quiet".into()).unwrap();
         folder.put(&geo_tag.path, geo_tag.json.as_bytes());
-        // Non-place pubky.app target is excluded.
+        // Non-place pubky.app target is excluded; maps post confirmation tags go into post_tags only.
         let other_tag = PubkySocialTag::new(
             format!("pubky://{AUTHOR}/pub/pubky.app/posts/0034A0000001"),
             "meme".into(),
@@ -926,6 +975,16 @@ mod tests {
         folder.put(
             "/pub/social/v1/tags/0000other.json",
             serde_json::to_string(&other_tag).unwrap().as_bytes(),
+        );
+        let confirm_uri = format!("pubky://{AUTHOR}/pub/maps/v1/posts/0034GTJ9NFM00");
+        let confirm_tag =
+            build_tag(AUTHOR.into(), confirm_uri.clone(), "still-there".into()).unwrap();
+        folder.put(&confirm_tag.path, confirm_tag.json.as_bytes());
+        let non_confirm_post_tag =
+            build_tag(AUTHOR.into(), confirm_uri.clone(), "useful".into()).unwrap();
+        folder.put(
+            &non_confirm_post_tag.path,
+            non_confirm_post_tag.json.as_bytes(),
         );
 
         let review = build_review(
@@ -988,6 +1047,9 @@ mod tests {
                 .iter()
                 .any(|t| t.place == "geo:47.3769,8.5417" && t.label == "quiet")
         );
+        assert_eq!(scan.post_tags.len(), 1);
+        assert_eq!(scan.post_tags[0].place, confirm_uri);
+        assert_eq!(scan.post_tags[0].label, "still-there");
 
         assert_eq!(scan.posts.len(), 2);
         assert!(scan.posts.iter().any(|p| {

@@ -268,4 +268,40 @@ class TypedPostIndexTest {
         val normalize = { link: String -> if (link == "http://osm.org/node/1") NODE else link }
         assertEquals(listOf(posts[0]), postsAbout(posts, setOf(NODE), normalize))
     }
+
+    @Test
+    fun followsAreKeptInStateAndLoadedOffline() =
+        runTest {
+            reader.follows = listOf(FRIEND, OTHER)
+            val index = index()
+            signedIn()
+            runCurrent()
+            assertEquals(setOf(FRIEND, OTHER), index.state.value.follows)
+            assertEquals(setOf(FRIEND, OTHER), store.stored?.follows)
+
+            // Restart offline: follows are restored from the kept index.
+            account.value = AccountState.SignedOut()
+            runCurrent()
+            store.stored = StoredTypedIndex(ME, 500, emptyList(), setOf(FRIEND))
+            reader.failing += ME
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(setOf(FRIEND), index.state.value.follows)
+        }
+
+    @Test
+    fun forgettingADeletedPostKeepsPersistedFollows() =
+        runTest {
+            val own = post(ME, "A")
+            reader.posts[ME] = listOf(own)
+            reader.follows = listOf(FRIEND)
+            val index = index()
+            signedIn()
+            runCurrent()
+            assertEquals(setOf(FRIEND), store.stored?.follows)
+
+            deletes.value = setOf(own.uri)
+            runCurrent()
+            assertEquals(setOf(FRIEND), store.stored?.follows)
+        }
 }

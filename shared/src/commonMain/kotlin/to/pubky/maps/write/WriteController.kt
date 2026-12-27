@@ -36,6 +36,11 @@ import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.serverUrls
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.typed.GONE_TAG
+import to.pubky.maps.typed.STILL_THERE_TAG
+import to.pubky.maps.typed.canonicalConfirmPostUri
+import to.pubky.maps.typed.isConfirmTagLabel
+import to.pubky.maps.typed.isMapsTypedPostUri
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -398,7 +403,7 @@ class WriteController(
         return when (intent) {
             WriteIntent.Save -> settings().storage(DataKind.SavedPlaces) != StorageChoice.PhoneOnly
             WriteIntent.AddToList -> settings().storage(DataKind.Lists) != StorageChoice.PhoneOnly
-            WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo, WriteIntent.TypedPost, WriteIntent.AddLink -> true
+            WriteIntent.Tag, WriteIntent.ConfirmCondition, WriteIntent.Post, WriteIntent.Photo, WriteIntent.TypedPost, WriteIntent.AddLink -> true
         }
     }
 
@@ -407,8 +412,10 @@ class WriteController(
         target: WriteTarget,
         intent: WriteIntent,
         tagLabel: String? = null,
+        confirmPostUri: String? = null,
+        confirmLabel: String? = null,
     ) {
-        mutableSignInFirst.value = SignInFirst(target, intent, tagLabel)
+        mutableSignInFirst.value = SignInFirst(target, intent, tagLabel, confirmPostUri, confirmLabel)
     }
 
     /** Marks [placeUri] to open its inline tag field when the place page is shown after sign-in. */
@@ -539,6 +546,66 @@ class WriteController(
     ) = enqueue {
         if (add(target, WriteOp.DeleteTypedPost(target.uri, uri))) send()
     }
+
+    /**
+     * Toggles the signed-in user's `still-there` or `gone` social tag on condition post [postUri],
+     * clearing the opposite confirmation first when switching sides.
+     */
+    fun toggleConditionConfirmation(
+        target: WriteTarget,
+        postUri: String,
+        label: String,
+        fallbackMine: Set<String> = emptySet(),
+        toggle: Boolean = true,
+    ): Unit =
+        enqueue {
+            val canonical = canonicalConfirmPostUri(postUri)
+            if (!isMapsTypedPostUri(canonical) || !isConfirmTagLabel(label)) return@enqueue
+            val currentOwn = own.value
+            val current =
+                if (currentOwn.known) {
+                    currentOwn.postTags
+                        .filter { canonicalConfirmPostUri(it.postUri) == canonical }
+                        .map { it.label }
+                        .toSet()
+                } else {
+                    fallbackMine
+                }
+            if (toggle && label in current) {
+                if (!add(target, WriteOp.PostTag(target.uri, canonical, label, remove = true))) return@enqueue
+                send()
+                tell(
+                    WriteMessage("Removed your confirmation.", "Undo") {
+                        enqueue {
+                            if (add(target, WriteOp.PostTag(target.uri, canonical, label, remove = false))) send()
+                        }
+                    },
+                )
+            } else {
+                val other = if (label == STILL_THERE_TAG) GONE_TAG else STILL_THERE_TAG
+                val hadOther = other in current
+                if (hadOther && !add(target, WriteOp.PostTag(target.uri, canonical, other, remove = true))) return@enqueue
+                if (!add(target, WriteOp.PostTag(target.uri, canonical, label, remove = false))) return@enqueue
+                val firstPublic = markPublicWritesExplainedNow()
+                send()
+                val baseText = if (label == STILL_THERE_TAG) "Confirmed “Still there”." else "Reported “Gone”."
+                val text =
+                    if (firstPublic) {
+                        "$baseText Public: anyone can read it and see that it is yours."
+                    } else {
+                        baseText
+                    }
+                tell(
+                    WriteMessage(text, "Undo") {
+                        enqueue {
+                            add(target, WriteOp.PostTag(target.uri, canonical, label, remove = true))
+                            if (hadOther) add(target, WriteOp.PostTag(target.uri, canonical, other, remove = false))
+                            send()
+                        }
+                    },
+                )
+            }
+        }
 
     /**
      * Edits the user's public `note` or `image` [post] about the place (writing a new post version on
@@ -1834,6 +1901,10 @@ class WriteController(
                 core.untag(op.place, op.label)
             }
 
+            is WriteOp.PostTag -> {
+                if (op.remove) core.untag(op.postUri, op.label) else core.tag(op.postUri, op.label)
+            }
+
             is WriteOp.Post -> {
                 core.put(op.path, op.json)
                 op.uri
@@ -2044,6 +2115,25 @@ class WriteController(
                 val place = normalize(op.place)
                 updateAccount { cached ->
                     cached.copy(tags = cached.tags.filterNot { normalize(it.place) == place && it.label == op.label })
+                }
+            }
+
+            is WriteOp.PostTag -> {
+                val canonical = canonicalConfirmPostUri(op.postUri)
+                if (op.remove) {
+                    updateAccount { cached ->
+                        cached.copy(
+                            postTags = cached.postTags.filterNot { canonicalConfirmPostUri(it.place) == canonical && it.label == op.label },
+                        )
+                    }
+                } else {
+                    val tag = result as? CachedTag
+                    if (tag != null) {
+                        val normalizedTag = tag.copy(place = canonicalConfirmPostUri(tag.place))
+                        updateAccount { cached ->
+                            cached.copy(postTags = listOf(normalizedTag) + cached.postTags.filterNot { it.path == normalizedTag.path })
+                        }
+                    }
                 }
             }
 
@@ -2724,6 +2814,10 @@ internal fun failedText(
 
             is WriteOp.Untag -> {
                 "remove the tag “${op.label}”"
+            }
+
+            is WriteOp.PostTag -> {
+                if (op.remove) "remove your confirmation" else "confirm this condition"
             }
 
             is WriteOp.Post -> {

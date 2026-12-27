@@ -12,6 +12,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import to.pubky.maps.account.CoreFailure
+import to.pubky.maps.place.FollowedConfirmations
+import to.pubky.maps.place.PlacePerson
+import to.pubky.maps.place.ViewTag
+import to.pubky.maps.place.mergePeople
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.write.TypedKind
 import kotlin.time.Duration
@@ -25,6 +29,10 @@ data class NexusTypedState(
     val links: Set<String>,
     val posts: List<TypedPostView> = emptyList(),
     val counts: TypedCounts = emptyMap(),
+    val postTags: Map<String, List<ViewTag>> = emptyMap(),
+    val followedTags: Map<String, List<ViewTag>> = emptyMap(),
+    val people: Map<String, PlacePerson> = emptyMap(),
+    val viewer: String? = null,
     val loading: Boolean = true,
     /** No server of the Experimental Nexus list answered. */
     val unreachable: Boolean = false,
@@ -50,6 +58,8 @@ class PlaceTypedPosts(
     private val maxReads: Int = 30,
     private val parallel: Int = 4,
     private val budget: Duration = 20.seconds,
+    private val followedConfirmations: (suspend (viewer: String, postUris: Set<String>) -> SourceAnswer<FollowedConfirmations>)? = null,
+    private val peopleLoader: (suspend (ids: List<String>, viewer: String?) -> SourceAnswer<List<PlacePerson>>)? = null,
 ) {
     private val mutableState = MutableStateFlow<NexusTypedState?>(null)
     val state: StateFlow<NexusTypedState?> = mutableState.asStateFlow()
@@ -58,37 +68,50 @@ class PlaceTypedPosts(
 
     /** The links last asked for, as given: a page whose links did not change is not read again. */
     private var opened: List<String>? = null
+    private var openedViewer: String? = null
+    private var checkedConfirmUris: Set<String> = emptySet()
 
     /**
      * Reads the place whose links are [links] (the first one is the place's own link). [known]: the
-     * addresses already read (the app index's), which are not read again.
+     * addresses already read (the app index's), which are not read again. [confirmUris]: condition
+     * post URIs already in the app index or the user's own posts so their `still-there` / `gone`
+     * confirmations are read too.
      */
     fun open(
         links: List<String>,
         known: Set<String>,
+        confirmUris: Set<String> = emptySet(),
+        viewer: String? = null,
     ) {
         val asked = links.distinct().take(maxLinks)
         if (!enabled() || asked.isEmpty()) {
             close()
             return
         }
-        if (opened == asked && state.value != null) return
+        val canonicalConfirm = confirmUris.map(::canonicalConfirmPostUri).toSet()
+        if (opened == asked && openedViewer == viewer && canonicalConfirm.all { it in checkedConfirmUris } && state.value != null) return
         job?.cancel()
         opened = asked
-        mutableState.value = NexusTypedState(asked.toSet())
-        job = scope.launch { load(asked, known) }
+        openedViewer = viewer
+        checkedConfirmUris = canonicalConfirm
+        mutableState.value = NexusTypedState(asked.toSet(), viewer = viewer)
+        job = scope.launch { load(asked, known, canonicalConfirm, viewer) }
     }
 
     fun close() {
         job?.cancel()
         job = null
         opened = null
+        openedViewer = null
+        checkedConfirmUris = emptySet()
         mutableState.value = null
     }
 
     private suspend fun load(
         given: List<String>,
         known: Set<String>,
+        confirmUris: Set<String>,
+        viewer: String?,
     ) {
         val core =
             try {
@@ -103,6 +126,9 @@ class PlaceTypedPosts(
         val counts = mutableMapOf<TypedKind, Int>()
         var answered = false
         var read: List<TypedPostView> = emptyList()
+        var postTags: Map<String, List<ViewTag>> = emptyMap()
+        var followedTags: Map<String, List<ViewTag>> = emptyMap()
+        var people: Map<String, PlacePerson> = emptyMap()
         withTimeoutOrNull(budget) {
             val answers =
                 coroutineScope {
@@ -118,7 +144,7 @@ class PlaceTypedPosts(
                     linkCounts.value.forEach { (kind, count) -> counts[kind] = (counts[kind] ?: 0) + count }
                 }
             }
-            publish(given, read, counts, loading = true, answered)
+            publish(given, read, counts, postTags, followedTags, people, loading = true, answered)
             val toRead =
                 listed
                     .filter { it.kind != null && it.uri !in known }
@@ -128,23 +154,74 @@ class PlaceTypedPosts(
             if (core != null) {
                 for (chunk in toRead.chunked(parallel)) {
                     read = read + readChunk(core, chunk, links.toSet())
-                    publish(given, read, counts, loading = true, answered)
+                    publish(given, read, counts, postTags, followedTags, people, loading = true, answered)
+                }
+            }
+            val tagUris =
+                (
+                    read.filter { it.content is TypedContent.Condition }.map { it.uri } +
+                        confirmUris +
+                        listed.filter { it.kind == TypedKind.Condition }.map { it.uri }
+                ).map(::canonicalConfirmPostUri)
+                    .distinct()
+                    .take(maxReads)
+            if (tagUris.isNotEmpty()) {
+                val nexusViews = nexus.postTags(tagUris, viewer)
+                if (nexusViews is SourceAnswer.Answered) {
+                    postTags =
+                        nexusViews.value.associate { view ->
+                            canonicalConfirmPostUri(view.uri) to view.tags.filter { it.label in CONFIRM_TAG_LABELS }
+                        }
+                }
+                val hasNexusConfirmations = postTags.values.any { tags -> tags.any { it.count > 0 } }
+                if ((!hasNexusConfirmations || nexusViews !is SourceAnswer.Answered) &&
+                    viewer != null &&
+                    followedConfirmations != null
+                ) {
+                    val direct = (followedConfirmations(viewer, tagUris.toSet()) as? SourceAnswer.Answered)?.value
+                    if (direct != null) {
+                        followedTags = direct.byPost
+                        people = mergePeople(people, direct.people)
+                    }
+                }
+                val taggerIds =
+                    (postTags.values.flatten() + followedTags.values.flatten())
+                        .flatMap { it.taggers }
+                        .distinct()
+                        .filter { it != viewer && it !in people }
+                if (taggerIds.isNotEmpty() && peopleLoader != null) {
+                    val loadedPeople = (peopleLoader(taggerIds, viewer) as? SourceAnswer.Answered)?.value
+                    if (loadedPeople != null) {
+                        people = mergePeople(people, loadedPeople.associateBy { it.id })
+                    }
                 }
             }
         }
-        publish(given, read, counts, loading = false, answered)
+        publish(given, read, counts, postTags, followedTags, people, loading = false, answered)
     }
 
     private fun publish(
         given: List<String>,
         posts: List<TypedPostView>,
         counts: Map<TypedKind, Int>,
+        postTags: Map<String, List<ViewTag>>,
+        followedTags: Map<String, List<ViewTag>>,
+        people: Map<String, PlacePerson>,
         loading: Boolean,
         answered: Boolean,
     ) {
         val current = state.value
         if (current?.links != given.toSet()) return
-        mutableState.value = current.copy(posts = posts, counts = counts.toMap(), loading = loading, unreachable = !loading && !answered)
+        mutableState.value =
+            current.copy(
+                posts = posts,
+                counts = counts.toMap(),
+                postTags = postTags,
+                followedTags = followedTags,
+                people = people,
+                loading = loading,
+                unreachable = !loading && !answered,
+            )
     }
 
     private suspend fun readChunk(

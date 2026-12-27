@@ -1,0 +1,8 @@
+-- Version 13: cache the user's still-there and gone confirmation tags on maps typed posts.
+
+CREATE TABLE post_tag (
+    path TEXT NOT NULL PRIMARY KEY,
+    post_uri TEXT NOT NULL,
+    label TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);

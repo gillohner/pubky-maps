@@ -1,6 +1,8 @@
 package to.pubky.maps.typed
 
+import to.pubky.maps.place.ViewTag
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.OwnPostTag
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedKind
 import to.pubky.maps.write.factLinkTitle
@@ -15,6 +17,9 @@ data class ConditionLine(
     val at: Long,
     val expiresAt: Long,
     val current: Boolean,
+    /** Versionless address of the condition post (`pubky://<author>/pub/maps/v1/posts/<id>`). */
+    val postUri: String = "",
+    val confirmations: ConditionConfirmations = ConditionConfirmations(),
 )
 
 /** "Paid with Bitcoin here": the newest payment ([accepted], [methods], [at]) and how many posts say so. */
@@ -85,6 +90,12 @@ fun summarize(
     posts: List<TypedPostView>,
     now: Long,
     counts: TypedCounts = emptyMap(),
+    confirmationsByPost: Map<String, List<ViewTag>> = emptyMap(),
+    followedByPost: Map<String, List<ViewTag>> = emptyMap(),
+    ownPostTags: List<OwnPostTag>? = null,
+    ownKnown: Boolean = ownPostTags != null,
+    removedPostTags: Set<Pair<String, String>> = emptySet(),
+    follows: Set<String> = emptySet(),
     viewer: String? = null,
 ): TypedSummary {
     val newest = posts.sortedByDescending { it.createdAt }
@@ -92,8 +103,30 @@ fun summarize(
         newest
             .mapNotNull { post -> (post.content as? TypedContent.Condition)?.let { post to it } }
             .distinctBy { (_, c) -> c.about }
-            .map { (post, c) -> ConditionLine(c.about, c.state, c.note, post.createdAt, c.expiresAt, current = c.expiresAt > now) }
-            .sortedWith(compareByDescending<ConditionLine> { it.current }.thenByDescending { it.at })
+            .map { (post, c) ->
+                val canonical = canonicalConfirmPostUri(post.uri)
+                val confirmations =
+                    mergeConditionConfirmations(
+                        postUri = canonical,
+                        nexusTags = confirmationsByPost[canonical].orEmpty(),
+                        followedTags = followedByPost[canonical].orEmpty(),
+                        ownPostTags = ownPostTags,
+                        ownKnown = ownKnown,
+                        removedPostTags = removedPostTags,
+                        follows = follows,
+                        viewer = viewer,
+                    )
+                ConditionLine(
+                    about = c.about,
+                    state = c.state,
+                    note = c.note,
+                    at = post.createdAt,
+                    expiresAt = c.expiresAt,
+                    current = c.expiresAt > now,
+                    postUri = canonical,
+                    confirmations = confirmations,
+                )
+            }.sortedWith(compareByDescending<ConditionLine> { it.current }.thenByDescending { it.at })
     val paidPosts = newest.mapNotNull { it.content as? TypedContent.Paid }
     val paid =
         paidPosts.maxByOrNull { it.at }?.let { latest ->

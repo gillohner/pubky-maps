@@ -1065,6 +1065,19 @@ mod tests {
     }
 
     #[test]
+    fn tag_accepts_typed_post_confirmations() {
+        let post_uri = format!("pubky://{AUTHOR}/pub/maps/v1/posts/0034GTJ9NFM00");
+        for label in ["still-there", "gone"] {
+            let built = build_tag(AUTHOR.into(), post_uri.clone(), label.into()).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&built.json).unwrap();
+            assert_eq!(json["uri"], post_uri);
+            assert_eq!(json["label"], label);
+            <PubkySocialTag as Validatable>::try_from(built.json.as_bytes(), &built.id, &PUB_CTX)
+                .unwrap();
+        }
+    }
+
+    #[test]
     fn tag_rejects_bad_labels_and_places() {
         for label in ["", "two words", "a:b", "a,b", "abcdefghijklmnopqrstu"] {
             assert!(

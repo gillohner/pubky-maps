@@ -1,16 +1,24 @@
 package to.pubky.maps.typed
 
 import io.ktor.client.HttpClient
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.place.ResourceView
+import to.pubky.maps.place.parseNexusResourceViews
+import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.getSearchText
+import to.pubky.maps.search.postSearchText
 import to.pubky.maps.write.TypedKind
 
 /**
@@ -39,6 +47,12 @@ interface TypedNexus {
 
     /** How many typed posts of each kind are about the place link [uri]. */
     suspend fun counts(uri: String): SourceAnswer<TypedCounts>
+
+    /** Social tag views (`still-there`, `gone`) for typed post [uris] via Nexus `by_ids`. */
+    suspend fun postTags(
+        uris: List<String>,
+        viewer: String?,
+    ): SourceAnswer<List<ResourceView>> = SourceAnswer.Answered(emptyList(), "none")
 }
 
 /**
@@ -79,13 +93,54 @@ class HttpTypedNexus(
             parseNexusTypedCounts(get(url))
         }
 
+    override suspend fun postTags(
+        uris: List<String>,
+        viewer: String?,
+    ): SourceAnswer<List<ResourceView>> {
+        val batch = uris.distinct().take(BATCH)
+        if (batch.isEmpty()) return SourceAnswer.Answered(emptyList(), "none")
+        return fallback.first(servers()) { server ->
+            val url =
+                URLBuilder(server)
+                    .apply {
+                        appendPathSegments("v1", "stream", "resources", "by_ids")
+                        parameters.append("limit_tags", TAGS_PER_POST.toString())
+                        parameters.append("limit_taggers", TAGGERS_PER_TAG.toString())
+                    }.buildString()
+            val body =
+                JsonObject(
+                    buildMap {
+                        put("uris", JsonArray(batch.map(::JsonPrimitive)))
+                        if (viewer != null) put("viewer_id", JsonPrimitive(viewer))
+                    },
+                )
+            try {
+                parseNexusResourceViews(post(url, body.toString()))
+            } catch (e: SearchHttpException) {
+                if (e.status == HttpStatusCode.NotFound.value || e.status == HttpStatusCode.MethodNotAllowed.value) {
+                    emptyList()
+                } else {
+                    throw e
+                }
+            }
+        }
+    }
+
     private suspend fun get(url: String): String = client.getSearchText(url, ResponseLimits.SMALL_API_BYTES)
+
+    private suspend fun post(
+        url: String,
+        json: String,
+    ): String = client.postSearchText(url, json, ResponseLimits.SEARCH_AND_PLACE_BYTES)
 
     private companion object {
         const val NAMESPACE = "maps"
 
         /** The fork's largest page. */
         const val MAX_PAGE = 100
+        const val BATCH = 100
+        const val TAGS_PER_POST = 20
+        const val TAGGERS_PER_TAG = 20
     }
 }
 

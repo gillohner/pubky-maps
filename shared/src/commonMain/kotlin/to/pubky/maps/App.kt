@@ -1248,7 +1248,7 @@ fun AppNavigation(
                         ListRoute(writes.controller, settings, target, page, signedIn, onClose = back)
                     }
 
-                    WriteIntent.Save, WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo, null -> {
+                    WriteIntent.Save, WriteIntent.Tag, WriteIntent.ConfirmCondition, WriteIntent.Post, WriteIntent.Photo, null -> {
                         PopInvalidDestination(navController, entry)
                     }
                 }
@@ -1630,6 +1630,14 @@ internal fun resumeWriteAfterSignIn(
                 controller.tag(waiting.target, label)
             } else {
                 controller.requestInlineTag(waiting.target.uri)
+            }
+        }
+
+        WriteIntent.ConfirmCondition -> {
+            val postUri = waiting.confirmPostUri
+            val label = waiting.confirmLabel
+            if (postUri != null && label != null) {
+                controller.toggleConditionConfirmation(waiting.target, postUri, label, toggle = false)
             }
         }
 

@@ -341,7 +341,20 @@ fun androidPlaceServices(
         foraging = foraging,
         foragingForests = foragingForests,
         foragingFinds = foragingFinds,
-        typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
+        typed =
+            typed?.let {
+                androidTypedServices(
+                    context = context,
+                    main = main,
+                    core = it.core,
+                    account = it.account,
+                    deleted = it.deleted,
+                    settings = settings,
+                    client = client,
+                    followed = followed,
+                    people = data::people,
+                )
+            },
         findOverturePlace = findOverturePlace,
     )
 }

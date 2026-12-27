@@ -1,7 +1,9 @@
 package to.pubky.maps.typed
 
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.OwnPostTag
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.conditionLifetimeDays
@@ -65,6 +67,9 @@ data class TypedPlaceUi(
     val onDelete: (uri: String) -> Unit,
     /** The signed-in viewer's pubky id used when summarizing [summary], or null when signed out. */
     val viewer: String? = null,
+    val people: Map<String, PlacePerson> = emptyMap(),
+    val follows: Set<String> = emptySet(),
+    val onConfirmCondition: ((postUri: String, label: String, currentMine: Set<String>) -> Unit)? = null,
 )
 
 /**
@@ -82,6 +87,11 @@ fun typedPlaceUi(
     viewer: String?,
     now: Long,
     canDelete: Boolean = true,
+    follows: Set<String> = emptySet(),
+    ownPostTags: List<OwnPostTag>? = null,
+    ownKnown: Boolean = ownPostTags != null,
+    removedPostTags: Set<Pair<String, String>> = emptySet(),
+    onConfirmCondition: ((postUri: String, label: String, currentMine: Set<String>) -> Unit)? = null,
     onDelete: (uri: String) -> Unit,
 ): TypedPlaceUi {
     val fromNexus = nexus?.takeIf { state -> state.links.any { normalize(it) in links } }
@@ -93,13 +103,28 @@ fun typedPlaceUi(
             deleted = deleted,
         )
     return TypedPlaceUi(
-        summary = summarize(posts, now, fromNexus?.counts.orEmpty(), viewer = viewer),
+        summary =
+            summarize(
+                posts = posts,
+                now = now,
+                counts = fromNexus?.counts.orEmpty(),
+                confirmationsByPost = fromNexus?.postTags.orEmpty(),
+                followedByPost = fromNexus?.followedTags.orEmpty(),
+                ownPostTags = ownPostTags,
+                ownKnown = ownKnown,
+                removedPostTags = removedPostTags,
+                follows = follows,
+                viewer = viewer,
+            ),
         mine = if (viewer == null) emptyList() else posts.filter { it.author == viewer },
         loading = fromNexus?.loading == true,
         unreachable = fromNexus?.unreachable == true,
         canDelete = canDelete,
         onDelete = onDelete,
         viewer = viewer,
+        people = fromNexus?.people.orEmpty(),
+        follows = follows,
+        onConfirmCondition = onConfirmCondition,
     )
 }
 
