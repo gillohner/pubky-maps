@@ -12,11 +12,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
@@ -33,8 +37,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import org.maplibre.compose.expressions.ast.Expression
 import org.maplibre.compose.expressions.dsl.asNumber
-import org.maplibre.compose.expressions.dsl.asString
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.eq
 import org.maplibre.compose.expressions.dsl.feature
@@ -43,11 +47,15 @@ import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.expressions.dsl.interpolate
 import org.maplibre.compose.expressions.dsl.linear
 import org.maplibre.compose.expressions.dsl.span
+import org.maplibre.compose.expressions.dsl.textOffset
 import org.maplibre.compose.expressions.dsl.zoom
 import org.maplibre.compose.expressions.value.BooleanValue
 import org.maplibre.compose.expressions.value.ColorValue
+import org.maplibre.compose.expressions.value.FormattedValue
 import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.LineJoin
+import org.maplibre.compose.expressions.value.StringValue
+import org.maplibre.compose.expressions.value.SymbolAnchor
 import org.maplibre.compose.expressions.value.SymbolPlacement
 import org.maplibre.compose.expressions.value.TextRotationAlignment
 import org.maplibre.compose.interaction.ClickEvent
@@ -93,7 +101,6 @@ import to.pubky.maps.routing.lightenForDarkSurface
 import to.pubky.maps.routing.parseRgbHexColor
 import to.pubky.maps.routing.toHexRgb
 import to.pubky.maps.search.distanceMeters
-import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.MapColors
@@ -124,9 +131,29 @@ internal const val TRANSIT_TILE_URL_TEMPLATE = "${REGIONS_ORIGIN}transit/{z}/{x}
 
 private val StationBadgeSize = DpSize(18.dp, 18.dp)
 private val TramBadgeSize = DpSize(14.dp, 14.dp)
+private val BusDotSize = DpSize(12.dp, 12.dp)
+private const val BUS_DOT_CIRCLE = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z"
+private const val STATION_NAME_MIN_ZOOM = 13
+private const val TRAM_NAME_MIN_ZOOM = 14
+private const val BUS_NAME_MIN_ZOOM = 15
 private val STOP_TAP_SLOP = 12.dp
 private val ROUTE_TAP_SLOP = 16.dp
 private val TRANSIT_STOP_CLICK_PROPERTY = "osm_id"
+
+private fun busStopDotIcon(): ImageVector =
+    ImageVector
+        .Builder(
+            name = "TransitBusStop",
+            defaultWidth = BusDotSize.width,
+            defaultHeight = BusDotSize.height,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).addPath(
+            PathParser().parsePathString(BUS_DOT_CIRCLE).toNodes(),
+            fill = SolidColor(Color.White),
+            stroke = SolidColor(MapColors.TransitBus),
+            strokeLineWidth = 4f,
+        ).build()
 
 private val json = Json { ignoreUnknownKeys = true }
 
@@ -399,7 +426,12 @@ internal fun parseTransitStopFeature(
     val props = properties ?: return null
     val osmIdNum = (props[TRANSIT_STOP_CLICK_PROPERTY] as? JsonPrimitive)?.longOrNull ?: return null
     val osmTypeNum = (props["osm_type"] as? JsonPrimitive)?.intOrNull ?: 0
-    val osmType = if (osmTypeNum == 1) OsmType.Way else OsmType.Node
+    val osmType =
+        when (osmTypeNum) {
+            1 -> OsmType.Way
+            2 -> OsmType.Relation
+            else -> OsmType.Node
+        }
     val name = (props["name"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     val modeRaw = (props["mode"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "bus"
     val rank = (props["rank"] as? JsonPrimitive)?.intOrNull ?: 3
@@ -672,13 +704,38 @@ fun TransitVectorMapLayers(
                 expr("match", expr("get", "mode"), JsonArray(listOf("bus", "trolleybus").map(::JsonPrimitive)), true, false),
             )
         }
-    val ferryFilter = remember { feature["mode"].asString() eq const("ferry") }
+    val ferryFilter =
+        remember {
+            expressionOf<BooleanValue>(expr("==", expr("get", "mode"), "ferry"))
+        }
     val railFilter =
         remember {
             expressionOf<BooleanValue>(
                 expr(
                     "!",
                     expr("match", expr("get", "mode"), JsonArray(listOf("bus", "trolleybus", "ferry").map(::JsonPrimitive)), true, false),
+                ),
+            )
+        }
+    val refLabelFilter =
+        remember {
+            expressionOf<BooleanValue>(
+                expr(
+                    "case",
+                    expr("==", expr("get", "mode"), "ferry"),
+                    expr("all", expr("has", "name"), expr("!=", expr("get", "name"), "")),
+                    expr("has", "ref"),
+                ),
+            )
+        }
+    val refLabelText =
+        remember {
+            expressionOf<StringValue>(
+                expr(
+                    "case",
+                    expr("==", expr("get", "mode"), "ferry"),
+                    expr("coalesce", expr("get", "name"), ""),
+                    expr("coalesce", expr("get", "ref"), ""),
                 ),
             )
         }
@@ -694,6 +751,25 @@ fun TransitVectorMapLayers(
                 circleGlyphBadge("TransitTramStop", MapColors.TransitSubway, Color.White, TRAM_GLYPH, size = TramBadgeSize.width)
             },
         )
+    val busDotPainter = rememberVectorPainter(remember { busStopDotIcon() })
+    val stopNameColor =
+        when {
+            satellite -> MapColors.SatelliteLabel
+            dark -> MapColors.StationNameDark
+            else -> MapColors.StationNameLight
+        }
+    val stopHaloColor =
+        when {
+            satellite -> MapColors.SatelliteLabelHalo
+            dark -> MapColors.PoiNameHaloDark
+            else -> MapColors.NameHaloLight
+        }
+    val stopHaloWidth = if (satellite) 1.5.dp else 1.dp
+    val stopFontStack = font ?: listOf("Noto Sans Regular")
+    val hasFont = font != null
+    val stationTextField = remember(hasFont) { stopNameTextField(STATION_NAME_MIN_ZOOM, hasFont) }
+    val tramTextField = remember(hasFont) { stopNameTextField(TRAM_NAME_MIN_ZOOM, hasFont) }
+    val busTextField = remember(hasFont) { stopNameTextField(BUS_NAME_MIN_ZOOM, hasFont) }
 
     key(transitReloadToken) {
         val source =
@@ -777,14 +853,15 @@ fun TransitVectorMapLayers(
                 cap = const(LineCap.Round),
                 join = const(LineJoin.Round),
             )
-            // Upright line numbers along corridors (never rotated upside down when turning the map).
+            // Upright line numbers along corridors (never rotated upside down when turning the map);
+            // ferry lines show their name (if any) instead of timetable numbers.
             SymbolLayer(
                 id = TRANSIT_VECTOR_REF_LABELS_ID,
                 source = source,
                 sourceLayer = TRANSIT_ROUTES_SOURCE_LAYER,
                 minZoom = 12f,
-                filter = feature.has("ref"),
-                textField = format(span(if (font != null) feature["ref"].asString(const("")) else const(""))),
+                filter = refLabelFilter,
+                textField = format(span(if (font != null) refLabelText else const(""))),
                 textFont = const(font ?: listOf("Noto Sans Regular")),
                 textSize = interpolate(linear(), zoom(), 12 to const(10.sp), 15 to const(12.sp)),
                 textRotationAlignment = const(TextRotationAlignment.Viewport),
@@ -814,17 +891,29 @@ fun TransitVectorMapLayers(
                     ClickResult.Pass
                 }
             }
-            CircleLayer(
+            SymbolLayer(
                 id = TRANSIT_VECTOR_STOPS_3_ID,
                 source = source,
                 sourceLayer = TRANSIT_STOPS_SOURCE_LAYER,
                 minZoom = 13f,
                 filter = feature["rank"].asNumber() eq const(3),
-                radius = interpolate(linear(), zoom(), 13 to const(3.5.dp), 16 to const(5.dp)),
-                color = const(Color.White),
-                strokeColor = const(MapColors.TransitBus),
-                strokeWidth = const(2.dp),
-                hitPadding = 8.dp,
+                iconImage = image(busDotPainter, BusDotSize),
+                sortKey = feature["rank"].asNumber(),
+                iconAllowOverlap = const(false),
+                iconIgnorePlacement = const(false),
+                textField = busTextField,
+                textFont = const(stopFontStack),
+                textSize = const(11.sp),
+                textMaxWidth = const(9.em),
+                textColor = const(stopNameColor),
+                textHaloColor = const(stopHaloColor),
+                textHaloWidth = const(stopHaloWidth),
+                textHaloBlur = const(0.5.dp),
+                textAnchor = const(SymbolAnchor.Top),
+                textOffset = textOffset(0.em, 0.65.em),
+                textOptional = const(true),
+                textAllowOverlap = const(false),
+                textIgnorePlacement = const(false),
                 onClick = stopClick,
             )
             SymbolLayer(
@@ -837,6 +926,19 @@ fun TransitVectorMapLayers(
                 sortKey = feature["rank"].asNumber(),
                 iconAllowOverlap = const(false),
                 iconIgnorePlacement = const(false),
+                textField = tramTextField,
+                textFont = const(stopFontStack),
+                textSize = const(11.sp),
+                textMaxWidth = const(9.em),
+                textColor = const(stopNameColor),
+                textHaloColor = const(stopHaloColor),
+                textHaloWidth = const(stopHaloWidth),
+                textHaloBlur = const(0.5.dp),
+                textAnchor = const(SymbolAnchor.Top),
+                textOffset = textOffset(0.em, 0.75.em),
+                textOptional = const(true),
+                textAllowOverlap = const(false),
+                textIgnorePlacement = const(false),
                 onClick = stopClick,
             )
             SymbolLayer(
@@ -849,6 +951,19 @@ fun TransitVectorMapLayers(
                 sortKey = feature["rank"].asNumber(),
                 iconAllowOverlap = const(false),
                 iconIgnorePlacement = const(false),
+                textField = stationTextField,
+                textFont = const(stopFontStack),
+                textSize = const(12.sp),
+                textMaxWidth = const(9.em),
+                textColor = const(stopNameColor),
+                textHaloColor = const(stopHaloColor),
+                textHaloWidth = const(stopHaloWidth),
+                textHaloBlur = const(0.5.dp),
+                textAnchor = const(SymbolAnchor.Left),
+                textOffset = textOffset(0.9.em, 0.em),
+                textOptional = const(true),
+                textAllowOverlap = const(false),
+                textIgnorePlacement = const(false),
                 onClick = stopClick,
             )
         }
@@ -941,7 +1056,26 @@ private fun TransitAnchor(
     }
 }
 
-/** Returns the tapped transit stop place under [offset], matching the base map's OSM element when present. */
+internal fun stopNameTextFieldExpr(minLabelZoom: Int): JsonArray =
+    expr(
+        "step",
+        expr("zoom"),
+        "",
+        minLabelZoom,
+        expr("coalesce", expr("get", "name"), ""),
+    )
+
+internal fun stopNameTextField(
+    minLabelZoom: Int,
+    hasFont: Boolean,
+): Expression<FormattedValue> =
+    if (!hasFont) {
+        format(span(const("")))
+    } else {
+        expressionOf(stopNameTextFieldExpr(minLabelZoom))
+    }
+
+/** Returns the tapped transit stop place under [offset], opening directly as the file's OSM element. */
 internal suspend fun MapState.transitStopAt(offset: DpOffset): PlaceRef? {
     val area = DpRect(offset.x - STOP_TAP_SLOP, offset.y - STOP_TAP_SLOP, offset.x + STOP_TAP_SLOP, offset.y + STOP_TAP_SLOP)
     val stopLayers =
@@ -957,141 +1091,10 @@ internal suspend fun MapState.transitStopAt(offset: DpOffset): PlaceRef? {
         } catch (_: Exception) {
             return null
         }
-    val stop =
-        features.firstNotNullOfOrNull { feat ->
-            val pt = (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) } ?: return@firstNotNullOfOrNull null
-            parseTransitStopFeature(feat.properties, pt)
-        } ?: return null
-    return resolveTransitStopPlace(stop)
-}
-
-/**
- * Resolves [stop] to the OSM element used by the base map's POI layers (`poi` / `pois` /
- * `public_transport`) when a matching transit POI sits within 200 m, so tags, posts and bookmarks
- * land on the same place whether opened from the transit layer, base map or search.
- */
-internal suspend fun MapState.resolveTransitStopPlace(
-    stop: TransitVectorStop,
-    workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
-): PlaceRef {
-    val poiSources =
-        style.layers
-            .filter { isTappablePoiLayer(it.id, it.sourceLayer) }
-            .mapNotNull { it.source }
-            .distinct()
-    if (poiSources.isEmpty()) return stop.toPlaceRef()
-    val baseFeatures =
-        poiSources.flatMap { sourceId ->
-            val handle = style.sources[sourceId] as? VectorTileSourceHandle ?: return@flatMap emptyList()
-            try {
-                handle.querySourceFeatures(PoiSourceLayers)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
-    if (baseFeatures.isEmpty()) return stop.toPlaceRef()
-    return withContext(workerDispatcher) {
-        resolveBaseTransitStop(stop, baseFeatures)
+    return features.firstNotNullOfOrNull { feat ->
+        val pt = (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) } ?: return@firstNotNullOfOrNull null
+        transitStopPlaceOf(feat.properties, pt)
     }
-}
-
-private const val BASE_STOP_MATCH_METERS = 200.0
-private val TRANSIT_BASE_CLASSES = setOf("railway", "bus", "ferry", "public_transport", "entrance")
-private val TRANSIT_BASE_SUBCLASSES =
-    setOf("station", "halt", "tram_stop", "bus_stop", "bus_station", "subway", "ferry_terminal", "platform")
-
-internal fun isTransitBasePoi(props: JsonObject?): Boolean {
-    if (props == null) return false
-    val cls = (props["class"] as? JsonPrimitive)?.contentOrNull?.lowercase()
-    val sub = ((props["subclass"] ?: props["kind"]) as? JsonPrimitive)?.contentOrNull?.lowercase()
-    if (cls in TRANSIT_BASE_CLASSES || sub in TRANSIT_BASE_SUBCLASSES) return true
-    return props.containsKey("railway") || props.containsKey("public_transport") ||
-        (props["highway"] as? JsonPrimitive)?.contentOrNull?.equals("bus_stop", ignoreCase = true) == true
-}
-
-private fun isModeCompatibleBasePoi(
-    stopMode: TransitLegMode,
-    props: JsonObject?,
-): Boolean {
-    if (props == null) return false
-    val cls = (props["class"] as? JsonPrimitive)?.contentOrNull?.lowercase()
-    val sub = ((props["subclass"] ?: props["kind"]) as? JsonPrimitive)?.contentOrNull?.lowercase()
-    val railwayTag = (props["railway"] as? JsonPrimitive)?.contentOrNull?.lowercase()
-    val stationTag = (props["station"] as? JsonPrimitive)?.contentOrNull?.lowercase()
-    return when (stopMode) {
-        TransitLegMode.Bus -> {
-            cls == "bus" || sub == "bus_stop" || sub == "bus_station" ||
-                (props["highway"] as? JsonPrimitive)?.contentOrNull == "bus_stop"
-        }
-
-        TransitLegMode.Tram -> {
-            sub == "tram_stop" || railwayTag == "tram_stop"
-        }
-
-        TransitLegMode.Ferry -> {
-            cls == "ferry" || sub == "ferry_terminal" ||
-                (props["amenity"] as? JsonPrimitive)?.contentOrNull == "ferry_terminal"
-        }
-
-        TransitLegMode.Subway -> {
-            sub == "subway" || stationTag == "subway" ||
-                (props["subway"] as? JsonPrimitive)?.contentOrNull.equals("yes", ignoreCase = true)
-        }
-
-        else -> {
-            sub == "station" || sub == "halt" ||
-                (cls == "railway" && sub != "subway" && sub != "tram_stop") ||
-                (railwayTag in setOf("station", "halt") && stationTag != "subway")
-        }
-    }
-}
-
-internal fun resolveBaseTransitStop(
-    stop: TransitVectorStop,
-    baseFeatures: List<Feature<Geometry, JsonObject?>>,
-    maxDistanceMeters: Double = BASE_STOP_MATCH_METERS,
-): PlaceRef {
-    val targetName = normalizeForMatch(stop.name)
-    if (targetName.isEmpty()) return stop.toPlaceRef()
-    var bestOsmId: OsmId? = null
-    var bestTier = Int.MAX_VALUE
-    var bestRank = Int.MAX_VALUE
-    var bestExact = Int.MAX_VALUE
-    var bestDist = Double.MAX_VALUE
-    for (feat in baseFeatures) {
-        val pt = (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) } ?: continue
-        val props = feat.properties ?: continue
-        if (!isTransitBasePoi(props)) continue
-        val name =
-            ((props["name"] as? JsonPrimitive)?.contentOrNull ?: (props["name_int"] as? JsonPrimitive)?.contentOrNull)
-                ?.trim()
-                ?.ifEmpty { null }
-                ?: continue
-        if (normalizeForMatch(name) != targetName) continue
-        val dist = distanceMeters(stop.point, pt)
-        if (dist > maxDistanceMeters) continue
-        val tileId = feat.id?.contentOrNull?.toLongOrNull() ?: continue
-        val osmId = osmIdOfTileFeature(tileId) ?: continue
-        val tier = if (isModeCompatibleBasePoi(stop.mode, props)) 0 else 1
-        val rank = (props["rank"] as? JsonPrimitive)?.intOrNull ?: Int.MAX_VALUE
-        val exact = if (osmId == stop.osmId) 0 else 1
-        val better =
-            tier < bestTier ||
-                (tier == bestTier && rank < bestRank) ||
-                (tier == bestTier && rank == bestRank && exact < bestExact) ||
-                (tier == bestTier && rank == bestRank && exact == bestExact && dist < bestDist)
-        if (better) {
-            bestOsmId = osmId
-            bestTier = tier
-            bestRank = rank
-            bestExact = exact
-            bestDist = dist
-        }
-    }
-    val chosen = bestOsmId ?: return stop.toPlaceRef()
-    return stop.toPlaceRef().copy(uri = chosen.url, osm = chosen)
 }
 
 /** Returns the tapped transit line under [offset], if any. */

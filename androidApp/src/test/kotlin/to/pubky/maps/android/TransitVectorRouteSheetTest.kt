@@ -102,9 +102,8 @@ class TransitVectorRouteSheetTest {
             }
         }
 
-        compose.onNodeWithText("S-Bahn S2").assertIsDisplayed()
         compose.onNodeWithText("Zürich HB → Ziegelbrücke").assertIsDisplayed()
-        compose.onNodeWithText("2 stops in view · SBB CFF FFS").assertIsDisplayed()
+        compose.onNodeWithText("SBB CFF FFS · 2 stops in view").assertIsDisplayed()
 
         compose.onNode(hasText("IR 36") and hasClickAction()).performClick()
         assertEquals(listOf(202L), selectedCorridor)
@@ -115,6 +114,83 @@ class TransitVectorRouteSheetTest {
 
         compose.onNodeWithText("Open route on OpenStreetMap").performClick()
         assertEquals(listOf(101L), openedRelations)
+    }
+
+    @Test
+    fun deduplicatesOppositeDirectionsInCorridorSwitcherAndHidesNumericFerryBadge() {
+        val busWithDupDir =
+            TappedTransitRoute(
+                relId = 1L,
+                modeRaw = "bus",
+                mode = TransitLegMode.Bus,
+                ref = "1",
+                refs = listOf("1", "3", "6"),
+                colourHex = "#6A1B9A",
+                name = "Bus 1: Ebikon, Fildern => Obernau, Dorf",
+                from = "Ebikon, Fildern",
+                to = "Obernau, Dorf",
+                operatorName = "VBL",
+                corridorRoutes =
+                    listOf(
+                        CorridorTransitRoute(1L, "1", "Ebikon, Fildern", "Obernau, Dorf", "#6A1B9A"),
+                        CorridorTransitRoute(3L, "3", "Löwenplatz", "Coburg", "#1565C0"),
+                        CorridorTransitRoute(6L, "6", "Matthof", "Büttenen", "#2E7D32"),
+                        CorridorTransitRoute(2L, "1", "Obernau, Dorf", "Ebikon, Fildern", "#6A1B9A"),
+                    ),
+            )
+        val ferry =
+            TappedTransitRoute(
+                relId = 8054856L,
+                modeRaw = "ferry",
+                mode = TransitLegMode.Ferry,
+                ref = "3604",
+                refs = listOf("3604"),
+                colourHex = null,
+                name = "Spazier- und Stadtschiff Luzern-Meggenhorn",
+                from = null,
+                to = null,
+                operatorName = "SGV",
+                corridorRoutes =
+                    listOf(
+                        CorridorTransitRoute(8054856L, "3604", "Luzern", "Meggenhorn", null),
+                        CorridorTransitRoute(8054857L, "3600", "Luzern", "Flüelen", null),
+                    ),
+            )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                Column {
+                    TransitVectorRouteHeader(route = busWithDupDir, onBack = null, onClose = null)
+                    TransitVectorRouteBody(
+                        route = busWithDupDir,
+                        details = details,
+                        focusedStop = null,
+                        onSelectCorridorRoute = {},
+                        onFocusStop = {},
+                        onOpenStop = {},
+                        onOpenOsmRelation = {},
+                    )
+                    TransitVectorRouteHeader(route = ferry, onBack = null, onClose = null)
+                    TransitVectorRouteBody(
+                        route = ferry,
+                        details = details,
+                        focusedStop = null,
+                        onSelectCorridorRoute = {},
+                        onFocusStop = {},
+                        onOpenStop = {},
+                        onOpenOsmRelation = {},
+                    )
+                }
+            }
+        }
+        // "Ebikon, Fildern → Obernau, Dorf" appears once (not repeated under "Bus 1: ...").
+        compose.onNodeWithText("Ebikon, Fildern → Obernau, Dorf").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodes(hasText("Bus 1: Ebikon, Fildern => Obernau, Dorf")).fetchSemanticsNodes().size)
+        // Line 1 appears once in the header badge and once in the corridor switcher (2 total, not 3).
+        assertEquals(2, compose.onAllNodes(hasText("1")).fetchSemanticsNodes().size)
+        // Numeric ferry timetable refs "3604" and "3600" are hidden from header badge and corridor chips.
+        assertEquals(0, compose.onAllNodes(hasText("3604")).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodes(hasText("3600")).fetchSemanticsNodes().size)
+        compose.onNodeWithText("Spazier- und Stadtschiff Luzern-Meggenhorn").assertIsDisplayed()
     }
 
     @Test
@@ -145,7 +221,7 @@ class TransitVectorRouteSheetTest {
             }
         }
         compose.onNodeWithText("Loading stops…").assertIsDisplayed()
-        compose.onNodeWithText("1 stop in view · SBB CFF FFS").assertIsDisplayed()
+        compose.onNodeWithText("SBB CFF FFS · 1 stop in view").assertIsDisplayed()
     }
 
     @Test

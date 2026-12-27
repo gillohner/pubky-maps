@@ -136,9 +136,26 @@ class TransitVectorPinsTest {
         assertEquals(12, layers.getValue(TRANSIT_VECTOR_STOPS_2_ID).optInt("minzoom"))
         assertEquals(13, layers.getValue(TRANSIT_VECTOR_STOPS_3_ID).optInt("minzoom"))
 
-        val refLayout = layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID).getJSONObject("layout")
+        val refLayer = layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID)
+        val refLayout = refLayer.getJSONObject("layout")
         assertEquals("viewport", refLayout.getString("text-rotation-alignment"))
         assertEquals("line", refLayout.getString("symbol-placement"))
+        assertTrue(refLayer.getJSONArray("filter").toString().contains("ferry"))
+        assertTrue(refLayout.getJSONArray("text-field").toString().contains("name"))
+
+        // Stop layers carry names from base-map zooms (13 station, 14 tram, 15 bus) with textOptional=true.
+        for ((id, minNameZoom) in listOf(
+            TRANSIT_VECTOR_STOPS_1_ID to 13,
+            TRANSIT_VECTOR_STOPS_2_ID to 14,
+            TRANSIT_VECTOR_STOPS_3_ID to 15,
+        )) {
+            val stopLayer = layers.getValue(id)
+            assertEquals("symbol", stopLayer.getString("type"))
+            val layout = stopLayer.getJSONObject("layout")
+            assertTrue(layout.getBoolean("text-optional"))
+            val tf = layout.getJSONArray("text-field").toString()
+            assertTrue("$id missing step zoom $minNameZoom: $tf", tf.contains("step") && tf.contains(",$minNameZoom,"))
+        }
 
         val ferryPaint = layers.getValue(TRANSIT_VECTOR_FERRY_ID).getJSONObject("paint")
         assertTrue(ferryPaint.has("line-dasharray"))

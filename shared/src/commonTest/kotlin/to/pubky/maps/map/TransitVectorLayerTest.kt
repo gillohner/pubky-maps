@@ -115,6 +115,20 @@ class TransitVectorLayerTest {
         val wayPlace = transitStopPlaceOf(wayTramProps, pt)!!
         assertEquals(OsmId(OsmType.Way, 999L), wayPlace.osm)
         assertEquals("Tram stop", wayPlace.category)
+
+        val relFerryProps =
+            JsonObject(
+                mapOf(
+                    "osm_id" to JsonPrimitive(888L),
+                    "osm_type" to JsonPrimitive(2),
+                    "name" to JsonPrimitive("Westminster Pier"),
+                    "mode" to JsonPrimitive("ferry"),
+                    "rank" to JsonPrimitive(1),
+                ),
+            )
+        val relPlace = transitStopPlaceOf(relFerryProps, pt)!!
+        assertEquals(OsmId(OsmType.Relation, 888L), relPlace.osm)
+        assertEquals("Ferry terminal", relPlace.category)
     }
 
     @Test
@@ -240,139 +254,59 @@ class TransitVectorLayerTest {
         }
 
     @Test
-    fun resolvesTransitStopToBaseMapOsmElementWhenTheyDiffer() {
-        fun basePoi(
-            tileId: Long,
-            name: String,
-            cls: String,
-            sub: String,
-            rank: Int,
-            lat: Double,
-            lon: Double,
-        ): Feature<Point, JsonObject?> =
-            Feature(
-                geometry = Point(Position(longitude = lon, latitude = lat)),
-                properties =
-                    JsonObject(
-                        mapOf(
-                            "name" to JsonPrimitive(name),
-                            "class" to JsonPrimitive(cls),
-                            "subclass" to JsonPrimitive(sub),
-                            "rank" to JsonPrimitive(rank),
-                        ),
+    fun uniqueCorridorRoutesCollapsesOppositeDirectionsIntoOneChipKeepingSelected() {
+        val route =
+            TappedTransitRoute(
+                relId = 102L,
+                modeRaw = "bus",
+                mode = TransitLegMode.Bus,
+                ref = "1",
+                refs = listOf("1", "3", "6"),
+                colourHex = "#6A1B9A",
+                name = "Bus 1: Obernau, Dorf => Ebikon, Fildern",
+                from = "Obernau, Dorf",
+                to = "Ebikon, Fildern",
+                operatorName = "VBL",
+                corridorRoutes =
+                    listOf(
+                        CorridorTransitRoute(101L, "1", "Ebikon, Fildern", "Obernau, Dorf", "#6A1B9A"),
+                        CorridorTransitRoute(103L, "3", "Löwenplatz", "Coburg", "#1565C0"),
+                        CorridorTransitRoute(106L, "6", "Matthof", "Büttenen", "#2E7D32"),
+                        CorridorTransitRoute(102L, "1", "Obernau, Dorf", "Ebikon, Fildern", "#6A1B9A"),
                     ),
-                id = JsonPrimitive(tileId.toString()),
             )
+        val chips = uniqueCorridorRoutes(route)
+        assertEquals(listOf("1", "3", "6"), chips.map { it.ref })
+        // Keeps the currently selected direction's relId for line 1.
+        assertEquals(102L, chips.first().relId)
+        assertEquals("Obernau, Dorf → Ebikon, Fildern", routeTitleOf(route))
+    }
 
-        // Zürich HB: transit file picked station way/1420729449, base map draws rank-1 station node/1236383343.
-        val zurichHbTransit =
-            TransitVectorStop(
-                OsmId(OsmType.Way, 1420729449L),
-                "Zürich Hauptbahnhof",
-                "train",
-                TransitLegMode.Rail,
-                GeoPoint(47.3779, 8.5403),
-                1,
-                null,
-                setOf(101L),
-            )
-        val resolvedHb =
-            resolveBaseTransitStop(
-                zurichHbTransit,
-                listOf(basePoi(12363833431L, "Zürich Hauptbahnhof", "railway", "station", 1, 47.3782, 8.5402)),
-            )
-        assertEquals(OsmId(OsmType.Node, 1236383343L), resolvedHb.osm)
-        assertEquals("https://www.openstreetmap.org/node/1236383343", resolvedHb.uri)
-
-        // Zürich tram stop Löwenplatz: transit file picked node/2267084736 (rank 8), base map highlights rank-5 node/2267084743.
-        val lowenplatzTransit =
-            TransitVectorStop(
-                OsmId(OsmType.Node, 2267084736L),
-                "Löwenplatz",
-                "tram",
-                TransitLegMode.Tram,
-                GeoPoint(47.3759, 8.5359),
-                2,
-                null,
-                setOf(11L),
-            )
-        val resolvedLowen =
-            resolveBaseTransitStop(
-                lowenplatzTransit,
-                listOf(
-                    basePoi(22670847360L, "Löwenplatz", "railway", "tram_stop", 8, 47.3759, 8.5359),
-                    basePoi(22670847430L, "Löwenplatz", "railway", "tram_stop", 5, 47.3760, 8.5361),
+    @Test
+    fun transitStopPlaceOfUsesFileElementDirectlyWithoutLookup() {
+        val pt = GeoPoint(47.3779, 8.5403)
+        val zurichHb =
+            JsonObject(
+                mapOf(
+                    "osm_id" to JsonPrimitive(1236383343L),
+                    "osm_type" to JsonPrimitive(0),
+                    "name" to JsonPrimitive("Zürich Hauptbahnhof"),
+                    "mode" to JsonPrimitive("rail"),
+                    "rank" to JsonPrimitive(1),
                 ),
             )
-        assertEquals(OsmId(OsmType.Node, 2267084743L), resolvedLowen.osm)
-
-        // Mode compatibility: rail halt keeps its own rail element over a lower-rank bus stop of the same name.
-        val germaniaRail =
-            TransitVectorStop(
-                OsmId(OsmType.Node, 102387394L),
-                "Germaniastrasse",
-                "train",
-                TransitLegMode.Rail,
-                GeoPoint(47.3860, 8.5480),
-                2,
-                null,
-                setOf(24L),
-            )
-        val resolvedGermania =
-            resolveBaseTransitStop(
-                germaniaRail,
-                listOf(
-                    basePoi(1302440130L, "Germaniastrasse", "bus", "bus_stop", 1, 47.3860, 8.5480),
-                    basePoi(1023873941L, "Germaniastrasse", "railway", "halt", 2, 47.3860, 8.5480),
+        val luzernBus =
+            JsonObject(
+                mapOf(
+                    "osm_id" to JsonPrimitive(1939897955L),
+                    "osm_type" to JsonPrimitive(0),
+                    "name" to JsonPrimitive("Luzern Bahnhof"),
+                    "mode" to JsonPrimitive("bus"),
+                    "rank" to JsonPrimitive(2),
                 ),
             )
-        assertEquals(OsmId(OsmType.Node, 102387394L), resolvedGermania.osm)
-
-        // Subway vs mainline rail: Charing Cross rail station keeps its rail node over a lower-rank subway node.
-        val charingCrossRail =
-            TransitVectorStop(
-                OsmId(OsmType.Node, 7140186755L),
-                "Charing Cross",
-                "train",
-                TransitLegMode.Rail,
-                GeoPoint(51.5080, -0.1247),
-                1,
-                null,
-                setOf(88L),
-            )
-        val resolvedCharing =
-            resolveBaseTransitStop(
-                charingCrossRail,
-                listOf(
-                    basePoi(36604421721L, "Charing Cross", "railway", "subway", 2, 51.5080, -0.1248),
-                    basePoi(71401867551L, "Charing Cross", "railway", "station", 4, 51.5080, -0.1247),
-                ),
-            )
-        assertEquals(OsmId(OsmType.Node, 7140186755L), resolvedCharing.osm)
-
-        // VersaTiles Shortbread `public_transport` uses `kind` instead of `class`/`subclass`.
-        val shortbreadStop =
-            Feature(
-                geometry = Point(Position(longitude = 8.5361, latitude = 47.3760)),
-                properties =
-                    JsonObject(
-                        mapOf(
-                            "name" to JsonPrimitive("Löwenplatz"),
-                            "kind" to JsonPrimitive("tram_stop"),
-                        ),
-                    ),
-                id = JsonPrimitive("22670847430"),
-            )
-        val resolvedShortbread = resolveBaseTransitStop(lowenplatzTransit, listOf(shortbreadStop))
-        assertEquals(OsmId(OsmType.Node, 2267084743L), resolvedShortbread.osm)
-
-        // Without a base POI within 200 m, keeps the transit stop's own OSM id.
-        val farStop =
-            resolveBaseTransitStop(
-                zurichHbTransit,
-                listOf(basePoi(999L * 10 + 1, "Zürich Hauptbahnhof", "railway", "station", 1, 47.4000, 8.5402)),
-            )
-        assertEquals(OsmId(OsmType.Way, 1420729449L), farStop.osm)
+        assertEquals(OsmId(OsmType.Node, 1236383343L), transitStopPlaceOf(zurichHb, pt)?.osm)
+        assertEquals(OsmId(OsmType.Node, 1939897955L), transitStopPlaceOf(luzernBus, pt)?.osm)
     }
 
     @Test
@@ -445,5 +379,17 @@ class TransitVectorLayerTest {
         assertEquals("let", (lifted[0] as JsonPrimitive).content)
         assertTrue(lifted.toString().contains("to-rgba"))
         assertTrue(lifted.toString().contains("rgb"))
+    }
+
+    @Test
+    fun stopNameTextFieldPutsZoomStepAtTopLevelNotInsideFormat() {
+        val expr = stopNameTextFieldExpr(minLabelZoom = 15)
+        assertEquals("step", (expr[0] as JsonPrimitive).content)
+        assertEquals("[\"zoom\"]", expr[1].toString())
+        assertEquals(JsonPrimitive(15), expr[3])
+        assertTrue(!expr.toString().contains("format"))
+        // Ensure both branches of stopNameTextField build without throwing.
+        stopNameTextField(minLabelZoom = 15, hasFont = true)
+        stopNameTextField(minLabelZoom = 15, hasFont = false)
     }
 }

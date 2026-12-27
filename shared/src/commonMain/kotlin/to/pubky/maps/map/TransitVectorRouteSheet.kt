@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.routing.TrackSegment
+import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitLineColorBadge
 import to.pubky.maps.routing.TransitTimelineTrack
 import to.pubky.maps.ui.AppIcons
@@ -47,8 +48,9 @@ import to.pubky.maps.ui.isAppDark
 
 /**
  * Builds the [PlacePageSlot] shown when the user taps a public transport line on the map: header
- * with line badge, name, ends (`from → to`) and corridor switcher, plus a box-free timeline of
- * stops along the line (tapping focuses on the map or opens the stop's place page with Departures).
+ * with line badge, ends (`from → to`) and operator/stop-count summary, corridor switcher, and a
+ * box-free timeline of stops along the line (tapping focuses on the map or opens the stop's place
+ * page with Departures).
  */
 @Composable
 fun transitVectorRouteSlot(
@@ -135,7 +137,7 @@ fun transitVectorRouteSlot(
 }
 
 internal fun routeTitleOf(route: TappedTransitRoute): String =
-    route.name?.takeIf { it.isNotBlank() } ?: "${transitModeTitle(route.modeRaw)} ${route.ref}"
+    routeEndpointsOf(route) ?: route.name?.takeIf { it.isNotBlank() } ?: "${transitModeTitle(route.modeRaw)} ${route.ref}"
 
 internal fun routeEndpointsOf(route: TappedTransitRoute): String? {
     val from = route.from?.takeIf { it.isNotBlank() }
@@ -148,6 +150,26 @@ internal fun routeEndpointsOf(route: TappedTransitRoute): String? {
     }
 }
 
+internal fun uniqueCorridorRoutes(route: TappedTransitRoute): List<CorridorTransitRoute> {
+    val seen = LinkedHashMap<String, CorridorTransitRoute>()
+    for (entry in route.corridorRoutes) {
+        if (badgeLabelOf(route.mode, entry.ref).isEmpty()) continue
+        val key = entry.ref.trim().lowercase()
+        val existing = seen[key]
+        if (existing == null || entry.relId == route.relId) {
+            seen[key] = entry
+        }
+    }
+    return seen.values.toList()
+}
+
+private fun badgeLabelOf(
+    mode: TransitLegMode,
+    ref: String,
+): String = if (mode == TransitLegMode.Ferry && ref.all(Char::isDigit)) "" else ref
+
+private fun badgeLabelOf(route: TappedTransitRoute): String = badgeLabelOf(route.mode, route.ref)
+
 @Composable
 fun TransitVectorRouteHeader(
     route: TappedTransitRoute,
@@ -156,7 +178,6 @@ fun TransitVectorRouteHeader(
     modifier: Modifier = Modifier,
 ) {
     val color = transitVectorColor(route.mode, route.colourHex, dark = false)
-    val endpoints = routeEndpointsOf(route)
     val title = routeTitleOf(route)
     Row(
         modifier.fillMaxWidth().padding(start = Space.xs, end = Space.xs),
@@ -176,27 +197,17 @@ fun TransitVectorRouteHeader(
         ) {
             TransitLineColorBadge(
                 mode = route.mode,
-                label = route.ref,
+                label = badgeLabelOf(route),
                 color = color,
             )
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (endpoints != null) {
-                    Text(
-                        endpoints,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
         }
         if (onClose != null) {
             IconButton(onClick = onClose) {
@@ -228,17 +239,18 @@ fun TransitVectorRouteBody(
             else -> "${stops.size} stops in view"
         }
     val operatorText = (details?.operatorName ?: route.operatorName)?.takeIf { it.isNotBlank() }
-    val summary = listOfNotNull(stopCountLabel, operatorText).joinToString(" · ")
+    val summary = listOfNotNull(operatorText, stopCountLabel).joinToString(" · ")
+    val corridorChips = uniqueCorridorRoutes(route)
     Column(
         modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),
         verticalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
-        if (route.corridorRoutes.size > 1) {
+        if (corridorChips.size > 1) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Space.xs),
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
-                route.corridorRoutes.forEach { entry ->
+                corridorChips.forEach { entry ->
                     val isSelected = entry.relId == route.relId
                     val entryColor = transitVectorColor(route.mode, entry.colourHex, dark = false)
                     Box(

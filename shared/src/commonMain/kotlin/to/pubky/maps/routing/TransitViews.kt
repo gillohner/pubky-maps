@@ -868,14 +868,16 @@ internal fun TransitLineColorBadge(
             tint = fg,
             modifier = Modifier.size(14.dp),
         )
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = fg,
-            maxLines = 1,
-            softWrap = false,
-        )
+        if (label.isNotEmpty()) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = fg,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 

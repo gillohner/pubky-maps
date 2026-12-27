@@ -129,6 +129,7 @@ internal fun MapRouteMapEffects(
     pubkyPlaces: List<MapPlace>,
     places: PlaceServices?,
     satelliteActive: Boolean,
+    hideBaseTransitSymbols: Boolean = false,
     styleRetry: MapStyleRetry,
     onMapDrawn: () -> Unit,
     onMapRenderStats: ((MapRenderStats) -> Unit)?,
@@ -143,7 +144,7 @@ internal fun MapRouteMapEffects(
     }
 
     TrackPubkyPois(poiTiles, mapState, pubkyPlaces, places?.styleIcons)
-    DensePois(mapState)
+    DensePois(mapState, hideTransit = hideBaseTransitSymbols)
     SatelliteOverlay(mapState, active = satelliteActive)
 
     // A style that fails to load hands over to the next one in the list, and an automatic retry
@@ -387,7 +388,14 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.
     val pubkyPois = remember(pins.pubkyPlaces, poiBase, poiTiles.found) { poiTiles.split(pins.pubkyPlaces) }
     // Under the highlights: a highlighted point is drawn in their place.
-    poiBase?.let { AddedBasePois(it, dark = input.dark, satellite = detailLayers.satelliteActive) }
+    poiBase?.let {
+        AddedBasePois(
+            it,
+            dark = input.dark,
+            satellite = detailLayers.satelliteActive,
+            hideTransit = routes.transitVectorActive,
+        )
+    }
     // Over the base map's points of interest, under the highlights; a Pubky place or a
     // bookmark keeps its own badge.
     if (poiBase != null && MapDetail.Outdoor in pins.shownDetails) {
@@ -1181,10 +1189,7 @@ internal fun MapRouteOverlaysAndScreen(
     }
     SideEffect {
         map.onTransitStopSelect.value = { stop ->
-            map.scope.launch {
-                val place = map.mapState.resolveTransitStopPlace(stop)
-                session.openTapped(place)
-            }
+            session.openTapped(stop.toPlaceRef())
         }
     }
     SystemBack(enabled = ui.tappedTransitRouteState.value != null && !hasPlacePage) {
@@ -1211,13 +1216,10 @@ internal fun MapRouteOverlaysAndScreen(
                 },
                 onSelectStop = { stop ->
                     ui.focusedTransitVectorStopState.value = stop.point
-                    map.scope.launch {
-                        val stopPlace = map.mapState.resolveTransitStopPlace(stop)
-                        clearDepartureRunNavigation(ui, places?.departures)
-                        search?.controller?.close()
-                        links.onClosePlace()
-                        ui.tappedState.value = stopPlace
-                    }
+                    clearDepartureRunNavigation(ui, places?.departures)
+                    search?.controller?.close()
+                    links.onClosePlace()
+                    ui.tappedState.value = stop.toPlaceRef()
                 },
                 onOpenOsmRelation = { relId -> openLink("https://www.openstreetmap.org/relation/$relId") },
                 onClose = {
