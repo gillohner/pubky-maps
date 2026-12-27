@@ -4,17 +4,21 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlCursor
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.db.SqlPreparedStatement
+import to.pubky.maps.offline.regions.PmtilesArchive
 
 /**
  * The places in the vector tiles of an offline area, read from a copy of MapLibre's offline
  * database. Its layout is MapLibre's (schema version [SCHEMA_VERSION]): `regions` holds each pack
  * with the app's [PackMetadata] as its description, `region_tiles` links a pack to its tiles, and
  * `tiles` holds each tile's data, compressed with zlib when `compressed` is 1. [inflate] unpacks
- * zlib or gzip data (a map server may also send its tiles gzipped). Every call blocks on disk.
+ * zlib or gzip data (a map server may also send its tiles gzipped): it is given the most bytes they
+ * may unpack to ([PmtilesArchive.MAX_TILE_BYTES], as for a region pack's tiles) and must throw rather
+ * than give more, so a hostile map server cannot fill the phone's memory with a small tile. Every
+ * call blocks on disk.
  */
 class MapLibreTiles(
     private val driver: SqlDriver,
-    private val inflate: (ByteArray) -> ByteArray,
+    private val inflate: (bytes: ByteArray, limit: Int) -> ByteArray,
 ) : TilePlaces {
     /** Thrown when the database is not laid out as this reader knows. */
     class UnknownLayout(
@@ -65,11 +69,11 @@ class MapLibreTiles(
             }.firstOrNull() ?: return emptyList()
         val (zxy, data, compressed) = tile
         return try {
-            var bytes = if (compressed) inflate(data) else data
-            if (bytes.isGzip()) bytes = inflate(bytes)
+            var bytes = if (compressed) inflate(data, PmtilesArchive.MAX_TILE_BYTES) else data
+            if (bytes.isGzip()) bytes = inflate(bytes, PmtilesArchive.MAX_TILE_BYTES)
             placesOfTile(zxy.first, zxy.second, zxy.third, decodeVectorTile(bytes))
         } catch (e: Exception) {
-            // A tile this reader cannot read (another format, damaged): the area's other tiles still count.
+            // A tile this reader cannot read (another format, damaged, too large): the area's other tiles still count.
             emptyList()
         }
     }

@@ -197,9 +197,9 @@ private fun parsePanoramaxFeature(
     val assets = feature["assets"] as? JsonObject
     val thumbnail =
         ((assets?.get("thumb") as? JsonObject)?.string("href") ?: properties.string("geovisio:thumbnail"))
-            ?.let(::httpLink)
+            ?.let { photoLink(it, origin) }
             ?: return null
-    val photo = (assets?.get("sd") as? JsonObject)?.string("href")?.let(::httpLink) ?: thumbnail
+    val photo = (assets?.get("sd") as? JsonObject)?.string("href")?.let { photoLink(it, origin) } ?: thumbnail
     val links = (feature["links"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
     val via = links.firstOrNull { it.string("rel") == "via" }?.string("href")?.let(::originOf)
     val viewer = via ?: origin ?: return null
@@ -382,6 +382,30 @@ internal fun monthOf(datetime: String): String? {
     val month = MONTHS.getOrNull(match.groupValues[2].toInt() - 1) ?: return null
     return "$month ${match.groupValues[1]}"
 }
+
+/**
+ * [href] when the app may load it as a photo by itself, else null: an HTTPS address of a server with
+ * a public name, so that an answer cannot make the phone ask itself or its network (`localhost`, an
+ * IP address, a name of the local network). What the server at [origin] names on itself is taken as
+ * it is: the user may list one of their own.
+ */
+private fun photoLink(
+    href: String,
+    origin: String?,
+): String? {
+    val link = httpLink(href) ?: return null
+    if (origin != null && originOf(link) == origin) return link
+    if (!link.startsWith("https://")) return null
+    val host = runCatching { Url(link).host }.getOrNull()?.trimEnd('.')?.lowercase() ?: return null
+    // Written in plain ASCII: a browser reads other dots ("a。localhost") and letters as these.
+    if (!host.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '.' }) return null
+    val end = host.substringAfterLast('.', "")
+    // The end of a public name is never a number; that of an IPv4 address always is, however it is written.
+    return link.takeIf { end.firstOrNull()?.isLetter() == true && end !in LOCAL_NAMES }
+}
+
+/** What names of the phone itself and of its network end in. */
+private val LOCAL_NAMES = setOf("localhost", "local", "internal", "lan", "home", "arpa")
 
 /** The scheme, host and port of a valid web address; null for anything else. */
 internal fun originOf(url: String): String? {

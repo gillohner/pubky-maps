@@ -7,6 +7,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
+import to.pubky.maps.offline.regions.PmtilesArchive
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
@@ -743,6 +744,44 @@ class OfflinePlaceIndexDatabaseTest {
     }
 
     @Test
+    fun aTileThatUnpacksToTooMuchIsSkippedAndTheOthersCount() {
+        // Places of a readable tile, followed by a field of zeros the decoder would skip: only its size is wrong.
+        fun padded(
+            name: String,
+            size: Int,
+        ): ByteArray {
+            val tile = cafes(name)
+            val field = byteArrayOf(0x7a) + varint(size)
+            return tile + field + ByteArray(size)
+        }
+        val limit = PmtilesArchive.MAX_TILE_BYTES
+        val maplibre = mapLibreDatabase()
+        val large = padded("Gross", limit / 2)
+        val bomb = padded("Bombe", limit)
+
+        fun replace(
+            id: Long,
+            data: ByteArray,
+            compressed: Boolean,
+        ) = maplibre.execute(null, "UPDATE tiles SET data = ?, compressed = ? WHERE id = ?", 3) {
+            bindBytes(0, data)
+            bindLong(1, if (compressed) 1 else 0)
+            bindLong(2, id)
+        }
+
+        fun names() = MapLibreTiles(maplibre, ::inflateZlibOrGzip).places("area-1")!!.map { it.name }.toList()
+        replace(2, zlib(large), compressed = true)
+        assertEquals(listOf("Wald", "Gross"), names())
+        // Compressed by MapLibre, sent gzipped, and both.
+        replace(2, zlib(bomb), compressed = true)
+        assertEquals(listOf("Wald"), names())
+        replace(2, gzip(bomb), compressed = false)
+        assertEquals(listOf("Wald"), names())
+        replace(2, zlib(gzip(bomb)), compressed = true)
+        assertEquals(listOf("Wald"), names())
+    }
+
+    @Test
     fun anotherLayoutOfMapLibresDatabaseIsNotRead() {
         val maplibre = mapLibreDatabase(version = 7)
         assertFailsWith<MapLibreTiles.UnknownLayout> { MapLibreTiles(maplibre, ::inflateZlibOrGzip).places("area-1") }
@@ -896,6 +935,17 @@ class OfflinePlaceIndexDatabaseTest {
                     },
             ),
         )
+
+    private fun varint(value: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        var rest = value
+        while (rest >= 0x80) {
+            out.write(rest and 0x7f or 0x80)
+            rest = rest ushr 7
+        }
+        out.write(rest)
+        return out.toByteArray()
+    }
 
     private fun zlib(bytes: ByteArray): ByteArray =
         ByteArrayOutputStream()
