@@ -32,7 +32,18 @@ class SqlNoteOutboxTest {
         val schober = NoteTarget(GeoPoint(47.3722, 8.5446), "Conditorei Schober", OsmId(OsmType.Way, 270803095))
         val pin = NoteTarget(GeoPoint(-33.8568, 151.2153))
         open(create = true).apply {
-            put(WaitingNote("b", pin, "A bench is missing here.", 20, signedIn = true))
+            put(
+                WaitingNote(
+                    "b",
+                    pin,
+                    "A bench is missing here.",
+                    20,
+                    signedIn = true,
+                    serverUrl = "https://api.osm.test",
+                    userId = 42L,
+                    signInId = "s-42",
+                ),
+            )
             put(WaitingNote("a", schober, "Closed for good.", 10, signedIn = false))
             put(WaitingNote("c", schober, "Gone.", 30))
             delete("c")
@@ -41,17 +52,64 @@ class SqlNoteOutboxTest {
         assertEquals(
             listOf(
                 WaitingNote("a", schober, "Closed for good.", 10, signedIn = false),
-                WaitingNote("b", pin, "A bench is missing here.", 20, onItsWay = true, signedIn = true),
+                WaitingNote(
+                    "b",
+                    pin,
+                    "A bench is missing here.",
+                    20,
+                    onItsWay = true,
+                    signedIn = true,
+                    serverUrl = "https://api.osm.test",
+                    userId = 42L,
+                    signInId = "s-42",
+                ),
             ),
             open(create = false).waiting(),
         )
         open(create = false).setOnItsWay("b", false)
         assertEquals(listOf(false, false), open(create = false).waiting().map { it.onItsWay })
         open(create = false).apply {
-            put(WaitingNote("d", pin, "In flight signed-in note.", 40, signedIn = true))
-            deleteSignedIn(exceptId = "d")
+            setOutcome("b", WaitingNoteStatus.NeedsSignIn, OSM_SIGN_IN_ENDED_REASON)
+            setUserId("b", 99L)
         }
-        assertEquals(listOf("a", "d"), open(create = false).waiting().map { it.id })
+        val heldB = open(create = false).waiting().first { it.id == "b" }
+        assertEquals(WaitingNoteStatus.NeedsSignIn, heldB.status)
+        assertEquals(OSM_SIGN_IN_ENDED_REASON, heldB.errorReason)
+        assertEquals(99L, heldB.userId)
+        assertEquals(false, heldB.onItsWay)
+
+        open(create = false).apply {
+            put(
+                WaitingNote(
+                    "d",
+                    pin,
+                    "In flight signed-in note.",
+                    40,
+                    signedIn = true,
+                    serverUrl = "https://api.osm.test",
+                    userId = 202L,
+                    signInId = "s-202",
+                ),
+            )
+            put(
+                WaitingNote(
+                    "e",
+                    pin,
+                    "Other account note.",
+                    50,
+                    signedIn = true,
+                    serverUrl = "https://api.osm.test",
+                    userId = 101L,
+                    signInId = "s-101",
+                ),
+            )
+            // Scoped sign-out of account 99 deletes only "b", keeping anonymous "a", in-flight "d", and account 101's "e".
+            deleteSignedIn(exceptId = "d", account = OsmAccountKey("https://api.osm.test", userId = 99L, signInId = "s-42"))
+        }
+        assertEquals(listOf("a", "d", "e"), open(create = false).waiting().map { it.id })
+        // Scoped sign-out of account 202 deletes only "d" (not in exceptId), keeping "a" and account 101's "e".
+        open(create = false).deleteSignedIn(account = OsmAccountKey("https://api.osm.test", userId = 202L, signInId = "s-202"))
+        assertEquals(listOf("a", "e"), open(create = false).waiting().map { it.id })
         open(create = false).deleteSignedIn()
         assertEquals(listOf("a"), open(create = false).waiting().map { it.id })
     }
@@ -90,6 +148,8 @@ class SqlNoteOutboxTest {
         val migrated = outbox.waiting().single()
         assertEquals("v1", migrated.id)
         assertEquals(false, migrated.signedIn)
+        assertEquals(WaitingNoteStatus.Waiting, migrated.status)
+        assertEquals(null, migrated.errorReason)
         // v3 waiting_osm_edit and local_osm_edit tables exist after migration.
         val editOutbox = SqlOsmEditOutbox(upgradedDriver)
         val target = OsmEditTarget(OsmId(OsmType.Node, 42), "Test Café", GeoPoint(47.37, 8.54))
@@ -192,11 +252,208 @@ class SqlNoteOutboxTest {
         assertEquals(setOf(target.osm, target2.osm), locals.keys)
         assertEquals(true, locals[target.osm]?.sent)
 
-        // deleteAllSignedIn keeps exceptIds and deletes everything else.
-        outbox.deleteAllSignedIn(exceptIds = setOf("e2"))
-        assertEquals(listOf("e2"), outbox.waiting().map { it.id })
+        // Scoped deleteAllSignedIn removes only matching account's edits not in exceptIds, keeping other accounts untouched.
+        outbox.put(
+            WaitingOsmEdit(
+                id = "e-other",
+                target = target2,
+                patch = closePatch,
+                comment = "Other account edit",
+                surveyed = false,
+                writtenAt = 300L,
+                serverUrl = "https://api.openstreetmap.org",
+                userId = 888L,
+                signInId = "signin-888",
+            ),
+        )
+        val account777 = OsmAccountKey("https://api.openstreetmap.org", userId = 777L, signInId = "signin-777")
+        outbox.deleteAllSignedIn(exceptIds = setOf("e2"), account = account777)
+        assertEquals(listOf("e2", "e-other"), outbox.waiting().map { it.id })
+        outbox.deleteAllSignedIn(account = account777)
+        assertEquals(listOf("e-other"), outbox.waiting().map { it.id })
         outbox.deleteAllSignedIn()
         assertEquals(emptyList<WaitingOsmEdit>(), outbox.waiting())
+
+        // Create targets, DuplicateNearby snapshots, and LocalCreatedOsmPlace round-trip across restart.
+        val pin = GeoPoint(47.3722, 8.5446)
+        val createTarget =
+            OsmCreateTarget(
+                point = pin,
+                name = "Café Luna",
+                categoryLabel = "Café",
+                primaryKey = "amenity",
+                primaryValue = "cafe",
+                nearbyConfirmed = true,
+                confirmedOsmIds = setOf("Node/10", "Way/20"),
+            )
+        val nearby =
+            OsmNearbyPlace(
+                osm = OsmId(OsmType.Node, 555),
+                name = "Café Luna",
+                categoryLabel = "Café",
+                primaryKey = "amenity",
+                primaryValue = "cafe",
+                point = pin,
+                distanceMeters = 12.0,
+                tags = mapOf("amenity" to "cafe", "name" to "Café Luna"),
+            )
+        outbox.put(
+            WaitingOsmEdit(
+                id = "c1",
+                target = null,
+                patch = OsmEditPatch(setTags = mapOf("amenity" to "cafe", "name" to "Café Luna")),
+                comment = "Add Café Luna (Café)",
+                surveyed = true,
+                writtenAt = 500L,
+                serverUrl = "https://api.openstreetmap.org",
+                userId = 777L,
+                signInId = "signin-777",
+                createTarget = createTarget,
+            ),
+        )
+        outbox.setOutcome(
+            "c1",
+            WaitingOsmEditStatus.DuplicateNearby,
+            "Duplicate found",
+            StoredOsmConflict.fromNearby(OsmEditAnswer.NearbyDuplicate(listOf(nearby))),
+        )
+        outbox.putLocalCreatedPlace(
+            LocalCreatedOsmPlace(
+                id = "c-sent",
+                point = pin,
+                osm = OsmId(OsmType.Node, 88001),
+                tags = mapOf("amenity" to "cafe", "name" to "Café Luna"),
+                sent = true,
+                createdAt = 600L,
+            ),
+        )
         driver.close()
+
+        val reopenedDriver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        val reopened = SqlOsmEditOutbox(reopenedDriver)
+        val restoredCreate = reopened.waiting().single()
+        assertEquals(createTarget, restoredCreate.createTarget)
+        assertEquals(WaitingOsmEditStatus.DuplicateNearby, restoredCreate.status)
+        assertEquals(
+            OsmId(OsmType.Node, 555),
+            restoredCreate.conflict
+                ?.nearbyPlaces
+                ?.single()
+                ?.toNearbyPlace()
+                ?.osm,
+        )
+        val restoredCreatedLocal = reopened.localCreatedPlaces().single()
+        assertEquals(OsmId(OsmType.Node, 88001), restoredCreatedLocal.osm)
+        assertEquals("Café Luna", restoredCreatedLocal.tags["name"])
+        reopened.deleteLocalCreatedPlace("c-sent")
+        assertEquals(emptyList<LocalCreatedOsmPlace>(), reopened.localCreatedPlaces())
+        reopenedDriver.close()
+    }
+
+    @Test
+    fun v4DatabaseMigratesToV5KeepingWaitingNoteAndHeldCorrectionAndAddingCreateColumns() {
+        val dbFile = File(dir, "v4-note-outbox.db")
+        val v4Driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        val stmts =
+            listOf(
+                """
+                CREATE TABLE waiting_note (
+                    id TEXT NOT NULL PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, name TEXT, osm TEXT,
+                    body TEXT NOT NULL, written_at INTEGER NOT NULL, on_its_way INTEGER NOT NULL DEFAULT 0,
+                    signed_in INTEGER NOT NULL DEFAULT 0, server_url TEXT, user_id INTEGER, sign_in_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'waiting', error_reason TEXT
+                )
+                """.trimIndent(),
+                """
+                CREATE TABLE waiting_osm_edit (
+                    id TEXT NOT NULL PRIMARY KEY, osm TEXT NOT NULL, name TEXT, lat REAL, lon REAL,
+                    patch_json TEXT NOT NULL, comment TEXT NOT NULL, surveyed INTEGER NOT NULL DEFAULT 0,
+                    written_at INTEGER NOT NULL, on_its_way INTEGER NOT NULL DEFAULT 0, server_url TEXT,
+                    user_id INTEGER, sign_in_id TEXT, status TEXT NOT NULL DEFAULT 'waiting',
+                    error_reason TEXT, conflict_json TEXT
+                )
+                """.trimIndent(),
+                """
+                CREATE TABLE local_osm_edit (
+                    osm TEXT NOT NULL PRIMARY KEY, patch_json TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
+                    edited_at INTEGER NOT NULL
+                )
+                """.trimIndent(),
+                """
+                INSERT INTO waiting_note(
+                    id, lat, lon, name, osm, body, written_at, on_its_way, signed_in,
+                    server_url, user_id, sign_in_id, status, error_reason
+                ) VALUES (
+                    'note-v4', 47.37, 8.54, 'Test Café', 'Node/42', 'Hours changed', 100, 0, 1,
+                    'https://api.openstreetmap.org', 777, 'signin-777', 'needs_sign_in', 'Sign in ended'
+                )
+                """.trimIndent(),
+                """
+                INSERT INTO waiting_osm_edit(
+                    id, osm, name, lat, lon, patch_json, comment, surveyed, written_at, on_its_way,
+                    server_url, user_id, sign_in_id, status, error_reason, conflict_json
+                ) VALUES (
+                    'held-v4', 'Node/42', 'Test Café', 47.37, 8.54, '{"setTags":{"phone":"123"}}',
+                    'Fix phone', 1, 150, 0, 'https://api.openstreetmap.org', 777, 'signin-777',
+                    'conflict', 'Someone updated this place',
+                    '{"liveVersion":5,"liveTags":{"phone":"999"},"conflicts":[]}'
+                )
+                """.trimIndent(),
+                "PRAGMA user_version = 4",
+            )
+        stmts.forEach { v4Driver.execute(null, it, 0) }
+        v4Driver.close()
+
+        val upgraded = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        NoteOutboxDatabase.Schema.migrate(upgraded, 4, NoteOutboxDatabase.Schema.version)
+
+        val noteOutbox = SqlNoteOutbox(upgraded)
+        val migratedNote = noteOutbox.waiting().single()
+        assertEquals("note-v4", migratedNote.id)
+        assertEquals(true, migratedNote.signedIn)
+        assertEquals(WaitingNoteStatus.NeedsSignIn, migratedNote.status)
+        assertEquals("Sign in ended", migratedNote.errorReason)
+        assertEquals(777L, migratedNote.userId)
+        assertEquals("signin-777", migratedNote.signInId)
+
+        val editOutbox = SqlOsmEditOutbox(upgraded)
+        val existingEdit = editOutbox.waiting().single()
+        assertEquals("held-v4", existingEdit.id)
+        assertEquals(OsmId(OsmType.Node, 42), existingEdit.target?.osm)
+        assertEquals(WaitingOsmEditStatus.Conflict, existingEdit.status)
+        assertEquals("Someone updated this place", existingEdit.errorReason)
+        assertEquals(5L, existingEdit.conflict?.liveVersion)
+        assertEquals(false, existingEdit.checkNearbyFirst)
+        assertEquals(null, existingEdit.createTarget)
+
+        val createTarget = OsmCreateTarget(GeoPoint(47.37, 8.54), "Café", "Café", "amenity", "cafe")
+        editOutbox.put(
+            WaitingOsmEdit(
+                id = "c-check",
+                target = null,
+                patch = OsmEditPatch(setTags = mapOf("amenity" to "cafe", "name" to "Café")),
+                comment = "Add Café",
+                surveyed = true,
+                writtenAt = 300L,
+                serverUrl = "https://api.openstreetmap.org",
+                userId = 777L,
+                signInId = "signin-777",
+                createTarget = createTarget,
+                checkNearbyFirst = true,
+            ),
+        )
+        val insertedCreate = editOutbox.waiting().first { it.id == "c-check" }
+        assertEquals(true, insertedCreate.checkNearbyFirst)
+        editOutbox.setOutcome("c-check", WaitingOsmEditStatus.MaybeSent, OSM_CREATE_MAYBE_SENT_REASON, null)
+        val heldMaybeSent = editOutbox.waiting().first { it.id == "c-check" }
+        assertEquals(WaitingOsmEditStatus.MaybeSent, heldMaybeSent.status)
+        assertEquals(false, heldMaybeSent.checkNearbyFirst)
+        assertEquals(OSM_CREATE_MAYBE_SENT_REASON, heldMaybeSent.errorReason)
+
+        editOutbox.putLocalCreatedPlace(
+            LocalCreatedOsmPlace("c1", GeoPoint(47.37, 8.54), OsmId(OsmType.Node, 99), mapOf("amenity" to "cafe"), true, 200L),
+        )
+        assertEquals(1, editOutbox.localCreatedPlaces().size)
+        upgraded.close()
     }
 }

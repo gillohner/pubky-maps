@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.maplibre.spatialk.geojson.BoundingBox
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.status.ServiceHealth
@@ -279,6 +280,8 @@ data class Directions(
     val announcement: GuidanceAnnouncement? = null,
     /** Error notice shown on screen when a guided stop edit could not be routed, keeping the current route intact. */
     val stopNotice: GuidanceAnnouncement? = null,
+    /** Vehicle sizes and road avoid options active for this Car route; null when default or non-Car. */
+    val vehicle: VehicleProfile? = null,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -410,6 +413,7 @@ class DirectionsController(
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val clock: Clock = Clock.System,
     private val transit: TransitRouting? = null,
+    private val vehicle: () -> VehicleProfile = { VehicleProfile.Default },
 ) {
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
@@ -685,6 +689,7 @@ class DirectionsController(
         if (!current.canOptimizeStops) return
         val optimizer = routing as? OptimizedRouting ?: return
         val points = current.routePoints() ?: return
+        val activeVehicle = activeVehicleFor(current.mode)
         cancelJobs()
         val asked =
             current.copy(
@@ -694,12 +699,13 @@ class DirectionsController(
                 shownStep = null,
                 transitFocus = null,
                 request = ++requests,
+                vehicle = activeVehicle,
             )
         state.value = asked
         asking = asked
         request =
             scope.launch {
-                val answer = optimizer.optimizeRoute(points, asked.mode)
+                val answer = optimizer.optimizeRoute(points, asked.mode, activeVehicle ?: VehicleProfile.Default)
                 val now = state.value
                 if (asking !== asked || now == null) return@launch
                 when (answer) {
@@ -1694,9 +1700,21 @@ class DirectionsController(
         if (directions.status != RouteStatus.Unreachable) health?.recovered(ServicePart.Routing)
     }
 
+    /** Re-asks an open non-guiding Car route when [next] changes its vehicle limits or road avoid options. */
+    fun onVehicleChanged(next: VehicleProfile) {
+        val current = state.value ?: return
+        if (current.guiding || current.mode != TravelMode.Car || current.origin == null) return
+        val expected = next.sanitized().takeIf { it.hasRoutingOptions }
+        if (current.vehicle != expected) ask(current)
+    }
+
+    private fun activeVehicleFor(mode: TravelMode): VehicleProfile? =
+        if (mode == TravelMode.Car) vehicle().sanitized().takeIf { it.hasRoutingOptions } else null
+
     private fun ask(directions: Directions) {
         val remainingStops = directions.stops.drop(directions.reachedStops)
         val points = directions.copy(stops = remainingStops).routePoints() ?: return
+        val activeVehicle = activeVehicleFor(directions.mode)
         cancelJobs()
         // A step tapped on the route before is not one of the next route's.
         val asked =
@@ -1707,6 +1725,7 @@ class DirectionsController(
                 shownStep = null,
                 transitFocus = null,
                 request = ++requests,
+                vehicle = activeVehicle,
             )
         state.value = asked
         asking = asked
@@ -1728,7 +1747,7 @@ class DirectionsController(
                         }
                     state.value = now.copy(status = status)
                 } else {
-                    val answer = routing.route(points, asked.mode)
+                    val answer = routeWithVehicle(points, asked.mode, activeVehicle)
                     val now = state.value
                     if (asking !== asked || now == null) return@launch
                     val status = statusOf(answer)
@@ -1741,6 +1760,14 @@ class DirectionsController(
                 }
             }
     }
+
+    private suspend fun routeWithVehicle(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        activeVehicle: VehicleProfile?,
+    ): RouteAnswer =
+        (routing as? VehicleRouting)?.route(points, mode, activeVehicle ?: VehicleProfile.Default)
+            ?: routing.route(points, mode)
 
     /**
      * Asks for a new route from the guided user's position in [directions] to the place, the route
@@ -1762,13 +1789,14 @@ class DirectionsController(
         if (!bypassThrottle) rerouted = position to timeSource.markNow()
         if (!forStopChange) pendingStops = null
         rebuildingForStopChange = forStopChange
-        val asked = directions.copy(rerouting = true, noNewRoute = null, stopNotice = null)
+        val activeVehicle = activeVehicleFor(directions.mode)
+        val asked = directions.copy(rerouting = true, noNewRoute = null, stopNotice = null, vehicle = activeVehicle)
         state.value = asked
         asking = asked
         request =
             scope.launch {
                 val points = listOf(position) + targetRemaining.map { it.point } + asked.place
-                val answer = routing.route(points, asked.mode)
+                val answer = routeWithVehicle(points, asked.mode, activeVehicle)
                 val now = state.value
                 if (asking !== asked || now == null) return@launch
                 val reportOutage = !(now.guiding && forStopChange)

@@ -9,6 +9,7 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.WordSearch
 import to.pubky.maps.offline.wordsOf
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.MotorhomeKind
 import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.search.OsmTag
@@ -627,5 +628,73 @@ class RegionSearchFileTest {
         assertTrue(restaurants.any { it.name == "Gasthaus Krone" }, restaurants.toString())
         val cafes = file.placesByTags(listOf(OsmTag("amenity", "cafe")), seldwyla)
         assertEquals(listOf(node(10), node(19)), cafes.map { it.osm })
+    }
+
+    @Test
+    fun timedMotorhomeInAndPlacesByTagsWithRequiredFactsReadRegionFile() {
+        val dbPath = File(dir, "motorhome-lpg.search.db")
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE details (osm_id INTEGER NOT NULL, osm_type INTEGER NOT NULL, facts TEXT NOT NULL, " +
+                        "PRIMARY KEY (osm_id, osm_type)) WITHOUT ROWID",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','80200000'),('north','470200000')",
+                    "INSERT INTO kind VALUES " +
+                        "(1,'tourism','caravan_site',0,1)," +
+                        "(2,'amenity','sanitary_dump_station',0,1)," +
+                        "(3,'amenity','fuel',0,2)," +
+                        "(4,'amenity','water_point',0,3)",
+                    "INSERT INTO cell VALUES (897862000, 1, 7)",
+                    "INSERT INTO place VALUES " +
+                        "(1,'Stellplatz Limmat',NULL,0,1,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(2,'Dump Stop',NULL,0,2,2,470020000,80020000,NULL,NULL,NULL,NULL)," +
+                        "(3,'Aral LPG',NULL,0,3,3,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(4,'Shell Petrol',NULL,0,4,3,470015000,80015000,NULL,NULL,NULL,NULL)," +
+                        "(5,'Public Tap',NULL,0,5,4,470040000,80040000,NULL,NULL,NULL,NULL)," +
+                        "(6,'Motorhome Tap',NULL,0,6,4,470042000,80042000,NULL,NULL,NULL,NULL)," +
+                        "(7,'Site Tap',NULL,0,7,4,470012000,80012000,NULL,NULL,NULL,NULL)",
+                    "INSERT INTO details VALUES " +
+                        "(1,0,'{\"power_supply\":\"cee_blue\",\"fee\":\"no\"}')," +
+                        "(3,0,'{\"fuel:lpg\":\"yes\",\"fuel:diesel\":\"yes\"}')," +
+                        "(4,0,'{\"fuel:diesel\":\"yes\"}')," +
+                        "(6,0,'{\"motorhome\":\"yes\"}')",
+                ).forEach(st::execute)
+            }
+        }
+        val custom = RegionSearchFile.open(JdbcSqliteReader(dbPath.toOkioPath()))
+        try {
+            val box = GeoBox(west = 8.0, south = 47.0, east = 8.005, north = 47.005)
+            val motorhomes = custom.timedMotorhomeIn(box, 1_000L).associateBy { it.osm }
+            assertEquals(MotorhomeKind.CaravanSite, motorhomes[node(1)]?.place?.kind)
+            assertEquals("cee_blue", motorhomes[node(1)]?.place?.facts?.get("power_supply"))
+            assertEquals(MotorhomeKind.DumpStation, motorhomes[node(2)]?.place?.kind, "dump station without details row stays visible")
+            assertNull(motorhomes[node(5)]?.place, "public untagged water point far from any site must be excluded")
+            assertEquals(MotorhomeKind.WaterPoint, motorhomes[node(6)]?.place?.kind, "vehicle-tagged water point kept")
+            assertEquals(MotorhomeKind.WaterPoint, motorhomes[node(7)]?.place?.kind, "water point within 100 m of site kept")
+
+            assertTrue(custom.hasDetailKey("fuel:lpg"))
+            assertEquals(false, custom.hasDetailKey("maxlength"))
+
+            val area = SearchArea(GeoPoint(47.001, 8.001), zoom = 15.0, halfDiagonalMeters = 1_500.0, view = box)
+            val lpgStations =
+                custom.placesByTags(
+                    tags = listOf(OsmTag("amenity", "fuel")),
+                    area = area,
+                    requiredFacts = mapOf("fuel:lpg" to setOf("yes", "only")),
+                )
+            assertEquals(listOf(node(3)), lpgStations.map { it.osm })
+            assertEquals("yes", lpgStations.single().facts["fuel:lpg"])
+        } finally {
+            custom.close()
+        }
     }
 }

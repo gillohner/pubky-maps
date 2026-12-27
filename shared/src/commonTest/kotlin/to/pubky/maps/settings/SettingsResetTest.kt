@@ -11,6 +11,8 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsCodec
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.ThemeChoice
+import to.pubky.maps.config.VehicleKind
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.withDetail
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +42,7 @@ class SettingsResetTest {
                 zoomButtons = true,
                 offlineMode = true,
                 mapType = MapType.Satellite,
+                vehicle = VehicleProfile(kind = VehicleKind.Van, heightMeters = 2.8, avoidTolls = true),
             ).withDetail(MapDetail.Hiking, true)
 
     @Test
@@ -86,6 +89,7 @@ class SettingsResetTest {
                 "Theme",
                 "Distance",
                 "Zoom buttons",
+                "My vehicle",
                 "The map's type and layers",
                 "Offline mode",
                 "Download on Wi-Fi only",
@@ -107,6 +111,7 @@ class SettingsResetTest {
         assertEquals(emptyList(), settingsToReset(AppSettings()))
         assertEquals(listOf("Theme"), settingsToReset(AppSettings(theme = ThemeChoice.Light)))
         assertEquals(listOf("Distance"), settingsToReset(AppSettings(distance = DistanceChoice.Kilometres)))
+        assertEquals(listOf("My vehicle"), settingsToReset(AppSettings(vehicle = VehicleProfile(avoidFerries = true))))
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings(streetPhotosLayer = true)))
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings().withDetail(MapDetail.PubkyPlaces, false)))
         // A choice equal to today's default changes nothing the user sees.

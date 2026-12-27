@@ -23,11 +23,15 @@ import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.place.LocalRemoteImage
+import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.FoundWhere
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.you.MyPostsScreen
+import to.pubky.maps.you.YouUiState
 import to.pubky.maps.you.youUiState
 
 /**
@@ -53,22 +57,59 @@ class MyPostsScreenshotTest {
     private val bench = "geo:47.37689,8.54169"
     private val now = 1_795_600_000_000L
 
-    private fun sampleState() =
-        youUiState(
+    private fun sampleState(withMapsKinds: Boolean = false): YouUiState {
+        val typed =
+            buildList {
+                if (withMapsKinds) {
+                    add(
+                        OwnTypedPost(
+                            cafe,
+                            TypedDraft.Paid(accepted = true, methods = listOf(PaidHow.Lightning), note = "Fast"),
+                            at = now - 30 * 60_000L,
+                            uri = "t-paid",
+                        ),
+                    )
+                    add(
+                        OwnTypedPost(
+                            park,
+                            TypedDraft.Condition("amenity=drinking_water", ConditionIs.Ok),
+                            at = now - 45 * 60_000L,
+                            uri = "t-cond",
+                        ),
+                    )
+                    add(
+                        OwnTypedPost(
+                            bench,
+                            TypedDraft.Found("Cantharellus cibarius", "Chanterelle", count = 3, where = FoundWhere.Place),
+                            at = now - 90 * 60_000L,
+                            uri = "t-found",
+                        ),
+                    )
+                }
+                add(
+                    OwnTypedPost(
+                        cafe,
+                        TypedDraft.Rating(rating = 10, text = "Friendly staff"),
+                        at = now - 2 * 86_400_000L,
+                        uri = "t1",
+                    ),
+                )
+            }
+        return youUiState(
             account = AccountState.SignedIn(user, cached, Connection.Online),
             own =
                 OwnData(
                     viewer = pk,
                     known = true,
                     postsKnown = true,
-                    offline = true,
+                    offline = !withMapsKinds,
                     posts =
                         listOf(
                             OwnPost(
                                 place = bench,
                                 text = "Quiet spot at sunset.",
                                 at = now - 15 * 60_000L,
-                                uri = null,
+                                uri = if (withMapsKinds) "pubky://$pk/pub/social/v1/posts/p3" else null,
                                 photoFiles = listOf("/tmp/sunset.jpg"),
                             ),
                             OwnPost(
@@ -90,28 +131,22 @@ class MyPostsScreenshotTest {
                                 uri = "pubky://$pk/pub/social/v1/posts/p1",
                             ),
                         ),
-                    typedPosts =
-                        listOf(
-                            OwnTypedPost(
-                                cafe,
-                                TypedDraft.Rating(rating = 10, text = "Friendly staff"),
-                                at = now - 2 * 86_400_000L,
-                                uri = "t1",
-                            ),
-                        ),
+                    typedPosts = typed,
                     names = mapOf(cafe to "Café Henrici", park to "Lindenhof", bench to "Lindenhof bench"),
                 ),
             placeLabel = { place ->
                 accountPlaceLabel(place, mapOf(cafe to "Café Henrici", park to "Lindenhof", bench to "Lindenhof bench")) { it }
             },
-            settings = AppSettings(),
+            settings = AppSettings(typedPosts = withMapsKinds),
         )
+    }
 
     private fun capture(
         name: String,
         device: Device,
         dark: Boolean,
         largeFont: Boolean = false,
+        withMapsKinds: Boolean = false,
     ) {
         val theme = if (dark) "dark" else "light"
         val font = if (largeFont) "-large-font" else ""
@@ -131,7 +166,7 @@ class MyPostsScreenshotTest {
                     },
                 ) {
                     MyPostsScreen(
-                        state = sampleState(),
+                        state = sampleState(withMapsKinds = withMapsKinds),
                         onBack = {},
                         onOpenPlace = {},
                         onRetryWrites = {},
@@ -159,4 +194,19 @@ class MyPostsScreenshotTest {
 
     @Test
     fun myPostsLargeFontPhoneLight() = capture("my-posts", Device.Phone, dark = false, largeFont = true)
+
+    @Test
+    fun myPostsKindsPhoneLight() = capture("my-posts-kinds", Device.Phone, dark = false, withMapsKinds = true)
+
+    @Test
+    fun myPostsKindsPhoneDark() = capture("my-posts-kinds", Device.Phone, dark = true, withMapsKinds = true)
+
+    @Test
+    fun myPostsKindsTabletLight() = capture("my-posts-kinds", Device.Tablet, dark = false, withMapsKinds = true)
+
+    @Test
+    fun myPostsKindsTabletDark() = capture("my-posts-kinds", Device.Tablet, dark = true, withMapsKinds = true)
+
+    @Test
+    fun myPostsKindsLargeFontPhoneLight() = capture("my-posts-kinds", Device.Phone, dark = false, largeFont = true, withMapsKinds = true)
 }

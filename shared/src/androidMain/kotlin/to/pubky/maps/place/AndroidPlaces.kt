@@ -96,6 +96,8 @@ fun androidPlaceServices(
     bitcoinOffline: KeptBitcoinOsmPlaces? = null,
     /** Kept vegan places of the downloaded regions and custom areas, drawn without a connection. */
     veganOffline: KeptVeganPlaces? = null,
+    /** Kept motorhome places of the downloaded regions and custom areas, drawn without a connection. */
+    motorhomeOffline: KeptMotorhomePlaces? = null,
     /** Rust core for direct followed-homeserver fallback when Pinakes and Nexus are unreachable. */
     core: (suspend () -> to.pubky.maps.core.PubkyMapsCore)? = typed?.core,
     /** Looks up a bookmarked or collected Overture place in downloaded regions by target URI. */
@@ -171,6 +173,16 @@ fun androidPlaceServices(
             health,
             offline = veganOffline,
             diskCache = overpassCache.vegan(),
+            requestMutex = overpassMutex,
+            onTryAgain = overpassFallback::clearErrorCooldowns,
+        )
+    val motorhomes =
+        MotorhomeLayer(
+            OverpassMotorhomes(client, fallback = overpassFallback),
+            main,
+            health,
+            offline = motorhomeOffline,
+            diskCache = overpassCache.motorhomes(),
             requestMutex = overpassMutex,
             onTryAgain = overpassFallback::clearErrorCooldowns,
         )
@@ -253,6 +265,7 @@ fun androidPlaceServices(
                                 wheelchair.detailsOf(osm),
                                 vegan.detailsOf(osm),
                                 trailConditions.detailsOf(osm),
+                                motorhomes.detailsOf(osm),
                             )
 
                         override fun detailsOfOverture(
@@ -267,6 +280,7 @@ fun androidPlaceServices(
                 followed = followed,
                 localOsmEdits = osmEdits.localEdits,
                 onLocalOsmEditCheck = osmEdits::reconcileWithCard,
+                localCreatedOsmPlaces = osmEdits.localCreatedPlaces,
             ),
         layer = MapPlacesLayer(data, main, health = health, offline = offline, followed = followed, viewer = viewer),
         data = data,
@@ -276,10 +290,12 @@ fun androidPlaceServices(
                     routingHttpClient(appVersion),
                     servers = { servers(Service.Valhalla) },
                     units = { (settings.settings.value ?: AppSettings()).distance.resolve(phoneDistanceUnit()) },
+                    vehicle = { (settings.settings.value ?: AppSettings()).vehicle },
                 ),
                 main,
                 health = health,
                 transit = transitRouting,
+                vehicle = { (settings.settings.value ?: AppSettings()).vehicle },
             ),
         notes =
             settingsNoteController(
@@ -316,6 +332,7 @@ fun androidPlaceServices(
             ),
         wheelchair = wheelchair,
         vegan = vegan,
+        motorhomes = motorhomes,
         trailConditions = trailConditions,
         foraging = foraging,
         foragingForests = foragingForests,

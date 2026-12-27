@@ -57,7 +57,7 @@ With an empty field the page shows, in this order:
   OpenStreetMap tag (`category=amenity/cafe`), not for the word: "cafes" finds the Pubky cafés
   whatever their name, and Pinakes no longer looks for the word in names. A kind of several tags
   ("bars": bars and pubs) asks once per tag and lists up to 10 places of each.
-- Words starting with `#` and a letter (`#coffee`, `#coffee #cake`, up to three) ask Pinakes alone
+- Words starting with `#` and containing a letter (`#coffee`, `#24h`, `#coffee #cake`, up to three) ask Pinakes alone
   for places and upcoming events with all of those Pubky tags (`tags=`, `match=all` when several,
   `type=Place,Event`, or `type=Event&from=now-1d&sort=start` with `events`), keeping any other words
   or category as the text or OSM tag filter; digits-only `#4` stays plain text.
@@ -104,7 +104,7 @@ With an empty field the page shows, in this order:
   | Neither answers, your offline maps do | "Search is offline: places from your offline maps" |
   | Photon does not answer | "Search is not answering: no addresses or streets", or with your offline maps "Search is not answering: places from your offline maps" |
   | Pinakes does not answer | "Pubky places are not answering" |
-  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
+  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", in offline maps that lack the required tag (such as `LPG`) "Your offline maps don't say who sells LPG" (or "Your offline maps don't hold those details"), for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
   | A search for events | Pinakes not answering: "Events are not answering. Check the server lists in Settings.", without a connection "Events need a connection. Check your connection.", in Offline mode "Events need a connection: Offline mode is on"; none found: "No upcoming events nearby", in **This area** "No upcoming events in this area" |
   | A `#tag` search | Pinakes not answering: "Pubky tags are not answering. Check the server lists in Settings.", without a connection "Pubky tags need a connection. Check your connection.", in Offline mode "Pubky tags need a connection: Offline mode is on"; none found: "No results for “…”" or "Nothing in this area matches “…”" |
 
@@ -211,8 +211,24 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   without plug or power data"`) shows how many were hidden, and tapping it appends them after the
   matching results (empty filter messages appear before `"Pubky places are not answering"` when
   Overpass or offline maps answered).
+- If an EV plug is saved in **Settings → My vehicle**, charging station searches pre-select its
+  **Plug** chip (clearing the chip keeps all plugs until you clear or change the query); if a fuel
+  type is saved there, fuel station searches rank matching stations higher without hiding others.
+- Motorhome searches (`tourism=caravan_site`, `tourism=camp_site`, `amenity=sanitary_dump_station`,
+  `amenity=water_point`) match specific motorhome and campervan terms (`Stellplatz`, `Wohnmobilstellplatz`,
+  `aire de camping car`, `aire de service`, `area sosta`, `area autocaravanas`, `camper stop`,
+  `rv park`, `rv site`, `dump station`, `camper service`, `campervan`, `motorhome`, plus `aire`/`aires`
+  when the phone or map language is French, and `campsite`/`camping` for campsites) while leaving
+  general words such as `caravan`, `camper` or `fresh water` as plain name searches, and carry
+  motorhome access, power supply, fresh/drinking water, dump station, max length, season and fee
+  into search result rows and opened place pages. Searching for `LPG` (`autogas`, `GPL`, `GLP`)
+  narrows `amenity=fuel` queries in Overpass and offline regions/areas by `fuel:lpg=yes|only`,
+  skips asking Pinakes for all petrol stations by category, hides base-map tile fuel badges that
+  lack LPG tags, and reports `"Your offline maps don't say who sells LPG"` when offline maps lack
+  kept `fuel:lpg` details.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
-  `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `shelter`,
+  `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
+  `sanitary_dump_station`, `water_point`, `shelter`,
   `picnic_site`, `information`, `viewpoint`) include unnamed nodes, ways and relations, naming them
   from their `brand`, `operator`, or category label.
 - The marks are smaller red badges with the kind's icon. They need no request, so they also show
@@ -272,7 +288,9 @@ Coordinates (`47.37, 8.54`, `47°22'N 8°32'E`), `geo:` URIs and plus codes open
 request. A `geo:` URI whose `q=` holds coordinates in any of these forms or a plus code is that
 point too, also with a label after it in brackets (`q=8FVC9G8F+6X(Home)`, `q=47.37N+8.54E(Home)`),
 which names the pin. A full plus code keeps its `+` there (`geo:0,0?q=8FVC9G8F+6X`, also
-`q=8FVC9G8F+` with nothing after it, as in the bar: its area of about 275 m). In a short one write the
+`q=8FVC9G8F+` with nothing after it, as in the bar: its area of about 275 m), or may carry a
+space in place of `+` (`q=8FVC9G8F 6X`, `q=8FVC9G8F%206X`, when its first eight characters include
+a letter). In a short one write the
 `+` as `%2B` (`q=9G8F%2B6X`): a URI's `+` is a space, and `q=3584+CX` is a postcode, searched when
 you press Search.
 
@@ -328,7 +346,8 @@ character (`Zürich 9G8F`) until it is whole (`Zürich 9G8F+6X`), also with a co
 and the code's first 3 characters are searched as you type until then, as house numbers and the end
 of a postcode look the same (`Musterstraße 23c`, `London EC1V 9HX`). In a `geo:` URI's `q=` a short
 code with a town and its `+` as typed (`q=Zürich+9G8F+6X`, `q=9G8F+6X+Zürich`,
-`q=Zürich+9G8F+6X+Switzerland`) waits for Search, as the code does alone. The same holds for the text after `q=` in a `geo:` URI you type, also
+`q=Zürich+9G8F+6X+Switzerland`) waits for Search, as the code does alone, and a full code typed
+past a space (`q=8FVC9G8F 6`, `q=8FVC9G8F%206`, `q=Zürich 8FVC9G8F 6`) waits too. The same holds for the text after `q=` in a `geo:` URI you type, also
 while a percent escape is not typed to its end (`q=47.37%2`, the start of `%2C`, a comma, or
 `q=47%C2`, the start of `%C2%B0`, a degree sign) and while a label is typed after it: a short plus
 code with its `+` as typed (`q=9G8F+6X(Ho`) or any start of a point before the `(` (or `%28`) waits for Search
@@ -359,8 +378,9 @@ recent searches**; only TalkBack's action removes it at once.
 
 ## Ranking
 
-`SearchRanking` ranks the merged answers by text match, distance, each source's order, prominence
-and Pubky collections. The ranking is checked against a fixed Zürich query set with recorded answers
+`SearchRanking` ranks the merged answers by text match, distance, each source's order, prominence,
+preferred fuel from **Settings → My vehicle** on `amenity=fuel` searches, and Pubky collections. The
+ranking is checked against a fixed Zürich query set with recorded answers
 (`shared/src/commonTest/fixtures/search/`, refreshed by `scripts/search/record-fixtures.py`).
 
 ## Search without a connection

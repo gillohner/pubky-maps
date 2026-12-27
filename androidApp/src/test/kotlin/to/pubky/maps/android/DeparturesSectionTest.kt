@@ -128,6 +128,28 @@ class DeparturesSectionTest {
     }
 
     @Test
+    fun platformLabelsFollowTransitModeForEyeAndTalkBack() {
+        val mixedModes =
+            StopBoard(
+                stop = "Zürich HB",
+                departures =
+                    listOf(
+                        Departure("S2", "Ziegelbrücke", now + 120, platform = "32", mode = TransitLegMode.Rail),
+                        Departure("Tram 3", "Zürich, Klusplatz", now + 180, platform = "B", mode = TransitLegMode.Tram),
+                        Departure("Bus 31", "Zürich, Kienastenwies", now + 240, platform = "C", mode = TransitLegMode.Bus),
+                    ),
+            )
+        show(DeparturesState(TransitStop("Zürich HB", point), mixedModes, loading = false))
+        compose.onNodeWithText("Pl.\u00A032", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Stop\u00A0B", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Stop\u00A0C", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithText("Platform", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Train S2 to Ziegelbrücke at 13:02, platform 32, in 2 min").assertExists()
+        compose.onNodeWithContentDescription("Tram 3 to Zürich, Klusplatz at 13:03, stop B, in 3 min").assertExists()
+        compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 13:04, stop C, in 4 min").assertExists()
+    }
+
+    @Test
     fun theTimesAreTheTimetablesInZurichWhateverThePhonesZone() {
         // The page's context is in UTC (an hour behind Zürich in November); a phone set to New York
         // reads the same times too, as on the stop's signs, and the same minutes until each leaves.

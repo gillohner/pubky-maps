@@ -294,7 +294,8 @@ fun MapLayerChoice.withNotDrawn(
     bitcoinDrawn: Boolean = false,
     wheelchairUnreachable: Boolean = false,
     veganUnreachable: Boolean = false,
-    trailConditionsUnreachable: Boolean = false,
+    motorhomesUnreachable: Boolean = false,
+    hikingTrailsDrawn: Boolean = false,
     foragingUnreachable: Boolean = false,
 ): MapLayerChoice {
     val notDrawnTypes =
@@ -309,7 +310,8 @@ fun MapLayerChoice.withNotDrawn(
                     MapDetail.Bitcoin -> !bitcoinDrawn
                     MapDetail.Wheelchair -> wheelchairUnreachable
                     MapDetail.Vegan -> veganUnreachable
-                    MapDetail.TrailConditions -> trailConditionsUnreachable
+                    MapDetail.Motorhomes -> motorhomesUnreachable
+                    MapDetail.Hiking -> tileStates[Service.Hiking] !is TileLayerState.Shown && !hikingTrailsDrawn
                     MapDetail.Foraging -> foragingUnreachable
                     else -> detail.service in TILE_LAYER_SERVICES && tileStates[detail.service] !is TileLayerState.Shown
                 }
@@ -328,7 +330,9 @@ fun unreachableLayers(
     wheelchairUnreachable: Boolean = false,
     /** Vegan is on and no Overpass server answered for a part of the view. */
     veganUnreachable: Boolean = false,
-    /** Trail conditions is on and no Overpass server answered for a part of the view. */
+    /** Motorhomes is on and no Overpass server answered for a part of the view. */
+    motorhomesUnreachable: Boolean = false,
+    /** Hiking is on and no Overpass server answered for its `sac_scale` trails in view. */
     trailConditionsUnreachable: Boolean = false,
     /** Foraging is on and no Open-Meteo server answered for a part of the view. */
     foragingUnreachable: Boolean = false,
@@ -336,18 +340,46 @@ fun unreachableLayers(
     fun unreachable(service: Service?) = service != null && tileStates[service] == TileLayerState.Unreachable
     val type = choice.shownType.takeIf { unreachable(it.service) }?.let { "the ${it.title.lowercase()} map" }
     val details =
-        choice.shownDetails.filter { detail ->
+        choice.shownDetails.flatMap { detail ->
             when (detail) {
-                MapDetail.StreetPhotos -> streetPhotosUnreachable
-                MapDetail.Bitcoin -> bitcoinUnreachable
-                MapDetail.Wheelchair -> wheelchairUnreachable
-                MapDetail.Vegan -> veganUnreachable
-                MapDetail.TrailConditions -> trailConditionsUnreachable
-                MapDetail.Foraging -> foragingUnreachable
-                else -> unreachable(detail.service)
+                MapDetail.StreetPhotos -> {
+                    if (streetPhotosUnreachable) listOf(detail.reachName) else emptyList()
+                }
+
+                MapDetail.Bitcoin -> {
+                    if (bitcoinUnreachable) listOf(detail.reachName) else emptyList()
+                }
+
+                MapDetail.Wheelchair -> {
+                    if (wheelchairUnreachable) listOf(detail.reachName) else emptyList()
+                }
+
+                MapDetail.Vegan -> {
+                    if (veganUnreachable) listOf(detail.reachName) else emptyList()
+                }
+
+                MapDetail.Motorhomes -> {
+                    if (motorhomesUnreachable) listOf(detail.reachName) else emptyList()
+                }
+
+                MapDetail.Hiking -> {
+                    when {
+                        unreachable(detail.service) -> listOf(detail.reachName)
+                        trailConditionsUnreachable -> listOf("trail conditions")
+                        else -> emptyList()
+                    }
+                }
+
+                MapDetail.Foraging -> {
+                    if (foragingUnreachable) listOf(detail.reachName) else emptyList()
+                }
+
+                else -> {
+                    if (unreachable(detail.service)) listOf(detail.reachName) else emptyList()
+                }
             }
         }
-    return listOfNotNull(type) + details.map { it.reachName }
+    return listOfNotNull(type) + details
 }
 
 /**
@@ -366,7 +398,6 @@ internal val MapDetail.reachName: String
             MapDetail.PubkyPlaces -> "Pubky places"
             MapDetail.StreetPhotos -> "street-level photos"
             MapDetail.Bitcoin -> "the Bitcoin layer"
-            MapDetail.TrailConditions -> "trail conditions"
             MapDetail.Foraging -> "the foraging forecast"
             else -> "the ${title.lowercase()} layer"
         }

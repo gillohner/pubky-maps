@@ -1,0 +1,331 @@
+package to.pubky.maps.config
+
+import to.pubky.maps.place.ChargerPlug
+import to.pubky.maps.place.OsmDetails
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/** Vehicle type selected in Settings → My vehicle (kept on this phone only). */
+enum class VehicleKind(
+    val key: String,
+    val title: String,
+) {
+    Car("car", "Car"),
+    Motorhome("motorhome", "Motorhome"),
+    Van("van", "Van"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): VehicleKind? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** One vehicle size or weight dimension edited in Settings → My vehicle. */
+enum class VehicleDimension(
+    val title: String,
+    internal val minCanonical: Double,
+    internal val maxCanonical: Double,
+) {
+    Height("Height", minCanonical = 0.5, maxCanonical = 10.0),
+    Width("Width", minCanonical = 0.5, maxCanonical = 5.0),
+    Length("Length", minCanonical = 1.0, maxCanonical = 30.0),
+    Weight("Weight", minCanonical = 0.1, maxCanonical = 100.0),
+}
+
+/** Result of parsing a user-entered vehicle dimension or weight. */
+sealed interface ParseDimensionResult {
+    data object Cleared : ParseDimensionResult
+
+    data class Valid(
+        val canonicalValue: Double,
+    ) : ParseDimensionResult
+
+    data class Invalid(
+        val reason: String,
+    ) : ParseDimensionResult
+}
+
+/**
+ * Vehicle profile stored on this phone only ([AppSettings.vehicle]).
+ *
+ * Dimensions are stored canonically in metres and metric tonnes (matching Valhalla's `costing_options.auto`
+ * schema) and shown/edited in the active [DistanceUnit]. Routing sizes and avoid toggles apply to
+ * [to.pubky.maps.routing.TravelMode.Car]; [fuelOrPlug] informs EV charger and fuel station searches.
+ */
+data class VehicleProfile(
+    val kind: VehicleKind = VehicleKind.Car,
+    val heightMeters: Double? = null,
+    val widthMeters: Double? = null,
+    val lengthMeters: Double? = null,
+    val weightTonnes: Double? = null,
+    val fuelOrPlug: String? = null,
+    val avoidTolls: Boolean = false,
+    val avoidFerries: Boolean = false,
+    val avoidMotorways: Boolean = false,
+) {
+    val hasDimensions: Boolean
+        get() = heightMeters != null || widthMeters != null || lengthMeters != null || weightTonnes != null
+
+    val hasAvoids: Boolean
+        get() = avoidTolls || avoidFerries || avoidMotorways
+
+    val hasRoutingOptions: Boolean
+        get() = hasDimensions || hasAvoids
+
+    val isDefault: Boolean
+        get() = this == Default
+
+    /** EV plug `osmKey` when [fuelOrPlug] names a socket (`"socket:type2_combo"` -> `"type2_combo"`), else null. */
+    fun plugKey(): String? {
+        val raw = fuelOrPlug ?: return null
+        if (!raw.startsWith(SOCKET_PREFIX)) return null
+        val key = raw.removePrefix(SOCKET_PREFIX)
+        return key.takeIf { PLUG_OPTIONS.any { it.first == raw } }
+    }
+
+    /** OSM fuel tag key (`"fuel:diesel"`, `"fuel:lpg"`, etc.) when [fuelOrPlug] names a fuel, else null. */
+    fun fuelKey(): String? {
+        val raw = fuelOrPlug ?: return null
+        return raw.takeIf { key -> FUEL_OPTIONS.any { it.first == key } }
+    }
+
+    /** Drops non-finite/out-of-range dimensions and unknown fuel/plug keys. */
+    fun sanitized(): VehicleProfile =
+        copy(
+            heightMeters = heightMeters?.takeIf { it.isValidFor(VehicleDimension.Height) },
+            widthMeters = widthMeters?.takeIf { it.isValidFor(VehicleDimension.Width) },
+            lengthMeters = lengthMeters?.takeIf { it.isValidFor(VehicleDimension.Length) },
+            weightTonnes = weightTonnes?.takeIf { it.isValidFor(VehicleDimension.Weight) },
+            fuelOrPlug = fuelOrPlug?.takeIf { key -> ALL_FUEL_OR_PLUG_KEYS.contains(key) },
+        )
+
+    fun valueOf(dimension: VehicleDimension): Double? =
+        when (dimension) {
+            VehicleDimension.Height -> heightMeters
+            VehicleDimension.Width -> widthMeters
+            VehicleDimension.Length -> lengthMeters
+            VehicleDimension.Weight -> weightTonnes
+        }
+
+    fun withDimension(
+        dimension: VehicleDimension,
+        canonicalValue: Double?,
+    ): VehicleProfile =
+        when (dimension) {
+            VehicleDimension.Height -> copy(heightMeters = canonicalValue)
+            VehicleDimension.Width -> copy(widthMeters = canonicalValue)
+            VehicleDimension.Length -> copy(lengthMeters = canonicalValue)
+            VehicleDimension.Weight -> copy(weightTonnes = canonicalValue)
+        }.sanitized()
+
+    companion object {
+        val Default = VehicleProfile()
+
+        private const val SOCKET_PREFIX = "socket:"
+
+        /** EV plugs offered in Settings → My vehicle, matching the search plug filter. */
+        val PLUG_OPTIONS: List<Pair<String, String>> =
+            ChargerPlug.entries.filter { it.inFilter }.map { "$SOCKET_PREFIX${it.osmKey}" to it.label }
+
+        /** Fuels offered in Settings → My vehicle (excluding electricity, covered by [PLUG_OPTIONS], and AdBlue additive). */
+        val FUEL_OPTIONS: List<Pair<String, String>> =
+            OsmDetails.FUEL_TAG_LABELS.filter { (key, _) -> key != "fuel:electricity" && key != "fuel:adblue" }
+
+        private val ALL_FUEL_OR_PLUG_KEYS: Map<String, String> = (PLUG_OPTIONS + FUEL_OPTIONS).toMap()
+
+        fun labelForFuelOrPlug(key: String?): String? = key?.let(ALL_FUEL_OR_PLUG_KEYS::get)
+    }
+}
+
+private const val TONNES_PER_SHORT_TON = 0.90718474
+private const val ONE_DECIMAL = 10.0
+private const val TWO_DECIMALS = 100.0
+private const val DISPLAY_ROUNDING_EPSILON = 1e-9
+
+private fun Double.isValidFor(dimension: VehicleDimension): Boolean = isFinite() && this in dimension.minCanonical..dimension.maxCanonical
+
+/** Converts a canonical value (metres or metric tonnes) to display units for [dimension] and [unit]. */
+private fun toDisplayValue(
+    canonical: Double,
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): Double =
+    when (dimension) {
+        VehicleDimension.Weight -> {
+            if (unit == DistanceUnit.MilesFeet) canonical / TONNES_PER_SHORT_TON else canonical
+        }
+
+        VehicleDimension.Height, VehicleDimension.Width, VehicleDimension.Length -> {
+            if (unit == DistanceUnit.Kilometres) canonical else canonical / METERS_PER_FOOT
+        }
+    }
+
+/** Converts a user-entered value in display units back to canonical metres or metric tonnes. */
+private fun toCanonicalValue(
+    displayValue: Double,
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): Double =
+    when (dimension) {
+        VehicleDimension.Weight -> {
+            if (unit == DistanceUnit.MilesFeet) displayValue * TONNES_PER_SHORT_TON else displayValue
+        }
+
+        VehicleDimension.Height, VehicleDimension.Width, VehicleDimension.Length -> {
+            if (unit == DistanceUnit.Kilometres) displayValue else displayValue * METERS_PER_FOOT
+        }
+    }
+
+/** Unit suffix shown after formatted values for [dimension] in [unit]. */
+fun vehicleDimensionUnitSuffix(
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): String =
+    when (dimension) {
+        VehicleDimension.Weight -> if (unit == DistanceUnit.MilesFeet) "tons" else "t"
+        VehicleDimension.Height, VehicleDimension.Width, VehicleDimension.Length -> if (unit == DistanceUnit.Kilometres) "m" else "ft"
+    }
+
+private fun usesTwoDecimals(
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): Boolean =
+    when (dimension) {
+        VehicleDimension.Weight -> unit != DistanceUnit.MilesFeet
+        VehicleDimension.Height, VehicleDimension.Width, VehicleDimension.Length -> unit == DistanceUnit.Kilometres
+    }
+
+private fun roundDisplayUp(
+    canonicalValue: Double,
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): Pair<Double, Boolean> {
+    val display = toDisplayValue(canonicalValue, dimension, unit)
+    val twoDecimals = usesTwoDecimals(dimension, unit)
+    val decimals = if (twoDecimals) TWO_DECIMALS else ONE_DECIMAL
+    // Round up so displayed sizes (e.g. "Checked for 11.4 ft") never under-report the stored/checked limit.
+    val rounded = ceil(display * decimals - DISPLAY_ROUNDING_EPSILON).roundToInt() / decimals
+    return rounded to twoDecimals
+}
+
+/** Formats [canonicalValue] for [dimension] in [unit] (e.g. `"3.2 m"`, `"10.5 ft"`, `"3.44 t"`, `"3.9 tons"`). */
+fun formatVehicleDimension(
+    canonicalValue: Double,
+    dimension: VehicleDimension,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String {
+    val (rounded, twoDecimals) = roundDisplayUp(canonicalValue, dimension, unit)
+    return "${formatCleanDecimal(rounded, twoDecimals)} ${vehicleDimensionUnitSuffix(dimension, unit)}"
+}
+
+/** Numeric text prefilled when editing [dimension] in [unit]. */
+fun editVehicleDimensionText(
+    canonicalValue: Double,
+    dimension: VehicleDimension,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String {
+    val (rounded, twoDecimals) = roundDisplayUp(canonicalValue, dimension, unit)
+    return formatCleanDecimal(rounded, twoDecimals)
+}
+
+private fun displayRangeBounds(
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): Pair<Double, Double> {
+    val rawMin = toDisplayValue(dimension.minCanonical, dimension, unit)
+    val rawMax = toDisplayValue(dimension.maxCanonical, dimension, unit)
+    // Round bounds inward (min up, max down) so any value entered within the advertised range converts inside [minCanonical, maxCanonical].
+    val minRounded = ceil((rawMin - 1e-9) * ONE_DECIMAL) / ONE_DECIMAL
+    val maxRounded = floor((rawMax + 1e-9) * ONE_DECIMAL) / ONE_DECIMAL
+    return minRounded to maxRounded
+}
+
+/** Prompt text naming the unit and accepted range when editing [dimension] in [unit]. */
+fun vehicleDimensionRangeHint(
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): String {
+    val (minDisplay, maxDisplay) = displayRangeBounds(dimension, unit)
+    val minShown = formatCleanDecimal(minDisplay, twoDecimals = false)
+    val maxShown = formatCleanDecimal(maxDisplay, twoDecimals = false)
+    val unitName =
+        when (dimension) {
+            VehicleDimension.Weight -> if (unit == DistanceUnit.MilesFeet) "short tons" else "tonnes"
+            else -> if (unit == DistanceUnit.Kilometres) "metres" else "feet"
+        }
+    return "In $unitName ($minShown–$maxShown). Leave blank to clear."
+}
+
+/** Parses user input for [dimension] in [unit], accepting either `.` or `,` as decimal separator. */
+fun parseVehicleDimension(
+    input: String,
+    dimension: VehicleDimension,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): ParseDimensionResult {
+    val trimmed = input.trim()
+    if (trimmed.isEmpty()) return ParseDimensionResult.Cleared
+    val normalized = trimmed.replace(',', '.')
+    val parsed = normalized.toDoubleOrNull()
+    if (parsed == null || !parsed.isFinite()) {
+        return ParseDimensionResult.Invalid("Enter a number")
+    }
+    val canonical = toCanonicalValue(parsed, dimension, unit)
+    if (!canonical.isValidFor(dimension)) {
+        val (minDisplay, maxDisplay) = displayRangeBounds(dimension, unit)
+        val suffix = vehicleDimensionUnitSuffix(dimension, unit)
+        val minText = "${formatCleanDecimal(minDisplay, twoDecimals = false)} $suffix"
+        val maxText = "${formatCleanDecimal(maxDisplay, twoDecimals = false)} $suffix"
+        return ParseDimensionResult.Invalid("Enter between $minText and $maxText")
+    }
+    return ParseDimensionResult.Valid(canonical)
+}
+
+private fun formatCleanDecimal(
+    value: Double,
+    twoDecimals: Boolean,
+): String {
+    val scaled = if (twoDecimals) (value * TWO_DECIMALS).roundToInt() else (value * ONE_DECIMAL).roundToInt()
+    val scale = if (twoDecimals) 100 else 10
+    val whole = scaled / scale
+    val frac = scaled % scale
+    if (frac == 0) return whole.toString()
+    return if (twoDecimals) {
+        if (frac % 10 == 0) "$whole.${frac / 10}" else "$whole.${frac.toString().padStart(2, '0')}"
+    } else {
+        "$whole.$frac"
+    }
+}
+
+/** Concise one-line summary for Settings → My vehicle. */
+fun vehicleSettingsSummary(
+    vehicle: VehicleProfile,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String {
+    val parts =
+        buildList {
+            add(vehicle.kind.title)
+            vehicle.heightMeters?.let { add("${formatVehicleDimension(it, VehicleDimension.Height, unit)} high") }
+            vehicle.widthMeters?.let { add("${formatVehicleDimension(it, VehicleDimension.Width, unit)} wide") }
+            vehicle.lengthMeters?.let { add("${formatVehicleDimension(it, VehicleDimension.Length, unit)} long") }
+            vehicle.weightTonnes?.let { add(formatVehicleDimension(it, VehicleDimension.Weight, unit)) }
+            VehicleProfile.labelForFuelOrPlug(vehicle.fuelOrPlug)?.let(::add)
+            if (vehicle.hasAvoids) add(avoidPhrase(vehicle))
+        }
+    return parts.joinToString(" · ")
+}
+
+internal fun avoidPhrase(vehicle: VehicleProfile): String {
+    val items =
+        buildList {
+            if (vehicle.avoidTolls) add("tolls")
+            if (vehicle.avoidFerries) add("ferries")
+            if (vehicle.avoidMotorways) add("motorways")
+        }
+    return when (items.size) {
+        0 -> ""
+        1 -> "Avoids ${items[0]}"
+        2 -> "Avoids ${items[0]} and ${items[1]}"
+        else -> "Avoids ${items[0]}, ${items[1]} and ${items[2]}"
+    }
+}

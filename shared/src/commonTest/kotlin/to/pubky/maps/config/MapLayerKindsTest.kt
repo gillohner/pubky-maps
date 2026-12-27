@@ -67,6 +67,30 @@ class MapLayerKindsTest {
     }
 
     @Test
+    fun aSavedTrailConditionsChoiceCarriesOverToHikingAcrossMigrationAndDirectDecode() {
+        val migrated =
+            codec.decode("""{"schemaVersion": 2, "mapDetails": {"trail_conditions": true}}""")
+        assertTrue(migrated.isDetailOn(MapDetail.Hiking))
+        assertEquals(mapOf(MapDetail.Hiking to true), migrated.mapDetails)
+        val reencoded = codec.encode(migrated)
+        assertFalse("trail_conditions" in reencoded, reencoded)
+        assertTrue("\"hiking\": true" in reencoded, reencoded)
+
+        val wasOff =
+            codec.decode("""{"schemaVersion": 2, "mapDetails": {"trail_conditions": false}}""")
+        assertEquals(AppSettings(), wasOff)
+
+        val v1WithTrails =
+            codec.decode("""{"schemaVersion": 1, "followLocalRules": false, "mapDetails": {"trail_conditions": true, "hiking": false}}""")
+        assertFalse(v1WithTrails.mushroomPickingBans)
+        assertTrue(v1WithTrails.isDetailOn(MapDetail.Hiking))
+
+        val unmigrated =
+            codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "mapDetails": {"trail_conditions": true}}""")
+        assertTrue(unmigrated.isDetailOn(MapDetail.Hiking))
+    }
+
+    @Test
     fun withoutAConnectionTheMapDrawsOnlyWhatThePhoneHolds() {
         val all = MapLayerChoice(MapType.Satellite, MapDetail.entries.toSet(), usable = true)
         assertEquals(MapType.Satellite, all.shownType)
@@ -74,11 +98,20 @@ class MapLayerKindsTest {
         val offline = all.copy(usable = false)
         assertEquals(MapType.Default, offline.shownType)
         assertEquals(
-            listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks, MapDetail.Bitcoin, MapDetail.Outdoor, MapDetail.Wheelchair, MapDetail.Vegan),
+            listOf(
+                MapDetail.PubkyPlaces,
+                MapDetail.Bookmarks,
+                MapDetail.Bitcoin,
+                MapDetail.Vegan,
+                MapDetail.Wheelchair,
+                MapDetail.Outdoor,
+                MapDetail.Motorhomes,
+            ),
             offline.shownDetails,
         )
         assertTrue(offline.available(MapDetail.Vegan))
-        assertFalse(offline.available(MapDetail.TrailConditions))
+        assertTrue(offline.available(MapDetail.Motorhomes))
+        assertFalse(offline.available(MapDetail.Hiking))
         assertFalse(offline.available(MapDetail.Foraging))
         assertTrue(offline.available(MapType.Default))
         assertFalse(offline.available(MapType.Terrain))
@@ -137,7 +170,7 @@ class MapLayerKindsTest {
         assertEquals(41, satelliteUrls.size)
         // Each layer that needs a server names its list; Bitcoin and Wheelchair access name theirs but draw from the phone too.
         for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
-        for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan) {
+        for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan - MapDetail.Motorhomes) {
             assertEquals(detail.needsConnection, detail.service != null, "$detail")
         }
         assertEquals(Service.BtcMap, MapDetail.Bitcoin.service)
@@ -147,11 +180,35 @@ class MapLayerKindsTest {
         assertFalse(MapDetail.Wheelchair.needsConnection)
         assertEquals(Service.Overpass, MapDetail.Vegan.service)
         assertFalse(MapDetail.Vegan.needsConnection)
-        assertEquals(Service.Overpass, MapDetail.TrailConditions.service)
-        assertTrue(MapDetail.TrailConditions.needsConnection)
+        assertEquals(Service.Overpass, MapDetail.Motorhomes.service)
+        assertFalse(MapDetail.Motorhomes.needsConnection)
+        assertEquals(Service.Hiking, MapDetail.Hiking.service)
+        assertTrue(MapDetail.Hiking.needsConnection)
         assertEquals(Service.OpenMeteo, MapDetail.Foraging.service)
         assertTrue(MapDetail.Foraging.needsConnection)
         assertFalse(Service.OpenMeteo.isTileTemplate)
+        assertEquals(
+            listOf(
+                MapDetail.PubkyPlaces,
+                MapDetail.Bookmarks,
+                MapDetail.StreetPhotos,
+                MapDetail.Transit,
+                MapDetail.Cycling,
+                MapDetail.Hiking,
+            ),
+            MapDetail.entries.filter { it.section == MapDetailSection.OnTheMap },
+        )
+        assertEquals(
+            listOf(
+                MapDetail.Bitcoin,
+                MapDetail.Vegan,
+                MapDetail.Wheelchair,
+                MapDetail.Outdoor,
+                MapDetail.Motorhomes,
+                MapDetail.Foraging,
+            ),
+            MapDetail.entries.filter { it.section == MapDetailSection.HighlightPlaces },
+        )
     }
 
     @Test

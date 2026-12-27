@@ -15,6 +15,7 @@ import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.eq
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.dsl.image
+import org.maplibre.compose.interaction.ClickEvent
 import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.layers.Anchor
 import org.maplibre.compose.layers.SymbolLayer
@@ -61,14 +62,14 @@ internal fun Vegan.badgeColors(): Pair<Color, Color> =
     }
 
 /**
- * The vegan layer: a badge with the leaf glyph on each place in view that caters for vegans
- * (`diet:vegan=only`, `yes`, `limited`), from [VeganLayer.MIN_ZOOM]. Where they crowd, the badges
- * give way to each other, vegan-only places first, then vegan options, then limited
- * ([veganBadgeLayers]). Drawn under the base map's street names ([under]), as [WheelchairPins].
- * Tapping one opens its place.
+ * The vegan layer: small coloured dots from [VeganLayer.MIN_ZOOM] and 20 dp badges with the leaf
+ * glyph from [VeganLayer.BADGE_MIN_ZOOM] on each place in view that caters for vegans
+ * (`diet:vegan=only`, `yes`, `limited`). Where they crowd, the badges give way to each other,
+ * vegan-only places first, then vegan options, then limited ([veganBadgeLayers]). Drawn under the
+ * base map's street names ([under]), as [WheelchairPins]. Tapping a dot or badge opens its place.
  */
 @Composable
-internal fun VeganPins(
+fun VeganPins(
     places: List<VeganPlace>,
     under: String?,
     onSelect: (VeganPlace) -> Unit,
@@ -81,10 +82,11 @@ internal fun VeganPins(
 }
 
 /** One of the badges' layers: the places of one [vegan] level. */
-internal data class VeganBadgeLayer(
+data class VeganBadgeLayer(
     val vegan: Vegan,
 ) {
     val id: String get() = "${APP_LAYER_PREFIX}vegan-${vegan.name.lowercase()}"
+    val dotId: String get() = "${APP_LAYER_PREFIX}vegan-dots-${vegan.name.lowercase()}"
     val ignorePlacement: Boolean get() = false
     val allowOverlap: Boolean get() = false
 }
@@ -93,7 +95,7 @@ internal data class VeganBadgeLayer(
  * The badges' layers in the order they are composed: the last is the upper one, placed first by
  * MapLibre so vegan-only places win where badges meet, then vegan options, then limited.
  */
-internal val veganBadgeLayers: List<VeganBadgeLayer> = Vegan.entries.asReversed().map(::VeganBadgeLayer)
+val veganBadgeLayers: List<VeganBadgeLayer> = Vegan.entries.asReversed().map(::VeganBadgeLayer)
 
 @Composable
 private fun VeganLayers(
@@ -101,27 +103,38 @@ private fun VeganLayers(
     onSelect: (VeganPlace) -> Unit,
 ) {
     val source = rememberGeoJsonSource(GeoJsonData.Features(remember(places) { veganPinFeatures(places) }))
+    val onClick: ClickEvent.(List<Feature<*, JsonObject?>>) -> ClickResult = { clicked ->
+        val place = veganPlaceOfPin(clicked.map { it.properties }, places)
+        if (place != null) {
+            onSelect(place)
+            ClickResult.Consume
+        } else {
+            ClickResult.Pass
+        }
+    }
     for (layer in veganBadgeLayers) {
         val vegan = layer.vegan
         key(vegan) {
+            val (fill, _) = remember(vegan) { vegan.badgeColors() }
             val painter = rememberVectorPainter(remember(vegan) { veganBadge(vegan) })
+            PlaceDotLayer(
+                id = layer.dotId,
+                source = source,
+                minZoom = VeganLayer.MIN_ZOOM.toFloat(),
+                maxZoom = VeganLayer.BADGE_MIN_ZOOM.toFloat(),
+                filter = feature[VEGAN].asString() eq const(vegan.name),
+                color = fill,
+                onClick = onClick,
+            )
             SymbolLayer(
                 id = layer.id,
                 source = source,
-                minZoom = VeganLayer.MIN_ZOOM.toFloat(),
+                minZoom = VeganLayer.BADGE_MIN_ZOOM.toFloat(),
                 filter = feature[VEGAN].asString() eq const(vegan.name),
                 iconImage = image(painter, VeganPinSize),
                 iconAllowOverlap = const(layer.allowOverlap),
                 iconIgnorePlacement = const(layer.ignorePlacement),
-                onClick = { clicked ->
-                    val place = veganPlaceOfPin(clicked.map { it.properties }, places)
-                    if (place != null) {
-                        onSelect(place)
-                        ClickResult.Consume
-                    } else {
-                        ClickResult.Pass
-                    }
-                },
+                onClick = onClick,
             )
         }
     }

@@ -89,6 +89,7 @@ import to.pubky.maps.osm.NotesWaitingRoute
 import to.pubky.maps.osm.OsmAccountRoute
 import to.pubky.maps.osm.OsmAccountState
 import to.pubky.maps.osm.OsmAccountUi
+import to.pubky.maps.osm.OsmAddPlaceRoute
 import to.pubky.maps.osm.OsmEditRoute
 import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.osm.notesAndEditsWaitingSummary
@@ -114,6 +115,7 @@ import to.pubky.maps.settings.AddServerScreen
 import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.LicencesRoute
 import to.pubky.maps.settings.MushroomPickingBansScreen
+import to.pubky.maps.settings.MyVehicleScreen
 import to.pubky.maps.settings.OpenInAppsScreen
 import to.pubky.maps.settings.ServerListScreen
 import to.pubky.maps.settings.ServersScreen
@@ -125,6 +127,7 @@ import to.pubky.maps.tracks.AppTracks
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.ScreenTransitions
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.update.UpdateController
 import to.pubky.maps.update.UpdateDialogHost
@@ -173,6 +176,9 @@ internal data object MushroomPickingBansDestination
 
 @Serializable
 internal data object OpenInAppsDestination
+
+@Serializable
+internal data object MyVehicleDestination
 
 @Serializable
 internal data object LicencesDestination
@@ -274,6 +280,22 @@ internal data class OsmEditDestination(
                 lon?.toDoubleOrNull()?.let { lo -> GeoPoint(la, lo) }
             }
         return OsmEditTarget(osm = parsedOsm, name = name, point = point)
+    }
+}
+
+/**
+ * The OpenStreetMap missing-place page at [lat], [lon], or opened from a waiting creation [waitingEditId].
+ */
+@Serializable
+internal data class OsmAddPlaceDestination(
+    val lat: String,
+    val lon: String,
+    val waitingEditId: String? = null,
+) {
+    fun point(): GeoPoint? {
+        val la = lat.toDoubleOrNull() ?: return null
+        val lo = lon.toDoubleOrNull() ?: return null
+        return GeoPoint(la, lo)
     }
 }
 
@@ -541,6 +563,9 @@ fun AppNavigation(
             }
         }
     }
+    LaunchedEffect(settings.vehicle, places?.directions) {
+        places?.directions?.onVehicleChanged(settings.vehicle)
+    }
 
     var shownCollectionUri by rememberSaveable { mutableStateOf<String?>(null) }
     var shownBookmarksMap by rememberSaveable(stateSaver = BookmarksMapRequest.Saver) { mutableStateOf<BookmarksMapRequest?>(null) }
@@ -564,6 +589,21 @@ fun AppNavigation(
                 popToMap = { navController.popBackStack(MapDestination, inclusive = false) },
                 openWriteDestination = { intent, target -> navController.open(WriteDestination(intent, target)) },
             )
+        }
+        val typedIndex = places?.typed?.index
+        if (typedIndex != null) {
+            LaunchedEffect(controller, typedIndex, accountState) {
+                val viewer = (accountState as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user?.publicKey
+                if (viewer == null) {
+                    controller.watchTypedPlaces(emptyList())
+                    return@LaunchedEffect
+                }
+                typedIndex.state.collect { indexState ->
+                    controller.watchTypedPlaces(
+                        indexState.posts.filter { it.author == viewer }.map { it.parent },
+                    )
+                }
+            }
         }
     }
 
@@ -771,6 +811,10 @@ fun AppNavigation(
                             places?.osmEdits?.let {
                                 { target -> navController.open(OsmEditDestination(target)) }
                             },
+                        onAddOsmPlace =
+                            places?.osmEdits?.let {
+                                { point -> navController.open(OsmAddPlaceDestination(point.lat.toString(), point.lon.toString())) }
+                            },
                     )
                 }
             val mapLayers =
@@ -920,6 +964,7 @@ fun AppNavigation(
                 onOpenAllPosts = writes?.let { { navController.open(MyPostsDestination) } },
                 settings = settings,
                 updateReady = updatesState?.readyToInstall != null,
+                typedIndex = places?.typed?.index,
             )
         }
         composable<MyPostsDestination> {
@@ -931,6 +976,7 @@ fun AppNavigation(
                 onOpenPlace = accountPlaceOpener(links, writes?.controller, openOwnPlace),
                 onOpenLink = openLink,
                 settings = settings,
+                typedIndex = places?.typed?.index,
             )
         }
         composable<SavedRoutesDestination> {
@@ -1014,6 +1060,7 @@ fun AppNavigation(
                 onOpenNotesWaiting = { navController.open(NotesWaitingDestination) },
                 onOpenExperimental = { navController.open(ExperimentalDestination) },
                 onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
+                onOpenMyVehicle = { navController.open(MyVehicleDestination) },
                 onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
                 onUpdateSettings = { transform, afterStored ->
                     val result = CompletableDeferred<Boolean>()
@@ -1343,8 +1390,21 @@ fun AppNavigation(
                     onBack = back,
                     osmEdits = places.osmEdits,
                     onOpenEdit = { edit ->
-                        navController.open(OsmEditDestination(edit.target, waitingEditId = edit.id))
+                        val create = edit.createTarget
+                        val target = edit.target
+                        if (create != null) {
+                            navController.open(
+                                OsmAddPlaceDestination(
+                                    lat = create.point.lat.toString(),
+                                    lon = create.point.lon.toString(),
+                                    waitingEditId = edit.id,
+                                ),
+                            )
+                        } else if (target != null) {
+                            navController.open(OsmEditDestination(target, waitingEditId = edit.id))
+                        }
                     },
+                    onOpenAccount = osmAccount?.let { { navController.open(OsmAccountDestination) } },
                 )
             }
         }
@@ -1365,6 +1425,34 @@ fun AppNavigation(
                         activeServerName = activeOsm?.name ?: "OpenStreetMap",
                         activeServerUrl = activeOsm?.url.orEmpty(),
                         waitingEditId = route.waitingEditId,
+                    )
+                }
+            }
+            composable<OsmAddPlaceDestination> { entry ->
+                val route = entry.toRoute<OsmAddPlaceDestination>()
+                val point = route.point()
+                if (point == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                } else {
+                    val activeOsm = settings.servers[Service.OsmApi].firstOrNull() ?: osmAccount?.activeServer()
+                    val lang =
+                        androidx.compose.ui.text.intl.Locale.current.language
+                    OsmAddPlaceRoute(
+                        osmEdits = osmEdits,
+                        point = point,
+                        onClose = back,
+                        onSwitchToEdit = { target ->
+                            navController.navigate(OsmEditDestination(target)) {
+                                popUpTo<OsmAddPlaceDestination> { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenOsmAccount = { navController.open(OsmAccountDestination) },
+                        osmAccount = osmAccount,
+                        activeServerName = activeOsm?.name ?: "OpenStreetMap",
+                        activeServerUrl = activeOsm?.url.orEmpty(),
+                        waitingEditId = route.waitingEditId,
+                        languages = { listOf(lang, "en").distinct() },
                     )
                 }
             }
@@ -1432,6 +1520,14 @@ fun AppNavigation(
         }
         composable<OpenInAppsDestination> {
             OpenInAppsScreen(settings = settings, onUpdate = update, onBack = back)
+        }
+        composable<MyVehicleDestination> {
+            MyVehicleScreen(
+                vehicle = settings.vehicle,
+                distanceUnit = currentDistanceUnit,
+                onVehicleChange = { next -> update { it.copy(vehicle = next) } },
+                onBack = back,
+            )
         }
         composable<LicencesDestination> {
             LicencesRoute(loadLicences = loadLicences, onBack = back)

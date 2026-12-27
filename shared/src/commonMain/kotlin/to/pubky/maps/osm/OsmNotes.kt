@@ -95,6 +95,19 @@ fun interface OsmNotes {
         text: String,
         signedIn: Boolean,
     ): NoteAnswer = create(target, text)
+
+    /**
+     * Sends a queued note, verifying [expectedServerUrl], [expectedUserId], and [expectedSignInId]
+     * against the active session right before sending when [signedIn] is true.
+     */
+    suspend fun create(
+        target: NoteTarget,
+        text: String,
+        signedIn: Boolean,
+        expectedServerUrl: String? = null,
+        expectedUserId: Long? = null,
+        expectedSignInId: String? = null,
+    ): NoteAnswer = create(target, text, signedIn)
 }
 
 /** OpenStreetMap's limit for a note's text, in characters. */
@@ -185,6 +198,15 @@ class HttpOsmNotes(
         target: NoteTarget,
         text: String,
         signedIn: Boolean,
+    ): NoteAnswer = create(target, text, signedIn, expectedServerUrl = null, expectedUserId = null, expectedSignInId = null)
+
+    override suspend fun create(
+        target: NoteTarget,
+        text: String,
+        signedIn: Boolean,
+        expectedServerUrl: String?,
+        expectedUserId: Long?,
+        expectedSignInId: String?,
     ): NoteAnswer {
         val activeAuth =
             if (signedIn) {
@@ -192,6 +214,11 @@ class HttpOsmNotes(
             } else {
                 null
             }
+        if (activeAuth != null &&
+            !osmAccountMatches(expectedServerUrl, expectedUserId, expectedSignInId, activeAuth)
+        ) {
+            return NoteAnswer.Unauthorized
+        }
         val candidateServers =
             if (activeAuth != null) {
                 val authParsed = ServerUrl.parse(activeAuth.serverUrl)
@@ -305,8 +332,9 @@ fun osmHttpClient(appVersion: String): HttpClient = osmHttpClient(appVersion, CO
  * [osmHttpClient] with its timeouts. A read waits four times the request's whole time, so a request
  * waiting for its answer always ends as a request timeout ([NoteAnswer.NoAnswer]: Android's engine then
  * closes the connection, and the stalled read fails as closed), never as a socket timeout. On Android a
- * socket timeout is then only ever one of connecting or of the TLS handshake, before the note went out
- * ([failedBeforeSending]).
+ * plain socket timeout is then only ever the TCP connect timeout, before any byte goes out
+ * ([failedBeforeSending]); a stalled TLS handshake runs under Android's read timeout and hits the
+ * request timeout first (`NoAnswer`).
  */
 internal fun osmHttpClient(
     appVersion: String,

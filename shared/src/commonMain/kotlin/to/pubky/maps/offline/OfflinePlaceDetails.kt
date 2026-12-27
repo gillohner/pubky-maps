@@ -39,15 +39,20 @@ import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.TimedBitcoin
 import to.pubky.maps.place.TimedBitcoinPlaces
+import to.pubky.maps.place.TimedMotorhome
+import to.pubky.maps.place.TimedMotorhomePlaces
 import to.pubky.maps.place.TimedVegan
 import to.pubky.maps.place.TimedVeganPlaces
 import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.TimedWheelchairPlaces
 import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.expandedForSiteProximity
+import to.pubky.maps.place.filterTimedMotorhomes
 import to.pubky.maps.place.hasBitcoinFromFacts
 import to.pubky.maps.place.isPoiDetailsKind
 import to.pubky.maps.place.isWheelchairPlaceKind
+import to.pubky.maps.place.motorhomePlaceFromFacts
 import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.place.veganFromFacts
 import to.pubky.maps.place.wheelchairFromFacts
@@ -82,7 +87,8 @@ internal val WIKI_DETAIL_KEYS: List<String> = listOf("wikipedia", "wikidata", "w
 internal val TRANSIT_MODE_KEYS: List<String> = listOf("tram", "bus", "trolleybus", "subway", "train", "ferry")
 
 /** Every OpenStreetMap tag [OverpassPlaceDetails] asks Overpass for and keeps per named element. */
-internal val OVERPASS_DETAIL_KEYS: List<String> = OsmDetails.KEYS + WIKI_DETAIL_KEYS + TRANSIT_MODE_KEYS + OsmDetails.CHARGER_OUTPUT_KEYS
+internal val OVERPASS_DETAIL_KEYS: List<String> =
+    OsmDetails.KEYS + WIKI_DETAIL_KEYS + TRANSIT_MODE_KEYS + OsmDetails.CHARGER_OUTPUT_KEYS + OsmDetails.MOTORHOME_EXTRA_KEYS
 
 /** The OpenStreetMap details of the element [osm]: its tags of [OVERPASS_DETAIL_KEYS] that have a value. */
 data class ElementDetails(
@@ -470,7 +476,8 @@ class SqlOfflineDetails(
 ) : OfflineDetailsStore,
     TimedWheelchairPlaces,
     TimedBitcoinPlaces,
-    TimedVeganPlaces {
+    TimedVeganPlaces,
+    TimedMotorhomePlaces {
     private val queries = OfflinePlacesDatabase(driver).offlinePlacesQueries
 
     override fun areas(): Map<String, Long> = queries.detailsAreas().executeAsList().associate { it.id to it.fetched_at }
@@ -549,6 +556,29 @@ class SqlOfflineDetails(
                 }
             TimedVegan(osm, place, row.fetched_at)
         }
+
+    override fun timedMotorhomeIn(box: GeoBox): List<TimedMotorhome> {
+        val expanded = box.expandedForSiteProximity()
+        val seen = HashSet<OsmId>()
+        val candidates = ArrayList<Pair<TimedMotorhome, to.pubky.maps.place.MotorhomePlace>>()
+        for (row in queries.motorhomePlacesInBox(expanded.south, expanded.north, expanded.west, expanded.east).executeAsList()) {
+            val type = OsmType.entries.firstOrNull { it.name == row.osm_type } ?: continue
+            val osm = OsmId(type, row.osm_id)
+            if (!seen.add(osm)) continue
+            val place =
+                motorhomePlaceFromFacts(
+                    osm = osm,
+                    lat = row.lat,
+                    lon = row.lon,
+                    name = row.name.trim().ifEmpty { null },
+                    tagKey = row.tag_key,
+                    tagValue = row.tag_value,
+                    factsJson = row.facts,
+                ) ?: continue
+            candidates += TimedMotorhome(osm, place, row.fetched_at) to place
+        }
+        return filterTimedMotorhomes(candidates, box)
+    }
 
     private inline fun <T> newestDetailsIn(
         box: GeoBox,

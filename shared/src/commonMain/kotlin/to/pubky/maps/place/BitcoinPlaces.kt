@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -335,7 +336,7 @@ class BitcoinLayer(
         runningFor = servers to online
         btcMapFailed = false
         lastView?.let { view ->
-            if (lastZoom >= MIN_OSM_ZOOM && offlineJob?.isActive != true) refreshOffline(view)
+            if (lastZoom reaches MIN_OSM_ZOOM && offlineJob?.isActive != true) refreshOffline(view)
         }
         publishState()
         job =
@@ -406,7 +407,7 @@ class BitcoinLayer(
     ) {
         lastView = view
         lastZoom = zoom
-        if (zoom < MIN_OSM_ZOOM) {
+        if (!(zoom reaches MIN_OSM_ZOOM)) {
             offlineJob?.cancel()
             offlineInView = emptyList()
             if (shown) {
@@ -530,6 +531,9 @@ class BitcoinLayer(
     companion object {
         /** From this zoom kept regions and areas add OpenStreetMap bitcoin places that BTC Map lacks. */
         const val MIN_OSM_ZOOM = 14.0
+
+        /** From this zoom small amber dots switch to full 20 dp Bitcoin badges. */
+        const val BADGE_MIN_ZOOM = 16.0
     }
 
     /** [onPhone] with [changes]; without a copy (or one never asked from a time), [changes] is the whole set. */
@@ -583,9 +587,9 @@ internal fun computeBitcoinViewMatch(
     osmPlaces: List<BitcoinPlace>,
 ): Pair<Boolean, GeoPoint?> {
     val visibleBtc = places.any { view.contains(it.lat, it.lon) }
-    val visibleOsm = zoom >= BitcoinLayer.MIN_OSM_ZOOM && osmPlaces.any { view.contains(it.lat, it.lon) }
+    val visibleOsm = zoom reaches BitcoinLayer.MIN_OSM_ZOOM && osmPlaces.any { view.contains(it.lat, it.lon) }
     if (visibleBtc || visibleOsm) return true to null
-    val candidates = if (zoom >= BitcoinLayer.MIN_OSM_ZOOM) places + osmPlaces else places
+    val candidates = if (zoom reaches BitcoinLayer.MIN_OSM_ZOOM) places + osmPlaces else places
     if (candidates.isEmpty()) return false to null
     val center = view.center
     val nearest =

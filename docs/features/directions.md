@@ -86,6 +86,13 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 | Full | Its top 8 dp under the route panel, or the end of a short list |
 
 - The sheet opens at its lowest stop, so the map shows the route.
+- For **Car** routes when **Settings → My vehicle** sets dimensions, weight or avoid switches
+  (stored on this phone only and sent to Valhalla in `costing_options.auto`), one line under the
+  arrival time names what was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in
+  feet units; `Avoids tolls and ferries` when only avoids are on), and whenever sizes or weight are
+  set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle
+  re-routes an open car route at once, and if Valhalla refuses or fails a route within those sizes,
+  route planning never silently retries without them.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps
@@ -198,7 +205,7 @@ the one action that helps beside it (under it at a large font):
 | The position is slow to come | "No location yet" | **Try again**; the route still starts once the position comes |
 | The route is too long for the mode | "Too far for a route on foot" | |
 | No road or path near an end | "No road or path near one of the ends" | |
-| The ends are not connected | "No route by car between these places" | |
+| The ends are not connected | "No route by car between these places" ("No car route within your vehicle limits" when vehicle sizes are set) | |
 | The routing server fails | "Can't reach routing" | **Try again** |
 | Offline mode is on | "Routes need a connection" | **Turn off Offline mode**; the route is then asked for again by itself |
 

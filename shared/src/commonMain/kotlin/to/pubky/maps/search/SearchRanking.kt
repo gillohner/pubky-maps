@@ -93,6 +93,12 @@ data class SearchResult(
         get() =
             to.pubky.maps.place
                 .isFuelStation(category = place.category, facts = place.facts)
+
+    /** True when this result represents a motorhome, camping, dump station or water point. */
+    internal val isMotorhomePlace: Boolean
+        get() =
+            to.pubky.maps.place
+                .isMotorhomePlace(category = place.category, facts = place.facts)
 }
 
 /**
@@ -137,6 +143,7 @@ object SearchRanking {
     const val ORDER_WEIGHT = 0.20
     const val SOCIAL_WEIGHT = 0.15
     const val CATEGORY_NEAR_WEIGHT = 0.85
+    const val FUEL_MATCH_BOOST = 0.20
     const val COLLECTIONS_FOR_FULL_SOCIAL = 5
 
     /** At most this many rows are shown. */
@@ -179,6 +186,7 @@ object SearchRanking {
         keptHours: Map<OsmId, String> = emptyMap(),
         keptAskedPlugs: Set<OsmId> = emptySet(),
         showUnknownChargers: Boolean = false,
+        preferredFuel: String? = null,
     ): List<SearchResult> =
         rankWithMeta(
             query,
@@ -194,6 +202,7 @@ object SearchRanking {
             keptHours,
             keptAskedPlugs,
             showUnknownChargers,
+            preferredFuel,
         ).results
 
     internal fun rankWithMeta(
@@ -210,6 +219,7 @@ object SearchRanking {
         keptHours: Map<OsmId, String> = emptyMap(),
         keptAskedPlugs: Set<OsmId> = emptySet(),
         showUnknownChargers: Boolean = false,
+        preferredFuel: String? = null,
     ): RankedResults {
         val tagSearch = parseTagSearch(query)
         val isCategorySearch =
@@ -251,30 +261,46 @@ object SearchRanking {
 
                 isCategorySearch -> {
                     val q = normalizeForMatch(query)
+                    val requiredFacts = category.requiredFacts
                     val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
                     val photonCategoryOsm =
                         photon
                             .filter { p ->
                                 p.osm != null && p.osmKey != null && p.osmValue != null &&
-                                    (p.osmKey to p.osmValue) in categoryTagPairs
+                                    (p.osmKey to p.osmValue) in categoryTagPairs &&
+                                    (requiredFacts.isEmpty() || keptFacts[p.osm]?.matchesRequiredFacts(requiredFacts) == true)
                             }.mapNotNull { it.osm }
                             .toSet()
                     val photonCategoryPoints =
-                        photon
-                            .filter { p ->
-                                p.osm == null && p.osmKey != null && p.osmValue != null &&
-                                    (p.osmKey to p.osmValue) in categoryTagPairs
-                            }.map { it.point }
-                            .toSet()
+                        if (requiredFacts.isNotEmpty()) {
+                            emptySet()
+                        } else {
+                            photon
+                                .filter { p ->
+                                    p.osm == null && p.osmKey != null && p.osmValue != null &&
+                                        (p.osmKey to p.osmValue) in categoryTagPairs
+                                }.map { it.point }
+                                .toSet()
+                        }
                     val offlineCategoryOsm =
                         combinedOffline
-                            .filter { it.overtureId == null && (it.key to it.value) in categoryTagPairs }
-                            .mapNotNull { it.osm }
+                            .filter {
+                                it.overtureId == null &&
+                                    (it.key to it.value) in categoryTagPairs &&
+                                    (
+                                        requiredFacts.isEmpty() ||
+                                            (keptFacts[it.osm].orEmpty() + it.facts).matchesRequiredFacts(
+                                                requiredFacts,
+                                            )
+                                    )
+                            }.mapNotNull { it.osm }
                             .toSet()
                     val offlineCategoryPoints =
                         combinedOffline
-                            .filter { it.overtureId == null && it.osm == null && (it.key to it.value) in categoryTagPairs }
-                            .map { it.point }
+                            .filter {
+                                it.overtureId == null && it.osm == null && (it.key to it.value) in categoryTagPairs &&
+                                    (requiredFacts.isEmpty() || it.facts.matchesRequiredFacts(requiredFacts))
+                            }.map { it.point }
                             .toSet()
                     val exactSettlementOsm =
                         photon
@@ -301,11 +327,17 @@ object SearchRanking {
                         val pt = r.place.point
                         return osm == null && pt != null && pt in exactSettlementPoints
                     }
+                    val isFuelCategory = categoryTagPairs.any { it.first == "amenity" && it.second == "fuel" }
                     merge(photon, byType, combinedOffline)
                         .map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) }
                         .map { row ->
                             val match = isMatch(row)
-                            val rowScore = if (match) categoryScore(area, row) else score(q, area, row)
+                            val rowScore =
+                                if (match) {
+                                    categoryScore(area, row, preferredFuel.takeIf { isFuelCategory })
+                                } else {
+                                    score(q, area, row)
+                                }
                             row.copy(score = rowScore) to match
                         }.sortedWith(
                             compareBy<Pair<SearchResult, Boolean>> { it.first.place.source == PlaceSource.Overture }
@@ -322,10 +354,20 @@ object SearchRanking {
                                 } else {
                                     cleaned.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
                                 }
-                            val matchingAll = if (filters.hasChargerFilter) withView.applyChargerFilter(filters) else withView
+                            val withFactsFilter =
+                                if (requiredFacts.isEmpty()) {
+                                    withView
+                                } else {
+                                    withView.filter { row ->
+                                        matchesByUri[row.place.uri] == true ||
+                                            row.place.facts.matchesRequiredFacts(requiredFacts) ||
+                                            isExactSettlement(row)
+                                    }
+                                }
+                            val matchingAll = if (filters.hasChargerFilter) withFactsFilter.applyChargerFilter(filters) else withFactsFilter
                             val unknownAll =
                                 if (filters.hasChargerFilter) {
-                                    withView.filter { it.isMissingChargerData(filters) }
+                                    withFactsFilter.filter { it.isMissingChargerData(filters) }
                                 } else {
                                     emptyList()
                                 }
@@ -750,6 +792,7 @@ object SearchRanking {
     private fun categoryScore(
         area: SearchArea,
         result: SearchResult,
+        preferredFuel: String? = null,
     ): Double {
         val near = result.place.point?.let { 1.0 / (1.0 + distanceMeters(area.centre, it) / area.proximityScaleMeters) } ?: 0.0
         val social =
@@ -758,7 +801,20 @@ object SearchRanking {
             } else {
                 0.0
             }
-        return CATEGORY_NEAR_WEIGHT * near + SOCIAL_WEIGHT * social
+        val fuelBonus =
+            if (preferredFuel != null && result.matchesFuel(preferredFuel)) {
+                FUEL_MATCH_BOOST
+            } else {
+                0.0
+            }
+        return CATEGORY_NEAR_WEIGHT * near + SOCIAL_WEIGHT * social + fuelBonus
+    }
+
+    private fun SearchResult.matchesFuel(fuelKey: String): Boolean {
+        val value =
+            place.facts[fuelKey]
+                ?: if (fuelKey == "fuel:HGV_diesel") place.facts["fuel:hgv_diesel"] else null
+        return value?.trim()?.lowercase() in setOf("yes", "only")
     }
 
     internal fun score(
@@ -1130,4 +1186,10 @@ private fun List<SearchResult>.applyChargerFilter(filters: SearchFilters): List<
         this
     } else {
         filter { it.osmDetails?.matchesChargerFilter(filters.chargerPlug, filters.minPowerKw) == true }
+    }
+
+internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean =
+    requiredFacts.all { (key, allowed) ->
+        val value = this[key]?.trim()?.lowercase() ?: return@all false
+        allowed.isEmpty() || value in allowed
     }

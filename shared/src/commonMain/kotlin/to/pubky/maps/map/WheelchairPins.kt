@@ -15,6 +15,7 @@ import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.eq
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.dsl.image
+import org.maplibre.compose.interaction.ClickEvent
 import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.layers.Anchor
 import org.maplibre.compose.layers.SymbolLayer
@@ -62,18 +63,19 @@ internal fun Wheelchair.badgeColors(): Pair<Color, Color> =
     }
 
 /**
- * The wheelchair access layer: a badge with the wheelchair glyph on each place in view whose access
- * OpenStreetMap knows, green for accessible, yellow for partly, red for not, from
- * [WheelchairLayer.MIN_ZOOM]. Where they crowd, the badges give way to each other, accessible places
- * first, then partly, then not ([wheelchairBadgeLayers]). Drawn under the base map's street names
- * ([under], its lowest street-name layer) and so under its labels above them and the Pubky highlights,
- * which go there too and are composed after, all placed first: a badge in a street's name gives way. A
- * badge wins over the base map's points of interest under it, the place's own icon and name among
- * them, as Outdoor essentials' do (composed after them, it wins over their toilet's badge too).
- * Tapping one opens its place.
+ * The wheelchair access layer: small coloured dots from [WheelchairLayer.MIN_ZOOM] and 20 dp
+ * badges with the wheelchair glyph from [WheelchairLayer.BADGE_MIN_ZOOM] on each place in view
+ * whose access OpenStreetMap knows (green for accessible, yellow for partly, red for not). Where
+ * they crowd, the badges give way to each other, accessible places first, then partly, then not
+ * ([wheelchairBadgeLayers]). Drawn under the base map's street names ([under], its lowest
+ * street-name layer) and so under its labels above them and the Pubky highlights, which go there
+ * too and are composed after, all placed first: a badge in a street's name gives way. A badge wins
+ * over the base map's points of interest under it, the place's own icon and name among them, as
+ * Outdoor essentials' do (composed after them, it wins over their toilet's badge too). Tapping a
+ * dot or badge opens its place.
  */
 @Composable
-internal fun WheelchairPins(
+fun WheelchairPins(
     places: List<WheelchairPlace>,
     under: String?,
     onSelect: (WheelchairPlace) -> Unit,
@@ -87,10 +89,11 @@ internal fun WheelchairPins(
 }
 
 /** One of the badges' layers: the places of one [access]. */
-internal data class WheelchairBadgeLayer(
+data class WheelchairBadgeLayer(
     val access: Wheelchair,
 ) {
     val id: String get() = "${APP_LAYER_PREFIX}wheelchair-${access.name.lowercase()}"
+    val dotId: String get() = "${APP_LAYER_PREFIX}wheelchair-dots-${access.name.lowercase()}"
 
     /**
      * The badges take part in the placement, so they give way to each other where they crowd (a symbol
@@ -105,7 +108,7 @@ internal data class WheelchairBadgeLayer(
  * first, so accessible places win where badges meet, then partly, then not. A sort key would not do
  * it: it orders the symbols of one layer only, and each access has a layer for its own badge image.
  */
-internal val wheelchairBadgeLayers: List<WheelchairBadgeLayer> = Wheelchair.entries.asReversed().map(::WheelchairBadgeLayer)
+val wheelchairBadgeLayers: List<WheelchairBadgeLayer> = Wheelchair.entries.asReversed().map(::WheelchairBadgeLayer)
 
 @Composable
 private fun WheelchairLayers(
@@ -113,27 +116,38 @@ private fun WheelchairLayers(
     onSelect: (WheelchairPlace) -> Unit,
 ) {
     val source = rememberGeoJsonSource(GeoJsonData.Features(remember(places) { wheelchairPinFeatures(places) }))
+    val onClick: ClickEvent.(List<Feature<*, JsonObject?>>) -> ClickResult = { clicked ->
+        val place = wheelchairPlaceOfPin(clicked.map { it.properties }, places)
+        if (place != null) {
+            onSelect(place)
+            ClickResult.Consume
+        } else {
+            ClickResult.Pass
+        }
+    }
     for (layer in wheelchairBadgeLayers) {
         val access = layer.access
         key(access) {
+            val (fill, _) = remember(access) { access.badgeColors() }
             val painter = rememberVectorPainter(remember(access) { wheelchairBadge(access) })
+            PlaceDotLayer(
+                id = layer.dotId,
+                source = source,
+                minZoom = WheelchairLayer.MIN_ZOOM.toFloat(),
+                maxZoom = WheelchairLayer.BADGE_MIN_ZOOM.toFloat(),
+                filter = feature[ACCESS].asString() eq const(access.name),
+                color = fill,
+                onClick = onClick,
+            )
             SymbolLayer(
                 id = layer.id,
                 source = source,
-                minZoom = WheelchairLayer.MIN_ZOOM.toFloat(),
+                minZoom = WheelchairLayer.BADGE_MIN_ZOOM.toFloat(),
                 filter = feature[ACCESS].asString() eq const(access.name),
                 iconImage = image(painter, WheelchairPinSize),
                 iconAllowOverlap = const(layer.allowOverlap),
                 iconIgnorePlacement = const(layer.ignorePlacement),
-                onClick = { clicked ->
-                    val place = wheelchairPlaceOfPin(clicked.map { it.properties }, places)
-                    if (place != null) {
-                        onSelect(place)
-                        ClickResult.Consume
-                    } else {
-                        ClickResult.Pass
-                    }
-                },
+                onClick = onClick,
             )
         }
     }

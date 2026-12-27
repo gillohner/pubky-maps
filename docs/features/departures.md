@@ -35,7 +35,9 @@ with its next departures, as Google Maps lists them on a stop's page.
   rows with `pickupType: NOT_ALLOWED` that only set down) is skipped for the next candidate.
 - On street-level stops and platforms (`Bus stop`, `Tram stop`, `Stop`, `Platform`, `Stop position`,
   `Pole`), the kind line under the stop name reads `tram`, `bus`, `trolleybus`, `subway`, `train`
-  and `ferry` = `yes` tags from the card or kept offline details (`"Tram and bus stop"`). When
+  and `ferry` = `yes` tags from the card, or from kept offline details and search-carried tags when
+  the card brings no vehicle tags (`"Tram and bus stop"`, even when the card carries partial
+  OpenStreetMap details such as `wheelchair`). When
   those tags are absent or list only a single mismatched mode (such as a `highway=bus_stop`
   platform serving trams), the modes of the loaded departures update the kind on the page once
   they arrive, and vehicles seen while the stop stays open keep their place in it. Rail, bus and
@@ -53,14 +55,15 @@ with its next departures, as Google Maps lists them on a stop's page.
   `"Train"` instead), where it goes, its timetable time (prefixed with the short weekday such as
   `"Sat 08:18"` when on another calendar day in the stop's time zone) with delay in red
   (`"12:03 +3"`), `"Live"` in green when live real-time data is present (`realTime` on MOTIS or
-  non-null `delay` on Opendata.ch), its platform, and in how many minutes it leaves (`"Now"` in the
+  non-null `delay` on Opendata.ch), its platform (`Pl. 32` for trains and subways, `Stop C` for
+  trams, buses, ferries and cable cars), and in how many minutes it leaves (`"Now"` in the
   clock minute it leaves; none an hour or more ahead).
 - Times are shown in the stop's own time zone (`tz` returned by the server, falling back to the
   place's local zone or the phone's zone), regardless of the phone's time zone.
 - Each departure is a 48 dp+ button whose TalkBack label says the vehicle and line (without
   repeating the vehicle when the line already starts with it), destination, time (with short weekday
-  on another calendar day), delay, `"live"` when live, platform, minutes until departure and
-  `"show route"`.
+  on another calendar day), delay, `"live"` when live, platform (`platform 32` or `stop C`),
+  minutes until departure and `"show route"`.
 - A stop with no departure left in its answer says "No departures soon".
 - Under the list: the source attribution for the server that answered (`"Timetable:
   opentransportdata.swiss"` or `"Timetable: Transitous sources"`, opening `https://transitous.org/sources/`).
@@ -98,8 +101,10 @@ with its next departures, as Google Maps lists them on a stop's page.
 ## Refreshing and caching
 
 - The stop's next 12 departures are asked at once, and again every 60 s while the page stays open on
-  screen. Previously fetched answers are cached in memory per stop and server list for 60 s across
-  closing and reopening the page.
+  screen. Previously fetched answers are cached in memory per stop name, point and server list for
+  60 s across closing and reopening the page, so a card or kept details arriving with a refined stop
+  kind reuses the running question, the cached board and the kept station match without a second
+  request.
 - A refresh asks only for the departures of the stop matched before (`/v1/stationboard` or
   `/api/v1/stoptimes`), one request instead of two. When a kept stop is no longer known (e.g. HTTP
   404 from MOTIS or null station from Opendata.ch), the stop is matched again at once.

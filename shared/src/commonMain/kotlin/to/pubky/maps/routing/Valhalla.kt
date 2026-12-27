@@ -3,12 +3,15 @@ package to.pubky.maps.routing
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.METERS_PER_MILE
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 
 /** How the user travels: by car, by bike, on foot (Valhalla), or by public transport (MOTIS / Transitous). */
@@ -144,12 +147,15 @@ enum class NoRouteReason {
 
 /**
  * Valhalla's route request through [points] in order (start, any intermediate break stops, end) for
- * [mode]: the line and its turn instructions, in English as every other text of the app.
+ * [mode]: the line and its turn instructions, in English as every other text of the app. When
+ * [mode] is [TravelMode.Car] and [vehicle] carries size limits or road avoid options, sends
+ * `costing_options.auto` with them.
  */
 fun valhallaRouteBody(
     points: List<GeoPoint>,
     mode: TravelMode,
     units: DistanceUnit = DistanceUnit.Kilometres,
+    vehicle: VehicleProfile = VehicleProfile.Default,
 ): String {
     require(points.size >= 2) { "A route needs at least two points" }
     return buildJsonObject {
@@ -163,6 +169,7 @@ fun valhallaRouteBody(
             }
         }
         put("costing", mode.costing)
+        putVehicleCostingOptions(mode, vehicle)
         put("units", units.valhallaUnit)
         put("directions_type", "instructions")
         put("language", "en-US")
@@ -176,7 +183,28 @@ fun valhallaRouteBody(
     to: GeoPoint,
     mode: TravelMode,
     units: DistanceUnit = DistanceUnit.Kilometres,
-): String = valhallaRouteBody(listOf(from, to), mode, units)
+    vehicle: VehicleProfile = VehicleProfile.Default,
+): String = valhallaRouteBody(listOf(from, to), mode, units, vehicle)
+
+private fun JsonObjectBuilder.putVehicleCostingOptions(
+    mode: TravelMode,
+    vehicle: VehicleProfile,
+) {
+    if (mode != TravelMode.Car) return
+    val sanitized = vehicle.sanitized()
+    if (!sanitized.hasRoutingOptions) return
+    putJsonObject("costing_options") {
+        putJsonObject(mode.costing) {
+            sanitized.heightMeters?.let { put("height", it) }
+            sanitized.widthMeters?.let { put("width", it) }
+            sanitized.lengthMeters?.let { put("length", it) }
+            sanitized.weightTonnes?.let { put("weight", it) }
+            if (sanitized.avoidTolls) put("use_tolls", 0.0)
+            if (sanitized.avoidFerries) put("use_ferry", 0.0)
+            if (sanitized.avoidMotorways) put("use_highways", 0.0)
+        }
+    }
+}
 
 /** Valhalla's `/optimized_route` answer: the computed [route] and each location's [originalIndices]. */
 data class OptimizedValhallaRoute(
@@ -332,6 +360,7 @@ fun valhallaMatrixBody(
     sources: List<GeoPoint>,
     targets: List<GeoPoint>,
     mode: TravelMode,
+    vehicle: VehicleProfile = VehicleProfile.Default,
 ): String {
     require(sources.isNotEmpty() && targets.isNotEmpty()) { "A matrix needs sources and targets" }
     return buildJsonObject {
@@ -352,6 +381,7 @@ fun valhallaMatrixBody(
             }
         }
         put("costing", mode.costing)
+        putVehicleCostingOptions(mode, vehicle)
         put("units", "kilometers")
     }.toString()
 }

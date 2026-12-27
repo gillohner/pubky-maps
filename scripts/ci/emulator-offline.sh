@@ -414,7 +414,7 @@ expect_water offline-mode "$water"
 check_alive "the area in Offline mode"
 
 # Bitcoin in Offline mode: the area's kept details hold payment:lightning on the bakery, so turning
-# Bitcoin on draws its amber badge without a connection or BTC Map's list and tapping it shows Accepts Lightning.
+# Bitcoin on draws its amber dot from zoom 14 without a connection or BTC Map's list and tapping it shows Accepts Lightning.
 # Rest inside the custom area's bounds (so Offline mode keeps its style) at a zoom from 14 that keeps the bakery in view.
 back_until_gone() {
     local label=$1 deadline=$((SECONDS + $2)) dialogs dump
@@ -478,7 +478,7 @@ if [ -z "$rested" ]; then
     fail "the camera did not rest inside the offline area's zoom-14 tiles"
 fi
 expect_water offline-bitcoin-before "$water"
-amber_spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#c36b05,#d97706' 200; }
+amber_spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#c36b05,#d97706' 80; }
 amber_spots offline-bitcoin-before > "$out/offline-bitcoin-before.txt" || fail "png_spots could not read offline-bitcoin-before.png"
 before_btc=$(head -1 "$out/offline-bitcoin-before.txt")
 bitcoin_switch() {

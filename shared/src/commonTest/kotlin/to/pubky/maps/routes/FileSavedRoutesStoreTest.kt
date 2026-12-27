@@ -118,6 +118,8 @@ class FileSavedRoutesStoreTest {
 
             assertFailsWith<Exception> { s.list() }
             assertFailsWith<Exception> { s.save(sample("r2", "Second", 200L), "<gpx>2</gpx>") }
+            assertFailsWith<Exception> { s.rename("r1", "Renamed") }
+            assertFailsWith<Exception> { s.delete("r1") }
             assertEquals("{not-valid-json", fileSystem.read(indexPath) { readUtf8() })
             assertEquals("<gpx>1</gpx>", s.readGpx("r1"))
             assertFalse(fileSystem.exists(dir / "r2.gpx"))
@@ -245,5 +247,147 @@ class FileSavedRoutesStoreTest {
             assertFalse(fileSystem.exists(dir / "r3.gpx.new"))
             assertFalse(fileSystem.exists(dir / "index.json.new"))
             assertEquals(listOf("r1"), s.list().map { it.id })
+        }
+
+    @Test
+    fun listSkipsCorruptEntriesAndOutOfRangePreviewPointsWithoutLosingValidRoutes() =
+        runTest {
+            val s = store()
+            s.save(sample("r1", "First", 100L), "<gpx>1</gpx>")
+            s.save(sample("r2", "Second", 200L), "<gpx>2</gpx>")
+
+            val raw =
+                """
+                {
+                  "version": 1,
+                  "routes": [
+                    null,
+                    {
+                      "id": "r-missing-meters",
+                      "name": "Missing meters",
+                      "kind": "Track"
+                    },
+                    {
+                      "id": "r-bad-type",
+                      "name": "Wrong type",
+                      "kind": "Track",
+                      "meters": "not-a-number"
+                    },
+                    {
+                      "id": "../escape",
+                      "name": "Bad path",
+                      "kind": "Track",
+                      "meters": 100.0,
+                      "savedAt": 300
+                    },
+                    {
+                      "id": "r-neg",
+                      "name": "Negative",
+                      "kind": "Track",
+                      "meters": -5.0,
+                      "savedAt": 250
+                    },
+                    {
+                      "id": "r-blank",
+                      "name": "   ",
+                      "kind": "Track",
+                      "meters": 50.0,
+                      "savedAt": 240
+                    },
+                    {
+                      "id": "r2",
+                      "name": "Second",
+                      "kind": "Planned",
+                      "mode": "Bike",
+                      "meters": 3200.0,
+                      "seconds": 600.0,
+                      "waypointsCount": -3,
+                      "previewLines": [
+                        [{"lat": 47.37, "lon": 8.54}, {"lat": 95.0, "lon": 8.55}, {"lat": 47.38, "lon": 8.55}],
+                        [{"lat": 47.37, "lon": 8.54}, {"lat": 95.0, "lon": 8.55}]
+                      ],
+                      "previewWaypoints": [
+                        {"lat": 47.375, "lon": 190.0},
+                        {"lat": 47.375, "lon": 8.545}
+                      ],
+                      "savedAt": 200
+                    },
+                    {
+                      "id": "r1",
+                      "name": "First",
+                      "kind": "Planned",
+                      "mode": "Bike",
+                      "meters": 3200.0,
+                      "seconds": 600.0,
+                      "previewLines": [
+                        [{"lat": 47.37, "lon": 8.54}, {"lat": 47.38, "lon": 8.55}]
+                      ],
+                      "savedAt": 100
+                    }
+                  ]
+                }
+                """.trimIndent()
+            fileSystem.write(dir / "index.json") { writeUtf8(raw) }
+
+            val listed = s.list()
+            assertEquals(listOf("r2", "r1"), listed.map { it.id })
+            val loadedR2 = listed.first()
+            assertEquals(0, loadedR2.waypointsCount)
+            assertEquals(
+                listOf(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.38, 8.55))),
+                loadedR2.previewLines,
+            )
+            assertEquals(listOf(GeoPoint(47.375, 8.545)), loadedR2.previewWaypoints)
+
+            // Subsequent rename and delete keep working and drop the unrecoverable entries from index.json.
+            s.rename("r1", "First renamed")
+            s.delete("r2")
+            val after = s.list()
+            assertEquals(listOf("r1"), after.map { it.id })
+            assertEquals("First renamed", after.single().name)
+            val rewritten = fileSystem.read(dir / "index.json") { readUtf8() }
+            assertFalse(rewritten.contains("../escape"))
+            assertFalse(rewritten.contains("r-missing-meters"))
+            assertFalse(rewritten.contains("r-bad-type"))
+            assertFalse(rewritten.contains("r-neg"))
+            assertFalse(rewritten.contains("r-blank"))
+        }
+
+    @Test
+    fun saveAndRenameRejectInvalidInputsWithoutTouchingDisk() =
+        runTest {
+            val s = store()
+            s.save(sample("r1", "First", 100L), "<gpx>1</gpx>")
+
+            assertFailsWith<IllegalArgumentException> { s.save(sample("r2", "   ", 200L), "<gpx>2</gpx>") }
+            assertFailsWith<IllegalArgumentException> {
+                s.save(sample("r2", "Neg", 200L).copy(meters = -1.0), "<gpx>2</gpx>")
+            }
+            assertFailsWith<IllegalArgumentException> {
+                s.save(sample("r2", "Bad duration", 200L).copy(seconds = Double.NaN), "<gpx>2</gpx>")
+            }
+            assertFailsWith<IllegalArgumentException> { s.rename("r1", "   ") }
+
+            val routes = s.list()
+            assertEquals(listOf("r1"), routes.map { it.id })
+            assertEquals("First", routes.single().name)
+            assertFalse(fileSystem.exists(dir / "r2.gpx"))
+        }
+
+    @Test
+    fun saveRejectsOversizedGpxWithoutWritingFileOrIndex() =
+        runTest {
+            val s = store()
+            s.save(sample("r1", "First", 100L), "<gpx>1</gpx>")
+
+            // Multi-byte UTF-8 boundary: character count is half the byte limit, UTF-8 bytes exceed it.
+            val oversizedUtf8Gpx = "é".repeat(15_730_689)
+            assertFailsWith<IllegalArgumentException> {
+                s.save(sample("r-big", "Too big", 200L), oversizedUtf8Gpx)
+            }
+            assertEquals(listOf("r1"), s.list().map { it.id })
+            assertFalse(fileSystem.exists(dir / "r-big.gpx"))
+            assertFalse(fileSystem.exists(dir / "r-big.gpx.new"))
+            assertFalse(fileSystem.exists(dir / "index.json.new"))
         }
 }

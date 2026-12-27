@@ -20,6 +20,7 @@ import to.pubky.maps.status.ServicePart
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The Layers panel's tile layers: each from the first server of its list that serves a tile. */
@@ -367,6 +368,26 @@ class TileLayersTest {
     }
 
     @Test
+    fun motorhomesIsAskedForTheViewNotAsTilesAndStaysDrawnOffline() {
+        val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Motorhomes), usable = true)
+        assertEquals(listOf(MapDetail.Motorhomes), online.shownDetails)
+        assertEquals(emptySet(), online.tileServices())
+        val offline = online.copy(usable = false)
+        assertEquals(listOf(MapDetail.Motorhomes), offline.shownDetails)
+        assertEquals("Motorhomes on", offline.changedFromDefault)
+        assertEquals(emptySet(), offline.withNotDrawn(emptyMap(), streetPhotosDrawn = false).notDrawnDetails)
+        val failed = online.withNotDrawn(emptyMap(), streetPhotosDrawn = false, motorhomesUnreachable = true)
+        assertEquals(setOf(MapDetail.Motorhomes), failed.notDrawnDetails)
+        assertEquals(null, failed.changedFromDefault)
+        assertEquals(
+            "Can't reach the motorhomes layer",
+            cantReachLine(
+                unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap(), motorhomesUnreachable = true),
+            ),
+        )
+    }
+
+    @Test
     fun foragingIsAskedOnlineOnlyAndNamedWhenUnreachable() {
         assertEquals(false, Service.OpenMeteo in TILE_LAYER_SERVICES)
         val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Foraging), usable = true)
@@ -390,28 +411,52 @@ class TileLayersTest {
     }
 
     @Test
-    fun trailConditionsIsAskedOnlineOnlyAndNamedWhenUnreachable() {
-        val online = MapLayerChoice(MapType.Default, setOf(MapDetail.TrailConditions), usable = true)
-        assertEquals(listOf(MapDetail.TrailConditions), online.shownDetails)
-        assertEquals("Trail conditions on", online.changedFromDefault)
-        assertEquals(emptySet(), online.withNotDrawn(emptyMap(), streetPhotosDrawn = false).notDrawnDetails)
-        val failed = online.withNotDrawn(emptyMap(), streetPhotosDrawn = false, trailConditionsUnreachable = true)
-        assertEquals(setOf(MapDetail.TrailConditions), failed.notDrawnDetails)
-        assertEquals(null, failed.changedFromDefault)
+    fun hikingIncludesTrailConditionsWhenShownAndNamesOutage() {
+        val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Hiking), usable = true)
+        assertEquals(listOf(MapDetail.Hiking), online.shownDetails)
+        assertEquals("Hiking on", online.changedFromDefault)
+        val hikingTile = ServerDefaults.lists[Service.Hiking].first()
+
+        // Waymarked Trails shown -> Hiking is drawn even without Overpass trail conditions.
+        val withTiles = online.withNotDrawn(mapOf(Service.Hiking to TileLayerState.Shown(hikingTile)), streetPhotosDrawn = false)
+        assertEquals(emptySet(), withTiles.notDrawnDetails)
+        assertEquals("Hiking on", withTiles.changedFromDefault)
+
+        // Waymarked Trails not shown yet, but Overpass sac_scale trails drawn -> Hiking is still drawn.
+        val withSacTrailsOnly = online.withNotDrawn(emptyMap(), streetPhotosDrawn = false, hikingTrailsDrawn = true)
+        assertEquals(emptySet(), withSacTrailsOnly.notDrawnDetails)
+        assertEquals("Hiking on", withSacTrailsOnly.changedFromDefault)
+
+        // Neither drawn -> Hiking is not drawn yet.
+        val neitherDrawn = online.withNotDrawn(emptyMap(), streetPhotosDrawn = false, hikingTrailsDrawn = false)
+        assertEquals(setOf(MapDetail.Hiking), neitherDrawn.notDrawnDetails)
+        assertNull(neitherDrawn.changedFromDefault)
+
+        // When Waymarked Trails works and Overpass trail conditions fail, the panel still names "trail conditions".
         assertEquals(
             "Can't reach trail conditions",
             cantReachLine(
-                unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap(), trailConditionsUnreachable = true),
+                unreachableLayers(
+                    online,
+                    streetPhotosUnreachable = false,
+                    tileStates = mapOf(Service.Hiking to TileLayerState.Shown(hikingTile)),
+                    trailConditionsUnreachable = true,
+                ),
             ),
         )
-        // Vegan drawn + Trail conditions unreachable -> summary names Vegan only, and the reverse.
-        val veganAndTrails = MapLayerChoice(MapType.Default, setOf(MapDetail.TrailConditions, MapDetail.Vegan), usable = true)
-        val trailsFailed = veganAndTrails.withNotDrawn(emptyMap(), streetPhotosDrawn = false, trailConditionsUnreachable = true)
-        assertEquals(setOf(MapDetail.TrailConditions), trailsFailed.notDrawnDetails)
-        assertEquals("Vegan on", trailsFailed.changedFromDefault)
-        val veganFailed = veganAndTrails.withNotDrawn(emptyMap(), streetPhotosDrawn = false, veganUnreachable = true)
-        assertEquals(setOf(MapDetail.Vegan), veganFailed.notDrawnDetails)
-        assertEquals("Trail conditions on", veganFailed.changedFromDefault)
+        // When Waymarked Trails itself fails, it names "the hiking layer" once without repeating "trail conditions".
+        assertEquals(
+            "Can't reach the hiking layer",
+            cantReachLine(
+                unreachableLayers(
+                    online,
+                    streetPhotosUnreachable = false,
+                    tileStates = mapOf(Service.Hiking to TileLayerState.Unreachable),
+                    trailConditionsUnreachable = true,
+                ),
+            ),
+        )
+
         val offline = online.copy(usable = false)
         assertEquals(emptyList(), offline.shownDetails)
         assertEquals(null, offline.changedFromDefault)

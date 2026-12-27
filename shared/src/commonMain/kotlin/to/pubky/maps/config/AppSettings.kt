@@ -174,6 +174,8 @@ data class AppSettings(
     val theme: ThemeChoice = ThemeChoice.System,
     /** Distance unit for search, places, scale bar, routes, guidance, voice prompts and tracks; follows the phone's region by default. */
     val distance: DistanceChoice = DistanceChoice.Automatic,
+    /** Vehicle type, sizes, fuel/plug and road avoid options for car routing; kept on this phone only. */
+    val vehicle: VehicleProfile = VehicleProfile.Default,
     /**
      * Typed posts (experimental): place pages offer and show them, the sign-in asks for their folder,
      * and the app index and the Experimental Nexus list are read. Off until the user turns it on in
@@ -194,7 +196,7 @@ data class AppSettings(
     val zoomButtons: Boolean = false,
     /**
      * Offline mode: the app uses only what is on the phone (no map, search, places or routing
-     * requests); switched on Offline maps, the map's Layers sheet and its offline icon's sheet.
+     * requests); switched on Offline maps and the map's offline icon's sheet.
      */
     val offlineMode: Boolean = false,
     /** The map's base look, picked in the Layers panel; the base map alone until the user picks another. */

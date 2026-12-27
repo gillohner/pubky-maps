@@ -134,14 +134,14 @@ open_settings() {
     xy=$(tap_to "$xy" "You" "Settings" 15) || fail "You did not open"
     screenshot you
     check_alive "you"
-    tap_to "$xy" "Settings" "What is stored online" 15 > /dev/null || fail "Settings did not open"
+    tap_to "$xy" "Settings" "Theme" 15 > /dev/null || fail "Settings did not open"
 }
 
-# Taps the row labelled $1, waits for $2 on the page it opens, screenshots it as $3, goes back and
-# waits for $4 on the page it came from.
+# Scrolls to the row labelled $1, taps it, waits for $2 on the page it opens, screenshots it as $3,
+# goes back and waits for $4 on the page it came from.
 visit() {
     local xy
-    xy=$(wait_for "$1" 10) || fail "no \"$1\" row"
+    xy=$(scroll_to "$1") || fail "no \"$1\" row"
     tap_to "$xy" "$1" "$2" 15 > /dev/null || fail "\"$1\" did not open (no \"$2\")"
     screenshot "$3"
     check_alive "$3"
@@ -197,7 +197,8 @@ wait_for "OpenFreeMap Liberty" 15 > /dev/null || fail "back from Add server did 
 adb shell input keyevent KEYCODE_BACK
 wait_for "Map style, dark" 15 > /dev/null || fail "back from the server list did not return to Server lists"
 adb shell input keyevent KEYCODE_BACK
-wait_for "What is stored online" 15 > /dev/null || fail "back from Server lists did not return to Settings"
+# Local rules: a heading only Settings has, just above the row (Server lists is also the title of the page it leaves).
+wait_for "Local rules" 15 > /dev/null || fail "back from Server lists did not return to Settings"
 scroll_top
 visit "What is stored online" "Bookmarks" stored-online "Open in other apps"
 visit "Open in other apps" "Organic Maps" open-in "What is stored online"

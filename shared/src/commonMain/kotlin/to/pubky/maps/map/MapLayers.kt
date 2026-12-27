@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -65,8 +63,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapDetailSection
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.ui.AppIcons
@@ -82,7 +82,7 @@ import to.pubky.maps.ui.Space
 /**
  * The Layers panel as plain state, for screenshots: the map type and details the user chose
  * ([choice], which also says whether layers that need a connection can be drawn now), the layers
- * switched on whose servers did not answer, and Offline mode's switch.
+ * switched on whose servers did not answer, and whether seasonal [MapDetail.Foraging] shows.
  */
 data class MapLayersUi(
     val choice: MapLayerChoice,
@@ -99,17 +99,16 @@ data class MapLayersUi(
      * its toggle stays usable (the places on the phone are drawn offline), so one line says why the map shows none.
      */
     val bitcoinNeedsList: Boolean = false,
-    /** Offline mode's switch, first in the sheet; null where there is none. */
-    val offlineMode: Boolean? = null,
-    val onOfflineModeChange: (Boolean) -> Unit = {},
+    /** Whether [MapDetail.Foraging] is currently in season (shown in the panel only in season until Nature exists). */
+    val foragingInSeason: Boolean = false,
 )
 
 /**
  * The map's layers, as Google Maps' Layers sheet: a panel at the bottom over a shaded map (a tap on
- * the shade, Back or TalkBack's Close on its handle closes it) with Offline mode's switch, the **Map
- * type** as three little maps (one picked) and the **Map details** as toggles, one per [MapDetail],
- * so a new layer needs no work here. What needs a connection is greyed out while there is none or
- * Offline mode is on, with one line why. See [MapPanel].
+ * the shade, Back or TalkBack's Close on its handle closes it) with **Map type** as three little
+ * maps (one picked), **On the map**, and **Highlight places** as toggles, one per [MapDetail], so a
+ * new layer needs no work here. What needs a connection is greyed out while there is none or Offline
+ * mode is on, with one line why. See [MapPanel].
  */
 @Composable
 internal fun MapLayersPanel(
@@ -121,7 +120,6 @@ internal fun MapLayersPanel(
     snackbars: @Composable () -> Unit = {},
 ) {
     MapPanel(visible = visible, title = MAP_LAYERS_TITLE, onClose = onClose, modifier = modifier, snackbars = snackbars) {
-        ui.offlineMode?.let { OfflineModeRow(it, ui.onOfflineModeChange) }
         if (!ui.choice.usable) {
             Text(
                 NEEDS_CONNECTION_LINE,
@@ -132,8 +130,22 @@ internal fun MapLayersPanel(
         }
         SectionTitle("Map type")
         MapTypeRow(ui.choice, ui.onMapTypeChange)
-        SectionTitle("Map details")
-        DetailGrid(ui.choice, ui.statuses, ui.onDetailChange)
+        var keepForagingWhileOpen by remember { mutableStateOf(false) }
+        var wasVisible by remember { mutableStateOf(false) }
+        if (visible != wasVisible) {
+            if (visible) keepForagingWhileOpen = MapDetail.Foraging in ui.choice.details
+            wasVisible = visible
+        }
+        val onTheMapDetails = MapDetail.entries.filter { it.section == MapDetailSection.OnTheMap }
+        val highlightDetails =
+            MapDetail.entries.filter {
+                it.section == MapDetailSection.HighlightPlaces &&
+                    (it != MapDetail.Foraging || ui.foragingInSeason || it in ui.choice.details || keepForagingWhileOpen)
+            }
+        SectionTitle(MapDetailSection.OnTheMap.title)
+        DetailGrid(onTheMapDetails, ui.choice, ui.statuses, ui.onDetailChange)
+        SectionTitle(MapDetailSection.HighlightPlaces.title)
+        DetailGrid(highlightDetails, ui.choice, ui.statuses, ui.onDetailChange)
         if (ui.bitcoinNeedsList) {
             Text(
                 BITCOIN_NEEDS_LIST_LINE,
@@ -261,32 +273,43 @@ private fun MapTypeTile(
     }
 }
 
-/** The map details as toggles, as many to a row as fit their names: TalkBack reads each as a switch. */
+/** How many detail tiles fit side-by-side inside [availableWidth] at [fontScale]. */
+internal fun detailGridColumns(
+    availableWidth: Dp,
+    fontScale: Float,
+): Int {
+    val least = DETAIL_TILE_WIDTH * fontScale.coerceIn(1f, 2f)
+    return ((availableWidth + Space.md) / (least + Space.md)).toInt().coerceIn(2, 4)
+}
+
+/** The map details as toggles, in weighted rows so pixel rounding never wraps a tile off its row: TalkBack reads each as a switch. */
 @Composable
 private fun DetailGrid(
+    details: List<MapDetail>,
     choice: MapLayerChoice,
     statuses: Map<MapDetail, MapDetailStatus>,
     onChange: (MapDetail, Boolean) -> Unit,
 ) {
     BoxWithConstraints(Modifier.padding(horizontal = Space.xl).widthIn(max = LAYER_ROWS_MAX_WIDTH).fillMaxWidth()) {
-        val fontScale = LocalDensity.current.fontScale
-        val least = DETAIL_TILE_WIDTH * fontScale.coerceIn(1f, 2f)
-        val columns = ((maxWidth + Space.md) / (least + Space.md)).toInt().coerceIn(2, 4)
-        val width = (maxWidth - Space.md * (columns - 1)) / columns
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(Space.md),
-            verticalArrangement = Arrangement.spacedBy(Space.md),
-            maxItemsInEachRow = columns,
-        ) {
-            for (detail in MapDetail.entries) {
-                DetailToggle(
-                    detail = detail,
-                    on = detail in choice.details,
-                    available = choice.available(detail),
-                    status = statuses[detail],
-                    onChange = { onChange(detail, it) },
-                    modifier = Modifier.width(width),
-                )
+        val columns = detailGridColumns(maxWidth, LocalDensity.current.fontScale)
+        Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
+            for (row in details.chunked(columns)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Space.md),
+                ) {
+                    for (detail in row) {
+                        DetailToggle(
+                            detail = detail,
+                            on = detail in choice.details,
+                            available = choice.available(detail),
+                            status = statuses[detail],
+                            onChange = { onChange(detail, it) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
     }
@@ -420,11 +443,11 @@ internal val MapDetail.look: DetailLook
             MapDetail.Transit -> DetailLook(AppIcons.Train, MapColors.TransitLayer)
             MapDetail.Cycling -> DetailLook(AppIcons.Bike, MapColors.CyclingLayer)
             MapDetail.Hiking -> DetailLook(AppIcons.Hiking, MapColors.HikingLayer)
-            MapDetail.TrailConditions -> DetailLook(AppIcons.Landscape, MapColors.TrailConditionsLayer)
             MapDetail.Bitcoin -> DetailLook(AppIcons.Bitcoin, MapColors.Bitcoin)
             MapDetail.Outdoor -> DetailLook(AppIcons.WaterDrop, MapColors.OutdoorLayer)
             MapDetail.Wheelchair -> DetailLook(AppIcons.Accessible, MapColors.WheelchairLayer)
             MapDetail.Vegan -> DetailLook(AppIcons.Eco, MapColors.VeganLayer)
+            MapDetail.Motorhomes -> DetailLook(AppIcons.RvHookup, MapColors.MotorhomesLayer)
             MapDetail.Foraging -> DetailLook(AppIcons.Forest, MapColors.ForagingLayer)
         }
 

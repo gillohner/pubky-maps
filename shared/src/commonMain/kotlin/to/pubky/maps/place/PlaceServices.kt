@@ -46,6 +46,8 @@ class PlaceServices(
     val wheelchair: WheelchairLayer? = null,
     /** The Layers panel's vegan layer, from Overpass for the part of the map in view. */
     val vegan: VeganLayer? = null,
+    /** The Layers panel's motorhomes layer, from Overpass and offline regions/areas. */
+    val motorhomes: MotorhomeLayer? = null,
     /** The Layers panel's trail conditions layer, from Overpass for `sac_scale` ways in view. */
     val trailConditions: TrailConditionsLayer? = null,
     /** The Layers panel's foraging layer, from Open-Meteo per 0.1° grid cell in view. */

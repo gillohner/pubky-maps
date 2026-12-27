@@ -57,6 +57,8 @@ data class SearchState(
     val overpass: SourceState = SourceState.Idle,
     /** The offline maps' places: asked on failure or category search; Idle when unused. */
     val offlineMaps: SourceState = SourceState.Idle,
+    /** Offline maps were searched for a category with required facts (such as `"fuel:lpg"`) that their details lack. */
+    val offlineMissingFactKeys: Boolean = false,
     /** The category resolved for [resultsCategoryQuery] (using phone, English, or local country languages). */
     val resultsCategory: SearchCategory? = null,
     val resultsCategoryQuery: String = "",
@@ -351,6 +353,8 @@ class SearchController(
     private val offline: OfflinePlaceSearch? = null,
     private val hours: KeptOpeningHours? = null,
     private val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesFor(area.centre, "en") },
+    private val defaultChargerPlug: () -> String? = { null },
+    private val preferredFuel: () -> String? = { null },
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _state = MutableStateFlow(SearchState())
@@ -383,6 +387,7 @@ class SearchController(
      * answering: the point is shown, but Photon's answer is a failure, so Search asks it again.
      */
     private var placedWithoutPhoton: String? = null
+    private var plugFilterTouched: Boolean = false
 
     private fun cancelSearch() {
         submitJob?.cancel()
@@ -404,6 +409,7 @@ class SearchController(
             return
         }
         cancelSearch()
+        plugFilterTouched = false
         _state.update {
             it.copy(
                 query = text,
@@ -479,6 +485,7 @@ class SearchController(
         area: SearchArea,
     ) {
         cancelSearch()
+        plugFilterTouched = false
         _state.update {
             it.copy(
                 query = query,
@@ -719,6 +726,7 @@ class SearchController(
 
     /** Filters the current EV charging results by plug key (e.g. `"type2_combo"`) without re-asking servers. */
     fun setChargerPlug(plug: String?) {
+        plugFilterTouched = true
         val current = state.value
         val next = current.filters.copy(chargerPlug = plug)
         if (next == current.filters) return
@@ -845,6 +853,7 @@ class SearchController(
         if (place == null) {
             // Searched at once, like pressing Search: no typing pause to wait for.
             cancelSearch()
+            plugFilterTouched = false
             _state.update {
                 it.copy(
                     query = entry.query,
@@ -902,6 +911,7 @@ class SearchController(
     /** Empties the bar and keeps typing. */
     fun clearQuery() {
         cancelSearch()
+        plugFilterTouched = false
         shown = null
         _state.update {
             SearchState(
@@ -918,6 +928,7 @@ class SearchController(
     /** Leaves search: the map as it was, the bar empty, and no search outage named on the map. */
     fun close() {
         cancelSearch()
+        plugFilterTouched = false
         shown = null
         health?.recovered(ServicePart.Search)
         _state.update { SearchState(textSetBySearch = it.textSetBySearch + 1, picks = it.picks, mapMovedFor = it.mapMovedFor) }
@@ -1116,6 +1127,7 @@ class SearchController(
             pinakes = SourceState.Idle,
             overpass = SourceState.Idle,
             offlineMaps = SourceState.Idle,
+            offlineMissingFactKeys = false,
             resultsCategory = null,
             resultsCategoryQuery = "",
             farLeftOut = false,
@@ -1148,6 +1160,7 @@ class SearchController(
         pinakes = SourceState.Idle,
         overpass = SourceState.Idle,
         offlineMaps = SourceState.Idle,
+        offlineMissingFactKeys = false,
         resultsCategory = null,
         resultsCategoryQuery = "",
         farLeftOut = false,
@@ -1184,6 +1197,7 @@ class SearchController(
             keptHours = a.hours,
             keptAskedPlugs = a.askedPlugs,
             showUnknownChargers = showUnknownChargers,
+            preferredFuel = preferredFuel(),
         )
 
     private class RankedFor(
@@ -1246,6 +1260,21 @@ class SearchController(
         // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone.
         val pinakesOnly = current.asksPinakesOnly(text)
         val category = if (pinakesOnly) null else searchCategoryOf(text, languagesFor(area))
+        val isChargingCategory = category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
+        val nextFilters =
+            when {
+                isChargingCategory && !plugFilterTouched && filters.chargerPlug == null -> {
+                    defaultChargerPlug()?.let { filters.copy(chargerPlug = it) } ?: filters
+                }
+
+                !pinakesOnly && !isChargingCategory && !plugFilterTouched && filters.chargerPlug != null -> {
+                    filters.copy(chargerPlug = null)
+                }
+
+                else -> {
+                    filters
+                }
+            }
         if (category != null) search.resetOverpassErrors()
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
         val photonAnswers =
@@ -1264,9 +1293,11 @@ class SearchController(
                     photon = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
                     pinakes = SourceState.Loading,
                     overpass = overpassState,
+                    filters = nextFilters,
+                    offlineMissingFactKeys = false,
                     mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
-                    markedArea = if (filters.pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
+                    markedArea = if (nextFilters.pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
                     marksRead = false,
                     fittedElsewhere = false,
                 )
@@ -1300,6 +1331,7 @@ class SearchController(
                         pinakes = a.pinakes.state,
                         overpass = a.overpassState,
                         offlineMaps = a.offlineState,
+                        offlineMissingFactKeys = a.offlineMissingFactKeys,
                         resultsViewKnown = area.view != null,
                     )
                 next.copy(
@@ -1328,7 +1360,7 @@ class SearchController(
                 else -> {}
             }
         }
-        searchBoth(text, area, filters, category, answers, ::publish, askPhoton = !pinakesOnly)
+        searchBoth(text, area, nextFilters, category, answers, ::publish, askPhoton = !pinakesOnly)
     }
 
     /**
@@ -1417,20 +1449,27 @@ class SearchController(
             val offlineCategoryJob =
                 if (category != null && offline != null) {
                     launch {
-                        val places = searchOfflineCategory(category.tags, area)
-                        if (!places.isNullOrEmpty()) {
-                            val kept = keptDetails(places.map { it.osm })
-                            publish(
-                                answers.updateAndGet {
-                                    it.copy(
-                                        offline = mergeOfflinePlaces(it.offline, places),
-                                        offlineState = SourceState.Answered,
-                                        hours = it.hours + kept.hours,
-                                        facts = it.facts + kept.facts,
-                                        askedPlugs = it.askedPlugs + kept.askedPlugs,
-                                    )
-                                },
-                            )
+                        val places = searchOfflineCategory(category.tags, area, category.requiredFacts)
+                        if (places != null) {
+                            val missingFactKeys =
+                                places.isEmpty() &&
+                                    category.requiredFacts.isNotEmpty() &&
+                                    hasOfflineFactKeys(category.requiredFacts.keys, area) == false
+                            if (places.isNotEmpty() || missingFactKeys) {
+                                val kept = if (places.isNotEmpty()) keptDetails(places.map { it.osm }) else KeptData()
+                                publish(
+                                    answers.updateAndGet {
+                                        it.copy(
+                                            offline = if (places.isNotEmpty()) mergeOfflinePlaces(it.offline, places) else it.offline,
+                                            offlineState = SourceState.Answered,
+                                            offlineMissingFactKeys = it.offlineMissingFactKeys || missingFactKeys,
+                                            hours = it.hours + kept.hours,
+                                            facts = it.facts + kept.facts,
+                                            askedPlugs = it.askedPlugs + kept.askedPlugs,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 } else {
@@ -1546,9 +1585,23 @@ class SearchController(
     private suspend fun searchOfflineCategory(
         tags: List<OsmTag>,
         area: SearchArea,
+        requiredFacts: Map<String, Set<String>> = emptyMap(),
     ): List<OfflinePlace>? =
         try {
-            offline?.searchCategory(tags, area)
+            offline?.searchCategory(tags, area, requiredFacts)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+
+    /** Whether offline maps hold any row for [keys]; false when they exist but lack all of [keys]. */
+    private suspend fun hasOfflineFactKeys(
+        keys: Set<String>,
+        area: SearchArea,
+    ): Boolean? =
+        try {
+            offline?.hasFactKeys(keys, area)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1593,6 +1646,7 @@ class SearchController(
         val overpassState: SourceState = SourceState.Idle,
         val offline: List<OfflinePlace> = emptyList(),
         val offlineState: SourceState = SourceState.Idle,
+        val offlineMissingFactKeys: Boolean = false,
         /** The opening hours kept for the answers' elements. */
         val hours: Map<OsmId, String> = emptyMap(),
         /** The full OSM tags kept for the answers' elements. */

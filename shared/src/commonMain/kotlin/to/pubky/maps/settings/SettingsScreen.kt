@@ -38,6 +38,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SynonymHosts
 import to.pubky.maps.config.ThemeChoice
+import to.pubky.maps.config.vehicleSettingsSummary
 import to.pubky.maps.map.MapDataPanel
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.osm.OsmAccountSettingsRow
@@ -60,8 +61,8 @@ private const val SOURCE_URL = ServerDefaults.APP_SOURCE_URL
 private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
 
 /**
- * Settings: six groups. Account (the [account] where there is one); Map (Theme, Distance, Zoom buttons, the
- * offline maps where there are ([offlineMaps], their line, not null), Open in other apps and Map
+ * Settings: six groups. Account (the [account] where there is one); Map (Theme, Distance, Zoom buttons,
+ * My vehicle, the offline maps where there are ([offlineMaps], their line, not null), Open in other apps and Map
  * data, which opens the map's own Map data sheet); Privacy (What is stored online, "Clear search
  * history" where search keeps one ([recentSearchCount] not null) and the notes to OpenStreetMap
  * waiting on the phone while some do ([notesWaiting], their line, not null)); Local rules
@@ -103,6 +104,7 @@ fun SettingsScreen(
     onOpenNotesWaiting: () -> Unit = {},
     onOpenExperimental: () -> Unit = {},
     onZoomButtonsChange: (Boolean) -> Unit = {},
+    onOpenMyVehicle: () -> Unit = {},
     onOpenMushroomPickingBans: () -> Unit = {},
     onUpdateSettings: (suspend ((AppSettings) -> AppSettings, afterStored: () -> Unit) -> Boolean)? = null,
     settingsStored: Boolean = true,
@@ -190,6 +192,14 @@ fun SettingsScreen(
                         checked = settings.zoomButtons,
                         onCheckedChange = onZoomButtonsChange,
                         icon = AppIcons.ZoomIn,
+                    )
+                }
+                item {
+                    LinkRow(
+                        title = "My vehicle",
+                        summary = vehicleSettingsSummary(settings.vehicle, settings.distance.resolve(phoneDistanceUnit)),
+                        onClick = onOpenMyVehicle,
+                        icon = AppIcons.Car,
                     )
                 }
                 if (offlineMaps != null) {

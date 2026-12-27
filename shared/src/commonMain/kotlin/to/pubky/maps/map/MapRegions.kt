@@ -75,7 +75,7 @@ internal fun OfflinePanel(
     }
 }
 
-/** The Offline mode switch as a row: the map's Layers sheet and its offline sheet. TalkBack reads it as one switch. */
+/** The Offline mode switch as a row on the map's offline sheet. TalkBack reads it as one switch. */
 @Composable
 internal fun OfflineModeRow(
     on: Boolean,

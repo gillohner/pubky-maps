@@ -81,11 +81,7 @@ class MapRegionsChromeTest {
                     onMyLocation = {},
                     onOpenYou = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-                    layers =
-                        MapLayersUi(MapLayerChoice.atStart(usable = connected && !mode), offlineMode = mode, onOfflineModeChange = {
-                            mode =
-                                it
-                        }),
+                    layers = MapLayersUi(MapLayerChoice.atStart(usable = connected && !mode)),
                     snackbarHostState = SnackbarHostState(),
                     controls = MapControlsUi(connected = connected, onOfflineIcon = { offlineTaps++ }),
                     chrome = chrome,

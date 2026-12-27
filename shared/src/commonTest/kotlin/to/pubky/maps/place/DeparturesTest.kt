@@ -10,18 +10,23 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import to.pubky.maps.config.DeparturesApi
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.search.searchUserAgent
 import to.pubky.maps.status.ServiceHealth
@@ -215,6 +220,14 @@ class DeparturesTest {
         assertEquals(
             "Tram 3 to Zürich, Klusplatz at 14:47, leaving now",
             departureDescription(Departure("Tram 3", "Zürich, Klusplatz", 1796132820, delay = 0), 1796132820, TIMETABLE_ZONE),
+        )
+        assertEquals(
+            "Bus 31 to Zürich, Kienastenwies at 14:47, stop C, in 3 min",
+            departureDescription(
+                Departure("Bus 31", "Zürich, Kienastenwies", 1796132820, platform = "C", mode = TransitLegMode.Bus),
+                1796132820 - 3 * 60,
+                TIMETABLE_ZONE,
+            ),
         )
     }
 
@@ -1564,4 +1577,314 @@ class DeparturesTest {
             departureDescription(Departure("Funicular", "Polybahn", now + 120, mode = TransitLegMode.CableCar), now, brussels),
         )
     }
+
+    @Test
+    fun aStopWhoseKindChangesWhenItsCardArrivesDoesNotAskTwice() =
+        runTest {
+            var now = Instant.fromEpochSeconds(1_000_000)
+            val clock =
+                object : Clock {
+                    override fun now(): Instant = now
+                }
+            val damPoint = GeoPoint(52.3735765, 4.8915153)
+            val damBus = TransitStop("Dam", damPoint, StopKind.Bus)
+            val damCombined = TransitStop("Dam", damPoint, null)
+            val damRail = TransitStop("Dam", damPoint, StopKind.Rail)
+            val askedStops = mutableListOf<TransitStop>()
+            val pending = CompletableDeferred<DeparturesAnswer>()
+            val controller =
+                DeparturesController(
+                    source = { stop ->
+                        askedStops += stop
+                        if (askedStops.size == 1) pending.await() else DeparturesAnswer.Found(later)
+                    },
+                    scope = backgroundScope,
+                    clock = clock,
+                )
+            watch(controller)
+
+            // Card arrives while the initial request is still in flight and changes StopKind.Bus -> null.
+            controller.open(damBus)
+            runCurrent()
+            controller.open(damCombined)
+            runCurrent()
+            assertEquals(listOf(damBus), askedStops)
+            assertEquals(DeparturesState(damCombined, loading = true), controller.state.value)
+
+            pending.complete(DeparturesAnswer.Found(board))
+            runCurrent()
+            assertEquals(listOf(damBus), askedStops)
+            assertEquals(DeparturesState(damCombined, board, loading = false), controller.state.value)
+
+            // Card/details changing kind again once cached (or reopening within REFRESH) does not ask twice.
+            controller.open(damRail)
+            runCurrent()
+            assertEquals(listOf(damBus), askedStops)
+            assertEquals(DeparturesState(damRail, board, loading = false), controller.state.value)
+
+            controller.close()
+            now += Duration.parse("20s")
+            controller.open(damBus)
+            runCurrent()
+            assertEquals(listOf(damBus), askedStops)
+            assertEquals(DeparturesState(damBus, board, loading = false), controller.state.value)
+
+            // Scheduled 60 s refresh uses the latest stop kind.
+            controller.open(damRail)
+            advanceTimeBy(40_000)
+            now += Duration.parse("40s")
+            runCurrent()
+            assertEquals(listOf(damBus, damRail), askedStops)
+            assertEquals(DeparturesState(damRail, later, loading = false), controller.state.value)
+
+            // An empty answer (Found(null)) also avoids asking twice when only kind changes within REFRESH,
+            // both while open and across close/reopen.
+            var emptyAsked = 0
+            val emptyController =
+                DeparturesController(
+                    source = {
+                        emptyAsked++
+                        DeparturesAnswer.Found(null)
+                    },
+                    scope = backgroundScope,
+                    clock = clock,
+                )
+            val emptyBus = TransitStop("Desert", GeoPoint(25.2, 55.3), StopKind.Bus)
+            val emptyRail = TransitStop("Desert", GeoPoint(25.2, 55.3), StopKind.Rail)
+            val emptyCombined = TransitStop("Desert", GeoPoint(25.2, 55.3), null)
+            emptyController.open(emptyBus)
+            runCurrent()
+            emptyController.open(emptyRail)
+            runCurrent()
+            assertEquals(1, emptyAsked)
+            assertEquals(DeparturesState(emptyRail, null, loading = false), emptyController.state.value)
+            emptyController.close()
+            now += Duration.parse("20s")
+            emptyController.open(emptyCombined)
+            runCurrent()
+            assertEquals(1, emptyAsked)
+            assertEquals(DeparturesState(emptyCombined, null, loading = false), emptyController.state.value)
+
+            // A kind change arriving while a 60 s background refresh is in flight also reuses that refresh.
+            val refreshPending = CompletableDeferred<DeparturesAnswer>()
+            val refreshStops = mutableListOf<TransitStop>()
+            val refreshController =
+                DeparturesController(
+                    source = { stop ->
+                        refreshStops += stop
+                        if (refreshStops.size == 1) DeparturesAnswer.Found(board) else refreshPending.await()
+                    },
+                    scope = backgroundScope,
+                    clock = clock,
+                )
+            watch(refreshController)
+            refreshController.open(damBus)
+            runCurrent()
+            advanceTimeBy(DeparturesController.REFRESH)
+            now += DeparturesController.REFRESH
+            runCurrent()
+            assertEquals(listOf(damBus, damBus), refreshStops)
+            refreshController.open(damCombined)
+            runCurrent()
+            assertEquals(2, refreshStops.size)
+            refreshPending.complete(DeparturesAnswer.Found(later))
+            runCurrent()
+            assertEquals(2, refreshStops.size)
+            assertEquals(DeparturesState(damCombined, later, loading = false), refreshController.state.value)
+
+            // An Unreachable outage still retries when reopened, even if kind also changed.
+            var outageAsked = 0
+            val outageController =
+                DeparturesController(
+                    source = {
+                        outageAsked++
+                        if (outageAsked == 1) DeparturesAnswer.Unreachable else DeparturesAnswer.Found(board)
+                    },
+                    scope = backgroundScope,
+                    clock = clock,
+                )
+            outageController.open(damBus)
+            runCurrent()
+            assertEquals(NotUpdated.Unreachable, outageController.state.value?.notUpdated)
+            outageController.open(damCombined)
+            runCurrent()
+            assertEquals(2, outageAsked)
+            assertEquals(DeparturesState(damCombined, board, loading = false), outageController.state.value)
+        }
+
+    @Test
+    fun passListRunSyncsWhenStopKindChanges() =
+        runTest {
+            var now = Instant.fromEpochSeconds(1_000_000)
+            val clock =
+                object : Clock {
+                    override fun now(): Instant = now
+                }
+            val damPoint = GeoPoint(52.3735765, 4.8915153)
+            val damBus = TransitStop("Dam", damPoint, StopKind.Bus)
+            val damCombined = TransitStop("Dam", damPoint, null)
+            val stopA = TransitStopPoint("Dam", damPoint, scheduledTime = Instant.fromEpochSeconds(1_000_060))
+            val stopB = TransitStopPoint("Centraal", GeoPoint(52.378, 4.900), scheduledTime = Instant.fromEpochSeconds(1_000_360))
+            val initialDep =
+                Departure("17", "Centraal", planned = 1_000_060L, mode = TransitLegMode.Tram, passList = listOf(stopA, stopB))
+            val delayedDep = initialDep.copy(delay = 3)
+            val initialBoard = StopBoard("Dam", listOf(initialDep), api = DeparturesApi.TransportApi)
+            val updatedBoard = StopBoard("Dam", listOf(delayedDep), api = DeparturesApi.TransportApi)
+            var fetches = 0
+            val controller =
+                DeparturesController(
+                    source = {
+                        fetches++
+                        DeparturesAnswer.Found(if (fetches == 1) initialBoard else updatedBoard)
+                    },
+                    scope = backgroundScope,
+                    clock = clock,
+                )
+            watch(controller)
+            controller.open(damBus)
+            runCurrent()
+            controller.selectDeparture(damBus, initialBoard, initialDep)
+            runCurrent()
+            controller.open(damCombined)
+            runCurrent()
+            advanceTimeBy(DeparturesController.REFRESH)
+            now += DeparturesController.REFRESH
+            runCurrent()
+            assertEquals(2, fetches)
+            assertEquals(
+                3,
+                controller.runState.value
+                    ?.departure
+                    ?.delay,
+            )
+        }
+
+    @Test
+    fun httpDeparturesKeepsMatchedStopAcrossKindChangeOnRefresh() =
+        runTest {
+            val damPoint = GeoPoint(52.3735765, 4.8915153)
+            var stopsCalls = 0
+            var stoptimesCalls = 0
+            val engine =
+                MockEngine { request ->
+                    when {
+                        request.url.encodedPath.endsWith("map/stops") -> {
+                            stopsCalls++
+                            respond(
+                                """[{"stopId":"dam-tram","name":"Dam","lat":52.37357,"lon":4.89151,"modes":["TRAM","BUS"],"tz":"Europe/Amsterdam"}]""",
+                                HttpStatusCode.OK,
+                                json,
+                            )
+                        }
+
+                        request.url.encodedPath.endsWith("stoptimes") -> {
+                            stoptimesCalls++
+                            respond(
+                                """{"place":{"name":"Dam","tz":"Europe/Amsterdam"},"stopTimes":[{"mode":"TRAM","routeShortName":"17","headsign":"Centraal Station","realTime":true,"place":{"scheduledDeparture":"2026-12-26T06:11:00Z","departure":"2026-12-26T06:11:00Z"}}]}""",
+                                HttpStatusCode.OK,
+                                json,
+                            )
+                        }
+
+                        else -> {
+                            respondError(HttpStatusCode.NotFound)
+                        }
+                    }
+                }
+            val api =
+                HttpDepartures(HttpClient(engine)) {
+                    listOf(ServerEntry("Transitous", "https://api.transitous.org", departuresApi = DeparturesApi.Motis))
+                }
+            val first = api.from(TransitStop("Dam", damPoint, StopKind.Bus))
+            val second = api.from(TransitStop("Dam", damPoint, null))
+            assertTrue(first is DeparturesAnswer.Found && first.board != null)
+            assertTrue(second is DeparturesAnswer.Found && second.board != null)
+            assertEquals(1, stopsCalls)
+            assertEquals(2, stoptimesCalls)
+        }
+
+    @Test
+    fun aCancelledRefreshFinishingAfterANextStopStartsDoesNotDropKindReuse() =
+        runTest {
+            var now = Instant.fromEpochSeconds(1_000_000)
+            val clock =
+                object : Clock {
+                    override fun now(): Instant = now
+                }
+            val damPoint = GeoPoint(52.3735765, 4.8915153)
+            val damBus = TransitStop("Dam", damPoint, StopKind.Bus)
+            val damRenamedBus = TransitStop("Dam, Centrum", damPoint, StopKind.Bus)
+            val damRenamedRail = TransitStop("Dam, Centrum", damPoint, StopKind.Rail)
+            val askedStops = mutableListOf<TransitStop>()
+            val refresh1Started = CompletableDeferred<Unit>()
+            val refresh1Pending = CompletableDeferred<DeparturesAnswer>()
+            val refresh1Cleanup = CompletableDeferred<Unit>()
+            val nextFetchStarted = CompletableDeferred<Unit>()
+            val nextFetchPending = CompletableDeferred<DeparturesAnswer>()
+            val controller =
+                DeparturesController(
+                    source = { stop ->
+                        askedStops += stop
+                        when (askedStops.size) {
+                            1 -> {
+                                DeparturesAnswer.Found(board)
+                            }
+
+                            2 -> {
+                                try {
+                                    refresh1Started.complete(Unit)
+                                    refresh1Pending.await()
+                                } finally {
+                                    withContext(NonCancellable) {
+                                        refresh1Cleanup.await()
+                                    }
+                                }
+                            }
+
+                            3 -> {
+                                nextFetchStarted.complete(Unit)
+                                nextFetchPending.await()
+                            }
+
+                            else -> {
+                                DeparturesAnswer.Found(later)
+                            }
+                        }
+                    },
+                    scope = backgroundScope,
+                    clock = clock,
+                )
+            watch(controller)
+
+            controller.open(damBus)
+            runCurrent()
+            assertEquals(DeparturesState(damBus, board, loading = false), controller.state.value)
+
+            // Wait for the 60 s background refresh of the first stop to enter source.from().
+            advanceTimeBy(DeparturesController.REFRESH)
+            now += DeparturesController.REFRESH
+            runCurrent()
+            assertTrue(refresh1Started.isCompleted)
+            assertEquals(listOf(damBus, damBus), askedStops)
+
+            // Change the stop (same point, new spelling keeps loading = false) while the refresh runs.
+            controller.open(damRenamedBus)
+            runCurrent()
+            assertTrue(nextFetchStarted.isCompleted)
+            assertEquals(listOf(damBus, damBus, damRenamedBus), askedStops)
+
+            // Let the cancelled refresh's finally run after the next job has set fetchingStop.
+            refresh1Cleanup.complete(Unit)
+            runCurrent()
+
+            // Changing only the stop's kind must still reuse the in-flight request for the new stop.
+            controller.open(damRenamedRail)
+            runCurrent()
+            assertEquals(listOf(damBus, damBus, damRenamedBus), askedStops)
+
+            nextFetchPending.complete(DeparturesAnswer.Found(later))
+            runCurrent()
+            assertEquals(listOf(damBus, damBus, damRenamedBus), askedStops)
+            assertEquals(DeparturesState(damRenamedRail, later, loading = false), controller.state.value)
+        }
 }

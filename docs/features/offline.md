@@ -17,8 +17,8 @@ places, the OpenStreetMap details of those places, and the Pubky places in it wi
 - Update a region when a newer build of it is out; on Wi-Fi it updates by itself.
 - Tap a region or an area on the phone to see it on the map.
 - **Custom area**, the page's last row, frames a small area on the map.
-- Switch **Offline mode** on: on Offline maps, in the map's Layers sheet, or in the sheet of the
-  offline icon in the search bar.
+- Switch **Offline mode** on: on Offline maps, or in the sheet of the offline icon in the search
+  bar.
 - In Offline mode or without a connection, see the map of your regions at every zoom, and
   "Download Zürich · 180 MB" where the map shows a region that is not on the phone.
 - Search a downloaded region without a connection: places, streets, addresses by street and
@@ -28,14 +28,14 @@ places, the OpenStreetMap details of those places, and the Pubky places in it wi
 - Use the map, search and [place pages](places.md) of downloaded custom areas without a connection.
 - See drinking water, toilets, shelters and picnic sites of your regions and areas without a
   connection ([Outdoor essentials](map.md#outdoor-essentials)), and see wheelchair access,
-  vegan options and bitcoin acceptance for their named places ([Wheelchair access](map.md#wheelchair-access),
-  [Vegan](map.md#vegan), [Bitcoin](map.md#bitcoin)).
+  vegan options, motorhome details and bitcoin acceptance for their named places ([Wheelchair access](map.md#wheelchair-access),
+  [Vegan](map.md#vegan), [Motorhomes](map.md#motorhomes), [Bitcoin](map.md#bitcoin)).
 
 ## Offline mode
 
 Offline mode is a switch, off by default: "Use only what is on this phone: the map, search and
-place details of your regions." It is one setting in three places: the first row of Offline maps,
-a row of the map's Layers sheet, and the sheet of the offline icon.
+place details of your regions." It is one setting in two places: the first row of Offline maps and
+the sheet of the offline icon.
 
 While it is on:
 
@@ -387,8 +387,11 @@ named places are indexed on the phone. See
 
 A place page shows the OpenStreetMap details of its place without a connection: opening hours,
 phone, website, email, wheelchair access, cuisine, vegan options, operator, floor, fee/payment tags,
-EV charging socket counts and power outputs, fuel types (including LPG and AdBlue), and bitcoin
-payments (the tags a place page shows).
+EV charging socket counts and power outputs (`socket:*`), fuel types (including `fuel:lpg` and
+`fuel:adblue`), and motorhome/camping tags (`motorhome`, `caravans`, `caravan`, `power_supply`,
+`water_point`, `drinking_water`, `sanitary_dump_station*`, `maxlength`, `seasonal`) are fetched
+in custom areas and online, while region search files will add them once region packs are rebuilt
+with those keys, alongside bitcoin payments (the tags a place page shows).
 
 ### Of a region
 
@@ -433,8 +436,10 @@ How the details are kept:
 - A card with OSM details shows only its own.
 
 Search results use the kept opening hours too (see [Search](search.md#results)), the
-[Wheelchair access](map.md#wheelchair-access) and [Vegan](map.md#vegan) layers draw the kept
-`wheelchair` and `diet:vegan` tags of your regions and areas when offline or while Overpass cannot
+[Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) and
+[Motorhomes](map.md#motorhomes) layers draw the kept
+places (with offline water points restricted to vehicle-tagged taps or those within 100 m of a
+site or dump station) and tags of your regions and areas when offline or while Overpass cannot
 be reached, and the [Bitcoin layer](map.md#bitcoin) draws their kept `currency:XBT`, `payment:lightning`,
 `payment:lightning_contactless` and `payment:onchain` places that BTC Map lacks.
 

@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.searchUserAgent
@@ -374,5 +375,68 @@ class HttpRoutingTest {
                 OptimizedRouteAnswer.Unreachable,
                 unreachableRouting.optimizeRoute(listOf(from, GeoPoint(47.375, 8.543), to), TravelMode.Car),
             )
+        }
+
+    @Test
+    fun vehicleLimitsArePostedAndRefusedLowBridgeNeverFallsBackWithoutLimits() =
+        runTest {
+            val tallVehicle = VehicleProfile(heightMeters = 3.2, avoidTolls = true)
+            val postedBodies = ArrayList<String>()
+            val engine =
+                MockEngine { request ->
+                    postedBodies += (request.body as TextContent).text
+                    respond(
+                        """{"error_code":442,"error":"No path could be found for input","status_code":400}""",
+                        HttpStatusCode.BadRequest,
+                        json,
+                    )
+                }
+            val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }
+            val r =
+                HttpRouting(client, { listOf("https://valhalla.test") }, timeSource = testScheduler.timeSource, vehicle = { tallVehicle })
+            val answer = r.route(listOf(from, to), TravelMode.Car, tallVehicle)
+            assertEquals(RouteAnswer.NoRoute(NoRouteReason.NotConnected), answer)
+            assertEquals(1, postedBodies.size)
+            assertTrue("costing_options" in postedBodies.single())
+            assertTrue("\"height\":3.2" in postedBodies.single())
+            assertTrue("\"use_tolls\":0.0" in postedBodies.single())
+
+            // Server 500 or malformed error also must never silently retry without vehicle limits.
+            val errBodies = ArrayList<String>()
+            val errClient =
+                HttpClient(
+                    MockEngine { request ->
+                        errBodies += (request.body as TextContent).text
+                        respondError(HttpStatusCode.InternalServerError)
+                    },
+                )
+            val errRouting = HttpRouting(errClient, { listOf("https://valhalla.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                RouteAnswer.Unreachable,
+                errRouting.route(listOf(from, to), TravelMode.Car, tallVehicle),
+            )
+            assertEquals(1, errBodies.size)
+            assertTrue("costing_options" in errBodies.single())
+
+            // optimizeRoute also sends car vehicle options and refuses without silent retry.
+            val optBodies = ArrayList<String>()
+            val optClient =
+                HttpClient(
+                    MockEngine { request ->
+                        optBodies += (request.body as TextContent).text
+                        respond(
+                            """{"error_code":442,"error":"No path could be found for input","status_code":400}""",
+                            HttpStatusCode.BadRequest,
+                            json,
+                        )
+                    },
+                )
+            val optRouting = HttpRouting(optClient, { listOf("https://valhalla.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                OptimizedRouteAnswer.NoRoute(NoRouteReason.NotConnected),
+                optRouting.optimizeRoute(listOf(from, GeoPoint(47.375, 8.543), to), TravelMode.Car, tallVehicle),
+            )
+            assertEquals(1, optBodies.size)
+            assertTrue("\"height\":3.2" in optBodies.single())
         }
 }

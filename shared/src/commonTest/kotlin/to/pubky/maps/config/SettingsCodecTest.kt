@@ -413,4 +413,46 @@ class SettingsCodecTest {
             roundTripped.servers[Service.OsmApi].map { it.oauthClientId },
         )
     }
+
+    @Test
+    fun vehicleProfileIsOmittedWhenDefaultAndSanitizedAcrossRoundTrip() {
+        assertFalse("vehicle" in codec.encode(AppSettings()), "default vehicle adds nothing to the file")
+        val configured =
+            AppSettings(
+                vehicle =
+                    VehicleProfile(
+                        kind = VehicleKind.Motorhome,
+                        heightMeters = 3.2,
+                        widthMeters = 2.3,
+                        lengthMeters = 7.4,
+                        weightTonnes = 3.5,
+                        fuelOrPlug = "socket:type2_combo",
+                        avoidTolls = true,
+                        avoidFerries = true,
+                        avoidMotorways = false,
+                    ),
+            )
+        assertEquals(configured, codec.decode(codec.encode(configured)))
+
+        // Invalid dimensions, unknown kind, and unknown fuel/plug degrade safely without losing valid fields.
+        val raw =
+            """{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "vehicle": {"kind": "spaceship", "heightMeters": 99.0, "widthMeters": 2.2, "fuelOrPlug": "fuel:rocket", "avoidFerries": true}}"""
+        val decoded = codec.decode(raw)
+        assertEquals(
+            VehicleProfile(
+                kind = VehicleKind.Car,
+                heightMeters = null,
+                widthMeters = 2.2,
+                fuelOrPlug = null,
+                avoidFerries = true,
+            ),
+            decoded.vehicle,
+        )
+
+        // Schema v3 files upgrade cleanly to v4 with default vehicle.
+        val v3 = codec.decode("""{"schemaVersion": 3, "zoomButtons": true}""")
+        assertTrue(v3.zoomButtons)
+        assertEquals(VehicleProfile.Default, v3.vehicle)
+        assertTrue("\"schemaVersion\": $SETTINGS_SCHEMA_VERSION" in codec.encode(v3))
+    }
 }

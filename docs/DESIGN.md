@@ -13,6 +13,9 @@ designs for work not built yet are in [docs/design/](design/).
    its own.
 4. **Say it once.** A credit, a state or a failure shows in one place per screen.
 5. **One look.** Take values from the tokens, never from literals.
+6. **Remove rather than add.** One main action per screen, one way to do a thing, no line that
+   repeats what the screen already shows, no outline round something that spacing or fill already
+   groups, and secondary facts or actions behind plain rows or a tap.
 
 ## The map
 
@@ -63,4 +66,5 @@ designs for work not built yet are in [docs/design/](design/).
 | Contrast of the colour pairs | `ThemeContrastTest` |
 | Screens look as recorded | `verifyRoborazziDirectDebug` ([Screenshot rule](../AGENTS.md#screenshot-rule)) |
 | Animations removed | `MapSheetWithoutAnimationsTest`, `SearchWithoutAnimationsTest` |
+| Every UI change | The PR states what it removed or why nothing could go |
 | The map itself | Your eyes, on the emulator screenshots ([verify skill](../.agents/skills/verify/SKILL.md)) |

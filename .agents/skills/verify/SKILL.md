@@ -91,10 +91,12 @@ python3 -I scripts/ci/cache-keys-check.py      # the rules every workflow must k
 ## Docs
 
 ```sh
-python3 -I .agents/skills/verify/check-links.py   # 1 s: relative links and #anchors
+python3 -I .agents/skills/verify/check-links.py   # 1 s: relative links, #anchors, decision duplicates
 ```
 
-- CI does not check the docs. Compare each number, name and quoted text with the code.
+- The `build` job runs `check-links.py` and `scripts/ci/check-links-check.py` (for links, `#anchors`,
+  and duplicate decisions or section headings in `docs/decisions/*.md`), not prose accuracy. Compare
+  each number, name and quoted text with the code.
 - Check that you wrote it in the right file: [Where to write what](../../../AGENTS.md#where-to-write-what).
 
 ## The full gate

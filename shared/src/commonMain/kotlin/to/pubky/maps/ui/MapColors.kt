@@ -163,16 +163,25 @@ object MapColors {
     val ForagingFind = Color(0xFF00695C)
 
     /**
-     * Mountain trail conditions (`sac_scale`): deep orange toggle (5.1:1 with white icon), and
-     * Swiss SAC trail colours on the map (yellow T0–T1, red T2–T3, blue T4–T6), each with a dark casing.
+     * Mountain trail conditions (`sac_scale`, shown as part of Hiking): Swiss SAC trail colours on
+     * the map (yellow T0–T1, red T2–T3, blue T4–T6), each with a dark casing.
      */
-    val TrailConditionsLayer = Color(0xFFC93B10)
     val TrailEasy = Color(0xFFFBC02D)
     val TrailEasyCasing = Color(0xFF5D4037)
     val TrailMountain = Color(0xFFE53935)
     val TrailMountainCasing = Color(0xFF7F0000)
     val TrailAlpine = Color(0xFF1E88E5)
     val TrailAlpineCasing = Color(0xFF0D47A1)
+
+    /**
+     * Motorhome sites, camp sites and service points (dump stations, water points): deep cyan-slate
+     * for caravan/motorhome sites (7.7:1 with white glyph), pine green for camp sites (6.4:1 with
+     * white glyph) and warm brown for dump/water service points (9.2:1 with white glyph).
+     */
+    val MotorhomeSite = Color(0xFF0E5A6A)
+    val MotorhomeCamp = Color(0xFF2E6B3E)
+    val MotorhomeService = Color(0xFF5D4037)
+    val MotorhomesLayer = MotorhomeSite
 
     /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):

@@ -217,6 +217,9 @@ class WriteController(
     /** Ratings written while a scan runs, kept over its result. */
     private var ratingsSinceScan: Map<String, OwnTypedPost> = emptyMap()
 
+    /** Place links of the user's own typed posts supplied from `TypedPostIndex`. */
+    private var extraTypedPlaces: List<String> = emptyList()
+
     /** The outbox entry being sent, until its result is applied. */
     private var inFlight: Long? = null
 
@@ -770,9 +773,10 @@ class WriteController(
                         .map { it.place }
                         .filter { it !in own.names } +
                     mine.typedPosts
-                        .filter { it.draft is TypedDraft.Rating }
                         .map { it.place }
-                        .filter { it !in own.names }
+                        .filter { it !in own.names } +
+                    extraTypedPlaces
+                        .filter { it in links && it !in own.names }
             if (name != null) {
                 unnamed.distinct().forEach { place ->
                     io { store.putLabel(place, name) }
@@ -1611,6 +1615,7 @@ class WriteController(
                 labels = emptyMap()
                 points = emptyMap()
                 summaries = emptyMap()
+                extraTypedPlaces = emptyList()
             }
         }
         // Signed out, the account's cache and the outbox in it are gone (sign-out, or a start with no
@@ -2273,6 +2278,18 @@ class WriteController(
             }
     }
 
+    /**
+     * Supplies normalized place links from the signed-in user's own posts in `TypedPostIndex` so
+     * places without a local label can be named by [nameMissing] and [remember].
+     */
+    fun watchTypedPlaces(places: List<String>) =
+        enqueue {
+            val normalized = places.map(::normalize).distinct()
+            if (normalized == extraTypedPlaces) return@enqueue
+            extraTypedPlaces = normalized
+            if (normalized.any { it !in mutableOwn.value.names } && canSend()) nameMissing()
+        }
+
     // --- Names ------------------------------------------------------------------------------
 
     /**
@@ -2298,7 +2315,7 @@ class WriteController(
         // Not asked yet first (-1), then the failed ones by when they failed last (a stable sort).
         val failedOrder = cardsFailed.withIndex().associate { (index, place) -> place to index }
         val missing =
-            placesToRead(mutableOwn.value)
+            placesToRead(mutableOwn.value, extraTypedPlaces)
                 .filterNot { it in cardsAsked }
                 .sortedBy { failedOrder[it] ?: -1 }
                 .take(NAME_READS_PER_ROUND)

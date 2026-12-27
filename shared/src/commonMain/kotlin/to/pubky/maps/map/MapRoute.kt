@@ -99,6 +99,7 @@ import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.fallbackSatelliteViewBox
 import to.pubky.maps.config.nextSatelliteLayerWindow
+import to.pubky.maps.config.reaches
 import to.pubky.maps.config.satelliteCreditsOf
 import to.pubky.maps.config.showNoSharperImageryNote
 import to.pubky.maps.links.GeoPoint
@@ -139,6 +140,8 @@ import to.pubky.maps.place.ForagingForestLayerState
 import to.pubky.maps.place.ForagingLayerState
 import to.pubky.maps.place.ForestSummary
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.MotorhomeLayerState
+import to.pubky.maps.place.MotorhomePlace
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageActions
@@ -165,6 +168,7 @@ import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.isForagingSeason
 import to.pubky.maps.place.isTransitStop
 import to.pubky.maps.place.placeActionPoint
 import to.pubky.maps.place.placePageNow
@@ -322,6 +326,7 @@ data class MapWriteConfig(
     val collectionMap: CollectionMapConfig? = null,
     val onUserLocation: (GeoPoint?) -> Unit = {},
     val onEditOsmPlace: ((OsmEditTarget) -> Unit)? = null,
+    val onAddOsmPlace: ((GeoPoint) -> Unit)? = null,
 )
 
 /** One MapLibre render frame measurement and the number of raster layers in the live style. */
@@ -638,10 +643,8 @@ fun MapRoute(
             layerChoice = layerChoice,
             currentStyleUrl = fallback.current?.url,
             foraging = foraging,
-            offlineMode = regions.offlineMode,
-            hasRegionsSetting = regions.regions != null,
+            foragingInSeason = isForagingSeason(rest?.lat ?: startView?.lat ?: 0.0),
             layers = layers,
-            onOfflineModeChange = regions.onOfflineModeChange,
         )
     // Pins while search is open; the picked result also when its card shows.
     val searchPins by rememberUpdatedState(searchState?.takeIf { it.mode != SearchMode.Idle })
@@ -659,7 +662,7 @@ fun MapRoute(
                 if (detailLayers.satelliteActive) {
                     SatelliteLayerWindow(
                         boxes = listOf(fallbackSatelliteViewBox(initialCam.center.latitude, initialCam.center.longitude)),
-                        includeRegional = initialCam.zoom >= SATELLITE_REGIONAL_DECLARE_MIN_ZOOM,
+                        includeRegional = initialCam.zoom reaches SATELLITE_REGIONAL_DECLARE_MIN_ZOOM,
                     )
                 } else {
                     null
@@ -1750,6 +1753,7 @@ fun rememberPlacePage(
     onAddToRoute: ((PlaceRef, String, GeoPoint) -> Unit)?,
     onReportProblem: ((NoteTarget) -> Unit)?,
     onEditOsmPlace: ((OsmEditTarget) -> Unit)? = null,
+    onAddOsmPlace: ((GeoPoint) -> Unit)? = null,
     onNotHere: (() -> Unit)? = null,
     onOpenStreetView: (StreetViewStart) -> Unit,
     typedPosts: Boolean,
@@ -1764,7 +1768,14 @@ fun rememberPlacePage(
     val composer = rememberPlaceComposerState(shown?.place?.uri)
     LaunchedEffect(composer.open, writes) {
         if (composer.open && composer.maxPhotos == null && writes != null) {
-            composer.maxPhotos = runCatching { writes.photoLimit() }.getOrNull()
+            composer.maxPhotos =
+                try {
+                    writes.photoLimit()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
         }
     }
     val launchers =
@@ -1942,7 +1953,7 @@ fun rememberPlacePage(
             directions = route,
             onReportProblem = page.noteTarget?.let { target -> onReportProblem?.let { open -> { open(target) } } },
             onEditPlace =
-                page.place.osm
+                (page.place.osm ?: page.localCreatedOsmPlace?.takeIf { it.sent }?.osm)
                     ?.takeIf { !page.place.pointIsView && page.place.source != PlaceSource.Overture }
                     ?.let { osm ->
                         onEditOsmPlace?.let { open ->
@@ -1950,18 +1961,30 @@ fun rememberPlacePage(
                                 open(
                                     OsmEditTarget(
                                         osm = osm,
-                                        name = page.place.name ?: page.card?.name,
+                                        name =
+                                            page.place.name?.takeUnless { page.place.source == PlaceSource.Coordinates }
+                                                ?: page.card?.name
+                                                ?: page.localCreatedOsmPlace?.tags?.get("name"),
                                         point = placeActionPoint(page.place, page.card),
                                     ),
                                 )
                             }
                         }
                     },
+            onAddPlace =
+                page.place.point
+                    ?.takeIf {
+                        page.place.source == PlaceSource.Coordinates &&
+                            page.place.osm == null &&
+                            page.place.pinned &&
+                            !page.place.pointIsView &&
+                            page.localCreatedOsmPlace == null
+                    }?.let { pt -> onAddOsmPlace?.let { open -> { open(pt) } } },
             onNotHere = onNotHere,
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
             onOpenStreetPhoto = { photo -> onOpenStreetView(StreetViewStart.AtPhoto(photo, streetPhotos?.point)) },
-            departures = departures?.takeIf { it.stop == page.departureStop },
+            departures = departures?.takeIf { page.departureStop?.let(it.stop::samePlace) == true },
             onSelectDeparture = departureRun?.onSelectDeparture,
             departureRowNotice = departureRun?.rowNotice,
             departureRun = activeDepartureRunUi.takeIf { route == null },
@@ -2535,7 +2558,7 @@ internal fun customAreaInView(
 ): Boolean {
     if (rest == null || areas.isEmpty()) return false
     if (areas.any { it.holds(rest.lon, rest.lat) }) return true
-    return !hasRegions && rest.zoom >= RegionNotice.MIN_ZOOM && rest.view != null && areas.any { it.overlaps(rest.view) }
+    return !hasRegions && rest.zoom reaches RegionNotice.MIN_ZOOM && rest.view != null && areas.any { it.overlaps(rest.view) }
 }
 
 /**
@@ -3151,6 +3174,7 @@ internal class MapDetailLayers(
     val bitcoinOsmPlaces: State<List<BitcoinPlace>?>,
     val wheelchairPlaces: State<List<WheelchairPlace>?>,
     val veganPlaces: State<List<VeganPlace>?>,
+    val motorhomePlaces: State<List<MotorhomePlace>?>,
     val trailWays: State<List<TrailWay>?>,
     val overpassServers: List<String>,
     val btcMapAttribution: List<AttributionLink>,
@@ -3161,11 +3185,17 @@ internal class MapDetailLayers(
     val bitcoinState: State<BitcoinLayerState?>,
     val wheelchairState: State<WheelchairLayerState?>,
     val veganState: State<VeganLayerState?>,
+    val motorhomesState: State<MotorhomeLayerState?>,
     val trailConditionsState: State<TrailConditionsLayerState?>,
     val onRetryDetail: (MapDetail) -> Unit,
 ) {
     val satelliteActive: Boolean get() = typeTiles.value?.first == MapType.Satellite
-    val creditOsm: Boolean get() = bitcoinOsmPlaces.value != null || veganPlaces.value != null || trailWays.value != null
+    val creditOsm: Boolean
+        get() =
+            bitcoinOsmPlaces.value != null ||
+                veganPlaces.value != null ||
+                motorhomePlaces.value != null ||
+                trailWays.value != null
 
     fun creditLayers(satelliteCredits: List<AttributionLink>): List<AttributionLink> =
         (
@@ -3190,10 +3220,8 @@ private fun rememberMapDetailLayers(
     layerChoice: MapLayerChoice,
     currentStyleUrl: String?,
     foraging: ForagingMapState,
-    offlineMode: Boolean,
-    hasRegionsSetting: Boolean,
+    foragingInSeason: Boolean,
     layers: MapLayerConfig,
-    onOfflineModeChange: (Boolean) -> Unit,
 ): MapDetailLayers {
     val shownDetails = layerChoice.shownDetails
     val streetPhotosLayer = MapDetail.StreetPhotos in shownDetails
@@ -3262,17 +3290,30 @@ private fun rememberMapDetailLayers(
             veganState?.takeIf { veganOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
         )
 
+    val motorhomesLayer = places?.motorhomes
+    val motorhomesState =
+        motorhomesLayer
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val motorhomesOn = MapDetail.Motorhomes in shownDetails
+    LaunchedEffect(motorhomesLayer, motorhomesOn) { if (!motorhomesOn) motorhomesLayer?.hide() }
+    val motorhomePlaces =
+        rememberUpdatedState(
+            motorhomesState?.takeIf { motorhomesOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
+        )
+
     val trailConditionsLayer = places?.trailConditions
     val trailConditionsState =
         trailConditionsLayer
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
-    val trailConditionsOn = MapDetail.TrailConditions in shownDetails
-    LaunchedEffect(trailConditionsLayer, trailConditionsOn) { if (!trailConditionsOn) trailConditionsLayer?.hide() }
+    val hikingOn = MapDetail.Hiking in shownDetails
+    LaunchedEffect(trailConditionsLayer, hikingOn) { if (!hikingOn) trailConditionsLayer?.hide() }
     val trailWays =
         rememberUpdatedState(
-            trailConditionsState?.takeIf { trailConditionsOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
+            trailConditionsState?.takeIf { hikingOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
         )
 
     val tileLayers = places?.tileLayers
@@ -3310,7 +3351,8 @@ private fun rememberMapDetailLayers(
                         bitcoinDrawn = bitcoinDrawn,
                         wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                         veganUnreachable = veganOn && veganState?.unreachable == true,
-                        trailConditionsUnreachable = trailConditionsOn && trailConditionsState?.unreachable == true,
+                        motorhomesUnreachable = motorhomesOn && motorhomesState?.unreachable == true,
+                        hikingTrailsDrawn = trailWays.value != null,
                         foragingUnreachable =
                             foraging.on && foraging.cellsState.value == null && foraging.unreachable,
                     ),
@@ -3324,7 +3366,8 @@ private fun rememberMapDetailLayers(
                         bitcoinUnreachable = bitcoinUnreachable,
                         wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                         veganUnreachable = veganOn && veganState?.unreachable == true,
-                        trailConditionsUnreachable = trailConditionsOn && trailConditionsState?.unreachable == true,
+                        motorhomesUnreachable = motorhomesOn && motorhomesState?.unreachable == true,
+                        trailConditionsUnreachable = hikingOn && trailConditionsState?.unreachable == true,
                         foragingUnreachable = foraging.on && foraging.anyLayerUnreachable,
                     ),
                 onRetry = {
@@ -3335,13 +3378,13 @@ private fun rememberMapDetailLayers(
                     if (bitcoinUnreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
                     wheelchairLayer?.tryAgain()
                     veganLayer?.tryAgain()
+                    motorhomesLayer?.tryAgain()
                     trailConditionsLayer?.tryAgain()
                     foraging.retryAll()
                     for (service in tileServices) tileLayers.retry(service, servers[service])
                 },
                 bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
-                offlineMode = offlineMode.takeIf { hasRegionsSetting },
-                onOfflineModeChange = onOfflineModeChange,
+                foragingInSeason = foragingInSeason,
             )
         } else {
             null
@@ -3353,6 +3396,7 @@ private fun rememberMapDetailLayers(
     val bitcoinStateHolder = rememberUpdatedState(bitcoinState)
     val wheelchairStateHolder = rememberUpdatedState(wheelchairState)
     val veganStateHolder = rememberUpdatedState(veganState)
+    val motorhomesStateHolder = rememberUpdatedState(motorhomesState)
     val trailConditionsStateHolder = rememberUpdatedState(trailConditionsState)
     return MapDetailLayers(
         typeTiles = typeTiles,
@@ -3362,6 +3406,7 @@ private fun rememberMapDetailLayers(
         bitcoinOsmPlaces = bitcoinOsmPlaces,
         wheelchairPlaces = wheelchairPlaces,
         veganPlaces = veganPlaces,
+        motorhomePlaces = motorhomePlaces,
         trailWays = trailWays,
         overpassServers = overpassServers,
         btcMapAttribution = btcMapAttribution,
@@ -3372,6 +3417,7 @@ private fun rememberMapDetailLayers(
         bitcoinState = bitcoinStateHolder,
         wheelchairState = wheelchairStateHolder,
         veganState = veganStateHolder,
+        motorhomesState = motorhomesStateHolder,
         trailConditionsState = trailConditionsStateHolder,
         onRetryDetail = { detail ->
             when (detail) {
@@ -3383,11 +3429,12 @@ private fun rememberMapDetailLayers(
                     photoLayer?.show(panoramaxServers)
                 }
 
-                MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking -> {
+                MapDetail.Transit, MapDetail.Cycling -> {
                     detail.service?.let { service -> tileLayers?.retry(service, servers[service]) }
                 }
 
-                MapDetail.TrailConditions -> {
+                MapDetail.Hiking -> {
+                    tileLayers?.retry(Service.Hiking, servers[Service.Hiking])
                     trailConditionsLayer?.tryAgain()
                 }
 
@@ -3401,6 +3448,10 @@ private fun rememberMapDetailLayers(
 
                 MapDetail.Vegan -> {
                     veganLayer?.tryAgain()
+                }
+
+                MapDetail.Motorhomes -> {
+                    motorhomesLayer?.tryAgain()
                 }
 
                 MapDetail.Foraging -> {
@@ -3447,8 +3498,12 @@ private fun DetailLayersIdleEffects(
     if (veganLayer != null && MapDetail.Vegan in shownDetails) {
         OverpassLayerIdle(mapState, overpassServers, online, layerHeld, veganLayer, veganLayer::onCameraIdle)
     }
+    val motorhomesLayer = places?.motorhomes
+    if (motorhomesLayer != null && MapDetail.Motorhomes in shownDetails) {
+        OverpassLayerIdle(mapState, overpassServers, online, layerHeld, motorhomesLayer, motorhomesLayer::onCameraIdle)
+    }
     val trailConditionsLayer = places?.trailConditions
-    if (trailConditionsLayer != null && MapDetail.TrailConditions in shownDetails) {
+    if (trailConditionsLayer != null && MapDetail.Hiking in shownDetails) {
         OverpassLayerIdle(
             mapState,
             overpassServers,

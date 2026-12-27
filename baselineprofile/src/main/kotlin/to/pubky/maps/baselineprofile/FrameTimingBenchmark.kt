@@ -141,13 +141,13 @@ class FrameTimingBenchmark {
             // "You" or "You, update ready".
             waitFor(By.descStartsWith("You"), "no You button").click()
             waitFor(By.descStartsWith("Settings"), "You did not open").click()
-            waitForLabel("What is stored online", "Settings did not open")
+            waitForLabel(SETTINGS_ROW, "Settings did not open")
             swipeList(up = true)
             swipeList(up = false)
             tapLabel("Offline maps", "no Offline maps row in Settings")
             waitForLabel("Custom area", "Offline maps did not open")
             device.pressBack()
-            waitForLabel("What is stored online", "Back did not return to Settings")
+            waitForLabel(SETTINGS_ROW, "Back did not return to Settings")
             device.pressBack()
             waitForLabel("You", "Back did not return to You")
             device.pressBack()
@@ -573,6 +573,9 @@ class FrameTimingBenchmark {
 
         /** The list of missing parts' button. */
         val TRY_AGAIN: BySelector = By.text("Try again")
+
+        /** Settings' first row of the Map group: new rows below it cannot push it off the first screen. */
+        const val SETTINGS_ROW = "Theme"
 
         const val SEARCH_HINT = "Search"
 

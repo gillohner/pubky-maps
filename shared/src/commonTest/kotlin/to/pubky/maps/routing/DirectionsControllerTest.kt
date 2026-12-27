@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -1722,5 +1723,90 @@ class DirectionsControllerTest {
             val c = controller(FakeRouting { RouteAnswer.Found(route, "s") })
             c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1), mode = TravelMode.Transit)
             assertEquals(emptyList(), c.directions.value?.stops)
+        }
+
+    @Test
+    fun vehicleProfileAppliesOnlyToCarAndChangesRerouteCarImmediately() =
+        runTest {
+            var currentVehicle = VehicleProfile(heightMeters = 3.2, avoidTolls = true)
+            val seenVehicles = ArrayList<Pair<TravelMode, VehicleProfile>>()
+            val seenOptimize = ArrayList<Pair<TravelMode, VehicleProfile>>()
+            val vehicleRouting =
+                object : Routing, VehicleRouting, OptimizedRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = route(points, mode, VehicleProfile.Default)
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer {
+                        seenVehicles += mode to vehicle
+                        return RouteAnswer.Found(route, "s")
+                    }
+
+                    override suspend fun optimizeRoute(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): OptimizedRouteAnswer = optimizeRoute(points, mode, VehicleProfile.Default)
+
+                    override suspend fun optimizeRoute(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): OptimizedRouteAnswer {
+                        seenOptimize += mode to vehicle
+                        return OptimizedRouteAnswer.Found(route, listOf(0, 1, 2), "s")
+                    }
+                }
+            val c =
+                DirectionsController(
+                    vehicleRouting,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { currentVehicle },
+                )
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            assertEquals(listOf(TravelMode.Car to currentVehicle), seenVehicles)
+            assertEquals(currentVehicle, c.directions.value?.vehicle)
+
+            // Bike mode omits car vehicle limits from both request and state.
+            c.selectMode(TravelMode.Bike)
+            advanceUntilIdle()
+            assertEquals(TravelMode.Bike to VehicleProfile.Default, seenVehicles.last())
+            assertNull(c.directions.value?.vehicle)
+
+            // Updating vehicle while in Bike does not re-ask routing; switching back to Car uses the update.
+            val taller = currentVehicle.copy(heightMeters = 3.6, avoidFerries = true)
+            currentVehicle = taller
+            c.onVehicleChanged(taller)
+            advanceUntilIdle()
+            assertEquals(2, seenVehicles.size)
+
+            c.selectMode(TravelMode.Car)
+            advanceUntilIdle()
+            assertEquals(TravelMode.Car to taller, seenVehicles.last())
+            assertEquals(taller, c.directions.value?.vehicle)
+
+            // Updating vehicle while Car is active re-routes with the new sizes.
+            val shorter = taller.copy(heightMeters = 2.9)
+            currentVehicle = shorter
+            c.onVehicleChanged(shorter)
+            advanceUntilIdle()
+            assertEquals(TravelMode.Car to shorter, seenVehicles.last())
+            assertEquals(shorter, c.directions.value?.vehicle)
+
+            // Multi-stop optimization forwards the active car vehicle as well.
+            val s1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "A")
+            val s2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "B")
+            val s3 = RouteStop("osm:node/12", GeoPoint(47.3715, 8.5470), "C")
+            c.setStops(listOf(s1, s2, s3))
+            advanceUntilIdle()
+            c.optimizeStops()
+            advanceUntilIdle()
+            assertEquals(listOf(TravelMode.Car to shorter), seenOptimize)
         }
 }

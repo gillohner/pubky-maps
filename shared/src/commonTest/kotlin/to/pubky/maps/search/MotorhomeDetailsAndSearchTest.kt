@@ -1,0 +1,1225 @@
+package to.pubky.maps.search
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.placeDetailsSummaryText
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class MotorhomeDetailsAndSearchTest {
+    private val ulm = GeoPoint(48.401, 9.987)
+    private val view = GeoBox(9.90, 48.35, 10.10, 48.45)
+
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
+    @Test
+    fun parsesAllMotorhomeFactsCleanlyAndIgnoresDrinkingWaterOnNonMotorhomePlaces() {
+        val facts =
+            mapOf(
+                "tourism" to "caravan_site",
+                "motorhome" to "yes",
+                "caravan" to "no",
+                "fee" to "yes",
+                "charge" to "15 EUR",
+                "power_supply" to "cee_blue;16a",
+                "water_point" to "yes",
+                "drinking_water" to "no",
+                "sanitary_dump_station" to "yes",
+                "sanitary_dump_station:grey_water" to "yes",
+                "sanitary_dump_station:chemical_toilet" to "yes",
+                "maxlength" to "8.5m",
+                "seasonal" to "Apr-Oct",
+            )
+        val details = assertNotNull(OsmDetails.from(facts))
+        assertEquals("Motorhomes allowed · No caravans", details.motorhome)
+        assertEquals("Paid (15 EUR)", details.fee)
+        assertEquals("Power hookup (CEE blue, 16A)", details.powerSupply)
+        assertEquals("Fresh water (not drinking)", details.waterPoint)
+        assertEquals("Dump station (grey water, chemical toilet)", details.dumpStation)
+        assertEquals("Max length 8.5 m", details.maxLength)
+        assertEquals("Season: Apr-Oct", details.season)
+
+        val summary =
+            assertNotNull(
+                placeDetailsSummaryText(
+                    title = "Stellplatz Donaubad",
+                    isChargingStation = false,
+                    isFuelStation = false,
+                    isMotorhomePlace = true,
+                    osm = details,
+                ),
+            )
+        assertTrue("Motorhomes allowed" in summary)
+        assertTrue("Power hookup (CEE blue, 16A)" in summary)
+        assertTrue("Dump station (grey water, chemical toilet)" in summary)
+        assertTrue("Max length 8.5 m" in summary)
+        assertTrue("Paid (15 EUR)" in summary)
+
+        // Plain cafe with drinking_water=yes must not grow a spurious motorhome water row.
+        val cafe = OsmDetails.from(mapOf("amenity" to "cafe", "drinking_water" to "yes", "cuisine" to "coffee_shop"))
+        assertNull(cafe?.waterPoint)
+        assertFalse(cafe?.hasMotorhomeFacts ?: true)
+
+        // Free year-round camp site with motorhomes disabled.
+        val camp =
+            assertNotNull(
+                OsmDetails.from(
+                    mapOf(
+                        "tourism" to "camp_site",
+                        "motorhome" to "no",
+                        "power_supply" to "no",
+                        "sanitary_dump_station" to "no",
+                        "drinking_water" to "yes",
+                        "maxlength" to "none",
+                        "seasonal" to "no",
+                        "fee" to "no",
+                    ),
+                ),
+            )
+        assertEquals("No motorhomes", camp.motorhome)
+        assertEquals("No power", camp.powerSupply)
+        assertEquals("No dump station", camp.dumpStation)
+        assertEquals("Drinking water", camp.waterPoint)
+        assertNull(camp.maxLength)
+        assertEquals("Open all year", camp.season)
+        assertEquals("Free", camp.fee)
+        // Plural `caravans` takes priority over singular `caravan`, and supports all taginfo values cleanly.
+        val caravansPlural =
+            assertNotNull(
+                OsmDetails.from(
+                    mapOf(
+                        "tourism" to "caravan_site",
+                        "motorhome" to "yes",
+                        "caravans" to "yes",
+                        "caravan" to "no",
+                        "power_supply" to "customers",
+                        "water_point" to "customers",
+                        "sanitary_dump_station" to "customers",
+                        "seasonal" to "yearlong",
+                        "charge" to "unknown",
+                    ),
+                ),
+            )
+        assertEquals("Motorhomes allowed", caravansPlural.motorhome)
+        assertEquals("Power hookup (customers)", caravansPlural.powerSupply)
+        assertEquals("Fresh water (customers)", caravansPlural.waterPoint)
+        assertEquals("Dump station (customers)", caravansPlural.dumpStation)
+        assertEquals("Open all year", caravansPlural.season)
+        assertNull(caravansPlural.fee)
+    }
+
+    @Test
+    fun parsesAllLiveTaginfoMotorhomeTop100ValuesWithoutCrashOrPlaceholders() {
+        for ((key, values) in TAGINFO_TOP_100) {
+            for (value in values) {
+                val parsed = OsmDetails.from(mapOf("tourism" to "caravan_site", key to value))
+                val fields =
+                    listOfNotNull(
+                        parsed?.motorhome,
+                        parsed?.powerSupply,
+                        parsed?.waterPoint,
+                        parsed?.dumpStation,
+                        parsed?.maxLength,
+                        parsed?.season,
+                        parsed?.fee,
+                    )
+                for (text in fields) {
+                    assertFalse(text.contains("unknown", ignoreCase = true) && key != "charge", "$key=$value -> $text")
+                    assertFalse(text.endsWith("()"), "$key=$value -> $text")
+                    assertFalse("Max length -" in text || "Max length ?" in text, "$key=$value -> $text")
+                }
+            }
+        }
+        val slashSeason = OsmDetails.from(mapOf("tourism" to "caravan_site", "seasonal" to "summer/autumn"))
+        assertEquals("Season: summer, autumn", slashSeason?.season)
+        val zeroMaxLength = OsmDetails.from(mapOf("tourism" to "caravan_site", "maxlength" to "0"))
+        assertNull(zeroMaxLength?.maxLength)
+    }
+
+    @Test
+    fun resolvesMotorhomeAndLpgSearchCategoriesInEuropeanLanguages() {
+        val caravanWords =
+            listOf(
+                "Stellplatz" to listOf("de"),
+                "Stellplätze" to listOf("de"),
+                "Wohnmobilstellplatz" to listOf("de"),
+                "aire" to listOf("fr"),
+                "aires" to listOf("fr"),
+                "aire de service" to listOf("en"),
+                "aire de camping car" to listOf("en"),
+                "area sosta" to listOf("it"),
+                "area sosta camper" to listOf("en"),
+                "area autocaravanas" to listOf("es"),
+                "caravan site" to listOf("en"),
+                "motorhome" to listOf("en"),
+                "campervan" to listOf("en"),
+                "camper stop" to listOf("en"),
+                "rv park" to listOf("en"),
+                "rv site" to listOf("en"),
+            )
+        for ((word, langs) in caravanWords) {
+            val cat = assertNotNull(searchCategoryOf(word, langs), "$word $langs")
+            assertTrue(OsmTag("tourism", "caravan_site") in cat.tags, "$word -> ${cat.tags}")
+            assertTrue(cat.allowsUnnamed, word)
+            assertTrue(cat.requiredFacts.isEmpty(), word)
+        }
+
+        for ((word, langs) in listOf("camping" to listOf("en"), "campsite" to listOf("en"), "camping" to listOf("fr"))) {
+            val cat = assertNotNull(searchCategoryOf(word, langs), word)
+            assertEquals(listOf(OsmTag("tourism", "camp_site")), cat.tags, word)
+        }
+
+        for (word in listOf("dump station", "sanitary dump station", "camper service")) {
+            val cat = assertNotNull(searchCategoryOf(word), word)
+            assertEquals(listOf(OsmTag("amenity", "sanitary_dump_station")), cat.tags, word)
+            assertTrue(cat.allowsUnnamed, word)
+        }
+
+        val waterCat = assertNotNull(searchCategoryOf("water point"))
+        assertEquals(listOf(OsmTag("amenity", "water_point")), waterCat.tags)
+        assertTrue(waterCat.allowsUnnamed)
+
+        // Common non-motorhome brand/product/POIs must remain plain name searches globally.
+        val falsePositiveWords =
+            listOf(
+                "aire" to listOf("en"),
+                "aire" to listOf("es"),
+                "caravan" to listOf("en"),
+                "camper" to listOf("en"),
+                "rv" to listOf("en"),
+                "wohnmobil" to listOf("de"),
+                "wohnmobile" to listOf("de"),
+                "camping car" to listOf("fr"),
+                "autocaravana" to listOf("es"),
+                "autocaravanas" to listOf("es"),
+                "vidange" to listOf("fr"),
+                "entsorgung" to listOf("de"),
+                "scarico" to listOf("it"),
+                "fresh water" to listOf("en"),
+                "wasserstelle" to listOf("de"),
+                "frischwasser" to listOf("de"),
+                "point d eau" to listOf("en"),
+                "grey water" to listOf("en"),
+                "black water" to listOf("en"),
+                "chemical toilet" to listOf("en"),
+                "waste disposal" to listOf("en"),
+            )
+        for ((word, langs) in falsePositiveWords) {
+            assertNull(searchCategoryOf(word, langs), "expected plain name search for '$word' in $langs")
+        }
+
+        val lpgWords =
+            listOf(
+                "lpg" to listOf("en"),
+                "autogas" to listOf("de"),
+                "gpl" to listOf("fr"),
+                "gpl" to listOf("it"),
+                "glp" to listOf("es"),
+            )
+        for ((word, langs) in lpgWords) {
+            val cat = assertNotNull(searchCategoryOf(word, langs), "$word $langs")
+            assertEquals(listOf(OsmTag("amenity", "fuel")), cat.tags, word)
+            assertEquals(mapOf("fuel:lpg" to setOf("yes", "only")), cat.requiredFacts, word)
+            assertTrue(cat.allowsUnnamed, word)
+        }
+    }
+
+    @Test
+    fun lpgQueryRequiresFuelLpgAndRankingExcludesNonLpgStations() {
+        val lpg = assertNotNull(searchCategoryOf("LPG"))
+        val query = overpassCategoryQuery(lpg, view, ulm)
+        assertTrue("[\"amenity\"=\"fuel\"][\"fuel:lpg\"~\"^(only|yes)$\"]" in query, query)
+
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                resultsQuery = "LPG",
+                resultsCategoryQuery = "LPG",
+                resultsCategory = lpg,
+                overpass = SourceState.Answered,
+            )
+        assertNull(state.categoryOnMap, "LPG must not highlight all base-map fuel tiles")
+
+        val stellplatzState =
+            state.copy(
+                resultsQuery = "Stellplatz",
+                resultsCategoryQuery = "Stellplatz",
+                resultsCategory = assertNotNull(searchCategoryOf("Stellplatz", listOf("de"))),
+            )
+        assertEquals(listOf(OsmTag("tourism", "caravan_site")), stellplatzState.categoryOnMap?.tags)
+
+        val lpgOsm = OsmId(OsmType.Node, 1001)
+        val petrolOnlyOsm = OsmId(OsmType.Node, 1002)
+        val ranked =
+            SearchRanking.rank(
+                query = "LPG",
+                area = SearchArea(ulm, zoom = 14.0, halfDiagonalMeters = 1_500.0, view = view),
+                photon =
+                    listOf(
+                        PhotonPlace(
+                            osm = petrolOnlyOsm,
+                            name = "Aral Petrol Only",
+                            point = GeoPoint(48.402, 9.988),
+                            osmKey = "amenity",
+                            osmValue = "fuel",
+                            type = "fuel",
+                            street = null,
+                            houseNumber = null,
+                            postcode = null,
+                            city = "Ulm",
+                            state = null,
+                            country = "Germany",
+                            rank = 0,
+                        ),
+                    ),
+                pinakes = emptyList(),
+                overpass =
+                    listOf(
+                        OfflinePlace(
+                            name = "Shell Autogas",
+                            osm = lpgOsm,
+                            key = "amenity",
+                            value = "fuel",
+                            category = "Petrol station",
+                            point = GeoPoint(48.405, 9.990),
+                            facts = mapOf("amenity" to "fuel", "fuel:lpg" to "yes", "fuel:diesel" to "yes"),
+                        ),
+                    ),
+                category = lpg,
+            )
+        assertEquals(listOf(lpgOsm), ranked.mapNotNull { it.place.osm })
+    }
+
+    @Test
+    fun overpassCategoryExtrasIncludeMotorhomeDetailTags() {
+        val caravan = assertNotNull(searchCategoryOf("Stellplatz"))
+        val query = overpassCategoryQuery(caravan, view, ulm)
+        for (tag in listOf("power_supply", "water_point", "sanitary_dump_station", "maxlength", "seasonal", "fee")) {
+            assertTrue("\"$tag\"" in query, "$tag missing from $query")
+        }
+        val extras = extraDetailKeysFor(caravan)
+        val cols =
+            extras.joinToString("\t") { key ->
+                when (key) {
+                    "power_supply" -> "yes"
+                    "water_point" -> "yes"
+                    "sanitary_dump_station" -> "yes"
+                    "maxlength" -> "8"
+                    "seasonal" -> "yes"
+                    "fee" -> "no"
+                    else -> ""
+                }
+            }
+        val csv =
+            "probe\t0\t0\t0\t25\t\t\t\t\t\t\t\t" + "\t".repeat(extras.size) + "\n" +
+                "node\t77\t48.402\t9.988\t\t\t\t\t\t\tUlm\t\tcaravan_site\t$cols\n" +
+                "end\t0\t0\t0\t\t\t\t\t\t\t\t\t" + "\t".repeat(extras.size) + "\n"
+        val parsed = assertNotNull(parseOverpassCategory(csv, caravan, ulm)).places.single()
+        assertEquals("Caravan site", parsed.name)
+        assertEquals("yes", parsed.facts["power_supply"])
+        assertEquals("8", parsed.facts["maxlength"])
+        assertEquals("caravan_site", parsed.facts["tourism"])
+    }
+
+    @Test
+    fun overpassCategoryCacheSeparatesFuelFromLpg() =
+        runTest {
+            var requests = 0
+            val engine =
+                MockEngine { _ ->
+                    requests++
+                    val fuel = assertNotNull(searchCategoryOf("fuel"))
+                    val cols =
+                        extraDetailKeysFor(fuel).joinToString("\t") {
+                            if (requests == 1 &&
+                                it == "fuel:lpg"
+                            ) {
+                                ""
+                            } else if (it == "fuel:lpg") {
+                                "yes"
+                            } else {
+                                ""
+                            }
+                        }
+                    val name = if (requests == 1) "Petrol Only" else "Autogas Only"
+                    val body =
+                        "probe\t0\t0\t0\t12\t\t\t\t\t\t\t\t" + "\t".repeat(extraDetailKeysFor(fuel).size) + "\n" +
+                            "node\t$requests\t48.402\t9.988\t$name\t$name\t$name\t\t\t\tUlm\t\tfuel\t$cols\n" +
+                            "end\t0\t0\t0\t\t\t\t\t\t\t\t\t" + "\t".repeat(extraDetailKeysFor(fuel).size) + "\n"
+                    respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/csv"))
+                }
+            val search =
+                OverpassCategorySearch(
+                    HttpClient(engine),
+                    fallback = ServerFallback(),
+                    servers = { listOf("https://ovp.example") },
+                )
+            val area = SearchArea(ulm, zoom = 14.0, halfDiagonalMeters = 1_500.0, view = view)
+            val fuelRes = assertNotNull((search.search(assertNotNull(searchCategoryOf("fuel")), area) as? SourceAnswer.Answered)?.value)
+            val lpgRes = assertNotNull((search.search(assertNotNull(searchCategoryOf("LPG")), area) as? SourceAnswer.Answered)?.value)
+            assertEquals(2, requests, "LPG must not reuse the plain fuel cache entry")
+            assertEquals(listOf("Petrol Only"), fuelRes.map { it.name })
+            assertEquals(listOf("Autogas Only"), lpgRes.map { it.name })
+        }
+
+    private companion object {
+        @Suppress("MaxLineLength")
+        private val TAGINFO_TOP_100: Map<String, List<String>> =
+            mapOf(
+                "motorhome" to
+                    listOf(
+                        "yes",
+                        "no",
+                        "designated",
+                        "discouraged",
+                        "permissive",
+                        "unknown",
+                        "permit",
+                        "destination",
+                        "customers",
+                        "limited",
+                        "private",
+                        "only",
+                        "viewpoint",
+                        "official",
+                        "ys",
+                        "agricultural",
+                        "good",
+                        "cabins",
+                        "yes @ (19:00-08:00)",
+                        "no @ 22:00-06:00",
+                        "forestry;agricultural",
+                        "06:00-22:00",
+                    ),
+                "caravans" to
+                    listOf(
+                        "yes",
+                        "no",
+                        "designated",
+                        "only",
+                        "discouraged",
+                        "through 50ft",
+                        "unknown",
+                        "permit",
+                        "3",
+                        "unknow",
+                        "permissive",
+                        "no @ (22:00-08:00)",
+                        "official",
+                        "yes (1)",
+                        "20",
+                        "60",
+                        "350",
+                        "river;town",
+                        "no @ (22:30-09:00)",
+                        "asphalt",
+                        "232",
+                        "220",
+                        "260",
+                        "4",
+                        "120",
+                        "50",
+                        "12",
+                        "11",
+                        "13",
+                        "169",
+                        "grass",
+                        "farmyard",
+                        "limited",
+                        "fence",
+                        "RV through 40 ft",
+                        "unsuitable",
+                        "multi",
+                        "150",
+                        "yea",
+                        "no@(Oct-Apr)",
+                        "motorhome_stopover",
+                        "no @ (Oct 16-May 14)",
+                        "30",
+                        "t",
+                        "5",
+                        "2",
+                        "Static",
+                        "caravan_site",
+                        "35",
+                        "80",
+                        "36",
+                    ),
+                "caravan" to
+                    listOf(
+                        "no",
+                        "yes",
+                        "designated",
+                        "discouraged",
+                        "destination",
+                        "unsuitable",
+                        "customers",
+                        "official",
+                        "no @ (20:00-8:00)",
+                        "only",
+                        "limitied",
+                        "no @ (22:00-08:00)",
+                        "discourage",
+                    ),
+                "power_supply" to
+                    listOf(
+                        "yes",
+                        "no",
+                        "cee_17_blue",
+                        "wind",
+                        "nema_5_15",
+                        "cee_7_3",
+                        "extra_box",
+                        "socket",
+                        "cee_7_4",
+                        "50",
+                        "solar",
+                        "cee_7_5",
+                        "unknown",
+                        "forest",
+                        "USB-A",
+                        "intern",
+                        "nema_14_50",
+                        "true",
+                        "false",
+                        "terminal",
+                        "transformer",
+                        "30; 20",
+                        "limited",
+                        "bs_1363",
+                        "cee_17_blue;cee_17_red",
+                        "as3112",
+                        "220V",
+                        "cee_17_red",
+                        "USB",
+                        "line",
+                        "3",
+                        "usb",
+                        "Ф10ю",
+                        "20;30;50",
+                        "substation",
+                        "2",
+                        "Transformation",
+                        "pole",
+                        "Ф48к",
+                        "30; 50; 20",
+                        "y",
+                        "electricity",
+                        "customers",
+                        "Ф32ц",
+                        "schuko",
+                        "as_3112",
+                        "20",
+                        "cee_red_63a",
+                        "Ф35ц",
+                        "20; 30; 50",
+                        "Ф30ц",
+                        "Ф22Ю",
+                        "50; 30; 20",
+                        "Ф7м",
+                        "575 kW",
+                        "cee_blue",
+                        "cee_17_blue;cee_7_5",
+                        "as3123_5pin",
+                        "DC",
+                        "Ф50к",
+                        "power",
+                        "Ф67к",
+                        "zesco",
+                        "generator",
+                        "Yes",
+                        "Ф23Ю",
+                        "4xschuko;1xcceblue",
+                        "400 kW",
+                        "type;cee_17_red",
+                        "110V",
+                        "Ф2М",
+                        "22 kW",
+                        "gas",
+                        "fee",
+                        "12",
+                        "Ф37Ю",
+                        "general",
+                        "10:00-22:00",
+                        "6 EUR/night",
+                        "cee_17_blue;sev_1011",
+                        "5-15R",
+                        "traction",
+                        "Ф66к",
+                        "yes;cee_17_blue",
+                        "yes;sites_1_to_20_only",
+                        "30; 50",
+                        "plant",
+                        "1.50 EUR/night",
+                        "nema_5_20",
+                        "nema_5_30",
+                        "cee_17_blue;schuko",
+                        "oil",
+                        "60kW",
+                        "cee_7_1;cee_7_3",
+                        "tower",
+                        "220",
+                        "SOLAR",
+                        "NEA power line",
+                        "Ф50к; Ф37Ю",
+                        "electric mains",
+                    ),
+                "water_point" to
+                    listOf(
+                        "yes",
+                        "no",
+                        "operational",
+                        "unknown",
+                        "non operational",
+                        "customers",
+                        "tap",
+                        "river",
+                        "truck",
+                        "unset",
+                        "4",
+                        "natural",
+                        "https://turismodelasubbetica.es/cabra/agendas/autocaravanas",
+                        "water",
+                        "sanitary_dump_station",
+                        "yes (during opening times)",
+                        "asphalt",
+                        "possible",
+                        "gillnet",
+                        "limited",
+                        "nearby",
+                        "Apr-Oct",
+                        "Fee includes all facilities. Payment terminal at the toiliets",
+                        "separate",
+                        "intermittant",
+                        "Non-Potable",
+                        "nn",
+                        "n'",
+                        "water plant",
+                        "gate",
+                        "tank",
+                        "customer",
+                        "valve",
+                        "remote",
+                        "1",
+                        "non-drinking",
+                        "1 EUR/100 liter",
+                    ),
+                "drinking_water" to
+                    listOf(
+                        "yes",
+                        "no",
+                        "conditional",
+                        "untreated",
+                        "unknown",
+                        "seasonal",
+                        "treated",
+                        "unspecified",
+                        "boil",
+                        "fountain",
+                        "mineral",
+                        "unwatched",
+                        "Tubewell (private)",
+                        "conditional;untreated",
+                        "pump",
+                        "rainwater_tank",
+                        "legal:no",
+                        "yes;used",
+                        "Tubewell (Shared)",
+                        "?",
+                        "-1",
+                        "N/A",
+                        "nearby",
+                        "unsigned",
+                        "separate",
+                        "informal",
+                        "not_surveyed_spring",
+                        "conditonal",
+                        "unsafe",
+                        "refill",
+                        "bubbler",
+                        "legal=no",
+                        "stream",
+                        "reservoir",
+                        "water_tap",
+                        "yes;no",
+                        "legal",
+                        "well",
+                        "uncontrolled",
+                        "*",
+                        "grey_water",
+                        "limited",
+                        "Tubewell (Shared))",
+                        "a la main",
+                        "bottle_refill",
+                        "unsure",
+                        "安農溪分洪堰水門",
+                        "catched_spring",
+                        "alkaline",
+                        "customers",
+                        "free",
+                        "Eau potable",
+                        "maybe",
+                        "unknow",
+                        "Esri World Imagery",
+                        "grade4",
+                        "draught",
+                        "f",
+                        "1",
+                        "meter",
+                        "bubb",
+                        "yes/no",
+                        "Fuente Alta (1 min)",
+                        "uncontrolled_water",
+                        "manantial",
+                        "driveway",
+                        "outdoor",
+                        "手水処",
+                        "historic",
+                        "false;true",
+                        "Barranco Piedra Partida (10 min)",
+                        "treating_needed",
+                        "probably",
+                        "közkút",
+                        "indefined",
+                        "refill=*",
+                        "instead",
+                        "Fuente Encañada (10 min)",
+                        "separated",
+                        "borehole",
+                        "toret",
+                        "not_surveyed",
+                        "access:customers",
+                        "non contrôlée",
+                        "yes;seasonal",
+                        "fixme",
+                        "Tubewell (Public)",
+                        "bottled_water",
+                        "deep_well",
+                        "survey",
+                        "Untreated",
+                        "Barranco del Aceral (20 min)",
+                        "recycled",
+                        "served",
+                        "inaccessible",
+                        "contitional",
+                        "water",
+                        "no control",
+                        "community",
+                        "تكنولوجيا عالم المياه",
+                    ),
+                "sanitary_dump_station" to
+                    listOf(
+                        "yes",
+                        "no",
+                        "customers",
+                        "public",
+                        "unknown",
+                        "grey_water",
+                        "separate",
+                        "yno",
+                        "grey_water=yes",
+                        "sanitary_dump_station",
+                        "separated",
+                        "np",
+                        "Tampere",
+                        "Apr-Oct",
+                        "no;yes",
+                        "extern",
+                        "office",
+                        "yes (during opening times)",
+                        "parking_lot",
+                        "sidewalk",
+                        "seasonal",
+                        "u",
+                        "#",
+                        "planned",
+                        "black_water",
+                        "bilge_water",
+                        "yes;no",
+                        "harbour_office",
+                        "chemical_toilets",
+                        "toilet",
+                        "chemical_toilet=yes",
+                    ),
+                "sanitary_dump_station:grey_water" to
+                    listOf(
+                        "yes",
+                        "no",
+                        "designated",
+                        "customers",
+                        "9.60 EUR",
+                        "Aire de Camping Cars Colpo",
+                        "service",
+                        "Aire de la ferme de la baie",
+                        "possible but not at ground level",
+                        "Camping Charolles Aire Camping Car",
+                        "railway",
+                        "17 EUR/24 hours",
+                        "https://furgoneteate.com/area-de-autocaravanas-de-castro-de-rei/",
+                        "https://www.lorientbretagnesudtourisme.fr/fr/fiche/" +
+                            "aire-de-services-de-lanveur-languidic_TFOGAIRELANVEUR/",
+                        "only",
+                        "harbour",
+                        "unknown",
+                        "Apr-Oct",
+                        "check exacpt position",
+                        "gate",
+                        "n",
+                        "es",
+                    ),
+                "sanitary_dump_station:chemical_toilet" to
+                    listOf(
+                        "yes",
+                        "no",
+                        "restrictions",
+                        "village",
+                        "y",
+                        "water_point",
+                        "designated",
+                        "disabled",
+                        "+33 03 22 51 44 42",
+                        "only",
+                        "customers",
+                        "Aire pour camping-cars Peyragudes",
+                        "File:Camping-Car Park Mèze service area.jpg",
+                        "grass",
+                        "coutryside",
+                        "summer",
+                        "Stellplatz \"Premium\" with wellness, bread, etc 60 EUR/2 pax",
+                    ),
+                "seasonal" to
+                    listOf(
+                        "yes",
+                        "no",
+                        "wet_season",
+                        "winter",
+                        "summer",
+                        "dry_season",
+                        "spring;summer;autumn",
+                        "spring",
+                        "summer;autumn",
+                        "no_snow",
+                        "spring;summer",
+                        "summer/autumn",
+                        "spring/summer/autumn",
+                        "christmas",
+                        "winter;wet season;dry season",
+                        "autumn",
+                        "yes @ Jul 11",
+                        "spring;summer;fall",
+                        "spring-summer",
+                        "autumn/winter/spring",
+                        "wet",
+                        "spring/summer",
+                        "*",
+                        "winter;summer",
+                        "winter;spring",
+                        "autumn;winter;spring",
+                        "Apr-Oct",
+                        "3",
+                        "autumn;winter",
+                        "spring;autumn",
+                        "frost-free_period",
+                        "spring, summer, fall",
+                        "autumn;spring;summer",
+                        "June-Aug",
+                        "summer;spring;fall",
+                        "Winter",
+                        "all",
+                        "Esri",
+                        "yearlong",
+                        "spring;autumn;winter",
+                        "spring;summer;autum",
+                        "-Winter",
+                        "April-October",
+                        "No winter maintenance",
+                        "winter=no",
+                        "summer;winter",
+                        "summer; autumn",
+                        "spring-autumn",
+                        "summer;spring",
+                        "dry_weather",
+                        "dry weather only",
+                        "Apr 15 - Oct 15",
+                        "winter;dry_season",
+                        "summer+",
+                        "dry",
+                        "spring; summer; fall",
+                        "1",
+                        "early April through September",
+                        "Mar16-Nov14",
+                        "spring; summer; autumn",
+                        "track",
+                        "wet_season;dry_season;winter;autumn;summer",
+                        "hot_season",
+                        "unknown",
+                        "grade5",
+                        "typhoon",
+                        "monsoon",
+                        "heavy_rain",
+                        "spring-fall",
+                        "on",
+                        "Summer",
+                        "path",
+                        "spring;summer;half authum",
+                        "winter;wet_season",
+                        "pa",
+                        "spring;summer;autumn;winter",
+                        "Jun-Aug",
+                        "spring, summer",
+                        "spring;summer;automn",
+                        "snow",
+                        "spring,summer,autumn",
+                        "May-Oct",
+                        "stream",
+                        "winter/spring",
+                        "residential",
+                        "4",
+                        "July",
+                        "opening_hours",
+                        "autum;winter",
+                        "summer;fall;spring",
+                        "halloween",
+                        "BRG_MAPATHON_2020",
+                        "winter;spring;summer;autumn",
+                        "frost-free",
+                        "dry_season;May- November",
+                        "spring - autumn",
+                        "spring/summer/fall",
+                        "winter;autumn;spring",
+                        "yes;winter;cold_season",
+                        "May-Sep",
+                    ),
+                "maxlength" to
+                    listOf(
+                        "10",
+                        "12",
+                        "65'",
+                        "34.5",
+                        "6",
+                        "12.40",
+                        "8",
+                        "9",
+                        "15",
+                        "15.00",
+                        "11",
+                        "7",
+                        "6.5",
+                        "9.5",
+                        "5",
+                        "none",
+                        "30'",
+                        "55 ft",
+                        "12.0",
+                        "25",
+                        "14",
+                        "20",
+                        "7.5",
+                        "28'6\"",
+                        "40'",
+                        "24'0\"",
+                        "55'",
+                        "12.5",
+                        "18.7",
+                        "13",
+                        "45'",
+                        "55'0\"",
+                        "35'0\"",
+                        "26'",
+                        "50'",
+                        "21.95",
+                        "12.6",
+                        "16.7",
+                        "21",
+                        "39",
+                        "5.5",
+                        "80'",
+                        "18",
+                        "45",
+                        "40",
+                        "9.9",
+                        "25'",
+                        "26",
+                        "10 m",
+                        "22",
+                        "30",
+                        "35'",
+                        "19",
+                        "60'",
+                        "28",
+                        "80'0\"",
+                        "23",
+                        "10.6",
+                        "21'",
+                        "20'",
+                        "29",
+                        "27",
+                        "110",
+                        "16",
+                        "10.4",
+                        "24",
+                        "13.4112",
+                        "31",
+                        "16.5",
+                        "unknown",
+                        "38.5",
+                        "150'0\"",
+                        "35",
+                        "100'0\"",
+                        "190",
+                        "15.7",
+                        "46'",
+                        "32",
+                        "50 ft",
+                        "43",
+                        "3",
+                        "26'0\"",
+                        "38.7",
+                        "5.00",
+                        "13.5",
+                        "42",
+                        "2",
+                        "8.5",
+                        "4.5",
+                        "46",
+                        "36",
+                        "34",
+                        "30'0\"",
+                        "41",
+                        "44",
+                        "8.0",
+                        "5.8",
+                        "200",
+                        "33",
+                        "61'6\"",
+                    ),
+                "fee" to
+                    listOf(
+                        "no",
+                        "yes",
+                        "R.E.O.M. redevance producteur payeur par habitant",
+                        "conditional",
+                        "donation",
+                        "08:00-20:00",
+                        "interval",
+                        "varies",
+                        "Mo-Fr 09:00-18:00",
+                        "unknown",
+                        "Mo-Sa 09:00-23:00",
+                        "Mo-Fr 09:00-17:00",
+                        "Mo-Sa 09:00-19:00",
+                        "some",
+                        "Mo-Th 10:00-18:00,Vr 10:00-21:00,Sa 10:00-17:00",
+                        "Mo-Fr 07:00-16:00",
+                        "Mo-Fr 07:30-18:00;Sa 07:30-13:00",
+                        "Mo-Fr 09:00-18:00,Sa 08:00-14:00",
+                        "Mo-Fr 07:00-16:00; PH off",
+                        "07:00-19:00",
+                        "15 minutes @ 11000 JPY;20 minutes @ 16000 JPY;30 minutes @ 21000 JPY;45 minutes @ 31000 JPY;" +
+                            "60 minutes @ 41000 JPY;90 minutes @ 15000 JPY;120 minutes @ 28000 JPY",
+                        "Subsidiada",
+                        "Internacional",
+                        "Private",
+                        "private",
+                        "Mo-Fr 08:00-18:00",
+                        "Mo-Fr 08:00-20:00",
+                        "Mo-Fr 08:00-20:00; Sa 08:00-15:00",
+                        "Mo-Fr 07:00-20:00,Sa 07:00-14:00",
+                        "3",
+                        "Mo-Sa 09:30-17:30",
+                        "Mo-Sa 09:00-20:00",
+                        "Mo-Sa 09:00-17:00",
+                        "1.00 CNY",
+                        "Mo-Sa 08:00-12:30,14:30-20:00; PH no",
+                        "09:00-18:00",
+                        "Mo-Su 07:00-17:00",
+                        "Mo-Fr 08:00-17:00",
+                        "Mo-Sa 08:00-13:00, 17:00-20:00",
+                        "24/7",
+                        "2100",
+                        "Mo-Su 09:00-19:00",
+                        "2",
+                        "mo-fr 8:00-17:00",
+                        "permit",
+                        "00:00",
+                        "30",
+                        "Mo-Sa 09:00-18:00",
+                        "Mo-Fr 08:00-19:00",
+                        "Mo-Sa 10:00-20:00",
+                        "500",
+                        "06:00-20:00",
+                        "5",
+                        "07:30-17:00",
+                        "1850",
+                        "200",
+                        "08:00-19:00",
+                        "ATM",
+                        "Mo-Fr 09:00-01:00; Sa 09:00-13:00",
+                        "10:00-18:00",
+                        "Mo-Sa 08:00-19:00",
+                        "Mo-Fr",
+                        "10",
+                        "Discover Pass",
+                        "Mo-Sa 08:00-18:00",
+                        "Mo-Fr 08:00-18:00; Sa 08:00-12:00",
+                        "Mo-Fr 08:00-16:00",
+                        "08:00-22:00",
+                        "Mo-Fr 07:00-18:00",
+                        "Jun-Aug Mo-Fr 09:00-20:00; Sep-May Mo-Fr 09:00-18:00",
+                        "08:00-18:00",
+                        "40",
+                        "Mo-Sa 07:00-19:00",
+                        "purchase",
+                        "Mo-Fr 09:00-18:00; PH off",
+                        "1 GBP",
+                        "Permit Only",
+                        "50",
+                        "2.5",
+                        "Mo-Th 09:00-16:00,Fr 09:00-13:00",
+                        "1.00",
+                        "yes @ ( > 4 hours )",
+                        "toll",
+                        "voluntary",
+                        "20",
+                        "Mo-Sa 09:00-12:00",
+                        "100",
+                        "Bancolombia",
+                        "Mo-Su 08:00-20:00",
+                        "09:00-16:00",
+                        "seasonal",
+                        "Parking Permit Required",
+                        "300",
+                        "Bankomat",
+                        "blue_zone",
+                        "Resident",
+                        "Mo-Fr 07:00-17:00",
+                        "Mo-Fr 07:00-19:00",
+                        "Privat",
+                        "0.5",
+                    ),
+                "charge" to
+                    listOf(
+                        "2.00 CNY",
+                        "2.7 EUR/hour",
+                        "1.00 CNY",
+                        "88 RUB",
+                        "15 EUR/year",
+                        "1 EUR",
+                        "0.50 EUR",
+                        "2 CNY",
+                        "1.50 EUR/hour",
+                        "20 CZK/hour",
+                        "14",
+                        "8 HKD",
+                        "210 JPY",
+                        "5 EUR",
+                        "5",
+                        "0",
+                        "￥2",
+                        "1.00 EUR/hour",
+                        "10 EUR",
+                        "1 GEL",
+                        "2 EUR/hour",
+                        "2 EUR",
+                        "10",
+                        "1 CNY",
+                        "3 EUR",
+                        "3 EUR/hour",
+                        "1 EUR/hour",
+                        "5 USD",
+                        "1.00 EUR/h @ (08:00-20:00)",
+                        "30 CZK/hour",
+                        "15 EUR",
+                        "50 CZK/hour",
+                        "50 HKD",
+                        "10 USD",
+                        "10 CZK/hour",
+                        "10 CZK/hour;40 CZK/day",
+                        "6 EUR",
+                        "0.5 EUR",
+                        "8 EUR",
+                        "3.45 CAD",
+                        "12 EUR",
+                        "1.30 PEN",
+                        "0.363 EUR/kWh",
+                        "0.60 EUR/hour",
+                        "1.00~2.00 CNY",
+                        "4 EUR",
+                        "200 XOF",
+                        "2.50 USD",
+                        "43 RUB",
+                        "50 HUF/minute",
+                        "0.50 EUR/hour",
+                        "yes",
+                        "1.00 USD/hour",
+                        "20 USD",
+                        "1.00 EUR",
+                        "2.40 USD/hour",
+                        "0.80 EUR/hour",
+                        "0.60 AZN",
+                        "20 EUR",
+                        "7 EUR",
+                        "3.00 CNY",
+                        "5 EUR/day",
+                        "100 JPY",
+                        "50 EUR",
+                        "1-2 CNY",
+                        "2 USD",
+                        "100 CZK",
+                        "¥2",
+                        "2.25 USD",
+                        "3.75 CAD",
+                        "10000 VND",
+                        "0.31 EUR/kWh",
+                        "1 CHF",
+                        "35 RUB",
+                        "4 EUR/hour",
+                        "4.00 CAD",
+                        "15 USD",
+                        "1.0 CNY",
+                        "2.00 EUR",
+                        "1.80 EUR/hour",
+                        "40 CZK/hour",
+                        "0.58 EUR/kWh",
+                        "6000 VND",
+                        "2.00 EUR/hour",
+                        "2 PLN",
+                        "43 HKD",
+                        "100 JPY / 24 hours",
+                        "0.50 USD",
+                        "9000 VND/battery",
+                        "0.45 USD / kWh",
+                        "3 USD",
+                        "0.60 EUR",
+                        "0.56 EUR/hour",
+                        "1 USD",
+                        "1.20 EUR/hour",
+                        "300 XOF",
+                        "1.50 CNY",
+                        "4.50 EUR/hour",
+                        "6 EUR/person; 3 EUR/child; 3.5 EUR/person/max 3 stops; 1.5 EUR/child/max 3 stops; " +
+                            "9 EUR/family",
+                        "15",
+                    ),
+            )
+    }
+}

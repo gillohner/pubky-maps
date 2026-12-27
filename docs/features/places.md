@@ -166,7 +166,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    DKV, UTA, Bitcoin/Lightning), EV charging sockets with plug counts and output power in kW
    (showing **"Plug not known"** on a charging station when socket tags are missing and the active
    source queried plug tags), fuel types
-   (diesel, petrol grades, LPG, CNG, AdBlue, E85), and trail difficulty (`sac_scale`), trail visibility and surface when the
+   (diesel, petrol grades, LPG, CNG, AdBlue, E85), motorhome facts (`caravans`/`motorhome` and
+   caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
+   station and grey water / chemical toilet support, max length and seasonal opening), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
    `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
    reads it on demand (`GET /v1/resources/by-uri`, else `POST /v1/resolve` on servers listing
@@ -178,9 +180,13 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    card brings none, from those a downloaded region or a custom area
    [keeps on the phone](offline.md#place-details-without-a-connection), merged per tag with
    search-carried tags (`PlaceRef.facts` winning per tag), together with any missing
-   wheelchair access, vegan options or trail conditions that a newer answer of the
-   [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) or
-   [Trail conditions](map.md#trail-conditions) layer got for the place.
+   wheelchair access, vegan options, motorhome details or trail conditions that a newer answer of the
+   [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan),
+   [Motorhomes](map.md#motorhomes) or
+   [Hiking](map.md#hiking) layer got for the place. When a public transport
+   stop's card carries partial OpenStreetMap details without vehicle tags (`tram`, `bus`,
+   `trolleybus`, `subway`, `train`, `ferry`), kept offline and search-carried vehicle tags are still
+   preserved for the stop's kind line and [departures](departures.md) matching.
    Open or closed is judged at the place's own time: a Zürich café looked at from a phone set to
    New York, or a New York or Tokyo shop looked at from Zürich, says whether it is open there
    now. The app looks up the place's IANA time zone worldwide offline from bundled simplified
@@ -214,9 +220,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     stored `place.uri` never ask. Reviews are cached in `place-cache.db` for offline reopening
     and off in Offline mode.
 13. [Street-level photos](street-level-photos.md), after "Also on", "Look it up on" and any Mangrove reviews.
-14. **Correct this place** (for OpenStreetMap places) and **Report a map problem**, as full-width rows at the end.
-    After sending or queuing a correction, the page shows the updated values immediately with
-    **"The map updates later."**
+14. **Correct this place** (for OpenStreetMap places), **Add a missing place** (for dropped pins
+    and typed coordinates, after checking nearby OpenStreetMap places), and **Report a map
+    problem**, as full-width rows at the end. After sending or queuing an edit or new place, the
+    page shows the updated values immediately with **"The map updates later."**
 
 Each part loads on its own. While it loads, static grey bars of its shape stand in its place (the
 card's photo, text and details; the Tags row; **Posts**), and they cross-fade to it when it comes;

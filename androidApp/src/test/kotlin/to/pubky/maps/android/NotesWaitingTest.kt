@@ -40,6 +40,8 @@ import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.osm.NotesWaiting
 import to.pubky.maps.osm.NotesWaitingScreen
 import to.pubky.maps.osm.WaitingNote
+import to.pubky.maps.osm.WaitingNoteStatus
+import to.pubky.maps.osm.notesAndEditsWaitingSummary
 import to.pubky.maps.osm.notesWaitingSummary
 import to.pubky.maps.settings.SettingsScreen
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -147,6 +149,54 @@ class NotesWaitingTest {
     fun signedInWaitingNoteSaysItUsesTheUsersAccount() {
         show(NotesWaiting(listOf(schober.copy(signedIn = true))))
         compose.onNodeWithText("Written 27 Nov, 14:02 · under your OpenStreetMap account · waits for a connection").assertExists()
+    }
+
+    @Test
+    fun heldSignedInNoteShowsReasonHidesTryNowOpensAccountAndCanBeDeleted() {
+        val heldExpired =
+            schober.copy(
+                signedIn = true,
+                status = WaitingNoteStatus.NeedsSignIn,
+                errorReason = "Your OpenStreetMap sign-in ended. Sign in again to send.",
+            )
+        val heldWrongAccount =
+            pin.copy(
+                signedIn = true,
+                status = WaitingNoteStatus.NeedsSignIn,
+                errorReason = "Waiting for the OpenStreetMap account that wrote it.",
+            )
+        assertEquals("2 notes need attention", notesWaitingSummary(NotesWaiting(listOf(heldExpired, heldWrongAccount))))
+        assertEquals(
+            "1 waiting, 1 need attention",
+            notesWaitingSummary(NotesWaiting(listOf(schober, heldExpired))),
+        )
+        assertEquals(
+            "1 note needs attention",
+            notesAndEditsWaitingSummary(NotesWaiting(listOf(heldExpired)), null),
+        )
+
+        var openedAccount = 0
+        compose.setContent {
+            PubkyMapsTheme {
+                NotesWaitingScreen(
+                    NotesWaiting(listOf(heldExpired, heldWrongAccount)),
+                    onTryNow = {},
+                    onDelete = { deleted += it },
+                    onBack = {},
+                    zone = zurich,
+                    onOpenAccount = { openedAccount++ },
+                )
+            }
+        }
+        compose.onNodeWithText("Try now").assertDoesNotExist()
+        compose.onNodeWithText("Your OpenStreetMap sign-in ended. Sign in again to send.").assertExists()
+        compose.onNodeWithText("Waiting for the OpenStreetMap account that wrote it.").assertExists()
+        compose.onNodeWithText("Your OpenStreetMap sign-in ended. Sign in again to send.").performClick()
+        assertEquals(1, openedAccount)
+
+        compose.onNodeWithContentDescription("Delete the note about Conditorei Schober").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf("a"), deleted)
     }
 
     @Test

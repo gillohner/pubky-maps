@@ -267,7 +267,7 @@ touching, and a green badge's tap opening a place "Wheelchair accessible". Vegan
 Sihlporte at zoom 16 against a recorded Overpass answer for the same cell: green badges drawn and a
 badge's tap opening a place saying "Vegan only" or "Vegan options". Foraging over Zürich cell
 (473, 85) against a recorded Open-Meteo answer: the forecast badge drawn and its tap opening the
-Foraging forecast sheet with the Open-Meteo credit. Last, Trail conditions over Uetliberg at zoom 14
+Foraging forecast sheet with the Open-Meteo credit. Last, Hiking's `sac_scale` trail conditions over Uetliberg at zoom 14
 against a recorded Overpass answer for cell `(543, 3030)`: yellow, red or blue trail lines drawn
 and a trail tap opening its page with its SAC difficulty grade.
 
@@ -655,7 +655,10 @@ the core or CI changed, frame timing then or when `baselineprofile/` changed, an
 when the updater or the release changed.
 
 Every workflow and composite action pins external actions to 40-character commit SHAs, enforced by
-`scripts/ci/action-pins-check.py` in the build job.
+`scripts/ci/action-pins-check.py` in the build job. Markdown links, `#anchors`, and duplicate
+decisions or section headings in `docs/decisions/*.md` are checked by
+`.agents/skills/verify/check-links.py` in the build job (self-checked by
+`scripts/ci/check-links-check.py`).
 
 ### Libraries and Maven Central
 

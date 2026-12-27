@@ -147,6 +147,18 @@ data class OsmDetails(
     val fee: String? = null,
     /** Non-Bitcoin payment methods accepted (`payment:*=yes`). */
     val payments: List<String> = emptyList(),
+    /** Motorhome or caravan access (`motorhome`, `caravan`), e.g. `"Motorhomes allowed"`. */
+    val motorhome: String? = null,
+    /** Power supply on pitches or service points (`power_supply`), e.g. `"Power hookup"`. */
+    val powerSupply: String? = null,
+    /** Fresh or drinking water availability (`water_point`, or `drinking_water` on motorhome sites). */
+    val waterPoint: String? = null,
+    /** Sanitary waste disposal availability (`sanitary_dump_station*`). */
+    val dumpStation: String? = null,
+    /** Maximum vehicle length (`maxlength`), e.g. `"Max length 8.5 m"`. */
+    val maxLength: String? = null,
+    /** Seasonal opening (`seasonal`), e.g. `"Open all year"` or `"Season: Apr-Oct"`. */
+    val season: String? = null,
 ) {
     val isEmpty: Boolean
         get() =
@@ -164,7 +176,13 @@ data class OsmDetails(
                 wheelchair != null || cuisine.isNotEmpty() || operator != null || level != null ||
                 bitcoin.isNotEmpty() || vegan != null || vegetarian != null || sacScale != null ||
                 trailVisibility != null || surface != null || sockets.isNotEmpty() ||
-                fuels.isNotEmpty() || fee != null || payments.isNotEmpty()
+                fuels.isNotEmpty() || fee != null || payments.isNotEmpty() || hasMotorhomeFacts
+
+    /** Whether any motorhome/camping fact is present. */
+    val hasMotorhomeFacts: Boolean
+        get() =
+            motorhome != null || powerSupply != null || waterPoint != null ||
+                dumpStation != null || maxLength != null || season != null
 
     /** Whether these details satisfy the selected EV [plugKey] and [minPowerKw] filters. */
     fun matchesChargerFilter(
@@ -239,6 +257,9 @@ data class OsmDetails(
         internal val CHARGER_OUTPUT_KEYS: List<String> =
             ChargerPlug.entries.map { "socket:${it.osmKey}:output" } + listOf("charge", "amenity", "fuel:hgv_diesel")
 
+        /** Extra motorhome site keys fetched alongside [KEYS] (`tourism` kind and `drinking_water` context-gated in [from]). */
+        internal val MOTORHOME_EXTRA_KEYS: List<String> = listOf("tourism", "drinking_water")
+
         /** Every OSM tag [from] reads: the offline areas keep these of their places. */
         val KEYS: List<String> =
             listOf(
@@ -268,6 +289,16 @@ data class OsmDetails(
                 "facebook",
                 "contact:tripadvisor",
                 "tripadvisor",
+                "motorhome",
+                "caravans",
+                "caravan",
+                "power_supply",
+                "water_point",
+                "sanitary_dump_station",
+                "sanitary_dump_station:grey_water",
+                "sanitary_dump_station:chemical_toilet",
+                "maxlength",
+                "seasonal",
             ) +
                 PAYMENT_TAG_LABELS.map { it.first } +
                 ChargerPlug.entries.map { "socket:${it.osmKey}" } +
@@ -287,6 +318,7 @@ data class OsmDetails(
             val surface = if (sacScale != null || trailVisibility != null) trailSurfaceOf(facts["surface"]) else null
             val booking = first("website:booking")?.let(::webLink)
             val reservation = if (booking == null) first("reservation:website")?.let(::webLink) else null
+            val motorhomeSite = isMotorhomeSite(facts)
             val details =
                 OsmDetails(
                     openingHours = facts["opening_hours"]?.trim()?.ifEmpty { null },
@@ -319,6 +351,12 @@ data class OsmDetails(
                     fuels = fuelTypes(facts),
                     fee = feeText(facts),
                     payments = standardPayments(facts),
+                    motorhome = motorhomeAccessText(facts),
+                    powerSupply = powerSupplyText(facts),
+                    waterPoint = waterPointText(facts, motorhomeSite),
+                    dumpStation = dumpStationText(facts),
+                    maxLength = maxLengthText(facts),
+                    season = seasonText(facts),
                 )
             return details.takeUnless { it.isEmpty }
         }
@@ -377,7 +415,10 @@ data class OsmDetails(
             val rawFee = facts["fee"]?.trim()?.lowercase()
             val rawCharge = facts["charge"]?.trim()?.takeIf { it.isNotEmpty() }
             val freeCharge = rawCharge != null && isFreeChargeValue(rawCharge)
-            val paidCharge = rawCharge?.takeIf { !freeCharge && !it.equals("yes", ignoreCase = true) }
+            val paidCharge =
+                rawCharge?.takeIf {
+                    !freeCharge && it.lowercase() !in IGNORED_DETAIL_VALUES && !it.equals("yes", ignoreCase = true)
+                }
             return when (rawFee) {
                 "no" -> "Free"
                 "yes", "only" -> paidCharge?.let { "Paid ($it)" } ?: "Paid"
@@ -744,6 +785,46 @@ internal fun isFuelStation(
         category == "Petrol station" ||
         category == "amenity/fuel"
 
+/** Whether a place with [facts] is a motorhome/camping/service place whose `drinking_water` tag is relevant. */
+internal fun isMotorhomeSite(facts: Map<String, String>): Boolean =
+    facts["tourism"]?.trim()?.lowercase() in MOTORHOME_TOURISM_VALUES ||
+        facts["amenity"]?.trim()?.lowercase() in MOTORHOME_AMENITY_VALUES ||
+        "motorhome" in facts ||
+        "caravans" in facts ||
+        "caravan" in facts ||
+        "power_supply" in facts ||
+        "water_point" in facts ||
+        "sanitary_dump_station" in facts ||
+        facts.keys.any { it.startsWith("sanitary_dump_station:") }
+
+/**
+ * Whether an `amenity=water_point` carries an explicit vehicle access tag (`motorhome`,
+ * `caravans`, `caravan` other than `no`), so public water points outside Europe without vehicle
+ * tags are omitted from the Motorhomes layer.
+ */
+internal fun hasVehicleWaterPointTags(facts: Map<String, String>): Boolean =
+    listOf("motorhome", "caravans", "caravan").any { key ->
+        val raw = facts[key]?.trim()?.lowercase() ?: return@any false
+        raw.isNotEmpty() && raw != "no" && raw !in IGNORED_DETAIL_VALUES
+    }
+
+/** Whether an `amenity=water_point` explicitly forbids motorhomes/caravans without a positive tag. */
+internal fun forbidsVehicleWaterPoint(facts: Map<String, String>): Boolean =
+    !hasVehicleWaterPointTags(facts) &&
+        listOf("motorhome", "caravans", "caravan").any { key ->
+            facts[key]?.trim()?.lowercase() == "no"
+        }
+
+/** Whether a place with [category], Pinakes [osmCategory], or [facts] is a motorhome/camping/service place. */
+internal fun isMotorhomePlace(
+    category: String? = null,
+    osmCategory: String? = null,
+    facts: Map<String, String>? = null,
+): Boolean =
+    (facts != null && isMotorhomeSite(facts)) ||
+        osmCategory in MOTORHOME_CATEGORY_TAGS ||
+        category in MOTORHOME_CATEGORIES
+
 /**
  * Concise charger/fuel summary for a search result row: plugs (or [PLUG_NOT_KNOWN] when missing on a
  * charging station), fuel types (including LPG and AdBlue), operator (when not already in [title]),
@@ -772,4 +853,255 @@ internal fun chargerFuelSummaryText(
     return listOfNotNull(plugsPart, fuelsPart, operatorPart, feePart, payPart)
         .joinToString(" · ")
         .ifEmpty { null }
+}
+
+/**
+ * Concise search-row summary for a charging station, fuel station or motorhome/camping place
+ * (motorhome access, power, water, dump, max length, season and fee).
+ */
+internal fun placeDetailsSummaryText(
+    title: String,
+    isChargingStation: Boolean,
+    isFuelStation: Boolean,
+    isMotorhomePlace: Boolean,
+    osm: OsmDetails?,
+    includeMissingPlug: Boolean = true,
+): String? {
+    val chargerFuel = chargerFuelSummaryText(title, isChargingStation, isFuelStation, osm, includeMissingPlug)
+    if (!isMotorhomePlace && osm?.hasMotorhomeFacts != true) return chargerFuel
+    val feePart = if (chargerFuel != null) null else osm?.fee
+    val mhParts =
+        listOfNotNull(
+            osm?.motorhome,
+            osm?.powerSupply,
+            osm?.waterPoint,
+            osm?.dumpStation,
+            osm?.maxLength,
+            osm?.season,
+            feePart,
+        )
+    return (listOfNotNull(chargerFuel) + mhParts).joinToString(" · ").ifEmpty { null }
+}
+
+private val MOTORHOME_TOURISM_VALUES = setOf("caravan_site", "camp_site")
+private val MOTORHOME_AMENITY_VALUES = setOf("sanitary_dump_station", "water_point")
+private val MOTORHOME_CATEGORY_TAGS =
+    setOf("tourism/caravan_site", "tourism/camp_site", "amenity/sanitary_dump_station", "amenity/water_point")
+private val MOTORHOME_CATEGORIES =
+    setOf("Caravan site", "Motorhome site", "Campsite", "Camp site", "Dump station", "Water point") + MOTORHOME_CATEGORY_TAGS
+
+internal fun motorhomeAccessText(facts: Map<String, String>): String? {
+    fun labelFor(
+        raw: String?,
+        plural: String,
+    ): Pair<String, String>? {
+        val norm = raw?.trim()?.lowercase() ?: return null
+        val text =
+            when (norm) {
+                "yes", "designated", "permissive" -> "$plural allowed"
+                "only" -> "$plural only"
+                "no" -> "No ${plural.lowercase()}"
+                "customers" -> "$plural (customers)"
+                "discouraged" -> "$plural discouraged"
+                "destination" -> "$plural (destination only)"
+                "permit" -> "$plural (permit)"
+                else -> return null
+            }
+        return norm to text
+    }
+    val mh = labelFor(facts["motorhome"], "Motorhomes")
+    val caravan = labelFor(facts["caravans"], "Caravans") ?: labelFor(facts["caravan"], "Caravans")
+    if (mh == null) return caravan?.second
+    if (caravan == null) return mh.second
+    if (mh.first == caravan.first) return mh.second
+    return "${mh.second} · ${caravan.second}"
+}
+
+internal fun powerSupplyText(facts: Map<String, String>): String? {
+    val raw = facts["power_supply"]?.trim()?.ifEmpty { null } ?: return null
+    val lower = raw.lowercase()
+    if (lower in IGNORED_DETAIL_VALUES) return null
+    return when (lower) {
+        "no", "false" -> {
+            "No power"
+        }
+
+        "yes", "designated", "true", "electricity", "power" -> {
+            "Power hookup"
+        }
+
+        "customers" -> {
+            "Power hookup (customers)"
+        }
+
+        else -> {
+            var sawYes = false
+            val parts =
+                raw
+                    .split(';')
+                    .mapNotNull { token ->
+                        val trimmed = token.trim()
+                        val tokenLower = trimmed.lowercase()
+                        when {
+                            trimmed.isEmpty() || tokenLower in IGNORED_DETAIL_VALUES -> {
+                                null
+                            }
+
+                            tokenLower == "yes" || tokenLower == "true" || tokenLower == "designated" -> {
+                                sawYes = true
+                                null
+                            }
+
+                            else -> {
+                                trimmed
+                                    .replace('_', ' ')
+                                    .split(' ')
+                                    .filter { it.isNotEmpty() }
+                                    .joinToString(" ") { w ->
+                                        when {
+                                            w.equals("cee", ignoreCase = true) -> "CEE"
+                                            w.matches(POWER_AMP_REGEX) -> w.uppercase()
+                                            else -> w
+                                        }
+                                    }
+                            }
+                        }
+                    }.distinct()
+            when {
+                parts.isNotEmpty() -> "Power hookup (${parts.joinToString(", ")})"
+                sawYes -> "Power hookup"
+                else -> null
+            }
+        }
+    }
+}
+
+private val POWER_AMP_REGEX = Regex("\\d+[va]", RegexOption.IGNORE_CASE)
+
+internal fun waterPointText(
+    facts: Map<String, String>,
+    motorhomeSite: Boolean,
+): String? {
+    val wp = facts["water_point"]?.trim()?.lowercase()
+    val dw = if (motorhomeSite) facts["drinking_water"]?.trim()?.lowercase() else null
+    return when (wp) {
+        "yes", "designated", "permissive" -> {
+            if (dw == "no") "Fresh water (not drinking)" else "Fresh water"
+        }
+
+        "customers" -> {
+            if (dw == "no") "Fresh water (customers, not drinking)" else "Fresh water (customers)"
+        }
+
+        "no" -> {
+            if (dw == "yes") "Drinking water" else "No fresh water"
+        }
+
+        else -> {
+            when (dw) {
+                "yes" -> "Drinking water"
+                "no" -> "Not drinking water"
+                else -> null
+            }
+        }
+    }
+}
+
+internal fun dumpStationText(facts: Map<String, String>): String? {
+    val main = facts["sanitary_dump_station"]?.trim()?.lowercase()
+    val grey = facts["sanitary_dump_station:grey_water"]?.trim()?.lowercase()
+    val chem = facts["sanitary_dump_station:chemical_toilet"]?.trim()?.lowercase()
+    val extras =
+        buildList {
+            if (grey in POSITIVE_DUMP_VALUES) add("grey water")
+            if (chem in POSITIVE_DUMP_VALUES) add("chemical toilet")
+        }
+    return when (main) {
+        "customers" -> {
+            if (extras.isNotEmpty()) {
+                "Dump station (customers, ${extras.joinToString(", ")})"
+            } else {
+                "Dump station (customers)"
+            }
+        }
+
+        "yes", "designated", "permissive", "public" -> {
+            if (extras.isNotEmpty()) "Dump station (${extras.joinToString(", ")})" else "Dump station"
+        }
+
+        "no" -> {
+            if (extras.isNotEmpty()) "Dump station (${extras.joinToString(", ")})" else "No dump station"
+        }
+
+        else -> {
+            when {
+                extras.isNotEmpty() -> "Dump station (${extras.joinToString(", ")})"
+                grey == "no" || chem == "no" -> "No dump station"
+                else -> null
+            }
+        }
+    }
+}
+
+internal fun maxLengthText(facts: Map<String, String>): String? {
+    val raw = facts["maxlength"]?.trim()?.ifEmpty { null } ?: return null
+    val lower = raw.lowercase()
+    if (lower in MAXLENGTH_IGNORED) return null
+    val metric = lower.removeSuffix("m").trim().toDoubleOrNull()
+    return if (metric != null) {
+        if (!metric.isFinite() || metric <= 0.0) return null
+        val text = if (metric % 1.0 == 0.0) metric.toInt().toString() else metric.toString()
+        "Max length $text m"
+    } else {
+        "Max length $raw"
+    }
+}
+
+private val POSITIVE_DUMP_VALUES = setOf("yes", "designated", "permissive", "only")
+private val IGNORED_DETAIL_VALUES = setOf("none", "default", "unlimited", "unknown", "unknow", "unset", "n/a", "na", "?", "-", "*")
+private val MAXLENGTH_IGNORED = IGNORED_DETAIL_VALUES
+
+internal fun seasonText(facts: Map<String, String>): String? {
+    val raw = facts["seasonal"]?.trim()?.ifEmpty { null } ?: return null
+    val lower = raw.lowercase()
+    if (lower in IGNORED_DETAIL_VALUES) return null
+    return when (lower) {
+        "yes" -> {
+            "Seasonal"
+        }
+
+        "no", "all", "yearlong" -> {
+            "Open all year"
+        }
+
+        "summer", "winter", "spring", "autumn" -> {
+            "Open in $lower"
+        }
+
+        else -> {
+            val parts =
+                raw
+                    .split(';')
+                    .flatMap { part ->
+                        val trimmed = part.trim()
+                        if ('/' in trimmed &&
+                            trimmed.split('/').all { seg ->
+                                seg.trim().let { s ->
+                                    s.isNotEmpty() &&
+                                        s.all { it.isLetter() || it == '_' || it == ' ' }
+                                }
+                            }
+                        ) {
+                            trimmed.split('/')
+                        } else {
+                            listOf(trimmed)
+                        }
+                    }.mapNotNull { token ->
+                        val cleaned = token.trim().replace('_', ' ')
+                        val tokenLower = cleaned.lowercase()
+                        cleaned.takeIf { it.isNotEmpty() && tokenLower !in IGNORED_DETAIL_VALUES }
+                    }.distinct()
+            if (parts.isEmpty()) null else "Season: ${parts.joinToString(", ")}"
+        }
+    }
 }

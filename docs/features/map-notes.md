@@ -48,8 +48,14 @@ A note not sent at once keeps its text on the page, to send again.
 
 A note whose request reached no server at all waits on the phone (`note-outbox.db` in the no-backup
 folder), and the page says so. Anonymous waiting notes stay when you sign out; waiting notes set to
-use your OpenStreetMap account are marked as signed in, shown as such under **Notes waiting**, and
-deleted if you confirm OpenStreetMap sign-out instead of going without your account. "Reached no
+use your OpenStreetMap account are marked as signed in, bound to that account so a different
+account never sends them, shown as such under **Notes waiting**, and deleted only if you confirm
+explicit sign-out of that OpenStreetMap account (after its warning; held items from another
+OpenStreetMap account stay on this phone and are noted separately) or delete them by hand. If your OpenStreetMap
+sign-in ends by itself (`401 Unauthorized`, or another account is signed in), a signed-in waiting
+note is not deleted and does not keep the background job running: it stays held under **Notes
+waiting** with its reason, opens OpenStreetMap account settings when tapped, and goes out
+automatically once the same OpenStreetMap account signs in again. "Reached no
 server" means: no connection, no name, refused, or timed out connecting. A server error, an answer
 that is not the API's, or a connection broken after sending is "the server had a problem" instead, as
 that server may have the note.
@@ -59,20 +65,24 @@ once the settings were read from the phone:
 
 - when the phone has a network again;
 - when the app starts or comes to the front;
+- when the matching OpenStreetMap account signs in again (for a held signed-in note);
 - by the outbox's background job with the app closed (see
   [Pubky social](pubky-social.md#the-outbox)).
 
 Each try is marked first. So a note whose try was cut off (the app stopped before the answer) is
-dropped as one that may be on the map, and is never sent twice. A waiting note that is not taken
-then leaves the phone, and a page of this run of the app that is still open says why.
+dropped as one that may be on the map, and is never sent twice. A waiting note that is refused,
+fails or gets no answer leaves the phone and a page of this run of the app that is still open says
+why; a `401` holds a signed-in waiting note in **Notes waiting** instead of deleting it.
 
 ### Notes waiting in Settings
 
 While notes or place corrections wait, Settings has **Notes waiting** (shown as **Notes & edits
 waiting** when place edits are queued). It lists each item with its place, its text or summary and
 when it was written, with **Try now** when items are waiting to retry. Any item whose try is not
-under way can be deleted (asked first), so it never goes; held place corrections (conflicts,
-refusals, deleted places or ended sign-ins) show why and open for review when tapped.
+under way can be deleted (asked first), so it never goes; held signed-in notes (ended sign-in or
+wrong account) show why and open OpenStreetMap account settings when tapped, and held place edits
+(conflicts, nearby duplicates, unconfirmed new places, refusals, deleted places or ended sign-ins)
+show why and open for review when tapped.
 
 ### After Android stopped the app
 

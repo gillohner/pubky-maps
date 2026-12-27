@@ -9,7 +9,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,7 +99,10 @@ data class TransitStop(
     val name: String?,
     val point: GeoPoint,
     val kind: StopKind? = null,
-)
+) {
+    /** Whether [other] names the same stop at the same point (regardless of [kind]). */
+    internal fun samePlace(other: TransitStop): Boolean = name == other.name && point == other.point
+}
 
 /** One departure from a stop, as the timetable gives it. */
 data class Departure(
@@ -484,27 +489,31 @@ class HttpDepartures private constructor(
 
     private suspend fun resetIfStopChanged(stop: TransitStop) =
         matchedMutex.withLock {
-            if (matched.stop != stop) matched = MatchedStations(stop, emptyMap())
+            if (matched.stop?.samePlace(stop) != true) {
+                matched = MatchedStations(stop, emptyMap())
+            } else if (matched.stop != stop) {
+                matched = matched.copy(stop = stop)
+            }
         }
 
     private suspend fun keptStop(
         stop: TransitStop,
         key: ServerKey,
-    ): KeptStop? = matchedMutex.withLock { matched.takeIf { it.stop == stop }?.byServer?.get(key) }
+    ): KeptStop? = matchedMutex.withLock { matched.takeIf { it.stop?.samePlace(stop) == true }?.byServer?.get(key) }
 
     private suspend fun keep(
         stop: TransitStop,
         key: ServerKey,
         kept: KeptStop,
     ) = matchedMutex.withLock {
-        matched.takeIf { it.stop == stop }?.let { matched = it.copy(byServer = it.byServer + (key to kept)) }
+        matched.takeIf { it.stop?.samePlace(stop) == true }?.let { matched = it.copy(byServer = it.byServer + (key to kept)) }
     }
 
     private suspend fun forget(
         stop: TransitStop,
         key: ServerKey,
     ) = matchedMutex.withLock {
-        matched.takeIf { it.stop == stop }?.let { matched = it.copy(byServer = it.byServer - key) }
+        matched.takeIf { it.stop?.samePlace(stop) == true }?.let { matched = it.copy(byServer = it.byServer - key) }
     }
 
     private data class ServerKey(
@@ -1696,8 +1705,11 @@ class DeparturesController(
     private val mutableRowNotice = MutableStateFlow<DepartureRowNotice?>(null)
     val rowNotice: StateFlow<DepartureRowNotice?> = mutableRowNotice.asStateFlow()
 
-    private val cached = LinkedHashMap<TransitStop, CachedBoard>()
+    private val cached = LinkedHashMap<StopCacheKey, CachedBoard>()
     private var lastCacheKey: Any? = null
+    private var activeStop: TransitStop? = null
+    private var fetchingStop: TransitStop? = null
+    private var fetchingJob: Job? = null
 
     private var job: Job? = null
     private var runFetchJob: Job? = null
@@ -1709,35 +1721,54 @@ class DeparturesController(
     fun open(stop: TransitStop?) {
         if (stop == null) return closeBoard()
         val existingNotice = mutableRowNotice.value
-        if (existingNotice != null && existingNotice.stop != stop) {
-            runFetchJob?.cancel()
-            mutableRowNotice.value = null
+        if (existingNotice != null) {
+            if (!existingNotice.stop.samePlace(stop)) {
+                runFetchJob?.cancel()
+                mutableRowNotice.value = null
+            } else if (existingNotice.stop != stop) {
+                mutableRowNotice.value = existingNotice.copy(stop = stop)
+            }
         }
         val key = cacheKey()
         val keyChanged = lastCacheKey != key
         val current = mutableState.value
         val now = clock.now()
-        val entry = if (keyChanged) null else cached[stop]?.takeIf { it.key == key && (now - it.fetchedAt) < REFRESH }
-        if (!keyChanged && current?.stop == stop && current.notUpdated == null &&
-            (entry != null || (current.loading && job?.isActive == true))
-        ) {
-            return
+        val stopKey = stop.cacheKey()
+        val entry = if (keyChanged) null else cached[stopKey]?.takeIf { it.key == key && (now - it.fetchedAt) < REFRESH }
+        if (!keyChanged && current != null && current.stop.samePlace(stop) && current.notUpdated == null) {
+            val inFlight = (current.loading || fetchingStop?.samePlace(stop) == true) && job?.isActive == true
+            val cachedAlive = entry != null && (entry.state.board == null || job?.isActive == true)
+            if (inFlight || cachedAlive) {
+                activeStop = stop
+                if (current.stop != stop) {
+                    mutableState.value = current.copy(stop = stop)
+                    if (entry != null) {
+                        cached[stopKey] = entry.copy(state = entry.state.copy(stop = stop))
+                    }
+                }
+                return
+            }
         }
         if (keyChanged) {
             cached.clear()
             lastCacheKey = key
         }
         job?.cancel()
+        activeStop = stop
+        fetchingJob = null
+        fetchingStop = null
         if (entry != null) {
-            mutableState.value = entry.state
-            if (entry.state.board == null) return
+            val updatedState = entry.state.copy(stop = stop)
+            mutableState.value = updatedState
+            cached[stopKey] = entry.copy(state = updatedState)
+            if (updatedState.board == null) return
             val waitRemaining = (REFRESH - (now - entry.fetchedAt)).coerceAtLeast(kotlin.time.Duration.ZERO)
-            job = scope.launch { runRefreshLoop(stop, key, initialDelay = waitRemaining) }
+            job = scope.launch { runRefreshLoop(key, initialDelay = waitRemaining) }
             return
         }
         // The same stop renamed (its card came with the timetable's spelling) keeps its departures while asked again.
         mutableState.value = current?.takeIf { it.stop.point == stop.point }?.copy(stop = stop) ?: DeparturesState(stop)
-        job = scope.launch { runRefreshLoop(stop, key, initialDelay = null) }
+        job = scope.launch { runRefreshLoop(key, initialDelay = null) }
     }
 
     /**
@@ -2015,7 +2046,7 @@ class DeparturesController(
                     mutableRunState.subscriptionCount.first { it > 0 }
                     if (seq != runSelectionSeq) return@launch
                     val current = mutableRunState.value ?: return@launch
-                    if (current.key != initial.key || current.hostStop != initial.hostStop) return@launch
+                    if (current.key != initial.key || !current.hostStop.samePlace(initial.hostStop)) return@launch
                     if (offlineMode()) {
                         val hasLeft =
                             current.tripId == null &&
@@ -2036,7 +2067,7 @@ class DeparturesController(
                             }
                         if (seq != runSelectionSeq) return@launch
                         val nowRun = mutableRunState.value ?: return@launch
-                        if (nowRun.key != current.key || nowRun.hostStop != current.hostStop) return@launch
+                        if (nowRun.key != current.key || !nowRun.hostStop.samePlace(current.hostStop)) return@launch
                         lastFetchedAt = clock.now()
                         when (answer) {
                             is TransitTripRunAnswer.Found -> {
@@ -2063,7 +2094,7 @@ class DeparturesController(
                             }
                         }
                     } else {
-                        if (job?.isActive == true && mutableState.value?.stop == current.hostStop) {
+                        if (job?.isActive == true && mutableState.value?.stop?.samePlace(current.hostStop) == true) {
                             lastFetchedAt = clock.now()
                             continue
                         }
@@ -2077,7 +2108,7 @@ class DeparturesController(
                             }
                         if (seq != runSelectionSeq) return@launch
                         val nowRun = mutableRunState.value ?: return@launch
-                        if (nowRun.key != current.key || nowRun.hostStop != current.hostStop) return@launch
+                        if (nowRun.key != current.key || !nowRun.hostStop.samePlace(current.hostStop)) return@launch
                         lastFetchedAt = clock.now()
                         syncPassListRunFromBoard(current.hostStop, boardAnswer)
                     }
@@ -2121,37 +2152,50 @@ class DeparturesController(
     }
 
     private suspend fun runRefreshLoop(
-        stop: TransitStop,
         key: Any?,
         initialDelay: kotlin.time.Duration?,
     ) {
+        val loopJob = currentCoroutineContext()[Job]
         if (initialDelay != null) {
             delay(initialDelay)
             mutableState.subscriptionCount.first { it > 0 }
         }
         while (true) {
+            val requestedStop = activeStop ?: return
+            val stopKey = requestedStop.cacheKey()
             val answer =
                 try {
-                    source.from(stop)
+                    fetchingJob = loopJob
+                    fetchingStop = requestedStop
+                    source.from(requestedStop)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
                     // Not a server's failure (the fallback takes those, e.g. the list could not
                     // be read): asked again at the next opening, the app goes on.
-                    cached.remove(stop)
+                    cached.remove(stopKey)
                     mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.Unreachable)
                     return
+                } finally {
+                    if (loopJob != null && fetchingJob === loopJob) {
+                        fetchingJob = null
+                        fetchingStop = null
+                    }
                 }
+            currentCoroutineContext().ensureActive()
+            val currentStop = activeStop ?: requestedStop
+            val currentKey = currentStop.cacheKey()
             val before = mutableState.value
             val shown = before?.board
             when {
                 answer is DeparturesAnswer.Found && (answer.board != null || shown == null) -> {
                     val modes = before?.modes.orEmpty() + answer.board.vehicleModes()
-                    val next = DeparturesState(stop, answer.board, loading = false, modes = modes)
+                    val next = DeparturesState(currentStop, answer.board, loading = false, modes = modes)
                     mutableState.value = next
-                    putCache(stop, CachedBoard(key, clock.now(), next))
+                    putCache(currentKey, CachedBoard(key, clock.now(), next))
                     health?.recovered(ServicePart.Departures)
-                    syncPassListRunFromBoard(stop, answer)
+                    syncPassListRunFromBoard(currentStop, answer)
                     // A place with no stop in the timetable stays without one.
                     if (answer.board == null) return
                 }
@@ -2160,17 +2204,17 @@ class DeparturesController(
                 // down the list, or a moment's empty answer) is not believed over the ones shown;
                 // it answered, so an outage named before is over.
                 answer is DeparturesAnswer.Found -> {
-                    cached.remove(stop)
+                    cached.remove(currentKey)
                     mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.NoStop)
                     health?.recovered(ServicePart.Departures)
-                    syncPassListRunFromBoard(stop, answer)
+                    syncPassListRunFromBoard(currentStop, answer)
                 }
 
                 else -> {
-                    cached.remove(stop)
+                    cached.remove(currentKey)
                     mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.Unreachable)
                     health?.failed(ServicePart.Departures)
-                    syncPassListRunFromBoard(stop, answer)
+                    syncPassListRunFromBoard(currentStop, answer)
                 }
             }
             delay(REFRESH)
@@ -2181,11 +2225,11 @@ class DeparturesController(
     }
 
     private fun putCache(
-        stop: TransitStop,
+        key: StopCacheKey,
         entry: CachedBoard,
     ) {
-        cached.remove(stop)
-        cached[stop] = entry
+        cached.remove(key)
+        cached[key] = entry
         while (cached.size > MAX_CACHED_BOARDS) {
             val oldest = cached.keys.firstOrNull() ?: break
             cached.remove(oldest)
@@ -2197,7 +2241,7 @@ class DeparturesController(
         answer: DeparturesAnswer,
     ) {
         val nowRun = mutableRunState.value ?: return
-        if (nowRun.tripId != null || nowRun.hostStop != stop) return
+        if (nowRun.tripId != null || !nowRun.hostStop.samePlace(stop)) return
         val hasLeft = clock.now().epochSeconds.floorDiv(60) > nowRun.departure.expected.floorDiv(60)
         val freshBoard = (answer as? DeparturesAnswer.Found)?.board
         val freshDep =
@@ -2241,6 +2285,9 @@ class DeparturesController(
     fun closeBoard() {
         job?.cancel()
         job = null
+        activeStop = null
+        fetchingJob = null
+        fetchingStop = null
         mutableState.value = null
     }
 
@@ -2248,6 +2295,13 @@ class DeparturesController(
         closeBoard()
         closeRun()
     }
+
+    private data class StopCacheKey(
+        val name: String?,
+        val point: GeoPoint,
+    )
+
+    private fun TransitStop.cacheKey(): StopCacheKey = StopCacheKey(name, point)
 
     private data class CachedBoard(
         val key: Any?,

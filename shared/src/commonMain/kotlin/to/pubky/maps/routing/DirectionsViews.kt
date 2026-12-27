@@ -920,6 +920,18 @@ private fun RouteSummary(
                 ui.arrival?.let {
                     Text(arrivalLine(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (directions.mode == TravelMode.Car) {
+                    routeVehicleSummary(directions.vehicle, currentDistanceUnit)?.let { summary ->
+                        Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (directions.vehicle?.hasDimensions == true) {
+                        Text(
+                            VEHICLE_LIMITS_NOTE,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         },
         action =

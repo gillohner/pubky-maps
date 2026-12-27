@@ -68,6 +68,8 @@ internal val TAG_LABELS: Map<String, String> =
         "amenity/bureau_de_change" to "Currency exchange",
         "amenity/fuel" to "Petrol station",
         "amenity/ice_cream" to "Ice cream shop",
+        "amenity/sanitary_dump_station" to "Dump station",
+        "tourism/caravan_site" to "Caravan site",
         "aeroway/aerodrome" to "Airport",
         "leisure/pitch" to "Sports pitch",
     )

@@ -176,6 +176,8 @@ data class PlacePageActions(
     val onReportProblem: (() -> Unit)? = null,
     /** Opens the short form to correct this OpenStreetMap place's details; null for non-OSM places. */
     val onEditPlace: (() -> Unit)? = null,
+    /** Opens the short form to add a missing OpenStreetMap place at this pin; null when not at an unmapped pin. */
+    val onAddPlace: (() -> Unit)? = null,
     /** The place as the start of directions to other places; null where [onDirections] is. */
     val routeStart: RouteStartChoice? = null,
     /** Street-level photos that show the place, from Panoramax; empty while none are known. */
@@ -806,9 +808,10 @@ fun PlaceSections(
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
         if (!page.cardLoading) {
             if (page.place.source != PlaceSource.Overture) {
-                if (actions.onEditPlace != null || actions.onReportProblem != null) {
+                if (actions.onEditPlace != null || actions.onAddPlace != null || actions.onReportProblem != null) {
                     Column(Modifier.padding(top = Space.lg)) {
                         actions.onEditPlace?.let { EditPlaceRow(it) }
+                        actions.onAddPlace?.let { AddPlaceRow(it) }
                         actions.onReportProblem?.let { ReportProblemRow(it) }
                     }
                 }
@@ -837,7 +840,8 @@ private fun PlaceIntro(
     val overture = page.place.source == PlaceSource.Overture
     val start = actions.routeStart?.chosen == true
     val localEdit = page.localOsmEdit
-    if (detail == null && !page.offline && !overture && !start && localEdit == null) return
+    val localCreated = page.localCreatedOsmPlace
+    if (detail == null && !page.offline && !overture && !start && localEdit == null && localCreated == null) return
     Column(Modifier.padding(horizontal = Space.lg).padding(bottom = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         detail?.let { DetailLine(it, page.streetAddress) }
         if (overture) NoteWithIcon(AppIcons.Info, OVERTURE_NOTE)
@@ -849,6 +853,14 @@ private fun PlaceIntro(
                     "Your OpenStreetMap edit waits to send. The map updates later."
                 }
             NoteWithIcon(AppIcons.Schedule, editNote)
+        } else if (localCreated != null) {
+            val createdNote =
+                if (localCreated.sent) {
+                    "Added to OpenStreetMap. The map updates later."
+                } else {
+                    "Your new OpenStreetMap place waits to send. The map updates later."
+                }
+            NoteWithIcon(AppIcons.Schedule, createdNote)
         }
         OfflineNote(page, context)
         if (start) SmallText("Directions to other places start here.")
@@ -1375,6 +1387,12 @@ private fun OsmDetailRows(
         if (osm.fuels.isNotEmpty()) {
             DetailRow(PlaceKind.Fuel.icon, osm.fuels.joinToString(", "))
         }
+        osm.motorhome?.let { DetailRow(AppIcons.RvHookup, it) }
+        osm.powerSupply?.let { DetailRow(AppIcons.Bolt, it) }
+        osm.waterPoint?.let { DetailRow(AppIcons.WaterDrop, it) }
+        osm.dumpStation?.let { DetailRow(AppIcons.Info, it) }
+        osm.maxLength?.let { DetailRow(AppIcons.Straighten, it) }
+        osm.season?.let { DetailRow(AppIcons.Event, it) }
         osm.phone?.let { phone ->
             val tel = OsmDetails.telUri(phone)
             DetailRow(AppIcons.Phone, phone, if (tel != null) "Call" else null, onClick = tel?.let { { actions.onOpenLink(it) } })
@@ -2604,6 +2622,12 @@ private fun MangroveReviewPhotos(
 @Composable
 private fun EditPlaceRow(onClick: () -> Unit) {
     DetailRow(icon = AppIcons.Edit, text = "Correct this place", role = Role.Button, onClick = onClick)
+}
+
+/** Opens the short form to add a missing OpenStreetMap place at this pin. */
+@Composable
+private fun AddPlaceRow(onClick: () -> Unit) {
+    DetailRow(icon = AppIcons.Add, text = "Add a missing place", role = Role.Button, onClick = onClick)
 }
 
 /** Google Maps' "Suggest an edit" at the end of a place: here a note to OpenStreetMap's mappers. */

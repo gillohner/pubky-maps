@@ -47,8 +47,12 @@ class OsmEditControllerTest {
         val batches = mutableListOf<List<OsmEditBatchItem>>()
         var hold: CompletableDeferred<Unit>? = null
         var onFetch: ((OsmId) -> OsmEditFetchResult)? = null
+        var onFetchNearby: ((GeoPoint) -> OsmNearbyFetchResult)? = null
 
         override suspend fun fetch(osm: OsmId): OsmEditFetchResult = onFetch?.invoke(osm) ?: OsmEditFetchResult.Unreachable
+
+        override suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult =
+            onFetchNearby?.invoke(point) ?: OsmNearbyFetchResult.Unreachable
 
         override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
             batches += items
@@ -63,6 +67,7 @@ class OsmEditControllerTest {
     ) : OsmEditOutbox {
         val edits = initial.toMutableList()
         val locals = mutableMapOf<OsmId, LocalOsmEdit>()
+        val createdPlaces = mutableListOf<LocalCreatedOsmPlace>()
 
         override fun waiting(): List<WaitingOsmEdit> = edits.sortedWith(compareBy({ it.writtenAt }, { it.id }))
 
@@ -81,6 +86,14 @@ class OsmEditControllerTest {
         ) {
             val i = edits.indexOfFirst { it.id == id }
             if (i >= 0) edits[i] = edits[i].copy(onItsWay = onItsWay)
+        }
+
+        override fun setCheckNearbyFirst(
+            id: String,
+            checkNearbyFirst: Boolean,
+        ) {
+            val i = edits.indexOfFirst { it.id == id }
+            if (i >= 0) edits[i] = edits[i].copy(onItsWay = false, checkNearbyFirst = checkNearbyFirst)
         }
 
         override fun setUserId(
@@ -105,12 +118,16 @@ class OsmEditControllerTest {
                         status = status,
                         errorReason = errorReason,
                         conflict = conflict,
+                        checkNearbyFirst = if (status == WaitingOsmEditStatus.MaybeSent) false else edits[i].checkNearbyFirst,
                     )
             }
         }
 
-        override fun deleteAllSignedIn(exceptIds: Set<String>) {
-            edits.removeAll { it.id !in exceptIds }
+        override fun deleteAllSignedIn(
+            exceptIds: Set<String>,
+            account: OsmAccountKey?,
+        ) {
+            edits.removeAll { it.id !in exceptIds && (account == null || it.matchesAccount(account)) }
         }
 
         override fun localEdits(): Map<OsmId, LocalOsmEdit> = locals.toMap()
@@ -129,6 +146,17 @@ class OsmEditControllerTest {
 
         override fun deletePendingLocalEdits(exceptOsms: Set<OsmId>) {
             locals.entries.removeAll { (osm, edit) -> !edit.sent && osm !in exceptOsms }
+        }
+
+        override fun localCreatedPlaces(): List<LocalCreatedOsmPlace> = createdPlaces.toList()
+
+        override fun putLocalCreatedPlace(place: LocalCreatedOsmPlace) {
+            createdPlaces.removeAll { it.id == place.id }
+            createdPlaces += place
+        }
+
+        override fun deleteLocalCreatedPlace(id: String) {
+            createdPlaces.removeAll { it.id == id }
         }
     }
 
@@ -826,5 +854,714 @@ class OsmEditControllerTest {
             val afterResend = outbox.waiting().single()
             assertEquals(101L, afterResend.userId)
             assertEquals("sign-in-a", afterResend.signInId)
+        }
+
+    @Test
+    fun inFlightSignedInEditReturningUnreachableAfterSignOutAndReSignInDoesNotQueue() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountA2 = OsmNoteAuth("https://api.osm.test", "tok-a2", userId = 101L, signInId = "sign-in-a2")
+            var activeAuth: OsmNoteAuth? = accountA
+            val gate = CompletableDeferred<Unit>()
+            val edits = FakeEdits(OsmEditAnswer.Unreachable).apply { hold = gate }
+            val outbox = FakeEditOutbox()
+            val ctrl = controller(edits, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+            assertEquals(OsmEditSend.Sending, ctrl.sends.value["e1"])
+
+            // User signs out and signs back in with a new session (even on the same user id) before Unreachable returns.
+            activeAuth = null
+            ctrl.clearSignedInWaiting()
+            runCurrent()
+            activeAuth = accountA2
+
+            edits.hold = null
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e1"])
+            assertTrue(outbox.waiting().isEmpty())
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localEdits.value.isEmpty())
+        }
+
+    @Test
+    fun inFlightEditReturningUnreachableAfterClearSignedInWaitingDoesNotQueueWithoutAuthProvider() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val edits = FakeEdits(OsmEditAnswer.Unreachable).apply { hold = gate }
+            val outbox = FakeEditOutbox()
+            val ctrl = controller(edits, outbox)
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+
+            ctrl.clearSignedInWaiting()
+            runCurrent()
+
+            edits.hold = null
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e1"])
+            assertTrue(outbox.waiting().isEmpty())
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localEdits.value.isEmpty())
+        }
+
+    @Test
+    fun dropSignedInWaitingDeletesInFlightBatchEditsOnceUnreachableFinishes() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val blocked =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
+                        gate.await()
+                        return items.associate { it.id to OsmEditAnswer.Unreachable }
+                    }
+                }
+            val outbox =
+                FakeEditOutbox(
+                    WaitingOsmEdit("e1", bakery, patchHours, "c1", surveyed = false, writtenAt = 1),
+                    WaitingOsmEdit("e2", cafe, patchPhone, "c2", surveyed = false, writtenAt = 2),
+                )
+            val ctrl = controller(blocked, outbox)
+            runCurrent()
+
+            assertEquals(setOf("e1", "e2"), ctrl.editsWaiting.value?.sending)
+            ctrl.dropSignedInWaiting()
+            runCurrent()
+
+            // Kept while the batch HTTP call is still in flight.
+            assertEquals(listOf("e1", "e2"), outbox.waiting().map { it.id })
+
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue(outbox.waiting().isEmpty())
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localEdits.value.isEmpty())
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e1"])
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e2"])
+        }
+
+    @Test
+    fun inFlightEditDoesNotQueueWhenClearSignedInWaitingRunsDuringPostCheck() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            var activeAuth: OsmNoteAuth? = accountA
+            var calls = 0
+            val postAuthGate = CompletableDeferred<Unit>()
+            val edits = FakeEdits(OsmEditAnswer.Unreachable)
+            val outbox = FakeEditOutbox()
+            val ctrl =
+                controller(
+                    edits,
+                    outbox,
+                    currentAuth = {
+                        calls++
+                        if (calls == 2) postAuthGate.await()
+                        activeAuth
+                    },
+                )
+            runCurrent()
+
+            ctrl.send("e1", bakery, patchHours, "Update hours", surveyed = false)
+            runCurrent()
+
+            activeAuth = null
+            ctrl.clearSignedInWaiting()
+            activeAuth = accountA
+            postAuthGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(OsmEditSend.NotSent(OsmEditAnswer.Unauthorized), ctrl.sends.value["e1"])
+            assertTrue(outbox.waiting().isEmpty())
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localEdits.value.isEmpty())
+        }
+
+    @Test
+    fun sendCreateQueuesOfflineShowsLocalPlaceAndFlushesWithCreatedOsmId() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val fake =
+                FakeEdits(
+                    OsmEditAnswer.Unreachable,
+                    OsmEditAnswer.Sent(1L, mapOf("amenity" to "cafe", "name" to "Café Luna"), OsmId(OsmType.Node, 88001)),
+                )
+            val auth = OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1")
+            val ctrl = controller(fake, outbox, currentAuth = { auth })
+            runCurrent()
+
+            val pin = GeoPoint(47.3722, 8.5446)
+            val create = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe")
+            val tags = mapOf("amenity" to "cafe", "name" to "Café Luna")
+            ctrl.sendCreate("c1", create, tags, "Add Café Luna (Café)", surveyed = true)
+            runCurrent()
+
+            assertEquals(OsmEditSend.Waiting, ctrl.sends.value["c1"])
+            assertEquals(true, ctrl.waiting.value)
+            val pendingLocal = ctrl.localCreatedPlaces.value.single()
+            assertEquals(false, pendingLocal.sent)
+            assertNull(pendingLocal.osm)
+            assertEquals("Café Luna", pendingLocal.tags["name"])
+
+            ctrl.flush()
+            runCurrent()
+
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["c1"])
+            assertEquals(false, ctrl.waiting.value)
+            val sentLocal = ctrl.localCreatedPlaces.value.single()
+            assertEquals(true, sentLocal.sent)
+            assertEquals(OsmId(OsmType.Node, 88001), sentLocal.osm)
+            assertTrue(outbox.waiting().isEmpty())
+
+            // Card catching up clears the local created place.
+            ctrl.reconcileWithCard(OsmId(OsmType.Node, 88001), mapOf("amenity" to "cafe", "name" to "Café Luna"), null)
+            runCurrent()
+            assertTrue(ctrl.localCreatedPlaces.value.isEmpty())
+        }
+
+    @Test
+    fun queuedCreateHeldAsDuplicateNearbyWhenLiveCheckFindsMatchAndClearsOnWithdraw() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val pin = GeoPoint(47.3722, 8.5446)
+            val existing =
+                OsmNearbyPlace(
+                    OsmId(OsmType.Node, 555),
+                    "Café Luna",
+                    "Café",
+                    "amenity",
+                    "cafe",
+                    pin,
+                    10.0,
+                    mapOf("amenity" to "cafe", "name" to "Café Luna"),
+                )
+            val fake = FakeEdits(OsmEditAnswer.Unreachable, OsmEditAnswer.NearbyDuplicate(listOf(existing)))
+            val auth = OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1")
+            val ctrl = controller(fake, outbox, currentAuth = { auth })
+            runCurrent()
+
+            val create = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe")
+            ctrl.sendCreate("c2", create, mapOf("amenity" to "cafe", "name" to "Café Luna"), "Add Café Luna", surveyed = false)
+            runCurrent()
+            assertEquals(1, ctrl.localCreatedPlaces.value.size)
+
+            ctrl.flush()
+            runCurrent()
+
+            val held =
+                ctrl.editsWaiting.value!!
+                    .edits
+                    .single()
+            assertEquals(WaitingOsmEditStatus.DuplicateNearby, held.status)
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(ctrl.localCreatedPlaces.value.isEmpty())
+
+            ctrl.withdraw("c2")
+            runCurrent()
+            assertTrue(
+                ctrl.editsWaiting.value!!
+                    .edits
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun createNoAnswerThenNearbyFindsCreatedNodeSettlesAsSentWithOneUpload() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val pin = GeoPoint(47.3722, 8.5446)
+            val tags = mapOf("amenity" to "cafe", "name" to "Café Luna")
+            val create = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe", nearbyConfirmed = true)
+            var uploads = 0
+            var nearbyReads = 0
+            var nearbyResult: OsmNearbyFetchResult = OsmNearbyFetchResult.Loaded(emptyList())
+            val fake =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult {
+                        nearbyReads++
+                        return nearbyResult
+                    }
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
+                        uploads++
+                        return if (uploads == 1) {
+                            items.associate { it.id to OsmEditAnswer.Unreachable }
+                        } else {
+                            items.associate { it.id to OsmEditAnswer.NoAnswer }
+                        }
+                    }
+                }
+            val auth = OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1")
+            val ctrl = controller(fake, outbox, currentAuth = { auth })
+            runCurrent()
+
+            // Offline sendCreate queues (submitBatch #1 returns Unreachable).
+            ctrl.sendCreate("c-noans-found", create, tags, "Add Café Luna", surveyed = false)
+            runCurrent()
+            assertEquals(OsmEditSend.Waiting, ctrl.sends.value["c-noans-found"])
+
+            // Round 1 upload (submitBatch #2) gets NoAnswer; only 1 real upload attempt happened.
+            ctrl.flush()
+            runCurrent()
+            assertEquals(2, fake.let { uploads })
+
+            // Round 2 reads nearby first; node with same tags at same point is already there -> settles as Sent, no 2nd upload.
+            val createdNode =
+                OsmNearbyPlace(
+                    osm = OsmId(OsmType.Node, 91001),
+                    name = "Café Luna",
+                    categoryLabel = "Café",
+                    primaryKey = "amenity",
+                    primaryValue = "cafe",
+                    point = pin,
+                    distanceMeters = 0.2,
+                    tags = tags,
+                )
+            nearbyResult = OsmNearbyFetchResult.Loaded(listOf(createdNode))
+            ctrl.flush()
+            runCurrent()
+
+            assertEquals(1, nearbyReads)
+            assertEquals(2, uploads)
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["c-noans-found"])
+            assertEquals(false, ctrl.waiting.value)
+            assertTrue(outbox.waiting().isEmpty())
+            val local = ctrl.localCreatedPlaces.value.single()
+            assertEquals(true, local.sent)
+            assertEquals(OsmId(OsmType.Node, 91001), local.osm)
+        }
+
+    @Test
+    fun createNoAnswerThenNearbyFindsNothingHoldsWithOneUploadAndStopsBackgroundJob() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val pin = GeoPoint(47.3722, 8.5446)
+            val tags = mapOf("amenity" to "cafe", "name" to "Café Luna")
+            val create = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe", nearbyConfirmed = true)
+            var uploads = 0
+            var nearbyReads = 0
+            val fake =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult {
+                        nearbyReads++
+                        return OsmNearbyFetchResult.Loaded(emptyList())
+                    }
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
+                        uploads++
+                        return if (uploads == 1) {
+                            items.associate { it.id to OsmEditAnswer.Unreachable }
+                        } else {
+                            items.associate { it.id to OsmEditAnswer.NoAnswer }
+                        }
+                    }
+                }
+            val auth = OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1")
+            val ctrl = controller(fake, outbox, currentAuth = { auth })
+            runCurrent()
+
+            ctrl.sendCreate("c-noans-empty", create, tags, "Add Café Luna", surveyed = false)
+            runCurrent()
+
+            // Upload returns NoAnswer.
+            ctrl.flush()
+            runCurrent()
+            assertEquals(2, uploads)
+
+            // Next round reads nearby, finds nothing -> holds row, stops background job, never uploads again.
+            ctrl.flush()
+            runCurrent()
+            ctrl.flush()
+            runCurrent()
+
+            assertEquals(1, nearbyReads)
+            assertEquals(2, uploads)
+            assertEquals(false, ctrl.waiting.value)
+            val held = outbox.waiting().single()
+            assertEquals(WaitingOsmEditStatus.MaybeSent, held.status)
+            assertFalse(held.status.autoRetry)
+            assertEquals("Maybe already on the map. Check before you send again.", held.errorReason)
+        }
+
+    @Test
+    fun createCutOffMidUploadOnItsWayReadsNearbyFirstAndHandlesFoundAndEmpty() =
+        runTest {
+            val pin = GeoPoint(47.3722, 8.5446)
+            val tags = mapOf("amenity" to "toilets")
+            val create = OsmCreateTarget(pin, null, "Toilets", "amenity", "toilets", nearbyConfirmed = true)
+            val auth = OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1")
+
+            // Case A: node is already on OSM -> settles as Sent, zero uploads.
+            var uploadsA = 0
+            val outboxA =
+                FakeEditOutbox(
+                    WaitingOsmEdit(
+                        id = "c-cut-a",
+                        target = null,
+                        patch = OsmEditPatch(setTags = tags),
+                        comment = "Add Toilets",
+                        surveyed = false,
+                        writtenAt = 10L,
+                        onItsWay = true,
+                        serverUrl = auth.serverUrl,
+                        userId = auth.userId,
+                        signInId = auth.signInId,
+                        createTarget = create,
+                    ),
+                )
+            val fakeA =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult =
+                        OsmNearbyFetchResult.Loaded(
+                            listOf(
+                                OsmNearbyPlace(
+                                    osm = OsmId(OsmType.Node, 92002),
+                                    name = null,
+                                    categoryLabel = "Toilets",
+                                    primaryKey = "amenity",
+                                    primaryValue = "toilets",
+                                    point = pin,
+                                    distanceMeters = 0.5,
+                                    tags = tags,
+                                ),
+                            ),
+                        )
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
+                        uploadsA++
+                        return items.associate { it.id to OsmEditAnswer.Sent(1L, tags, OsmId(OsmType.Node, 99999)) }
+                    }
+                }
+            val ctrlA = controller(fakeA, outboxA, currentAuth = { auth })
+            runCurrent()
+            assertEquals(0, uploadsA)
+            assertEquals(false, ctrlA.waiting.value)
+            assertEquals(
+                OsmId(OsmType.Node, 92002),
+                ctrlA.localCreatedPlaces.value
+                    .single()
+                    .osm,
+            )
+
+            // Case B: nothing found nearby -> held, background job stopped, zero uploads.
+            var uploadsB = 0
+            val outboxB =
+                FakeEditOutbox(
+                    WaitingOsmEdit(
+                        id = "c-cut-b",
+                        target = null,
+                        patch = OsmEditPatch(setTags = tags),
+                        comment = "Add Toilets",
+                        surveyed = false,
+                        writtenAt = 10L,
+                        onItsWay = true,
+                        serverUrl = auth.serverUrl,
+                        userId = auth.userId,
+                        signInId = auth.signInId,
+                        createTarget = create,
+                    ),
+                )
+            val fakeB =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun fetchNearby(point: GeoPoint) = OsmNearbyFetchResult.Loaded(emptyList())
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
+                        uploadsB++
+                        return items.associate { it.id to OsmEditAnswer.Sent(1L, tags, OsmId(OsmType.Node, 99999)) }
+                    }
+                }
+            val ctrlB = controller(fakeB, outboxB, currentAuth = { auth })
+            runCurrent()
+            assertEquals(0, uploadsB)
+            assertEquals(false, ctrlB.waiting.value)
+            val heldB = outboxB.waiting().single()
+            assertEquals(WaitingOsmEditStatus.MaybeSent, heldB.status)
+            assertFalse(heldB.status.autoRetry)
+            assertEquals("Maybe already on the map. Check before you send again.", heldB.errorReason)
+        }
+
+    @Test
+    fun createPreUploadNearbyNoAnswerStaysWaitingAndUploadsLater() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val pin = GeoPoint(47.3722, 8.5446)
+            val tags = mapOf("amenity" to "cafe", "name" to "Café Luna")
+            val create = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe", nearbyConfirmed = true)
+            var nearbyReads = 0
+            // Round 0: sendCreate -> Unreachable; Round 1: pre-upload nearby/changeset Failed; Round 2: Sent.
+            val fake =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult {
+                        nearbyReads++
+                        return OsmNearbyFetchResult.Loaded(emptyList())
+                    }
+
+                    private var calls = 0
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
+                        calls++
+                        val ans =
+                            when (calls) {
+                                1 -> OsmEditAnswer.Unreachable
+                                2 -> OsmEditAnswer.Failed
+                                else -> OsmEditAnswer.Sent(1L, tags, OsmId(OsmType.Node, 93003))
+                            }
+                        return items.associate { it.id to ans }
+                    }
+                }
+            val auth = OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1")
+            val ctrl = controller(fake, outbox, currentAuth = { auth })
+            runCurrent()
+
+            ctrl.sendCreate("c-pre-fail", create, tags, "Add Café Luna", surveyed = false)
+            runCurrent()
+
+            // Round 1 fails before upload -> stays Waiting with checkNearbyFirst=false.
+            ctrl.flush()
+            runCurrent()
+            assertEquals(true, ctrl.waiting.value)
+            val kept = outbox.waiting().single()
+            assertEquals(WaitingOsmEditStatus.Waiting, kept.status)
+            assertFalse(kept.checkNearbyFirst)
+
+            // Round 2 uploads and succeeds without triggering post-upload nearby verification.
+            ctrl.flush()
+            runCurrent()
+            assertEquals(0, nearbyReads)
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["c-pre-fail"])
+            assertEquals(
+                OsmId(OsmType.Node, 93003),
+                ctrl.localCreatedPlaces.value
+                    .single()
+                    .osm,
+            )
+        }
+
+    @Test
+    fun createPostUploadNearbyNoAnswerWaitsChecksAgainWithoutSecondUploadAndSurvivesSignInSwitch() =
+        runTest {
+            val outbox = FakeEditOutbox()
+            val pin = GeoPoint(47.3722, 8.5446)
+            val tags = mapOf("amenity" to "cafe", "name" to "Café Luna")
+            val create = OsmCreateTarget(pin, "Café Luna", "Café", "amenity", "cafe", nearbyConfirmed = true)
+            val auth = OsmNoteAuth("https://api.osm.test", "tok", userId = 42L, signInId = "s1")
+            var activeAuth: OsmNoteAuth? = auth
+            var uploads = 0
+            var nearbyReads = 0
+            var nearbyResult: OsmNearbyFetchResult = OsmNearbyFetchResult.Unreachable
+            val fake =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun fetchNearby(point: GeoPoint): OsmNearbyFetchResult {
+                        nearbyReads++
+                        return nearbyResult
+                    }
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>): Map<String, OsmEditAnswer> {
+                        uploads++
+                        return if (uploads == 1) {
+                            items.associate { it.id to OsmEditAnswer.Unreachable }
+                        } else {
+                            items.associate { it.id to OsmEditAnswer.MaybeSent }
+                        }
+                    }
+                }
+            val ctrl = controller(fake, outbox, currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.sendCreate("c-post-retry", create, tags, "Add Café Luna", surveyed = false)
+            runCurrent()
+
+            // Round 1 upload returns MaybeSent (5xx/broken connection).
+            ctrl.flush()
+            runCurrent()
+            assertEquals(2, uploads)
+            assertTrue(outbox.waiting().single().checkNearbyFirst)
+
+            // Round 2 nearby read gets Unreachable -> stays Waiting with checkNearbyFirst=true, no upload.
+            ctrl.flush()
+            runCurrent()
+            assertEquals(1, nearbyReads)
+            assertEquals(2, uploads)
+            assertEquals(true, ctrl.waiting.value)
+            assertTrue(outbox.waiting().single().checkNearbyFirst)
+
+            // Sign out holds as NeedsSignIn while preserving checkNearbyFirst; signing back in still checks nearby first.
+            activeAuth = null
+            ctrl.flush()
+            runCurrent()
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().single().status)
+            assertTrue(outbox.waiting().single().checkNearbyFirst)
+
+            nearbyResult =
+                OsmNearbyFetchResult.Loaded(
+                    listOf(
+                        OsmNearbyPlace(
+                            osm = OsmId(OsmType.Node, 94004),
+                            name = "Café Luna",
+                            categoryLabel = "Café",
+                            primaryKey = "amenity",
+                            primaryValue = "cafe",
+                            point = pin,
+                            distanceMeters = 0.4,
+                            tags = tags,
+                        ),
+                    ),
+                )
+            activeAuth = auth
+            ctrl.onSignedIn()
+            runCurrent()
+
+            assertEquals(2, nearbyReads)
+            assertEquals(2, uploads)
+            assertEquals(OsmEditSend.Sent, ctrl.sends.value["c-post-retry"])
+            assertEquals(
+                OsmId(OsmType.Node, 94004),
+                ctrl.localCreatedPlaces.value
+                    .single()
+                    .osm,
+            )
+        }
+
+    @Test
+    fun signingOutAccountBKeepsAccountAHeldEditAndDeletesOnlyAccountBEdit() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L, signInId = "sign-in-b")
+            val osmA = OsmId(OsmType.Node, 111)
+            val osmB = OsmId(OsmType.Node, 222)
+            val targetA = OsmEditTarget(osmA, "Café A", GeoPoint(47.37, 8.54))
+            val targetB = OsmEditTarget(osmB, "Café B", GeoPoint(47.38, 8.55))
+            var activeAuth: OsmNoteAuth? = accountA
+            val outbox = FakeEditOutbox()
+            val edits =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>) = items.associate { it.id to OsmEditAnswer.Unreachable }
+                }
+            val ctrl =
+                OsmEditController(edits, backgroundScope, outbox, io = StandardTestDispatcher(testScheduler), currentAuth = { activeAuth })
+            runCurrent()
+
+            ctrl.send("e-a", targetA, OsmEditPatch(setTags = mapOf("phone" to "+41 44 111")), "Fix A", surveyed = false)
+            runCurrent()
+
+            activeAuth = accountB
+            ctrl.onSignedIn()
+            runCurrent()
+            ctrl.send("e-b", targetB, OsmEditPatch(setTags = mapOf("phone" to "+41 44 222")), "Fix B", surveyed = false)
+            runCurrent()
+
+            assertEquals(listOf("e-a", "e-b"), outbox.waiting().map { it.id })
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().first { it.id == "e-a" }.status)
+            assertEquals(setOf(osmA, osmB), ctrl.localEdits.value.keys)
+
+            activeAuth = null
+            ctrl.clearSignedInWaiting(accountB.accountKey())
+
+            assertEquals(listOf("e-a"), outbox.waiting().map { it.id })
+            assertEquals(WaitingOsmEditStatus.NeedsSignIn, outbox.waiting().single().status)
+            assertEquals(setOf(osmA), ctrl.localEdits.value.keys)
+            assertEquals(false, ctrl.waiting.value)
+        }
+
+    @Test
+    fun scopedSignOutKeepsSentLocalsOtherServerEditsAndAccountACreatedPlacesWhileRemovingAccountBCreate() =
+        runTest {
+            val accountA = OsmNoteAuth("https://api.osm.test", "tok-a", userId = 101L, signInId = "sign-in-a")
+            val accountDev = OsmNoteAuth("https://dev.osm.test", "tok-dev", userId = 202L, signInId = "sign-in-dev")
+            val accountB = OsmNoteAuth("https://api.osm.test", "tok-b", userId = 202L, signInId = "sign-in-b")
+            val sentOsm = OsmId(OsmType.Node, 10)
+            val devOsm = OsmId(OsmType.Node, 20)
+            val pinA = GeoPoint(47.37, 8.54)
+            val pinB = GeoPoint(47.38, 8.55)
+            val createA = OsmCreateTarget(pinA, "Place A", "Café", "amenity", "cafe")
+            val createB = OsmCreateTarget(pinB, "Place B", "Bakery", "shop", "bakery")
+            val devEdit =
+                WaitingOsmEdit(
+                    id = "e-dev",
+                    target = OsmEditTarget(devOsm, "Dev Café", pinA),
+                    patch = OsmEditPatch(setTags = mapOf("phone" to "+41 44 000")),
+                    comment = "Dev fix",
+                    surveyed = false,
+                    writtenAt = 50L,
+                    serverUrl = accountDev.serverUrl,
+                    userId = 202L,
+                    signInId = "sign-in-dev",
+                    status = WaitingOsmEditStatus.NeedsSignIn,
+                )
+            val outbox =
+                FakeEditOutbox(devEdit).apply {
+                    locals[sentOsm] =
+                        LocalOsmEdit(
+                            sentOsm,
+                            OsmEditPatch(setTags = mapOf("website" to "https://a.example")),
+                            sent = true,
+                            editedAt = clock.nowMs - 1_000L,
+                        )
+                }
+            var activeAuth: OsmNoteAuth? = accountA
+            val edits =
+                object : OsmEdits {
+                    override suspend fun fetch(osm: OsmId) = OsmEditFetchResult.Unreachable
+
+                    override suspend fun submitBatch(items: List<OsmEditBatchItem>) = items.associate { it.id to OsmEditAnswer.Unreachable }
+                }
+            val ctrl =
+                OsmEditController(
+                    edits,
+                    backgroundScope,
+                    outbox,
+                    io = StandardTestDispatcher(testScheduler),
+                    clock = clock,
+                    currentAuth = { activeAuth },
+                )
+            runCurrent()
+
+            ctrl.sendCreate("c-a", createA, mapOf("amenity" to "cafe", "name" to "Place A"), "Add A", surveyed = false)
+            runCurrent()
+
+            activeAuth = accountB
+            ctrl.onSignedIn()
+            runCurrent()
+            ctrl.sendCreate("c-b", createB, mapOf("shop" to "bakery", "name" to "Place B"), "Add B", surveyed = false)
+            runCurrent()
+
+            assertEquals(setOf("e-dev", "c-a", "c-b"), outbox.waiting().map { it.id }.toSet())
+            assertEquals(
+                setOf("c-a", "c-b"),
+                ctrl.localCreatedPlaces.value
+                    .map { it.id }
+                    .toSet(),
+            )
+
+            activeAuth = null
+            ctrl.clearSignedInWaiting(accountB.accountKey())
+
+            assertEquals(listOf("e-dev", "c-a"), outbox.waiting().map { it.id })
+            assertEquals(listOf("c-a"), ctrl.localCreatedPlaces.value.map { it.id })
+            assertEquals(setOf(sentOsm, devOsm), ctrl.localEdits.value.keys)
         }
 }

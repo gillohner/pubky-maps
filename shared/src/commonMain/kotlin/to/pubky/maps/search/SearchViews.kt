@@ -85,9 +85,12 @@ import to.pubky.maps.place.OpeningLine
 import to.pubky.maps.place.OpeningSchedule
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.chargerFuelSummaryText
 import to.pubky.maps.place.chargerPlugLabel
+import to.pubky.maps.place.isChargingStation
+import to.pubky.maps.place.isFuelStation
+import to.pubky.maps.place.isMotorhomePlace
 import to.pubky.maps.place.openingLine
+import to.pubky.maps.place.placeDetailsSummaryText
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
@@ -693,7 +696,13 @@ internal fun statusLine(
 
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.listed.isEmpty() && state.resultsAreCurrent) {
-                if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
+                if (state.offlineMissingFactKeys) {
+                    if ("fuel:lpg" in state.resolvedCategory()?.requiredFacts.orEmpty()) {
+                        "Your offline maps don't say who sells LPG"
+                    } else {
+                        "Your offline maps don't hold those details"
+                    }
+                } else if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
                     "Nothing in this area of your offline maps matches “$text”"
                 } else {
                     "Nothing in your offline maps matches “$text”"
@@ -1001,8 +1010,22 @@ private fun ResultRow(
         }
     val facts = resultFacts(result, distanceText(userLocation, place.point, currentDistanceUnit), eventLine)
     val detailSummary =
-        remember(place.title, result.isChargingStation, result.isFuelStation, result.osmDetails, includeMissingPlug) {
-            chargerFuelSummaryText(place.title, result.isChargingStation, result.isFuelStation, result.osmDetails, includeMissingPlug)
+        remember(
+            place.title,
+            result.isChargingStation,
+            result.isFuelStation,
+            result.isMotorhomePlace,
+            result.osmDetails,
+            includeMissingPlug,
+        ) {
+            placeDetailsSummaryText(
+                place.title,
+                result.isChargingStation,
+                result.isFuelStation,
+                result.isMotorhomePlace,
+                result.osmDetails,
+                includeMissingPlug,
+            )
         }
     ListRow(
         icon = result.kind.icon,

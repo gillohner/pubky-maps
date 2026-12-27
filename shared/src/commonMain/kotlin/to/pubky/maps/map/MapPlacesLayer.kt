@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -147,7 +148,7 @@ class MapPlacesLayer(
         forceFollowed: Boolean = false,
     ) {
         lastView = view to zoom
-        if (zoom < MIN_ZOOM) {
+        if (!(zoom reaches MIN_ZOOM)) {
             _state.value = _state.value.copy(hidden = true, loading = false, unreachable = false)
             return
         }

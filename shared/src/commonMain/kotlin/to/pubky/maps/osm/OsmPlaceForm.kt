@@ -2,6 +2,8 @@ package to.pubky.maps.osm
 
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.Wheelchair
+import to.pubky.maps.search.OsmPlaceCategory
+import to.pubky.maps.search.osmPlaceCategories
 import to.pubky.maps.write.codePointCount
 
 /** Diet level for `diet:vegan` and `diet:vegetarian` on OpenStreetMap. */
@@ -87,7 +89,7 @@ data class OsmPlaceFormState(
 data class OsmEditChange(
     val key: String,
     val label: String,
-    val oldDisplay: String,
+    val oldDisplay: String?,
     val newDisplay: String,
 )
 
@@ -432,6 +434,7 @@ fun buildOsmChangesetComment(
 
 internal fun osmTagLabel(key: String): String =
     when (key) {
+        "name" -> "Name"
         "opening_hours" -> "Opening hours"
         "phone", "contact:phone" -> "Phone"
         "website", "contact:website" -> "Website"
@@ -440,3 +443,117 @@ internal fun osmTagLabel(key: String): String =
         "diet:vegetarian" -> "Vegetarian"
         else -> OsmPaymentKind.entries.firstOrNull { it.osmKey == key }?.let { "Payment: ${it.label}" } ?: key
     }
+
+/** Editable fields of the "Add a missing place" form at a pin. */
+data class OsmAddPlaceFormState(
+    val category: OsmPlaceCategory? = null,
+    val name: String = "",
+    val details: OsmPlaceFormState = OsmPlaceFormState(),
+    val nearbyConfirmed: Boolean = false,
+    val confirmedOsmIds: Set<String> = emptySet(),
+) {
+    companion object {
+        fun fromTags(
+            tags: Map<String, String>,
+            category: OsmPlaceCategory?,
+            surveyed: Boolean = false,
+            nearbyConfirmed: Boolean = false,
+            confirmedOsmIds: Set<String> = emptySet(),
+        ): OsmAddPlaceFormState =
+            OsmAddPlaceFormState(
+                category =
+                    category
+                        ?: primaryPoiTag(tags)?.let { (k, v) ->
+                            osmPlaceCategories().firstOrNull { it.tag.key == k && it.tag.value == v }
+                        },
+                name = tags["name"]?.trim().orEmpty(),
+                details = OsmPlaceFormState.fromOsmTags(tags).copy(surveyed = surveyed),
+                nearbyConfirmed = nearbyConfirmed,
+                confirmedOsmIds = confirmedOsmIds,
+            )
+    }
+}
+
+/** Validation state for [OsmAddPlaceFormState]. */
+data class OsmAddPlaceValidation(
+    val missingCategory: Boolean = false,
+    val nameError: String? = null,
+    val details: OsmFormValidation = OsmFormValidation(),
+) {
+    val valid: Boolean get() = !missingCategory && nameError == null && details.valid
+}
+
+/** Validates [form]; [OsmAddPlaceFormState.name] is required unless the chosen category allows unnamed POIs. */
+fun validateOsmAddPlaceForm(form: OsmAddPlaceFormState): OsmAddPlaceValidation {
+    val missingCategory = form.category == null
+    val trimmedName = form.name.trim()
+    val nameError =
+        when {
+            trimmedName.isEmpty() -> {
+                if (form.category != null && !form.category.allowsUnnamed) "Enter the place's name" else null
+            }
+
+            codePointCount(trimmedName) > OSM_TAG_MAX_CHARS || trimmedName.any { it.code < 0x20 } -> {
+                "Too long for OpenStreetMap"
+            }
+
+            else -> {
+                null
+            }
+        }
+    return OsmAddPlaceValidation(
+        missingCategory = missingCategory,
+        nameError = nameError,
+        details = validateOsmPlaceForm(form.details, baseTags = null),
+    )
+}
+
+/** Builds the complete OpenStreetMap tag map for a new node from [form]. */
+fun buildOsmCreateTags(form: OsmAddPlaceFormState): Map<String, String> {
+    val category = form.category ?: return emptyMap()
+    val tags = linkedMapOf(category.tag.key to category.tag.value)
+    val trimmedName = form.name.trim()
+    if (trimmedName.isNotEmpty()) {
+        tags["name"] = trimmedName
+    }
+    val (detailsPatch, _) = buildOsmPlaceDiff(baseTags = null, form.details.copy(closedForGood = false))
+    tags.putAll(detailsPatch.setTags)
+    return tags
+}
+
+/** Builds the human-readable Review summary entries for adding a new OpenStreetMap place. */
+fun buildOsmCreateChanges(form: OsmAddPlaceFormState): List<OsmEditChange> {
+    val category = form.category ?: return emptyList()
+    val changes = mutableListOf<OsmEditChange>()
+    changes +=
+        OsmEditChange(
+            key = category.tag.key,
+            label = "Place type",
+            oldDisplay = null,
+            newDisplay = category.label,
+        )
+    val trimmedName = form.name.trim()
+    if (trimmedName.isNotEmpty()) {
+        changes +=
+            OsmEditChange(
+                key = "name",
+                label = "Name",
+                oldDisplay = null,
+                newDisplay = trimmedName,
+            )
+    }
+    val (_, detailChanges) = buildOsmPlaceDiff(baseTags = emptyMap(), form.details.copy(closedForGood = false))
+    changes += detailChanges.map { it.copy(oldDisplay = null) }
+    return changes
+}
+
+/** Plain-English changeset comment for adding a missing OpenStreetMap place. */
+fun buildOsmCreateChangesetComment(
+    categoryLabel: String,
+    name: String?,
+): String {
+    val cleanName = name?.trim()?.ifEmpty { null }
+    val cleanCategory = categoryLabel.trim().ifEmpty { "place" }
+    val base = if (cleanName != null) "Add $cleanName ($cleanCategory)" else "Add $cleanCategory"
+    return if (base.length <= OSM_TAG_MAX_CHARS) base else base.take(OSM_TAG_MAX_CHARS - 1).trimEnd() + "…"
+}

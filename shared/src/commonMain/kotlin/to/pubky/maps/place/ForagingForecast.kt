@@ -20,6 +20,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import to.pubky.maps.config.reaches
 import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
@@ -216,6 +217,36 @@ data class ForagingForecast(
     val inSeason: List<SpeciesForecast>,
     val fetchedAt: Long,
 )
+
+/** Main mushroom foraging season months (March–November in the Northern Hemisphere). */
+private val FORAGING_SEASON_MONTHS = 3..11
+
+/**
+ * Whether mushroom foraging is in its main season (spring through late autumn: March–November in
+ * the Northern Hemisphere, shifted by 6 months south of the equator) for [latitude] and calendar
+ * [month] (`1..12`).
+ */
+fun isForagingSeason(
+    latitude: Double,
+    month: Int,
+): Boolean {
+    val localMonth = if (latitude >= 0.0) month else ((month + 5) % 12) + 1
+    return localMonth in FORAGING_SEASON_MONTHS
+}
+
+/** Whether mushroom foraging is currently in its main season at [latitude]. */
+fun isForagingSeason(
+    latitude: Double,
+    clock: Clock = Clock.System,
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
+): Boolean =
+    isForagingSeason(
+        latitude,
+        clock
+            .now()
+            .toLocalDateTime(timeZone)
+            .month.number,
+    )
 
 /**
  * Computes a fruiting score (0..100) for [cell] from [weather] and the calendar [month] (1..12).
@@ -478,7 +509,7 @@ class ForagingLayer(
             failedAt.clear()
         }
         this.online = online
-        if (!online || zoom < minZoom) {
+        if (!online || !(zoom reaches minZoom)) {
             askToken++
             job?.cancel()
             job = null

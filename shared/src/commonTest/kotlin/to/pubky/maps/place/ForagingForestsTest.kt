@@ -227,6 +227,33 @@ class ForagingForestsTest {
     }
 
     @Test
+    fun aFlightThatEndsAHairUnderTheMinZoomStillAsks() =
+        runTest {
+            var calls = 0
+            val layer =
+                ForagingForestLayer(
+                    source = { _, _ ->
+                        calls++
+                        SourceAnswer.Answered(emptyList(), "https://overpass.example")
+                    },
+                    scope = backgroundScope,
+                    clock = schedulerClock(),
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val view = GeoBox(west = 8.547, south = 47.344, east = 8.562, north = 47.359)
+            layer.onCameraIdle(view, 13.99, listOf("https://overpass.example"))
+            runCurrent()
+            assertEquals(0, calls)
+            assertTrue(layer.state.value.zoomedOut)
+
+            // Measured on a phone after "geo:47.35,8.55?z=14": MapLibre rests at 13.999999998220481.
+            layer.onCameraIdle(view, 13.999999998220481, listOf("https://overpass.example"))
+            runCurrent()
+            assertEquals(1, calls)
+            assertFalse(layer.state.value.zoomedOut)
+        }
+
+    @Test
     fun forestLayerRespectsMinZoomCachesAndSharesServicePartIndependently() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)

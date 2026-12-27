@@ -210,13 +210,31 @@ class WheelchairPlacesTest {
         }
 
     @Test
-    fun nothingIsAskedFurtherOutThanZoomSixteen() =
+    fun asksFromZoomFourteenAndNothingFurtherOut() =
         runTest {
             val run = LayerRun(this)
-            run.layer.onCameraIdle(enge, zoom = 15.9, servers = listOf(server))
+            run.layer.onCameraIdle(enge, zoom = 13.9, servers = listOf(server))
             runCurrent()
             assertEquals(emptyList(), run.source.asked)
             assertTrue(run.layer.state.value.zoomedOut)
+
+            run.layer.onCameraIdle(enge, zoom = 14.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(listOf(cell.box), run.source.asked)
+            assertFalse(run.layer.state.value.zoomedOut)
+        }
+
+    @Test
+    fun wideZoomFourteenViewAsksAtMostNineCentreCells() =
+        runTest {
+            val run = LayerRun(this)
+            // 4x4 = 16 cells centered near cell (546, 3031)
+            val wideView = GeoBox(west = 8.516, south = 47.344, east = 8.578, north = 47.406)
+            assertEquals(16, cellsOf(wideView).size)
+            run.layer.onCameraIdle(wideView, zoom = 14.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(WheelchairLayer.MAX_VIEW_CELLS, run.source.asked.size)
+            assertEquals(cellsOf(wideView).take(WheelchairLayer.MAX_VIEW_CELLS).map { it.box }, run.source.asked)
         }
 
     @Test
@@ -352,7 +370,7 @@ class WheelchairPlacesTest {
             runCurrent()
             assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
             // Zoomed out, nothing of the layer is drawn or missing.
-            run.layer.onCameraIdle(enge, zoom = 14.0, servers = listOf(server))
+            run.layer.onCameraIdle(enge, zoom = 13.0, servers = listOf(server))
             assertFalse(run.layer.state.value.unreachable)
             assertEquals(emptySet(), health.missing.value)
             assertFalse(run.layer.tryAgain())
@@ -521,6 +539,10 @@ class WheelchairPlacesTest {
     fun badgesGiveWayToEachOtherAccessibleFirst() {
         // The last layer composed is the upper one, which MapLibre places first.
         assertEquals(listOf(Wheelchair.No, Wheelchair.Limited, Wheelchair.Yes), wheelchairBadgeLayers.map { it.access })
+        assertEquals(
+            listOf("pubky-wheelchair-dots-no", "pubky-wheelchair-dots-limited", "pubky-wheelchair-dots-yes"),
+            wheelchairBadgeLayers.map { it.dotId },
+        )
         assertEquals(listOf("pubky-wheelchair-no", "pubky-wheelchair-limited", "pubky-wheelchair-yes"), wheelchairBadgeLayers.map { it.id })
         // A badge that ignored placement would be seen by no other badge, and none would give way.
         assertTrue(wheelchairBadgeLayers.none { it.ignorePlacement || it.allowOverlap })
@@ -778,7 +800,7 @@ class WheelchairPlacesTest {
             assertEquals(1, askCountA)
 
             // Zooming out resets consecutiveFailures, so another isolated failure on B still does not notify.
-            layer.onCameraIdle(cellA.inner(), zoom = 14.0, servers = listOf(server))
+            layer.onCameraIdle(cellA.inner(), zoom = 13.0, servers = listOf(server))
             runCurrent()
             val eastBox = cellB.inner()
             layer.onCameraIdle(eastBox, zoom = 16.0, servers = listOf(server))

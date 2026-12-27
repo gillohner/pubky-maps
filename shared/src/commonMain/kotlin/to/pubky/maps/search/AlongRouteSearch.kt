@@ -245,7 +245,7 @@ class AlongRouteController(
                                     )
                                 }
                             val pin = async { sources.placeSearch.pinakes(query, area, viewer, within = box) }
-                            val off = async { sources.offline?.searchCategory(category.tags, area) }
+                            val off = async { sources.offline?.searchCategory(category.tags, area, category.requiredFacts) }
                             FetchedCorridor(
                                 photon = null,
                                 pinakes = pin.await(),

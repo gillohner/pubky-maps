@@ -222,8 +222,7 @@ page, guidance or the area picker. It opens **Map layers**, a
 sheet of one height at the bottom (a panel at most 640 wide on a wide screen), as Google Maps' Layers
 sheet:
 
-1. **Offline mode** ([Offline maps](offline.md#offline-mode)).
-2. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
+1. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
    **Terrain** shades the hills over the base map's fills, buildings, roads and bridges, under
    the labels after them (thin border lines that sit after street names in a dark style may cross
    over Terrain). **Satellite** draws national
@@ -264,13 +263,19 @@ sheet:
    streets from zoom 15), borders, white labels with a dark halo for places, streets and water,
    POI icons and names, and Pubky places, Bookmarks and route lines on top (the same in light and
    dark themes; restored when switched off).
-3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
+2. **On the map**: one toggle per layer, four to a row on a phone (fewer on a narrow phone or at a
+   large font, each row filled edge to edge).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
-   **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
-   **Hiking** (signed hiking trails), **Trail conditions** (mountain trail difficulty from
-   `sac_scale`), **Bitcoin** (places that take bitcoin), **Outdoor
-   essentials** (drinking water, toilets, shelters and picnic sites), **Wheelchair access**,
-   **Vegan** and **Foraging** (mushroom fruiting forecast) are off until you turn them on.
+   **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes), and
+   **Hiking** (signed hiking trails and mountain trail difficulty from `sac_scale` at zoom 14+) are
+   off until you turn them on.
+3. **Highlight places**: **Bitcoin** (places that take bitcoin), **Vegan**, **Wheelchair access**,
+   **Outdoor essentials** (drinking water, toilets, shelters and picnic sites), and **Motorhomes**
+   (caravan sites, campsites, dump stations and water points), off until you turn them on. Until the
+   Nature theme exists, **Foraging** (mushroom fruiting forecast) also appears here when foraging
+   is in season at the map's hemisphere (March–November in the Northern Hemisphere, September–May in
+   the Southern Hemisphere) or while it is switched on. Offline mode is in Settings → Offline maps
+   and behind the search bar's offline icon rather than in this panel.
 
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
@@ -279,16 +284,18 @@ sheet:
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 19 | Transit layer: OpenRailwayMap |
-| Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
-| Trail conditions | Yellow (T0–T1), red (T2–T3) and blue (T4–T6) trail lines from zoom 14 ([below](#trail-conditions)) | Place details and map layers: Overpass online |
-| Bitcoin | Amber badges, dots where they crowd ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
+| Cycling | Tiles at 90 % opacity, to zoom 18 | Cycling layer: Waymarked Trails |
+| Hiking | Tiles at 90 % opacity to zoom 18, plus yellow (T0–T1), red (T2–T3) and blue (T4–T6) `sac_scale` trail lines from zoom 14 ([below](#hiking)) | Hiking layer: Waymarked Trails, and Place details and map layers: Overpass online |
+| Bitcoin | Small amber dots below zoom 16 (from zoom 14 for kept regions and areas, plus cluster dots to zoom 14), amber badges from zoom 16 ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
+| Vegan | Dark green, green and yellow dots from zoom 14, badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Wheelchair access | Green, yellow and red dots from zoom 14, badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
-| Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
-| Vegan | Dark green, green and yellow badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
-| Foraging | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
+| Motorhomes | Small slate-teal, pine and brown dots from zoom 11, badges from zoom 14 ([below](#motorhomes)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Foraging (in season) | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
 
-- The choice is kept in the settings, and the map opens with it the next time. Switching on a layer
-  keeps the panel open and asks or checks the map behind it at once.
+- The choice is kept in the settings, and the map opens with it the next time (an older saved
+  Trail conditions choice carries over to Hiking). Switching on a layer keeps the panel open and
+  asks or checks the map behind it at once.
 - When an active layer draws nothing in the current view, its tile in the panel shows why ("Zoom in",
   "Loading…", "None here", "Needs connection", or "Can't reach"), and TalkBack announces the full
   reason. On the map, at most one chip for the layer switched on last says why ("Zoom in to see
@@ -298,24 +305,24 @@ sheet:
   away, or when the app starts again. While the map settles, the panel tile and chip keep what
   they showed instead of flashing "Loading".
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
-  servers](settings-and-servers.md)); Terrain, Transit, Cycling, Hiking, Trail conditions and
-  Street view all draw above every fill, building, road and bridge of the base map (and Transit,
-  Cycling, Hiking, Trail conditions and Street view over Satellite too) and under the street and
+  servers](settings-and-servers.md)); Terrain, Transit, Cycling, Hiking (including its `sac_scale`
+  trail lines) and Street view all draw above every fill, building, road and bridge of the base map
+  (and Transit, Cycling, Hiking and Street view over Satellite too) and under the street and
   place names after them (labels a dark style puts lower, such as water names, stay readable
   through them, and thin border lines that follow street names may cross over an overlay), in both
   light and dark themes. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
-  Wheelchair access and Vegan from Overpass online or from your regions and areas offline (below),
-  Trail conditions from Overpass online from zoom 14, and Foraging from Open-Meteo online from zoom
-  10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows in **Map data**
-  while it is drawn. A layer that is off asks nothing. Pubky places off also stops asking Pinakes
-  for the places in view.
+  Wheelchair access, Vegan and Motorhomes from Overpass online or from your regions and areas offline (below),
+  Hiking's `sac_scale` trail lines from Overpass online from zoom 14, and Foraging from Open-Meteo
+  online from zoom 10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows
+  in **Map data** while it is drawn. A layer that is off asks nothing. Pubky places off also stops
+  asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
   photos", Bitcoin "Can't reach the Bitcoin layer", Wheelchair access "Can't reach wheelchair
-  access", Vegan "Can't reach the vegan layer", Trail conditions "Can't reach trail conditions" and
-  Foraging "Can't reach the foraging forecast") until a server answers or the layer is
-  switched off. Each raster and elevation server carries its own pixel tile size, zoom range, and
+  access", Vegan "Can't reach the vegan layer", Motorhomes "Can't reach the motorhomes layer",
+  Hiking's Overpass trail lines "Can't reach trail conditions" and Foraging "Can't reach the
+  foraging forecast") until a server answers or the layer is switched off. Each raster and elevation server carries its own pixel tile size, zoom range, and
   (where bounded) coverage boxes: on 2x+ phone screens, `512 px` Mapterhorn
   elevation tiles declare `256 dp` and `256 px` AWS/Satellite imagery declare `128 dp` so
   MapLibre draws sharply (at the cost of four times the tiles for `256 px` Satellite/AWS sources,
@@ -324,12 +331,12 @@ sheet:
   a BTC Map list on the phone it keeps drawing that one, and with kept OpenStreetMap places in
   view it still draws those while reporting that BTC Map could not be reached.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
-  Street view, Transit, Cycling, Hiking, Trail conditions, Foraging) is greyed out, asks nothing and
+  Street view, Transit, Cycling, Hiking, Foraging) is greyed out, asks nothing and
   is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
   list on the phone, plus your regions and areas), Outdoor essentials (in your regions and areas),
-  Wheelchair access (in your regions and areas) and Vegan (in your regions and areas) stay.
+  Wheelchair access (in your regions and areas), Vegan (in your regions and areas) and Motorhomes (in your regions and areas) stay.
 - The Layers button is tinted while the map draws differently from how it starts (another map
   type, or a layer that is off by default switched on, once it is on the map (its tiles or places
   drawn): not while its servers are asked or when none answered). TalkBack reads that state:
@@ -338,8 +345,8 @@ sheet:
   layer's colour, its icon turning white with a cross-fade and a scale from 0.8. New tiles fade in
   over 300 ms. With animations removed every change shows at once and tiles do not fade.
 - TalkBack reads a map type as a radio button and a detail as a switch, the panel by its title,
-  "Map type" and "Map details" as headings, a greyed-out layer with its choice and why ("On, needs a
-  connection"), and the
+  "Map type", "On the map" and "Highlight places" as headings, a greyed-out layer with its choice
+  and why ("On, needs a connection"), and the
   line of layers it cannot reach as it appears.
 
 ### Bitcoin
@@ -348,8 +355,7 @@ Turn on **Bitcoin** to see the places that [BTC Map](https://btcmap.org) lists a
 (the OpenStreetMap places tagged for it, some 30,000 worldwide) together with OpenStreetMap
 places tagged `currency:XBT`, `payment:lightning`, `payment:lightning_contactless` or
 `payment:onchain` in your downloaded [regions](offline.md) and custom offline areas that BTC Map
-lacks: an amber badge with the Bitcoin sign on each place, amber dots where BTC Map's places crowd,
-until zoom 14.
+lacks: small amber dots for unclustered places below zoom 16 (from zoom 14 for places kept only in OpenStreetMap), amber dots where BTC Map's places crowd until zoom 14, and an amber badge with the Bitcoin sign on each place from zoom 16.
 
 - The first time you turn it on, the app fetches the whole list (about 4 MB) and keeps it on the
   phone; after that it asks only for what changed (some 20 kB a day). It checks whether the list is
@@ -365,7 +371,7 @@ until zoom 14.
 - The request names no place or area, so the server never learns where you look.
 - The map draws from the phone, so the layer works in Offline mode and without a connection once
   the list is in (and in downloaded regions and areas even without it).
-- A tap on a badge opens the place's page; a tap on a dot zooms in.
+- A tap on a badge or unclustered dot opens the place's page; a tap on a cluster dot zooms in.
 - The list on the phone is kept when you turn the layer off.
 
 ### Outdoor essentials
@@ -393,14 +399,15 @@ have a picnic. From zoom 15 each place gets a small blue badge with its sign:
 
 ### Wheelchair access
 
-Turn on **Wheelchair access** to see, from zoom 16, how wheelchair users get into the places in
-view, as OpenStreetMap says it (`wheelchair=yes`, `limited` or `no`), in Wheelmap's colours: a badge
-with the wheelchair sign, green for accessible, yellow for partly accessible, red for not.
+Turn on **Wheelchair access** to see, as small coloured dots from zoom 14 and as badges with the
+wheelchair sign from zoom 16, how wheelchair users get into the places in view, as OpenStreetMap says
+it (`wheelchair=yes`, `limited` or `no`), in Wheelmap's colours: green for accessible, yellow for
+partly accessible, red for not.
 
 - Marked: named places (shops, cafés, stations, stops, museums, buildings), and public toilets
   with or without a name (unnamed public toilets come from Overpass online). Streets, paths and platforms mapped as a line or an area (a train's
   platform) are not, nor a stop's position on the road, nor train and bus routes.
-- When the map rests with a connection and Offline mode off, the app asks the Overpass list (using `dresel.systems`'s Geofabrik continent endpoint for the cell's country, deferring it behind global servers over open sea or before country boundaries finish loading) for each 1/64° cell of the grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone), the cell at the centre first, one at a time; each cell's badges show as its answer comes. Zürich's busiest cell has some 1,850 places (about 100 kB, 1 to 7 s). Cells are kept in memory (up to 128) and on the phone (`overpass-cache.db`, up to 256 cells across Overpass layers) for 7 days, so going back or restarting asks nothing. While Overpass has not answered a cell yet, or when no server answers, the layer draws the wheelchair places kept in your downloaded [regions](offline.md) and custom offline areas there, newest fetch winning per element.
+- When the map rests with a connection and Offline mode off, the app asks the Overpass list (using `dresel.systems`'s Geofabrik continent endpoint for the cell's country, deferring it behind global servers over open sea or before country boundaries finish loading) for each 1/64° cell of the grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone at zoom 16, capped at the 9 nearest the centre from zoom 14), the cell at the centre first, one at a time; each cell's dots or badges show as its answer comes. Zürich's busiest cell has some 1,850 places (about 100 kB, 1 to 7 s). Cells are kept in memory (up to 128) and on the phone (`overpass-cache.db`, up to 256 cells across Overpass layers) for 7 days, so going back or restarting asks nothing. While Overpass has not answered a cell yet, or when no server answers, the layer draws the wheelchair places kept in your downloaded [regions](offline.md) and custom offline areas there, newest fetch winning per element.
 - A server that holds no map of the cell (no street in it) hands over to the next without cooling down; servers that fail online or rate-limit back off exponentially (30 s up to 10 min; error cooldowns clear on Try again, when a search starts, and when the phone regains a connection).
 - In Offline mode and without a connection, the layer draws from the downloaded regions' search
   files and custom areas' kept details without asking Overpass or reporting an outage.
@@ -411,7 +418,7 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
   icons (a stop's badge does not show there). Pubky places and Bookmarks are drawn over the badges.
   With Outdoor essentials on too, a toilet whose access is known shows its wheelchair badge.
 - **Map data** credits OpenStreetMap while the badges are drawn.
-- A tap on a badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
+- A tap on a dot or badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
   details, the page still says "Wheelchair accessible", "Partly wheelchair accessible" or "Not
   wheelchair accessible" from your regions and areas or from the layer's answer.
 - After two failed cell fetches in a row while a failed cell remains in view online, the layer reports its outage to `ServiceHealth`; a single isolated cell failure keeps no persistent background notice up when other cells draw places. When nothing of the active layer is drawn in view and a cell in view failed, its panel tile and notice show "Can't reach …" with **Try again**. A failed cell backs off exponentially (1 min up to 16 min) and is asked again when the map rests there after its wait, at Try again, or when you turn the layer off and on.
@@ -420,9 +427,9 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
 
 ### Vegan
 
-Turn on **Vegan** to see, from zoom 16, named places that cater for vegans as OpenStreetMap says
-it (`diet:vegan=only`, `yes` or `limited`): a badge with a leaf sign, dark green for vegan-only,
-green for vegan options, and yellow for limited options.
+Turn on **Vegan** to see, as small coloured dots from zoom 14 and as badges with a leaf sign from
+zoom 16, named places that cater for vegans as OpenStreetMap says it (`diet:vegan=only`, `yes` or
+`limited`): dark green for vegan-only, green for vegan options, and yellow for limited options.
 
 - Online with Offline mode off, the layer asks Overpass per 1/64° grid cell in view the same way
   [Wheelchair access](#wheelchair-access) does, keeping up to 128 cells in memory (and 256 across
@@ -433,7 +440,7 @@ green for vegan options, and yellow for limited options.
 - Where they crowd, vegan-only places win over vegan options, and those over limited options.
   Street and place names and the Pubky places' highlights stay above them.
 - **Map data** credits OpenStreetMap while the badges are drawn.
-- A tap on a badge opens the place's page, which says "Vegan only", "Vegan options" or "Limited
+- A tap on a dot or badge opens the place's page, which says "Vegan only", "Vegan options" or "Limited
   vegan options" under Details from the card, from your regions and areas, or from the layer's
   answer.
 - After two failed cell fetches in a row while a failed cell remains in view online, the map's notice
@@ -441,23 +448,35 @@ green for vegan options, and yellow for limited options.
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map.
 
-### Trail conditions
+### Motorhomes
 
-Turn on **Trail conditions** to see, from zoom 14, hiking paths rated with OpenStreetMap's
-Swiss Alpine Club difficulty scale (`sac_scale`): yellow for strolling and T1 hiking paths, red for
-T2–T3 mountain trails, and blue for T4–T6 alpine routes, drawn above base-map roads and fills and
-under labels, routes and pins.
+Turn on **Motorhomes** to see, as small coloured dots from zoom 11 and badges from zoom 14, caravan and motorhome sites (`tourism=caravan_site`, slate-teal), campsites (`tourism=camp_site`, pine), sanitary dump stations (`amenity=sanitary_dump_station`, brown RV badge) and motorhome water points (`amenity=water_point`, brown water-drop badge), including unnamed sites and service points online. Public taps and agricultural `amenity=water_point` nodes are left out unless tagged for vehicles (`motorhome`, `caravans` or `caravan` other than `no`) or located next to a caravan site, campsite or dump station (within 50 m in Overpass, or 100 m from their centre offline).
 
-- Online with Offline mode off, the layer asks Overpass (`Place details and map layers`) per 1/64°
-  grid cell in view (nearest the centre first, up to 9 cells, kept 7 days in up to 128 memory cells
-  and 256 shared disk cells), serialized through one shared Overpass queue so concurrent Overpass
-  layers never send duplicate simultaneous queries. In Offline mode or without a connection it is
-  greyed out and asks nothing.
-- **Map data** credits OpenStreetMap while the trail lines are drawn.
-- Tapping a trail opens its OpenStreetMap page at that point, showing its difficulty grade,
+- Online with Offline mode off, the layer asks Overpass per 1/8° grid cell in view from zoom 11 (up to 12 cells nearest the centre), caching up to 128 cells in memory and 256 across Overpass layers on disk for 7 days, and falls back to the regions' search files and custom offline areas while cells load or fail (newest fetch winning per element, including sites without extra detail tags; current region files hold named places until region packs add unnamed service points and full motorhome tags). In Offline mode and without a connection it draws only those kept places without asking Overpass or reporting an outage.
+- Where badges meet at zoom 14+, caravan sites win over campsites, dump stations and water points; street names and Pubky highlights stay above them. **Map data** credits OpenStreetMap while drawn.
+- Tapping a dot or badge opens the place's page with motorhome/caravan access, fee, power supply, fresh/drinking water, dump station features, max length and season under Details.
+- After two failed cell fetches in a row while a failed cell remains in view online, the map's notice
+  says "Can't reach the motorhomes layer" and the panel says the same with **Try again**.
+
+### Hiking
+
+Turn on **Hiking** to see signed hiking trails (Waymarked Trails tiles to zoom 18) and, from zoom
+14, hiking paths rated with OpenStreetMap's Swiss Alpine Club difficulty scale (`sac_scale`):
+yellow for strolling and T1 hiking paths, red for T2–T3 mountain trails, and blue for T4–T6 alpine
+routes, drawn above base-map roads and fills and under labels, routes and pins.
+
+- Online with Offline mode off, from zoom 14 the layer also asks Overpass (`Place details and map
+  layers`) per 1/64° grid cell in view (nearest the centre first, up to 9 cells, kept 7 days in up
+  to 128 memory cells and 256 shared disk cells), serialized through one shared Overpass queue so
+  concurrent Overpass layers never send duplicate simultaneous queries. In Offline mode or without
+  a connection, Hiking is greyed out and asks nothing.
+- **Map data** credits Waymarked Trails while its tiles draw and OpenStreetMap while `sac_scale`
+  trail lines are drawn.
+- Tapping a trail line opens its OpenStreetMap page at that point, showing its difficulty grade,
   trail visibility and surface under Details when tagged.
-- When no server answers for a cell in view online, the map's notice says "Can't reach trail
-  conditions" and the panel says "Can't reach trail conditions" with **Try again**.
+- When no Waymarked Trails server answers, the panel says "Can't reach the hiking layer"; when
+  Waymarked Trails draws and Overpass trail conditions fail for a cell in view online, the map's
+  notice and the panel say "Can't reach trail conditions" with **Try again**.
 
 ### Foraging
 
@@ -593,9 +612,10 @@ the update chip ends with **Install** and an unreachable layer chip with **Try a
   that goes missing raises it again, and so does a part that answers and later goes missing again.
 - In Offline mode or without a connection, no missing service is named: the offline icon in the
   search bar says it once.
-- The chip names nine parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
+- The chip names ten parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
   reach street-level photos", "Can't reach map layers" (a [map layer](#layers) you chose), "Can't
   reach the Bitcoin layer", "Can't reach wheelchair access", "Can't reach the vegan layer",
+  "Can't reach the motorhomes layer",
   "Can't reach trail conditions" and "Can't reach the foraging forecast". A failed search says so in its
   results, a failed route in the route sheet, a stop's missing departures on its page, and each
   only there. While the open results say that Pubky places do not answer, the chip leaves them out
@@ -651,6 +671,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 - `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.
 - `place/OverpassCells.kt`, `place/VeganPlaces.kt`, `map/VeganPins.kt`: shared Overpass cell grid and the vegan layer.
+- `place/MotorhomePlaces.kt`, `map/MotorhomePins.kt`: the Motorhomes Overpass cell layer, offline reader and badges.
 - `place/TrailConditions.kt`, `map/TrailLines.kt`: Overpass 1/64° `sac_scale` trail difficulty lines and Details.
 - `place/ForagingForecast.kt`, `place/ForagingForests.kt`, `place/ForagingFinds.kt`, `place/ForagingRules.kt`, `map/ForagingPins.kt`: Open-Meteo 0.1° foraging forecast, heat cells, Overpass 1/64° woodland leaf types, S2 0.01° Pubky foraging finds, local picking rules and sheet.
 

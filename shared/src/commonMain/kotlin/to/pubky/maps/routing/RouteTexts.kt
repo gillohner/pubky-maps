@@ -1,6 +1,10 @@
 package to.pubky.maps.routing
 
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.VehicleDimension
+import to.pubky.maps.config.VehicleProfile
+import to.pubky.maps.config.avoidPhrase
+import to.pubky.maps.config.formatVehicleDimension
 import to.pubky.maps.search.formatDistance
 import kotlin.math.roundToInt
 
@@ -185,10 +189,27 @@ fun routeNotice(
 
         is RouteStatus.NoRoute -> {
             when (status.reason) {
-                NoRouteReason.TooFar -> RouteNotice("Too far for a route ${directions.mode.phrase}")
-                NoRouteReason.NoRoadNear -> RouteNotice("No road or path near one of the ends")
-                NoRouteReason.NotConnected -> RouteNotice("No route ${directions.mode.phrase} between these places")
-                NoRouteReason.NoTransitTrips -> RouteNotice("No transit trips found")
+                NoRouteReason.TooFar -> {
+                    RouteNotice("Too far for a route ${directions.mode.phrase}")
+                }
+
+                NoRouteReason.NoRoadNear -> {
+                    RouteNotice("No road or path near one of the ends")
+                }
+
+                NoRouteReason.NotConnected -> {
+                    val text =
+                        if (directions.mode == TravelMode.Car && directions.vehicle?.hasDimensions == true) {
+                            "No car route within your vehicle limits"
+                        } else {
+                            "No route ${directions.mode.phrase} between these places"
+                        }
+                    RouteNotice(text)
+                }
+
+                NoRouteReason.NoTransitTrips -> {
+                    RouteNotice("No transit trips found")
+                }
             }
         }
 
@@ -203,3 +224,34 @@ fun routeNotice(
             }
         }
     }
+
+/** Brief reminder shown on car routes checked against [VehicleProfile] sizes. */
+const val VEHICLE_LIMITS_NOTE = "Not every limit is in OSM — watch road signs."
+
+/**
+ * One-line summary for car routes when [vehicle] has sizes, weight, or avoid toggles
+ * (e.g. `"Checked for 3.2 m"`, `"Checked for 10.5 ft · avoids tolls"`, `"Avoids tolls and ferries"`).
+ */
+fun routeVehicleSummary(
+    vehicle: VehicleProfile?,
+    unit: DistanceUnit = DistanceUnit.Kilometres,
+): String? {
+    if (vehicle == null || !vehicle.hasRoutingOptions) return null
+    val dimParts =
+        buildList {
+            vehicle.heightMeters?.let { add(formatVehicleDimension(it, VehicleDimension.Height, unit)) }
+            vehicle.widthMeters?.let { add("${formatVehicleDimension(it, VehicleDimension.Width, unit)} wide") }
+            vehicle.lengthMeters?.let { add("${formatVehicleDimension(it, VehicleDimension.Length, unit)} long") }
+            vehicle.weightTonnes?.let { add(formatVehicleDimension(it, VehicleDimension.Weight, unit)) }
+        }
+    val avoids = if (vehicle.hasAvoids) avoidPhrase(vehicle) else null
+    return when {
+        dimParts.isNotEmpty() && avoids != null -> "Checked for ${dimParts.joinToString(
+            " · ",
+        )} · ${avoids.replaceFirstChar { it.lowercase() }}"
+
+        dimParts.isNotEmpty() -> "Checked for ${dimParts.joinToString(" · ")}"
+
+        else -> avoids
+    }
+}

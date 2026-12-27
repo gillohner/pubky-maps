@@ -13,14 +13,19 @@ import to.pubky.maps.offline.WordSearch
 import to.pubky.maps.offline.until
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.MotorhomePlace
 import to.pubky.maps.place.TimedBitcoin
+import to.pubky.maps.place.TimedMotorhome
 import to.pubky.maps.place.TimedVegan
 import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.expandedForSiteProximity
+import to.pubky.maps.place.filterTimedMotorhomes
 import to.pubky.maps.place.hasBitcoinFromFacts
 import to.pubky.maps.place.isPoiDetailsKind
 import to.pubky.maps.place.isWheelchairPlaceKind
+import to.pubky.maps.place.motorhomePlaceFromFacts
 import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.place.veganFromFacts
 import to.pubky.maps.place.wheelchairFromFacts
@@ -29,6 +34,7 @@ import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.matchesRequiredFacts
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
@@ -190,6 +196,13 @@ internal class RegionSearchFile private constructor(
     private val terms = Kept<Long>()
     private val countsFrom = Kept<Long>()
     private val counts = Kept<Long>()
+    private val detailKeys = Kept<Boolean>()
+
+    /** Whether any row in this file's `details` table contains JSON key [key]. */
+    fun hasDetailKey(key: String): Boolean =
+        detailKeys.of(key) {
+            db.query("SELECT 1 FROM details WHERE facts LIKE ? LIMIT 1", listOf("%\"$key\"%")) { it.long(0) }.isNotEmpty()
+        }
 
     /** The kinds whose name has a word that starts with [word] (or is [word] itself): "cafe" finds every café. */
     private fun kindsFor(
@@ -226,11 +239,13 @@ internal class RegionSearchFile private constructor(
     fun placesByTags(
         tags: List<OsmTag>,
         area: SearchArea,
+        requiredFacts: Map<String, Set<String>> = emptyMap(),
     ): List<OfflinePlace> {
         if (tags.isEmpty()) return emptyList()
         val wanted = tags.map { it.key to it.value }.toSet()
         val ofKinds = kinds.filterValues { (it.key to it.value) in wanted }.keys.sorted()
         if (ofKinds.isEmpty()) return emptyList()
+        if (requiredFacts.isNotEmpty()) return placesByTagsWithFacts(ofKinds, area, requiredFacts)
         val limit = WordSearch.RESULTS.toLong()
         val at = area.centre
         val near = Near(at)
@@ -269,6 +284,62 @@ internal class RegionSearchFile private constructor(
                     places(ofKinds(ofKinds, view = null, near = near, limit = limit, labelsFirst = false))
                 }
             }
+        return (inView + nearest).distinctBy { it.osm ?: it }
+    }
+
+    private fun placesByTagsWithFacts(
+        ofKinds: List<Long>,
+        area: SearchArea,
+        requiredFacts: Map<String, Set<String>>,
+    ): List<OfflinePlace> {
+        val near = Near(area.centre)
+        val clauses = ArrayList<String>()
+        val factArgs = ArrayList<Any?>()
+        for ((key, allowed) in requiredFacts) {
+            clauses += "d.facts LIKE ?"
+            factArgs += "%\"$key\"%"
+            if ("no" !in allowed) {
+                clauses += "d.facts NOT LIKE ? AND d.facts NOT LIKE ?"
+                factArgs += "%\"$key\":\"no\"%"
+                factArgs += "%\"$key\": \"no\"%"
+            }
+        }
+        val factClauses = clauses.joinToString(" AND ")
+        val queryLimit = WordSearch.RESULTS.toLong() * 12
+
+        fun query(view: GeoBox?): List<OfflinePlace> {
+            val rows =
+                db
+                    .query(
+                        "SELECT $COLUMNS, d.facts FROM place p " +
+                            "JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type " +
+                            "WHERE p.kind IN (${ofKinds.joinToString(",")})${inView(view)} AND $factClauses " +
+                            "ORDER BY $NEAR LIMIT ?",
+                        viewArgs(view) + factArgs + near.args + queryLimit,
+                    ) { cursor ->
+                        val r = row(cursor)
+                        val factsText = cursor.text(12) ?: return@query null
+                        val facts =
+                            try {
+                                SearchJson.decodeFromString(FACTS, factsText)
+                            } catch (_: SerializationException) {
+                                return@query null
+                            } catch (_: IllegalArgumentException) {
+                                return@query null
+                            }
+                        if (!facts.matchesRequiredFacts(requiredFacts)) return@query null
+                        r to facts
+                    }.filterNotNull()
+            if (rows.isEmpty()) return emptyList()
+            val factsByOsm =
+                rows.mapNotNull { (r, facts) -> osmOf(r.osmType, r.osmId)?.let { it to facts } }.toMap()
+            return places(rows.map { it.first })
+                .map { place -> place.copy(facts = place.osm?.let(factsByOsm::get).orEmpty()) }
+                .take(WordSearch.RESULTS)
+        }
+
+        val inView = area.viewToAsk?.let(::query).orEmpty()
+        val nearest = query(view = null)
         return (inView + nearest).distinctBy { it.osm ?: it }
     }
 
@@ -928,6 +999,52 @@ internal class RegionSearchFile private constructor(
             TimedVegan(osm, place, fetchedAt)
         }.distinctBy { it.osm }
 
+    /**
+     * Motorhome sites (`tourism=caravan_site`), campsites (`tourism=camp_site`), sanitary dump
+     * stations (`amenity=sanitary_dump_station`) and water points (`amenity=water_point`) in
+     * [box], with any kept details attached.
+     */
+    fun motorhomeIn(box: GeoBox): List<MotorhomePlace> = timedMotorhomeIn(box, 0L).mapNotNull { it.place }
+
+    /**
+     * Every qualifying motorhome/camping/service element in [box], paired with [fetchedAt] and any
+     * kept `details` row (`LEFT JOIN`, so sites without optional detail tags still appear).
+     */
+    fun timedMotorhomeIn(
+        box: GeoBox,
+        fetchedAt: Long,
+    ): List<TimedMotorhome> {
+        val motorhomeKinds =
+            kinds.filterValues { (it.key to it.value) in MOTORHOME_TAG_PAIRS && !it.line }.keys.sorted()
+        if (motorhomeKinds.isEmpty()) return emptyList()
+        val expanded = box.expandedForSiteProximity()
+        val cells = Cells.of(expanded, this) ?: return emptyList()
+        val southE7 = e7(expanded.south)
+        val northE7 = e7(expanded.north)
+        val westE7 = e7(expanded.west)
+        val eastE7 = e7(expanded.east)
+        val candidates =
+            db
+                .query(
+                    "$BAND SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.kind, d.facts " +
+                        "FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
+                        "LEFT JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type " +
+                        "WHERE p.kind IN (${motorhomeKinds.joinToString(",")}) " +
+                        "AND p.lat >= ? AND p.lat < ? AND p.lon >= ? AND p.lon < ?",
+                    cells.args + listOf(southE7, northE7, westE7, eastE7),
+                ) { row ->
+                    val osm = osmOf(row.long(0), row.long(1)) ?: return@query null
+                    val lat = (row.long(2) ?: return@query null) / E7
+                    val lon = (row.long(3) ?: return@query null) / E7
+                    val name = row.text(4)?.trim()?.ifEmpty { null }
+                    val kind = kinds[row.long(5)] ?: return@query null
+                    val place = motorhomePlaceFromFacts(osm, lat, lon, name, kind.key, kind.value, row.text(6)) ?: return@query null
+                    TimedMotorhome(osm, place, fetchedAt) to place
+                }.filterNotNull()
+                .distinctBy { it.first.osm }
+        return filterTimedMotorhomes(candidates, box)
+    }
+
     // SQLite filters the JSON string in C and leaves non-matching rows as NULL so large detail
     // blobs without the layer's tag are neither allocated nor parsed while still yielding a decision.
     private inline fun <T : Any> timedDetailsIn(
@@ -1240,3 +1357,11 @@ internal class RegionSearchFile private constructor(
         }
     }
 }
+
+private val MOTORHOME_TAG_PAIRS: Set<Pair<String, String>> =
+    setOf(
+        "tourism" to "caravan_site",
+        "tourism" to "camp_site",
+        "amenity" to "sanitary_dump_station",
+        "amenity" to "water_point",
+    )

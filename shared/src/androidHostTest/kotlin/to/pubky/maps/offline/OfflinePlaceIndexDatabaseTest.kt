@@ -105,6 +105,56 @@ class OfflinePlaceIndexDatabaseTest {
     }
 
     @Test
+    fun filtersCategoryByRequiredFactsUsingKeptDetailsForLpg() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "lpg.db").path}", Properties())
+        OfflinePlacesDatabase.Schema.create(driver)
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        val nonLpgStations =
+            (1..220).map { i ->
+                place(
+                    "Petrol Only $i",
+                    47.3769 + i * 0.00001,
+                    8.5417,
+                    osm = 100L + i,
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                )
+            }
+        index.replace(
+            "a",
+            0,
+            (
+                nonLpgStations +
+                    listOf(
+                        place("Shell Autogas", 47.3810, 8.5450, osm = 21, key = "amenity", value = "fuel", category = "Petrol station"),
+                        place("TotalEnergies LPG", 47.3820, 8.5460, osm = 22, key = "amenity", value = "fuel", category = "Petrol station"),
+                    )
+            ).asSequence(),
+        )
+        SqlOfflineDetails(driver).replace(
+            "a",
+            100,
+            listOf(
+                ElementDetails(OsmId(OsmType.Node, 101), mapOf("fuel:lpg" to "no", "fuel:diesel" to "yes")),
+                ElementDetails(OsmId(OsmType.Node, 21), mapOf("fuel:lpg" to "yes", "fuel:diesel" to "yes")),
+                ElementDetails(OsmId(OsmType.Node, 22), mapOf("fuel:lpg" to "only")),
+            ),
+        )
+        val lpg =
+            runBlocking {
+                index.searchCategory(
+                    listOf(OsmTag("amenity", "fuel")),
+                    zurich,
+                    requiredFacts = mapOf("fuel:lpg" to setOf("yes", "only")),
+                )
+            }
+        assertEquals(listOf("Shell Autogas", "TotalEnergies LPG"), lpg?.map { it.name })
+        assertEquals("yes", lpg?.first()?.facts?.get("fuel:lpg"))
+        driver.close()
+    }
+
+    @Test
     fun anAreaIsReplacedAndDeletedAsAWholeAndAPlaceSeenTwiceIsStoredOnce() {
         val index = index()
         index.replace(

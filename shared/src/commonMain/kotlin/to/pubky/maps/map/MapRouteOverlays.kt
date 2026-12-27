@@ -63,6 +63,7 @@ import to.pubky.maps.config.SatelliteLayerWindow
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.offline.AreaBounds
@@ -368,6 +369,9 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     }
     detailLayers.veganPlaces.value?.let { shown ->
         VeganPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+    }
+    detailLayers.motorhomePlaces.value?.let { shown ->
+        MotorhomePins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
     }
     val foraging = input.foraging
     foraging.cellsState.value?.let { shown ->
@@ -802,6 +806,7 @@ internal fun MapRouteOverlaysAndScreen(
                     },
                 context.onReportProblem,
                 onEditOsmPlace = writes.onEditOsmPlace,
+                onAddOsmPlace = writes.onAddOsmPlace,
                 onNotHere =
                     shown?.place?.takeIf { it.source == PlaceSource.Overture }?.overtureId?.let { ovId ->
                         {
@@ -1459,6 +1464,7 @@ private fun rememberLayerStatusPresentation(
                 outdoorDrawn = ui.outdoorDrawnState.value,
                 wheelchair = currentMap.detailLayers.wheelchairState.value,
                 vegan = currentMap.detailLayers.veganState.value,
+                motorhomes = currentMap.detailLayers.motorhomesState.value,
                 trailConditions = currentMap.detailLayers.trailConditionsState.value,
                 foraging = currentMap.foraging.layerState,
                 foragingForests = currentMap.foraging.forestLayerState,
@@ -1672,7 +1678,7 @@ private suspend fun observeRenderedLayerDrawn(
         cameraState = {
             val z = mapState.cameraPosition.zoom
             when {
-                z < minZoom -> {
+                !(z reaches minZoom) -> {
                     RenderedWatchCamera.TooFarOut
                 }
 

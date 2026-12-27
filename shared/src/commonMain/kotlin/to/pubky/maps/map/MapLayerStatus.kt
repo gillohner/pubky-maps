@@ -5,6 +5,7 @@ import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.effectiveTileSpec
+import to.pubky.maps.config.reaches
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.BitcoinLayer
 import to.pubky.maps.place.BitcoinLayerState
@@ -15,6 +16,8 @@ import to.pubky.maps.place.ForagingLayer
 import to.pubky.maps.place.ForagingLayerState
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.MapPlace
+import to.pubky.maps.place.MotorhomeLayer
+import to.pubky.maps.place.MotorhomeLayerState
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.TrailConditionsLayer
 import to.pubky.maps.place.TrailConditionsLayerState
@@ -94,6 +97,7 @@ data class MapDetailStatusSignals(
     val outdoorDrawn: Boolean? = null,
     val wheelchair: WheelchairLayerState? = null,
     val vegan: VeganLayerState? = null,
+    val motorhomes: MotorhomeLayerState? = null,
     val trailConditions: TrailConditionsLayerState? = null,
     val foraging: ForagingLayerState? = null,
     val foragingForests: ForagingForestLayerState? = null,
@@ -137,17 +141,12 @@ fun detailStatus(
             streetPhotosStatus(zoom, signals.streetPhotos, signals.streetPhotosDrawn)
         }
 
-        MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking -> {
+        MapDetail.Transit, MapDetail.Cycling -> {
             tileOverlayStatus(detail.service, zoom, signals)
         }
 
-        MapDetail.TrailConditions -> {
-            trailConditionsStatus(
-                zoom = zoom,
-                view = view,
-                state = signals.trailConditions,
-                held = signals.isHeld(detail),
-            )
+        MapDetail.Hiking -> {
+            hikingStatus(zoom, signals)
         }
 
         MapDetail.Bitcoin -> {
@@ -180,6 +179,17 @@ fun detailStatus(
             ) { GeoPoint(it.lat, it.lon) }
         }
 
+        MapDetail.Motorhomes -> {
+            cellLayerStatus(
+                zoom = zoom,
+                view = view,
+                minZoom = MotorhomeLayer.MIN_ZOOM,
+                usable = signals.choice.usable,
+                state = signals.motorhomes,
+                held = signals.isHeld(detail),
+            ) { GeoPoint(it.lat, it.lon) }
+        }
+
         MapDetail.Foraging -> {
             foragingStatus(
                 zoom = zoom,
@@ -200,7 +210,7 @@ private fun pubkyPlacesStatus(
     state: MapPlacesState?,
     held: Boolean = false,
 ): MapDetailStatus? {
-    if (zoom < MapPlacesLayer.MIN_ZOOM) return MapDetailStatus.TooFarOut(MapPlacesLayer.MIN_ZOOM)
+    if (!(zoom reaches MapPlacesLayer.MIN_ZOOM)) return MapDetailStatus.TooFarOut(MapPlacesLayer.MIN_ZOOM)
     val places = state?.takeIf { !it.hidden }?.places.orEmpty()
     val inView = if (view == null) places else places.filter { view.contains(it.lat, it.lon) }
     if (inView.isNotEmpty()) return MapDetailStatus.Drawn
@@ -227,7 +237,7 @@ private fun streetPhotosStatus(
     state: StreetPhotoLayerState,
     drawn: Boolean?,
 ): MapDetailStatus {
-    if (zoom < STREET_PHOTO_GRID_ZOOM) return MapDetailStatus.TooFarOut(STREET_PHOTO_GRID_ZOOM.toDouble())
+    if (!(zoom reaches STREET_PHOTO_GRID_ZOOM)) return MapDetailStatus.TooFarOut(STREET_PHOTO_GRID_ZOOM.toDouble())
     return when (state) {
         StreetPhotoLayerState.Off, StreetPhotoLayerState.Finding -> {
             MapDetailStatus.Loading
@@ -260,7 +270,7 @@ private fun tileOverlayStatus(
                     ?.firstOrNull()
                     ?.let { effectiveTileSpec(service, it).minZoom }
                     ?: 0
-            if (minConfigured > 0 && zoom < minConfigured) {
+            if (minConfigured > 0 && !(zoom reaches minConfigured)) {
                 MapDetailStatus.TooFarOut(minConfigured.toDouble())
             } else {
                 MapDetailStatus.Loading
@@ -273,26 +283,25 @@ private fun tileOverlayStatus(
 
         is TileLayerState.Shown -> {
             val spec = effectiveTileSpec(service, state.server)
-            if (zoom < spec.minZoom) MapDetailStatus.TooFarOut(spec.minZoom.toDouble()) else MapDetailStatus.Drawn
+            if (!(zoom reaches spec.minZoom)) MapDetailStatus.TooFarOut(spec.minZoom.toDouble()) else MapDetailStatus.Drawn
         }
     }
 }
 
-private fun trailConditionsStatus(
+private fun hikingStatus(
     zoom: Double,
-    view: GeoBox?,
-    state: TrailConditionsLayerState?,
-    held: Boolean = false,
-): MapDetailStatus? {
-    if (zoom < TrailConditionsLayer.MIN_ZOOM) return MapDetailStatus.TooFarOut(TrailConditionsLayer.MIN_ZOOM)
-    val places = state?.takeIf { !it.zoomedOut }?.places.orEmpty()
-    val inView = if (view == null) places else places.filter { trailOverlaps(it, view) }
-    if (inView.isNotEmpty()) return MapDetailStatus.Drawn
-    if (state?.loading == true) return MapDetailStatus.Loading
-    if (held && (state == null || state.zoomedOut)) return null
-    if (state == null || state.zoomedOut) return MapDetailStatus.Loading
-    if (state.unreachable || state.hasFailedCellInView) return MapDetailStatus.Unreachable
-    return MapDetailStatus.Empty(nearestGeoPoint(view, places) { it.center })
+    signals: MapDetailStatusSignals,
+): MapDetailStatus {
+    val tileStatus = tileOverlayStatus(Service.Hiking, zoom, signals)
+    if (tileStatus == MapDetailStatus.Drawn) return MapDetailStatus.Drawn
+    val trails = signals.trailConditions
+    if (zoom reaches TrailConditionsLayer.MIN_ZOOM && trails != null && !trails.zoomedOut) {
+        val view = signals.view
+        val inView = if (view == null) trails.places else trails.places.filter { trailOverlaps(it, view) }
+        if (inView.isNotEmpty()) return MapDetailStatus.Drawn
+        if (tileStatus == MapDetailStatus.Unreachable && trails.loading) return MapDetailStatus.Loading
+    }
+    return tileStatus
 }
 
 private fun trailOverlaps(
@@ -338,7 +347,7 @@ private fun outdoorStatus(
     poiBaseReady: Boolean,
     drawn: Boolean?,
 ): MapDetailStatus {
-    if (zoom < OUTDOOR_MIN_ZOOM) return MapDetailStatus.TooFarOut(OUTDOOR_MIN_ZOOM)
+    if (!(zoom reaches OUTDOOR_MIN_ZOOM)) return MapDetailStatus.TooFarOut(OUTDOOR_MIN_ZOOM)
     if (!poiBaseReady) return MapDetailStatus.Loading
     return when (drawn) {
         true -> MapDetailStatus.Drawn
@@ -356,7 +365,7 @@ private inline fun <P> cellLayerStatus(
     held: Boolean = false,
     pointOf: (P) -> GeoPoint,
 ): MapDetailStatus? {
-    if (zoom < minZoom) return MapDetailStatus.TooFarOut(minZoom)
+    if (!(zoom reaches minZoom)) return MapDetailStatus.TooFarOut(minZoom)
     val places = state?.takeIf { !it.zoomedOut }?.places.orEmpty()
     val inView = if (view == null) places else places.filter { view.contains(pointOf(it)) }
     if (inView.isNotEmpty()) return MapDetailStatus.Drawn
@@ -375,7 +384,7 @@ private fun foragingStatus(
     foragingUnreachable: Boolean,
     held: Boolean = false,
 ): MapDetailStatus? {
-    if (zoom < ForagingLayer.MIN_ZOOM) return MapDetailStatus.TooFarOut(ForagingLayer.MIN_ZOOM)
+    if (!(zoom reaches ForagingLayer.MIN_ZOOM)) return MapDetailStatus.TooFarOut(ForagingLayer.MIN_ZOOM)
     val hasCells = foraging?.takeIf { !it.zoomedOut }?.cells?.isNotEmpty() == true
     val hasForests = forests?.takeIf { !it.zoomedOut }?.places?.isNotEmpty() == true
     val hasFinds = finds?.takeIf { !it.zoomedOut }?.cells?.isNotEmpty() == true
@@ -442,9 +451,9 @@ internal fun MapDetail.nearestTargetZoom(currentZoom: Double): Double =
     when (this) {
         MapDetail.PubkyPlaces -> max(currentZoom, MapPlacesLayer.MIN_ZOOM + 2.0)
         MapDetail.Bookmarks, MapDetail.Bitcoin -> max(currentZoom, BitcoinLayer.MIN_OSM_ZOOM + 1.0)
-        MapDetail.TrailConditions -> max(currentZoom, TrailConditionsLayer.MIN_ZOOM + 0.1)
         MapDetail.Wheelchair -> max(currentZoom, WheelchairLayer.MIN_ZOOM + 0.1)
         MapDetail.Vegan -> max(currentZoom, VeganLayer.MIN_ZOOM + 0.1)
+        MapDetail.Motorhomes -> max(currentZoom, MotorhomeLayer.MIN_ZOOM + 0.1)
         MapDetail.Outdoor -> max(currentZoom, OUTDOOR_MIN_ZOOM + 0.1)
         MapDetail.Foraging -> max(currentZoom, ForagingLayer.MIN_ZOOM + 0.1)
         MapDetail.StreetPhotos -> max(currentZoom, STREET_PHOTO_LINES_ZOOM.toDouble())
@@ -459,11 +468,11 @@ internal val MapDetail.servicePart: ServicePart?
             MapDetail.Bookmarks -> null
             MapDetail.StreetPhotos -> ServicePart.StreetPhotos
             MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking -> ServicePart.MapLayers
-            MapDetail.TrailConditions -> ServicePart.TrailConditions
             MapDetail.Bitcoin -> ServicePart.Bitcoin
             MapDetail.Outdoor -> null
             MapDetail.Wheelchair -> ServicePart.Wheelchair
             MapDetail.Vegan -> ServicePart.Vegan
+            MapDetail.Motorhomes -> ServicePart.Motorhomes
             MapDetail.Foraging -> ServicePart.Foraging
         }
 
@@ -481,10 +490,10 @@ private fun MapDetail.phrase(): String =
         MapDetail.Transit -> "transit"
         MapDetail.Cycling -> "cycling routes"
         MapDetail.Hiking -> "hiking trails"
-        MapDetail.TrailConditions -> "trail conditions"
         MapDetail.Bitcoin -> "bitcoin places"
         MapDetail.Outdoor -> "outdoor essentials"
         MapDetail.Wheelchair -> "wheelchair access"
         MapDetail.Vegan -> "vegan places"
+        MapDetail.Motorhomes -> "motorhome places"
         MapDetail.Foraging -> "foraging forecast"
     }

@@ -168,14 +168,14 @@ class VeganPlacesTest {
                     offline = KeptVeganPlaces { listOf(offlinePlace) },
                     io = StandardTestDispatcher(testScheduler),
                 )
-            // Zoomed out asks nothing and shows nothing.
-            layer.onCameraIdle(cell.inner(), zoom = 15.9, servers = listOf("https://ovp.example"))
+            // Zoomed out (< 14) asks nothing and shows nothing; zoom 14 draws and asks.
+            layer.onCameraIdle(cell.inner(), zoom = 13.9, servers = listOf("https://ovp.example"))
             runCurrent()
             assertEquals(emptyList(), source.asked)
             assertEquals(VeganLayerState(zoomedOut = true), layer.state.value)
 
-            // Offline mode / no connection draws kept offline places and reports no outage.
-            layer.onCameraIdle(cell.inner(), zoom = 16.0, servers = listOf("https://ovp.example"), online = false)
+            // Offline mode / no connection at zoom 14 draws kept offline places and reports no outage.
+            layer.onCameraIdle(cell.inner(), zoom = 14.0, servers = listOf("https://ovp.example"), online = false)
             runCurrent()
             assertEquals(emptyList(), source.asked)
             assertEquals(listOf(offlinePlace), layer.state.value.places)
@@ -281,6 +281,10 @@ class VeganPlacesTest {
         assertEquals(roots, veganPlaceOfPin(listOf(features.features[0].properties), places))
         assertNull(veganPlaceOfPin(listOf(null), places))
         assertEquals(listOf(Vegan.Limited, Vegan.Yes, Vegan.Only), veganBadgeLayers.map { it.vegan })
+        assertEquals(
+            listOf("pubky-vegan-dots-limited", "pubky-vegan-dots-yes", "pubky-vegan-dots-only"),
+            veganBadgeLayers.map { it.dotId },
+        )
         assertEquals(listOf("pubky-vegan-limited", "pubky-vegan-yes", "pubky-vegan-only"), veganBadgeLayers.map { it.id })
         assertTrue(veganBadgeLayers.none { it.ignorePlacement || it.allowOverlap })
 
@@ -299,6 +303,19 @@ class VeganPlacesTest {
         assertEquals(KeptDetails(mapOf("wheelchair" to "yes"), fetchedAt = 500L), mergeKeptDetails(null, olderWheelchair))
         assertNull(mergeKeptDetails(null, null, null))
     }
+
+    @Test
+    fun wideZoomFourteenViewAsksAtMostNineCentreCells() =
+        runTest {
+            val source = FakeVeganSource()
+            val layer = VeganLayer(source, this, io = StandardTestDispatcher(testScheduler))
+            val wideView = GeoBox(west = 8.516, south = 47.344, east = 8.578, north = 47.406)
+            assertEquals(16, cellsOf(wideView).size)
+            layer.onCameraIdle(wideView, zoom = 14.0, servers = listOf("https://ovp.example"))
+            runCurrent()
+            assertEquals(VeganLayer.MAX_VIEW_CELLS, source.asked.size)
+            assertEquals(cellsOf(wideView).take(VeganLayer.MAX_VIEW_CELLS).map { it.box }, source.asked)
+        }
 
     private fun GridCell.inner(): GeoBox = GeoBox(box.west + 0.001, box.south + 0.001, box.east - 0.001, box.north - 0.001)
 

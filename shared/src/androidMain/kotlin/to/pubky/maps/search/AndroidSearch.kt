@@ -88,6 +88,8 @@ fun androidSearchServices(
             offline = offline,
             hours = hours,
             languagesFor = phoneLanguages,
+            defaultChargerPlug = { (settings.value ?: AppSettings()).vehicle.plugKey() },
+            preferredFuel = { (settings.value ?: AppSettings()).vehicle.fuelKey() },
         )
     // The start search's page covers the map and says itself when search is offline; closing it would
     // also mark search recovered in [health] while the map's own search still fails.

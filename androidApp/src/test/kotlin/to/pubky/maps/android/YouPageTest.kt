@@ -183,11 +183,24 @@ class YouPageTest {
         compose.onAllNodesWithText("Homeserver list").assertCountEquals(0)
 
         scrollTo("Tags (0)")
-        compose.onNodeWithText("Posts").assertExists()
-        compose.onAllNodesWithText("Posts (", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Posts (0)").assertExists()
+        compose.onNodeWithText("Posts and photos about places are kept on your homeserver.").assertExists()
         compose.onNodeWithText("Routes (0)").assertExists()
         compose.onNodeWithText("Tags (0)").assertExists()
-        compose.onNodeWithText("Sign in to tag places on Pubky.").assertExists()
+        compose.onNodeWithText("Tags on places are kept on your homeserver.").assertExists()
+        compose.onAllNodesWithText("Sign in to", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun unavailableAccountDoesNotPromptToSignInUnderPostsOrTags() {
+        show(account = AccountState.Unavailable("no library"), own = OwnData())
+
+        scrollTo("Tags (0)")
+        compose.onNodeWithText("Posts (0)").assertExists()
+        compose.onNodeWithText("Posts and photos about places are kept on your homeserver.").assertExists()
+        compose.onNodeWithText("Tags (0)").assertExists()
+        compose.onNodeWithText("Tags on places are kept on your homeserver.").assertExists()
+        compose.onAllNodesWithText("Sign in to", substring = true).assertCountEquals(0)
     }
 
     @Test

@@ -258,6 +258,7 @@ private val ChipParts =
         ServicePart.Bitcoin,
         ServicePart.Wheelchair,
         ServicePart.Vegan,
+        ServicePart.Motorhomes,
         ServicePart.TrailConditions,
         ServicePart.Foraging,
     )
