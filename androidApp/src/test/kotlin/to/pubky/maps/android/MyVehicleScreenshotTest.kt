@@ -248,6 +248,59 @@ class MyVehicleInteractionTest {
     }
 
     @Test
+    fun editingMaxMetricSizesInImperialPrefillsWithinHintRangeAndSaves() {
+        var current by mutableStateOf(
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                heightMeters = 10.0,
+                widthMeters = 5.0,
+                lengthMeters = 30.0,
+                weightTonnes = 100.0,
+            ),
+        )
+        compose.setContent {
+            PubkyMapsTheme {
+                MyVehicleScreen(
+                    vehicle = current,
+                    distanceUnit = DistanceUnit.MilesFeet,
+                    onVehicleChange = { current = it },
+                    onBack = {},
+                )
+            }
+        }
+
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("32.8 ft"))
+        compose.onNodeWithText("32.8 ft").assertExists()
+
+        // Editing Height after touching the prefilled text must stay within the advertised range and save.
+        compose.onNodeWithText("Height").performClick()
+        compose.onNodeWithText("In feet (1.7–32.8). Leave blank to clear.").assertExists()
+        compose.onNodeWithText("32.8").assertExists()
+        compose.onNode(hasSetTextAction()).performTextReplacement("32.7")
+        compose.onNode(hasSetTextAction()).performTextReplacement("32.8")
+        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("In feet (1.7–32.8). Leave blank to clear.").assertDoesNotExist()
+        assertEquals(9.99744, current.heightMeters ?: 0.0, 0.001)
+
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("16.4 ft"))
+        compose.onNodeWithText("16.4 ft").assertExists()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("98.4 ft"))
+        compose.onNodeWithText("98.4 ft").assertExists()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("110.2 tons"))
+        compose.onNodeWithText("110.2 tons").assertExists()
+
+        // Editing Weight at the imperial ceiling also stays within the advertised range and saves.
+        compose.onNodeWithText("Weight").performClick()
+        compose.onNodeWithText("In short tons (0.2–110.2). Leave blank to clear.").assertExists()
+        compose.onNodeWithText("110.2").assertExists()
+        compose.onNode(hasSetTextAction()).performTextReplacement("110.1")
+        compose.onNode(hasSetTextAction()).performTextReplacement("110.2")
+        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("In short tons (0.2–110.2). Leave blank to clear.").assertDoesNotExist()
+        assertEquals(99.971758348, current.weightTonnes ?: 0.0, 0.001)
+    }
+
+    @Test
     @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
     fun fuelDialogPhoneLight() {
         compose.setContent {

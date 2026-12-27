@@ -220,6 +220,17 @@ class DirectionsTextsTest {
         assertEquals("Checked for 11.4 ft", routeVehicleSummary(VehicleProfile(heightMeters = 3.45), DistanceUnit.MilesYards))
         assertEquals("Checked for 3.44 t", routeVehicleSummary(VehicleProfile(weightTonnes = 3.44), DistanceUnit.Kilometres))
         assertEquals("Checked for 3.8 tons", routeVehicleSummary(VehicleProfile(weightTonnes = 3.4), DistanceUnit.MilesFeet))
+        val maxSizes =
+            VehicleProfile(
+                heightMeters = 10.0,
+                widthMeters = 5.0,
+                lengthMeters = 30.0,
+                weightTonnes = 100.0,
+            )
+        assertEquals(
+            "Checked for 32.8 ft · 16.4 ft wide · 98.4 ft long · 110.2 tons",
+            routeVehicleSummary(maxSizes, DistanceUnit.MilesFeet),
+        )
 
         val full =
             VehicleProfile(

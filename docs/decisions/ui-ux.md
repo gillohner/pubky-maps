@@ -19,6 +19,7 @@ Maps, CoMaps and OsmAnd handle the same screen.
 - 2026-12-15 **A page that lists one kind of thing (the regions, a list's servers, the apps, a collection's places) has no icons, or that kind's icon on every row; only Settings' own rows, each a different topic, have one each.** The region rows were built at 16 dp without icons, and an icon that repeats on every row tells nothing.
 - 2026-12-15 **The signed-in Account row's avatar is 40 dp, Material's large list icon, so its text starts at 72 dp; the Account page keeps 48 dp at its top.** The row lines up with the others' 56 dp text start as closely as an avatar allows.
 - 2026-12-15 **Open-source licences keep AboutLibraries' rows and its licence badges, tinted by the licence's kind.** The tint tells licence kinds apart across 400 rows, which one badge colour would not; the page's bar is the settings pages' bar.
+- 2026-12-27 **Valid `VehicleProfile` dimensions rounded upward for display or dialog prefill (`roundDisplayUp`) are capped at the inward edit-range ceiling (`displayRangeBounds(dimension, unit).second`).** Without that cap, canonical maximums (such as 10 m or 100 t) rounded up to `32.9 ft` / `16.5 ft` / `98.5 ft` / `110.3 tons` in imperial units and exceeded the dialog's own accepted range (`32.8 ft` / `16.4 ft` / `98.4 ft` / `110.2 tons`), so editing a prefilled maximum failed validation.
 
 ## Sheets and pages
 
