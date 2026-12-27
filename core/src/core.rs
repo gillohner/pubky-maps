@@ -1528,13 +1528,16 @@ impl PubkyMapsCore {
 
     /// Edits one of the user's public `note` or `image` place posts (`uri` or `/pub/social/v1/posts/<id>`):
     /// reads the newest version from the homeserver, uploads any `add_photos` files first, writes a
-    /// new version when anything changed, and returns the updated post.
+    /// new version when anything changed, and returns the updated post. When `base_attachments` is
+    /// given alongside `keep_attachments`, any attachment added concurrently on the homeserver since
+    /// that base snapshot is preserved.
     pub async fn edit_post(
         &self,
         uri: String,
         text: String,
         keep_attachments: Option<Vec<PhotoAttachment>>,
         add_photos: Vec<NewPhoto>,
+        base_attachments: Option<Vec<String>>,
     ) -> Result<ScannedPost, CoreError> {
         let inner = Arc::clone(&self.inner);
         self.run(async move {
@@ -1578,18 +1581,12 @@ impl PubkyMapsCore {
                 });
                 prepared.push((file, bytes));
             }
-            let next_attachments = match (keep_attachments, added_attachments.is_empty()) {
-                (None, true) => None,
-                (None, false) => {
-                    let mut combined = objects::post_attachments_of(&head_json);
-                    combined.extend(added_attachments);
-                    Some(combined)
-                }
-                (Some(mut kept), _) => {
-                    kept.extend(added_attachments);
-                    Some(kept)
-                }
-            };
+            let next_attachments = objects::merge_post_attachments(
+                objects::post_attachments_of(&head_json),
+                keep_attachments,
+                added_attachments,
+                base_attachments,
+            );
             let (edit_id, json) = match objects::edit_place_post(
                 author.clone(),
                 post_id.clone(),

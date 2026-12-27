@@ -1,10 +1,13 @@
 package to.pubky.maps.android
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -266,7 +270,7 @@ class EditPostPageTest {
                 MyPostsScreen(
                     state = youUiState(account, own, placeLabel = { own.names[it] ?: it }),
                     onBack = {},
-                    onEditPost = {},
+                    onEditPost = { _, _ -> },
                     onDeletePost = {},
                 )
             }
@@ -315,5 +319,71 @@ class EditPostPageTest {
 
         compose.onNodeWithText("Save").assertIsEnabled().performClick()
         assertEquals(listOf(EditPostAttachment(file2, "Kept second")), saved?.keptAttachments)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun savingStateDisablesControlsAndPhotoLocationsSettingIsForwarded() {
+        var chooseKeepLocation: Boolean? = null
+        var takeKeepLocation: Boolean? = null
+        var saving by mutableStateOf(false)
+        val photoInput =
+            PhotoInput(
+                rememberLaunchers = { _ ->
+                    PhotoLaunchers(
+                        choose = { keepLocation, _ -> chooseKeepLocation = keepLocation },
+                        take = { keepLocation -> takeKeepLocation = keepLocation },
+                    )
+                },
+            )
+        var saveCalls = 0
+        val snackbars = SnackbarHostState()
+        compose.setContent {
+            CompositionLocalProvider(LocalRemoteImage provides fakeImages) {
+                PubkyMapsTheme {
+                    EditPostPage(
+                        item = photoItem(caption = "Original", attachments = listOf(file1, file2)),
+                        nexusServers = emptyList(),
+                        onSave = { saveCalls++ },
+                        onClose = {},
+                        photos = photoInput,
+                        maxPhotoAttachments = 4,
+                        saving = saving,
+                        snackbars = snackbars,
+                        photoLocationsPublic = true,
+                    )
+                }
+            }
+        }
+
+        // Photo locations setting is forwarded to picker and camera launchers.
+        compose.onNodeWithText("Add photos").performClick()
+        compose.onNodeWithText("Choose photos").performClick()
+        assertEquals(true, chooseKeepLocation)
+        compose.onNodeWithText("Add photos").performClick()
+        compose.onNodeWithText("Take a photo").performClick()
+        assertEquals(true, takeKeepLocation)
+
+        // Making an edit enables Save; entering saving disables Save, Close, text field, and photo controls.
+        compose.onNode(hasSetTextAction()).performTextReplacement("Updated caption")
+        compose.onNodeWithText("Save").assertIsEnabled()
+
+        compose.runOnUiThread { saving = true }
+        compose.waitForIdle()
+        val barBottom = compose.onNodeWithText("Edit post").getBoundsInRoot().bottom
+        val progressBounds =
+            compose
+                .onNode(
+                    SemanticsMatcher("indeterminate progress") {
+                        it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) == ProgressBarRangeInfo.Indeterminate
+                    },
+                ).assertIsDisplayed()
+                .getBoundsInRoot()
+        assertTrue("expected progress bar below top bar ($barBottom), got $progressBounds", progressBounds.top >= barBottom - 0.5.dp)
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Close").assertIsNotEnabled()
+        compose.onNodeWithText("Updated caption").assertIsNotEnabled()
+        compose.onNodeWithText("Add photos").assertIsNotEnabled()
+        assertEquals(0, saveCalls)
     }
 }

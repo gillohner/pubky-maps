@@ -50,10 +50,15 @@ Sections appear in this order:
    public place posts and photo posts carry **Post options** (`⋮`) with **Edit** (opening **Edit
    post** to revise text or captions, edit/add/remove photos and their alt text up to the
    homeserver limit while keeping the last photo of an image post, and ask before discarding
-   unsaved changes) and **Delete** (asking `"Delete this post?"` before removing every version under
-   `/pub/social/v1/posts/<id>/` while leaving shared `/pub/social/v1/files/` media intact). Both
-   edits and deletes queue through the outbox when offline, update **You**, **Posts** and the
-   place page right away with `Not sent yet` until confirmed, and hide stale Nexus copies. When
+   unsaved changes; when saving photos fails on the phone, the editor stays open with your draft and
+   shows why). When another app edited the same post since your last scan, your saved text or
+   caption and kept or removed photos win for those fields, while `parent`, `embed`, `lock`, unknown
+   fields, kept attachment metadata, and photos added concurrently by the other app are preserved
+   from the newest version on the homeserver. **Delete** asks `"Delete this post?"` before removing
+   every version under `/pub/social/v1/posts/<id>/` while leaving shared `/pub/social/v1/files/`
+   media intact. Both edits and deletes queue through the outbox when offline, update **You**,
+   **Posts** and the place page right away with `Not sent yet` until confirmed, and hide stale
+   Nexus copies. When
    signed out it reads **Posts (`0`)**; when signed in, the count appears once the homeserver scan
    runs; each preview row shows the place name, date, text and a photo thumbnail. **All posts**
    (or **See all `N` posts** past 3) opens **Posts** (re-scanning on open only when the earlier

@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -25,9 +27,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -86,6 +92,7 @@ data class EditPostSubmission(
     val text: String,
     val keptAttachments: List<EditPostAttachment>?,
     val addedPhotos: List<ComposerPhoto>,
+    val baseAttachments: List<String>? = if (keptAttachments != null) item.photoAttachments else null,
 )
 
 private data class KeptPhotoItem(
@@ -123,19 +130,24 @@ fun EditPostPage(
     onClose: () -> Unit,
     photos: PhotoInput? = null,
     maxPhotoAttachments: Int? = null,
+    saving: Boolean = false,
+    snackbars: SnackbarHostState? = null,
+    photoLocationsPublic: Boolean = false,
 ) {
     val postKey = item.uri ?: "${item.place}:${item.at}"
-    val originalText = remember(postKey, item.editableText) { frozenTrim(item.editableText) }
-    val originalAttachments =
-        remember(postKey, item.photoAttachments, item.attachmentAlts) {
-            item.photoAttachments.mapIndexed { index, uri ->
-                EditPostAttachment(fileUri = uri, alt = item.attachmentAlts.getOrNull(index))
-            }
-        }
+    val originalText = rememberSaveable(postKey) { frozenTrim(item.editableText) }
     val originalItems =
-        remember(postKey, originalAttachments) {
-            originalAttachments.mapIndexed { index, att -> KeptPhotoItem(index, att) }
-        }
+        rememberSaveable(postKey, stateSaver = KeptAttachmentsSaver) {
+            mutableStateOf(
+                item.photoAttachments.mapIndexed { index, uri ->
+                    KeptPhotoItem(
+                        index,
+                        EditPostAttachment(fileUri = uri, alt = item.attachmentAlts.getOrNull(index)),
+                    )
+                },
+            )
+        }.value
+    val originalAttachments = remember(originalItems) { originalItems.map { it.attachment } }
     val localFileByUri =
         remember(postKey, item.localFiles, item.photoAttachments, item.photoFiles) {
             item.localFiles.ifEmpty {
@@ -196,6 +208,7 @@ fun EditPostPage(
             }
         }
 
+    val busy = preparing || saving
     val totalPhotos = keptAttachments.size + addedPhotos.size
     val textLen = postLength(text)
     val textValid = if (item.photo) textLen <= POST_MAX else textLen in 1..POST_MAX
@@ -208,10 +221,11 @@ fun EditPostPage(
             addedPhotos.isNotEmpty() ||
             keptAttachments.map { it.fileUri } != originalAttachments.map { it.fileUri } ||
             keptAttachments.map { photoAlt(it.alt) } != originalAttachments.map { photoAlt(it.alt) }
-    val canSave = !preparing && textValid && photosValid && altsValid && hasChanges
+    val canSave = !busy && textValid && photosValid && altsValid && hasChanges
 
     fun handleBack() {
         when {
+            saving -> return
             editingAltKey != null -> editingAltKey = null
             hasChanges -> confirmDiscard = true
             else -> onClose()
@@ -251,12 +265,13 @@ fun EditPostPage(
     }
 
     Scaffold(
+        snackbarHost = { snackbars?.let { SnackbarHost(it) } },
         topBar = {
             PageBar(
                 maxWidth = PageWidth,
                 title = { PageBarTitle("Edit post", modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
-                    IconButton(onClick = ::handleBack) {
+                    IconButton(onClick = ::handleBack, enabled = !saving) {
                         Icon(AppIcons.Close, contentDescription = "Close")
                     }
                 },
@@ -281,6 +296,7 @@ fun EditPostPage(
                                             text = frozenTrim(text),
                                             keptAttachments = if (item.photo) keptAttachments else null,
                                             addedPhotos = if (item.photo) addedPhotos else emptyList(),
+                                            baseAttachments = if (item.photo) originalAttachments.map { it.fileUri } else null,
                                         ),
                                     )
                                 }
@@ -295,213 +311,225 @@ fun EditPostPage(
         },
     ) { barsPadding ->
         PageColumnBox(barsPadding) { columnPadding ->
+            val layoutDirection = LocalLayoutDirection.current
             Column(
-                verticalArrangement = Arrangement.spacedBy(Space.md),
                 modifier =
                     Modifier
                         .widthIn(max = PageWidth)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(columnPadding)
-                        .padding(horizontal = Space.lg, vertical = Space.md)
-                        .imePadding(),
+                        .padding(top = columnPadding.calculateTopPadding()),
             ) {
-                Text(
-                    item.placeName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val showTextCount = textLen >= POST_MAX - POST_COUNT_FROM
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    enabled = !preparing,
-                    label = { Text(if (item.photo) "Caption (optional)" else "Post") },
-                    placeholder = { Text(if (item.photo) "Add a caption" else "Share your experience") },
-                    supportingText = if (showTextCount) ({ Text(countText(textLen, POST_MAX)) }) else null,
-                    isError = textLen > POST_MAX,
-                    minLines = 3,
-                    maxLines = 8,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (item.photo) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                        itemsIndexed(keptItems, key = { _, entry -> "kept:${entry.id}" }) { index, entry ->
-                            val att = entry.attachment
-                            val altKey = "kept:${entry.id}"
-                            val localPath = localFileByUri[att.fileUri]
-                            Box(
-                                Modifier
-                                    .size(EditThumbnailSize)
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .background(MapSurfaces.skeleton),
-                            ) {
-                                PostPhotoTile(
-                                    localUrl = localPath?.let { "file://$it" },
-                                    attachment = if (localPath == null) att.fileUri else null,
-                                    nexusServers = nexusServers,
-                                    size = EditThumbnailSize,
-                                    onOpenLink = null,
-                                    contentDescription = att.alt?.ifBlank { null } ?: "Photo ${index + 1}",
-                                )
-                                if (totalPhotos > 1) {
-                                    ThumbnailRemoveBadge(
-                                        index = index,
-                                        enabled = !preparing,
-                                        onRemove = {
-                                            if (editingAltKey == altKey) editingAltKey = null
-                                            keptItems = keptItems.filterNot { it.id == entry.id }
-                                            photoError = null
-                                        },
-                                        modifier = Modifier.align(Alignment.TopEnd),
-                                    )
-                                }
-                                ThumbnailAltBadge(
-                                    index = index,
-                                    alt = att.alt.orEmpty(),
-                                    enabled = !preparing,
-                                    altEditing = editingAltKey == altKey,
-                                    onToggleAlt = { editingAltKey = if (editingAltKey == altKey) null else altKey },
-                                    modifier = Modifier.align(Alignment.BottomStart),
-                                )
-                            }
-                        }
-                        itemsIndexed(addedPhotos, key = { _, added -> "added:${added.id}" }) { offset, added ->
-                            val displayIndex = keptAttachments.size + offset
-                            val altKey = "added:${added.id}"
-                            Box(
-                                Modifier
-                                    .size(EditThumbnailSize)
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .background(MapSurfaces.skeleton),
-                            ) {
-                                AsyncImage(
-                                    model = added.photo.bytes,
-                                    contentDescription = added.alt.ifBlank { "Photo ${displayIndex + 1}" },
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                                if (totalPhotos > 1) {
-                                    ThumbnailRemoveBadge(
-                                        index = displayIndex,
-                                        enabled = !preparing,
-                                        onRemove = {
-                                            if (editingAltKey == altKey) editingAltKey = null
-                                            addedPhotos = addedPhotos.filterNot { it.id == added.id }
-                                            photoError = null
-                                        },
-                                        modifier = Modifier.align(Alignment.TopEnd),
-                                    )
-                                }
-                                ThumbnailAltBadge(
-                                    index = displayIndex,
-                                    alt = added.alt,
-                                    enabled = !preparing,
-                                    altEditing = editingAltKey == altKey,
-                                    onToggleAlt = { editingAltKey = if (editingAltKey == altKey) null else altKey },
-                                    modifier = Modifier.align(Alignment.BottomStart),
-                                )
-                            }
-                        }
-                        if (preparing) {
-                            item(key = "preparing") {
+                if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(Space.md),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(
+                                start = columnPadding.calculateStartPadding(layoutDirection),
+                                end = columnPadding.calculateEndPadding(layoutDirection),
+                                bottom = columnPadding.calculateBottomPadding(),
+                            ).padding(horizontal = Space.lg, vertical = Space.md)
+                            .imePadding(),
+                ) {
+                    Text(
+                        item.placeName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val showTextCount = textLen >= POST_MAX - POST_COUNT_FROM
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        enabled = !busy,
+                        label = { Text(if (item.photo) "Caption (optional)" else "Post") },
+                        placeholder = { Text(if (item.photo) "Add a caption" else "Share your experience") },
+                        supportingText = if (showTextCount) ({ Text(countText(textLen, POST_MAX)) }) else null,
+                        isError = textLen > POST_MAX,
+                        minLines = 3,
+                        maxLines = 8,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (item.photo) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                            itemsIndexed(keptItems, key = { _, entry -> "kept:${entry.id}" }) { index, entry ->
+                                val att = entry.attachment
+                                val altKey = "kept:${entry.id}"
+                                val localPath = localFileByUri[att.fileUri]
                                 Box(
                                     Modifier
                                         .size(EditThumbnailSize)
                                         .clip(MaterialTheme.shapes.medium)
                                         .background(MapSurfaces.skeleton),
-                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    CircularProgressIndicator()
+                                    PostPhotoTile(
+                                        localUrl = localPath?.let { "file://$it" },
+                                        attachment = if (localPath == null) att.fileUri else null,
+                                        nexusServers = nexusServers,
+                                        size = EditThumbnailSize,
+                                        onOpenLink = null,
+                                        contentDescription = att.alt?.ifBlank { null } ?: "Photo ${index + 1}",
+                                    )
+                                    if (totalPhotos > 1) {
+                                        ThumbnailRemoveBadge(
+                                            index = index,
+                                            enabled = !busy,
+                                            onRemove = {
+                                                if (editingAltKey == altKey) editingAltKey = null
+                                                keptItems = keptItems.filterNot { it.id == entry.id }
+                                                photoError = null
+                                            },
+                                            modifier = Modifier.align(Alignment.TopEnd),
+                                        )
+                                    }
+                                    ThumbnailAltBadge(
+                                        index = index,
+                                        alt = att.alt.orEmpty(),
+                                        enabled = !busy,
+                                        altEditing = editingAltKey == altKey,
+                                        onToggleAlt = { editingAltKey = if (editingAltKey == altKey) null else altKey },
+                                        modifier = Modifier.align(Alignment.BottomStart),
+                                    )
+                                }
+                            }
+                            itemsIndexed(addedPhotos, key = { _, added -> "added:${added.id}" }) { offset, added ->
+                                val displayIndex = keptAttachments.size + offset
+                                val altKey = "added:${added.id}"
+                                Box(
+                                    Modifier
+                                        .size(EditThumbnailSize)
+                                        .clip(MaterialTheme.shapes.medium)
+                                        .background(MapSurfaces.skeleton),
+                                ) {
+                                    AsyncImage(
+                                        model = added.photo.bytes,
+                                        contentDescription = added.alt.ifBlank { "Photo ${displayIndex + 1}" },
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    if (totalPhotos > 1) {
+                                        ThumbnailRemoveBadge(
+                                            index = displayIndex,
+                                            enabled = !busy,
+                                            onRemove = {
+                                                if (editingAltKey == altKey) editingAltKey = null
+                                                addedPhotos = addedPhotos.filterNot { it.id == added.id }
+                                                photoError = null
+                                            },
+                                            modifier = Modifier.align(Alignment.TopEnd),
+                                        )
+                                    }
+                                    ThumbnailAltBadge(
+                                        index = displayIndex,
+                                        alt = added.alt,
+                                        enabled = !busy,
+                                        altEditing = editingAltKey == altKey,
+                                        onToggleAlt = { editingAltKey = if (editingAltKey == altKey) null else altKey },
+                                        modifier = Modifier.align(Alignment.BottomStart),
+                                    )
+                                }
+                            }
+                            if (preparing) {
+                                item(key = "preparing") {
+                                    Box(
+                                        Modifier
+                                            .size(EditThumbnailSize)
+                                            .clip(MaterialTheme.shapes.medium)
+                                            .background(MapSurfaces.skeleton),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator()
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    val activeKeptIndex =
-                        editingAltKey
-                            ?.removePrefix("kept:")
-                            ?.takeIf { editingAltKey?.startsWith("kept:") == true }
-                            ?.toIntOrNull()
-                            ?.let { targetId -> keptItems.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } }
-                            ?: keptItems.indexOfFirst { altLength(it.attachment.alt.orEmpty()) > ALT_MAX }.takeIf { it >= 0 }
-                    val activeAddedIndex =
-                        if (activeKeptIndex == null) {
-                            val id =
-                                editingAltKey
-                                    ?.removePrefix("added:")
-                                    ?.takeIf { editingAltKey?.startsWith("added:") == true }
-                                    ?.toIntOrNull()
-                            id?.let { targetId -> addedPhotos.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } }
-                                ?: addedPhotos.indexOfFirst { altLength(it.alt) > ALT_MAX }.takeIf { it >= 0 }
-                        } else {
-                            null
-                        }
-                    if (activeKeptIndex != null) {
-                        val entry = keptItems[activeKeptIndex]
-                        val att = entry.attachment
-                        PostAltField(
-                            photoNumber = activeKeptIndex + 1,
-                            alt = att.alt.orEmpty(),
-                            enabled = !preparing,
-                            onAltChange = { updatedAlt ->
-                                keptItems =
-                                    keptItems.map { existing ->
-                                        if (existing.id == entry.id) {
-                                            existing.copy(attachment = existing.attachment.copy(alt = updatedAlt))
-                                        } else {
-                                            existing
+                        val activeKeptIndex =
+                            editingAltKey
+                                ?.removePrefix("kept:")
+                                ?.takeIf { editingAltKey?.startsWith("kept:") == true }
+                                ?.toIntOrNull()
+                                ?.let { targetId -> keptItems.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } }
+                                ?: keptItems.indexOfFirst { altLength(it.attachment.alt.orEmpty()) > ALT_MAX }.takeIf { it >= 0 }
+                        val activeAddedIndex =
+                            if (activeKeptIndex == null) {
+                                val id =
+                                    editingAltKey
+                                        ?.removePrefix("added:")
+                                        ?.takeIf { editingAltKey?.startsWith("added:") == true }
+                                        ?.toIntOrNull()
+                                id?.let { targetId -> addedPhotos.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } }
+                                    ?: addedPhotos.indexOfFirst { altLength(it.alt) > ALT_MAX }.takeIf { it >= 0 }
+                            } else {
+                                null
+                            }
+                        if (activeKeptIndex != null) {
+                            val entry = keptItems[activeKeptIndex]
+                            val att = entry.attachment
+                            PostAltField(
+                                photoNumber = activeKeptIndex + 1,
+                                alt = att.alt.orEmpty(),
+                                enabled = !busy,
+                                onAltChange = { updatedAlt ->
+                                    keptItems =
+                                        keptItems.map { existing ->
+                                            if (existing.id == entry.id) {
+                                                existing.copy(attachment = existing.attachment.copy(alt = updatedAlt))
+                                            } else {
+                                                existing
+                                            }
                                         }
-                                    }
-                            },
-                            onDone = { editingAltKey = null },
-                            modifier = Modifier.focusRequester(altFocus).bringIntoViewRequester(altBringIntoView),
-                        )
-                    } else if (activeAddedIndex != null) {
-                        val added = addedPhotos[activeAddedIndex]
-                        PostAltField(
-                            photoNumber = keptAttachments.size + activeAddedIndex + 1,
-                            alt = added.alt,
-                            enabled = !preparing,
-                            onAltChange = { updatedAlt ->
-                                addedPhotos =
-                                    addedPhotos.map { existing ->
-                                        if (existing.id == added.id) existing.copy(alt = updatedAlt) else existing
-                                    }
-                            },
-                            onDone = { editingAltKey = null },
-                            modifier = Modifier.focusRequester(altFocus).bringIntoViewRequester(altBringIntoView),
-                        )
-                    }
+                                },
+                                onDone = { editingAltKey = null },
+                                modifier = Modifier.focusRequester(altFocus).bringIntoViewRequester(altBringIntoView),
+                            )
+                        } else if (activeAddedIndex != null) {
+                            val added = addedPhotos[activeAddedIndex]
+                            PostAltField(
+                                photoNumber = keptAttachments.size + activeAddedIndex + 1,
+                                alt = added.alt,
+                                enabled = !busy,
+                                onAltChange = { updatedAlt ->
+                                    addedPhotos =
+                                        addedPhotos.map { existing ->
+                                            if (existing.id == added.id) existing.copy(alt = updatedAlt) else existing
+                                        }
+                                },
+                                onDone = { editingAltKey = null },
+                                modifier = Modifier.focusRequester(altFocus).bringIntoViewRequester(altBringIntoView),
+                            )
+                        }
 
-                    if (totalPhotos == 1) {
-                        Text(
-                            "A photo post needs at least one photo.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    photoError?.let { error ->
-                        Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    if (launchers != null) {
-                        val atLimit = maxPhotoAttachments != null && totalPhotos >= maxPhotoAttachments
-                        AddPhotosButton(
-                            enabled = !preparing && !atLimit,
-                            onChoose = {
-                                val remaining = maxPhotoAttachments?.let { (it - totalPhotos).coerceAtLeast(0) }
-                                launchers.choose(false, remaining)
-                            },
-                            onTake = launchers.take?.let { take -> { take(false) } },
-                        )
-                        if (atLimit) {
+                        if (totalPhotos == 1) {
                             Text(
-                                "Up to $maxPhotoAttachments photos per post.",
+                                "A photo post needs at least one photo.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        photoError?.let { error ->
+                            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (launchers != null) {
+                            val atLimit = maxPhotoAttachments != null && totalPhotos >= maxPhotoAttachments
+                            AddPhotosButton(
+                                enabled = !busy && !atLimit,
+                                onChoose = {
+                                    val remaining = maxPhotoAttachments?.let { (it - totalPhotos).coerceAtLeast(0) }
+                                    launchers.choose(photoLocationsPublic, remaining)
+                                },
+                                onTake = launchers.take?.let { take -> { take(photoLocationsPublic) } },
+                            )
+                            if (atLimit) {
+                                Text(
+                                    "Up to $maxPhotoAttachments photos per post.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

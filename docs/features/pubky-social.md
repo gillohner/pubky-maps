@@ -426,9 +426,11 @@ The same job sends waiting [map notes](map-notes.md#waiting-notes).
 
 - Your own data (Profile name, Tags, Bookmarks, collections, and public place posts, photos and per-photo
   alt text) and the outbox of writes are cached in SQLite (SQLDelight, `account-cache.db`) and
-  deleted at sign-out. Editing a place post writes a new version in its post folder; deleting a
-  post removes every version in its `/pub/social/v1/posts/<id>/` folder without deleting shared
-  files under `/pub/social/v1/files/`.
+  deleted at sign-out. Editing a place post writes a new version in its post folder on top of the
+  newest version on the homeserver (last edit wins for text and kept or removed photos while
+  keeping `parent`, `embed`, `lock`, unknown fields, kept attachment metadata, and photos added
+  concurrently by another app since the last scan); deleting a post removes every version in its
+  `/pub/social/v1/posts/<id>/` folder without deleting shared files under `/pub/social/v1/files/`.
 - What is kept on the phone only has its own database (`phone-data.db`), which sign-out keeps.
 
 See [Architecture](../architecture.md#data-on-the-phone).

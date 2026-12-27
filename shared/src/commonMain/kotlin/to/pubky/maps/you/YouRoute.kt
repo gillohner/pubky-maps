@@ -13,6 +13,8 @@ import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.routes.SavedRoutesController
 import to.pubky.maps.routes.SavedRoutesState
 import to.pubky.maps.typed.TypedIndexState
@@ -101,6 +103,7 @@ fun YouRoute(
         onDeletePost = postDeleteHandler(controller),
         photos = writes?.photos,
         maxPhotoAttachments = maxPhotoAttachments,
+        photoLocationsPublic = settings?.storage(DataKind.PhotoLocations) == StorageChoice.Public,
         writeMessages = controller?.messages ?: emptyFlow(),
         routeMessages = savedRoutes?.screenMessages ?: emptyFlow(),
         updateReady = updateReady,
@@ -127,9 +130,9 @@ internal fun rememberMaxPhotoAttachments(controller: WriteController?): Int? {
     return maxPhotoAttachments
 }
 
-internal fun postEditHandler(controller: WriteController?): ((EditPostSubmission) -> Unit)? =
+internal fun postEditHandler(controller: WriteController?): ((EditPostSubmission, (Boolean) -> Unit) -> Unit)? =
     controller?.let { c ->
-        { submission ->
+        { submission, onQueued ->
             val raw = submission.item.rawPost
             if (raw != null) {
                 c.editPost(
@@ -138,7 +141,11 @@ internal fun postEditHandler(controller: WriteController?): ((EditPostSubmission
                     newText = submission.text,
                     keptAttachments = submission.keptAttachments,
                     addedPhotos = submission.addedPhotos,
+                    baseAttachments = submission.baseAttachments,
+                    onQueued = onQueued,
                 )
+            } else {
+                onQueued(false)
             }
         }
     }

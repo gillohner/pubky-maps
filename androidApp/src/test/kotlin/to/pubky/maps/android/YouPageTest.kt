@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -66,6 +67,8 @@ import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.OwnTag
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.PaidHow
+import to.pubky.maps.write.PhotoInput
+import to.pubky.maps.write.PhotoLaunchers
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
@@ -817,7 +820,10 @@ class YouPageTest {
                         ),
                     onBack = {},
                     onOpenSettings = {},
-                    onEditPost = { edited += it },
+                    onEditPost = { submission, onQueued ->
+                        edited += submission
+                        onQueued(true)
+                    },
                     onDeletePost = { deleted += it },
                 )
             }
@@ -827,11 +833,7 @@ class YouPageTest {
         compose.onNodeWithContentDescription("Post options").performClick()
         compose.onNodeWithText("Edit").performClick()
         compose.onNodeWithText("Edit post").assertIsDisplayed()
-        compose
-            .onNode(
-                androidx.compose.ui.test
-                    .hasSetTextAction(),
-            ).performTextReplacement("Warm croissant and coffee")
+        compose.onNode(hasSetTextAction()).performTextReplacement("Warm croissant and coffee")
         compose.onNodeWithText("Save").assertIsEnabled().performClick()
         assertEquals(1, edited.size)
         assertEquals("Warm croissant and coffee", edited.single().text)
@@ -841,5 +843,85 @@ class YouPageTest {
         compose.onNodeWithText("Delete this post?").assertIsDisplayed()
         compose.onNodeWithText("Delete").performClick()
         assertEquals(listOf(postUri), deleted.map { it.uri })
+    }
+
+    @Test
+    fun editPostOnYouStaysOpenAndBusyUntilQueuedResultAndForwardsPhotoLocation() {
+        val postUri = "pubky://$pk/pub/social/v1/posts/p2"
+        val photoUri = "pubky://$pk/pub/social/v1/files/001.jpg"
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                posts =
+                    listOf(
+                        OwnPost(
+                            cafe,
+                            "Original caption",
+                            at = 200L,
+                            uri = postUri,
+                            attachments = listOf(photoUri),
+                            kind = "image",
+                        ),
+                    ),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        var pendingCallback: ((Boolean) -> Unit)? = null
+        var chooseKeepLocation: Boolean? = null
+        val photos =
+            PhotoInput(
+                rememberLaunchers = { _ ->
+                    PhotoLaunchers(choose = { keepLocation, _ -> chooseKeepLocation = keepLocation }, take = null)
+                },
+            )
+        var saveCount = 0
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedIn(user, cached, Connection.Online),
+                            own = own,
+                            placeLabel = { accountPlaceLabel(it, own.names) { s -> s } },
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onEditPost = { _, onQueued ->
+                        saveCount++
+                        pendingCallback = onQueued
+                    },
+                    onDeletePost = {},
+                    photos = photos,
+                    photoLocationsPublic = true,
+                )
+            }
+        }
+
+        scrollTo("Posts (1)")
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Edit").performClick()
+        compose.onNodeWithText("Edit post").assertIsDisplayed()
+        compose.onNodeWithText("Add photos").performClick()
+        assertEquals(true, chooseKeepLocation)
+
+        compose.onNode(hasSetTextAction()).performTextReplacement("Kept draft")
+        compose.onNodeWithText("Save").performClick()
+        assertEquals(1, saveCount)
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+
+        // Failure keeps EditPostPage open with the draft and restores Save.
+        compose.runOnUiThread { pendingCallback?.invoke(false) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Edit post").assertIsDisplayed()
+        compose.onNodeWithText("Kept draft").assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        assertEquals(2, saveCount)
+
+        // Success closes EditPostPage.
+        compose.runOnUiThread { pendingCallback?.invoke(true) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Edit post").assertCountEquals(0)
     }
 }

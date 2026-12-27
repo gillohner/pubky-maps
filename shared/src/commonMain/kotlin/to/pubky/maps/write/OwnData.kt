@@ -625,17 +625,43 @@ private fun MutableMap<String, OwnPost>.applyEditPost(
 ) {
     val existing = this[op.postUri]
     val addedAttachments = op.addUploads.map { "pubky://$viewer${it.filePath}" }
+    val existingAttachments = existing?.attachments.orEmpty()
+    val existingAlts = existing?.attachmentAlts.orEmpty()
+    val concurrentExtras =
+        if (op.keepAttachments != null && op.baseAttachments != null) {
+            val baseSet = op.baseAttachments.toSet()
+            val keepSet = op.keepAttachments.toSet()
+            val addedSet = addedAttachments.toSet()
+            existingAttachments.mapIndexedNotNull { index, uri ->
+                if (uri !in baseSet && uri !in keepSet && uri !in addedSet) {
+                    uri to existingAlts.getOrNull(index)
+                } else {
+                    null
+                }
+            }
+        } else {
+            emptyList()
+        }
     val attachments =
         when {
-            op.keepAttachments != null -> op.keepAttachments + addedAttachments
-            addedAttachments.isNotEmpty() -> existing?.attachments.orEmpty() + addedAttachments
-            else -> existing?.attachments.orEmpty()
+            op.keepAttachments != null -> op.keepAttachments + concurrentExtras.map { it.first } + addedAttachments
+            addedAttachments.isNotEmpty() -> existingAttachments + addedAttachments.filterNot { it in existingAttachments }
+            else -> existingAttachments
         }
     val alts =
         when {
-            op.keepAttachments != null -> op.keepAttachmentAlts + op.addAttachmentAlts
-            addedAttachments.isNotEmpty() -> existing?.attachmentAlts.orEmpty() + op.addAttachmentAlts
-            else -> existing?.attachmentAlts.orEmpty()
+            op.keepAttachments != null -> {
+                op.keepAttachmentAlts + concurrentExtras.map { it.second } + op.addAttachmentAlts
+            }
+
+            addedAttachments.isNotEmpty() -> {
+                val newIndices = addedAttachments.indices.filter { index -> addedAttachments[index] !in existingAttachments }
+                existingAlts + newIndices.map { op.addAttachmentAlts.getOrNull(it) }
+            }
+
+            else -> {
+                existingAlts
+            }
         }
     val existingLocalFiles =
         existing
@@ -646,7 +672,8 @@ private fun MutableMap<String, OwnPost>.applyEditPost(
             }.orEmpty()
     val keptLocalFiles =
         if (op.keepAttachments != null) {
-            existingLocalFiles.filterKeys { it in op.keepAttachments }
+            val keptSet = op.keepAttachments.toSet() + concurrentExtras.map { it.first }
+            existingLocalFiles.filterKeys { it in keptSet }
         } else {
             existingLocalFiles
         }

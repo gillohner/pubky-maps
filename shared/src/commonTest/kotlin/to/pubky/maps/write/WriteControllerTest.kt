@@ -95,13 +95,14 @@ class WriteControllerTest {
     private fun TestScope.controller(
         writeStore: WriteStore = store,
         pubkyWrites: PubkyWrites = writes,
+        outboxFiles: OutboxFiles = files,
     ): WriteController {
         val controller =
             WriteController(
                 writes = { pubkyWrites },
                 store = writeStore,
                 phone = phone,
-                files = files,
+                files = outboxFiles,
                 account = account,
                 updateAccount = { change ->
                     (account.value as? AccountState.SignedIn)?.let { account.value = it.copy(cached = change(it.cached)) }
@@ -4778,6 +4779,7 @@ class WriteControllerTest {
                         text: String,
                         keepAttachments: List<EditPostAttachment>?,
                         addPhotos: List<PhotoAttachmentInput>,
+                        baseAttachments: List<String>?,
                     ): CachedOwnPost = throw CoreFailure.Other("Post content invalid")
                 }
 
@@ -4799,6 +4801,359 @@ class WriteControllerTest {
             assertFalse(restored.pending)
             assertTrue(store.outbox.isEmpty())
             assertTrue(messages.any { "Post content invalid" in it }, "messages: $messages")
+        }
+
+    @Test
+    fun editPostCallsOnQueuedFalseWithMessageWhenPhotoFileStoreThrowsOrValidationFails() =
+        runTest {
+            val postUri = "pubky://$ME/pub/social/v1/posts/I1"
+            val oldFile = "pubky://$ME/pub/social/v1/files/old.jpg"
+            val noteUri = "pubky://$ME/pub/social/v1/posts/N1"
+            val initialPhoto = CachedOwnPost(postUri, OSM, "image", "Original caption", 100L, listOf(oldFile))
+            val initialNote = CachedOwnPost(noteUri, OSM, "note", "Original note", 90L, emptyList())
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), posts = listOf(initialPhoto, initialNote)),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+
+            val failingFiles =
+                object : OutboxFiles {
+                    override fun write(bytes: ByteArray): String = throw IllegalStateException("disk full")
+
+                    override fun read(path: String): ByteArray? = null
+
+                    override fun delete(path: String) {}
+
+                    override fun deleteAllBut(keep: Set<String>) {}
+                }
+            signedIn(connection = Connection.Online)
+            val writer = controller(outboxFiles = failingFiles)
+            messages.clear()
+
+            val photoPost =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+            val notePost =
+                writer.own.value.posts
+                    .single { it.uri == noteUri }
+            val addedPhoto = PreparedPhoto(byteArrayOf(7, 8, 9), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+
+            // File store throwing emits message, invokes onQueued(false), and leaves outbox empty.
+            val queuedResults = mutableListOf<Boolean>()
+            writer.editPost(
+                target = target,
+                post = photoPost,
+                newText = "Edited caption",
+                keptAttachments = listOf(EditPostAttachment(oldFile, "Alt")),
+                addedPhotos = listOf(ComposerPhoto(1, addedPhoto, "New photo")),
+                onQueued = { queuedResults += it },
+            )
+            runCurrent()
+            assertEquals(listOf(false), queuedResults)
+            assertTrue(store.outbox.isEmpty())
+            assertTrue(messages.any { "disk full" in it }, "messages: $messages")
+
+            // Validation failures each emit a user-visible message and invoke onQueued(false).
+            val invalidCases =
+                listOf(
+                    Triple(photoPost.copy(uri = null), "Text", emptyList<EditPostAttachment>()),
+                    Triple(notePost, "x".repeat(POST_MAX + 1), null),
+                    Triple(notePost, "   ", null),
+                    Triple(photoPost, "Caption", emptyList()),
+                )
+            for ((casePost, caseText, caseKept) in invalidCases) {
+                messages.clear()
+                var queued: Boolean? = null
+                writer.editPost(
+                    target = target,
+                    post = casePost,
+                    newText = caseText,
+                    keptAttachments = caseKept,
+                    onQueued = { queued = it },
+                )
+                runCurrent()
+                assertEquals(false, queued)
+                assertTrue(messages.isNotEmpty(), "expected message for invalid edit $caseText")
+            }
+
+            // Overlong alt text also emits a message and invokes onQueued(false).
+            messages.clear()
+            var altQueued: Boolean? = null
+            writer.editPost(
+                target = target,
+                post = photoPost,
+                newText = "Caption",
+                keptAttachments = listOf(EditPostAttachment(oldFile, "a".repeat(ALT_MAX + 1))),
+                onQueued = { altQueued = it },
+            )
+            runCurrent()
+            assertEquals(false, altQueued)
+            assertTrue(messages.any { "$ALT_MAX" in it }, "messages: $messages")
+        }
+
+    @Test
+    fun editPlusEditAndEditPlusDeleteFlushInOrderAndCleanOutboxFiles() =
+        runTest {
+            val postUri = "pubky://$ME/pub/social/v1/posts/I1"
+            val oldFile = "pubky://$ME/pub/social/v1/files/old.jpg"
+            val delUri = "pubky://$ME/pub/social/v1/posts/I2"
+            val initial = CachedOwnPost(postUri, OSM, "image", "Original", 100L, listOf(oldFile), listOf("Old"))
+            val toDelete = CachedOwnPost(delUri, OSM, "image", "Second", 90L, listOf(oldFile), listOf(null))
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), posts = listOf(initial, toDelete)),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+
+            signedIn(connection = Connection.Online)
+            val writer = controller()
+            runCurrent()
+            repeat(4) { writes.failures += CoreFailure.Network("offline") }
+
+            val p1 =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+            val photoA = PreparedPhoto(byteArrayOf(1, 2, 3), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            writer.editPost(
+                target = target,
+                post = p1,
+                newText = "Edit 1",
+                keptAttachments = listOf(EditPostAttachment(oldFile, "Old")),
+                addedPhotos = listOf(ComposerPhoto(1, photoA, "Alt A")),
+            )
+            runCurrent()
+
+            val p1AfterFirst =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+            val photoB = PreparedPhoto(byteArrayOf(4, 5, 6, 7), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            writer.editPost(
+                target = target,
+                post = p1AfterFirst,
+                newText = "Edit 2",
+                keptAttachments =
+                    p1AfterFirst.attachments.mapIndexed { idx, uri ->
+                        EditPostAttachment(uri, p1AfterFirst.attachmentAlts.getOrNull(idx))
+                    },
+                addedPhotos = listOf(ComposerPhoto(2, photoB, "Alt B")),
+            )
+            runCurrent()
+
+            assertEquals(2, store.outbox.size)
+            assertEquals(2, files.files.size)
+            assertEquals(
+                "Edit 2",
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+                    .text,
+            )
+
+            // Queue edit + delete for delUri as well.
+            val p2 =
+                writer.own.value.posts
+                    .single { it.uri == delUri }
+            writer.editPost(
+                target = target,
+                post = p2,
+                newText = "Edit before delete",
+                keptAttachments = listOf(EditPostAttachment(oldFile, null)),
+                addedPhotos = listOf(ComposerPhoto(3, photoA, "")),
+            )
+            writer.deletePost(target, delUri)
+            runCurrent()
+
+            assertEquals(4, store.outbox.size)
+            assertTrue(delUri in writer.own.value.deletedPosts)
+
+            // Flush back online: edits and delete send in order and clean up all outbox files.
+            writes.failures.clear()
+            writes.calls.clear()
+            clock += 100L
+            writer.flush()
+            runCurrent()
+
+            assertTrue(store.outbox.isEmpty())
+            assertTrue(files.files.isEmpty())
+            assertEquals(
+                listOf(postUri),
+                writer.own.value.posts
+                    .map { it.uri },
+            )
+            assertEquals(
+                "Edit 2",
+                writer.own.value.posts
+                    .single()
+                    .text,
+            )
+            assertEquals(
+                3,
+                writer.own.value.posts
+                    .single()
+                    .attachments.size,
+            )
+            val editCalls = sent.filter { it.startsWith("editPost($postUri") }
+            assertEquals(2, editCalls.size)
+            assertTrue("Edit 1" in editCalls[0] && "Edit 2" in editCalls[1], "calls: $editCalls")
+            val delIndex = sent.indexOfFirst { it.startsWith("editPost($delUri") }
+            val deleteIndex = sent.indexOf("deletePost($delUri)")
+            assertTrue(delIndex >= 0 && deleteIndex > delIndex, "sent: $sent")
+        }
+
+    @Test
+    fun editPostAndDeletePostHandle401Auth429RateLimitAnd5xxServerFailures() =
+        runTest {
+            val editUri = "pubky://$ME/pub/social/v1/posts/E1"
+            val delUri = "pubky://$ME/pub/social/v1/posts/D1"
+            val oldFile = "pubky://$ME/pub/social/v1/files/old.jpg"
+            writes.scans =
+                mapOf(
+                    false to
+                        ListScan(
+                            emptyList(),
+                            emptyList(),
+                            posts =
+                                listOf(
+                                    CachedOwnPost(editUri, OSM, "image", "Original edit", 100L, listOf(oldFile)),
+                                    CachedOwnPost(delUri, OSM, "note", "Original delete", 90L, emptyList()),
+                                ),
+                        ),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+
+            signedIn(connection = Connection.Online)
+            val writer = controller()
+            runCurrent()
+
+            // 429 (busy) and 5xx (busy) on EditPost keep it queued in the outbox with busy=true and outbox file intact.
+            val editTarget =
+                writer.own.value.posts
+                    .single { it.uri == editUri }
+            val addedPhoto = PreparedPhoto(byteArrayOf(7, 8, 9), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            writes.failures += CoreFailure.Network("429 Too Many Requests", busy = true)
+            messages.clear()
+            writer.editPost(
+                target = target,
+                post = editTarget,
+                newText = "Edited text",
+                keptAttachments = listOf(EditPostAttachment(oldFile, null)),
+                addedPhotos = listOf(ComposerPhoto(1, addedPhoto, "")),
+            )
+            runCurrent()
+            assertEquals(1, store.outbox.size)
+            assertEquals(1, files.files.size)
+            assertTrue(writer.own.value.busy)
+            assertTrue(writer.own.value.offline)
+            assertTrue(messages.any { "busy" in it.lowercase() }, "messages: $messages")
+
+            // 5xx retry stays queued.
+            writes.failures += CoreFailure.Network("HTTP 503", busy = true)
+            clock += 100L
+            writer.flush()
+            runCurrent()
+            assertEquals(1, store.outbox.size)
+            assertEquals(1, files.files.size)
+            assertTrue(writer.own.value.busy)
+
+            // 401 Auth drops the queued EditPost, cleans outbox file, restores previous post, and tells the user.
+            writes.failures += CoreFailure.Auth("401 unauthorized")
+            messages.clear()
+            clock += 100L
+            writer.flush()
+            runCurrent()
+            assertTrue(store.outbox.isEmpty())
+            assertTrue(files.files.isEmpty())
+            assertEquals(
+                "Original edit",
+                writer.own.value.posts
+                    .single { it.uri == editUri }
+                    .text,
+            )
+            assertTrue(messages.any { "sign in again" in it.lowercase() }, "messages: $messages")
+
+            // A successful write clears the once-per-outage notice gate before testing DeletePost.
+            writer.tag(target, "ok")
+            runCurrent()
+
+            // 429 and 5xx on DeletePost keep it queued and post hidden, then 401 drops and restores it.
+            writes.failures += CoreFailure.Network("429 Too Many Requests", busy = true)
+            messages.clear()
+            writer.deletePost(target, delUri)
+            runCurrent()
+            assertEquals(1, store.outbox.size)
+            assertTrue(delUri in writer.own.value.deletedPosts)
+            assertTrue(writer.own.value.busy)
+            assertTrue(messages.any { "busy" in it.lowercase() }, "messages: $messages")
+
+            writes.failures += CoreFailure.Network("HTTP 502", busy = true)
+            clock += 100L
+            writer.flush()
+            runCurrent()
+            assertEquals(1, store.outbox.size)
+            assertTrue(delUri in writer.own.value.deletedPosts)
+
+            writes.failures += CoreFailure.Auth("401 unauthorized")
+            messages.clear()
+            clock += 100L
+            writer.flush()
+            runCurrent()
+            assertTrue(store.outbox.isEmpty())
+            assertFalse(delUri in writer.own.value.deletedPosts)
+            assertTrue(
+                writer.own.value.posts
+                    .any { it.uri == delUri },
+            )
+            assertTrue(messages.any { "sign in again" in it.lowercase() }, "messages: $messages")
+        }
+
+    @Test
+    fun editPostPreservesConcurrentlyAddedAttachmentWhenBaseAttachmentsProvided() =
+        runTest {
+            val postUri = "pubky://$ME/pub/social/v1/posts/C1"
+            val f1 = "pubky://$ME/pub/social/v1/files/f1.jpg"
+            val f2Concurrent = "pubky://$ME/pub/social/v1/files/f2.jpg"
+            val initial = CachedOwnPost(postUri, OSM, "image", "Cached", 100L, listOf(f1), listOf("First"))
+            writes.scans =
+                mapOf(
+                    false to ListScan(emptyList(), emptyList(), posts = listOf(initial)),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+
+            signedIn(connection = Connection.Online)
+            val writer = controller()
+            runCurrent()
+            val cachedPost =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+
+            // Another app adds f2Concurrent on the homeserver before our edit sends.
+            writes.scans =
+                mapOf(
+                    false to
+                        ListScan(
+                            emptyList(),
+                            emptyList(),
+                            posts = listOf(initial.copy(attachments = listOf(f1, f2Concurrent), attachmentAlts = listOf("First", "Other"))),
+                        ),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+
+            writer.editPost(
+                target = target,
+                post = cachedPost,
+                newText = "Edited caption",
+                keptAttachments = listOf(EditPostAttachment(f1, "Updated")),
+                addedPhotos = emptyList(),
+                baseAttachments = listOf(f1),
+            )
+            runCurrent()
+
+            val updated =
+                writer.own.value.posts
+                    .single { it.uri == postUri }
+            assertEquals("Edited caption", updated.text)
+            assertEquals(listOf(f1, f2Concurrent), updated.attachments)
+            assertEquals(listOf("Updated", "Other"), updated.attachmentAlts)
         }
 }
 

@@ -62,6 +62,8 @@ import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.Connection
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlacePhoto
 import to.pubky.maps.place.ageText
@@ -185,6 +187,7 @@ fun MyPostsRoute(
         onDeletePost = postDeleteHandler(controller),
         photos = writes?.photos,
         maxPhotoAttachments = maxPhotoAttachments,
+        photoLocationsPublic = settings?.storage(DataKind.PhotoLocations) == StorageChoice.Public,
         writeMessages = controller?.messages ?: emptyFlow(),
     )
 }
@@ -200,10 +203,11 @@ fun MyPostsScreen(
     onOpenPlace: ((place: String) -> Unit)? = null,
     onRetryWrites: (() -> Unit)? = null,
     onOpenLink: ((String) -> Unit)? = null,
-    onEditPost: ((EditPostSubmission) -> Unit)? = null,
+    onEditPost: ((EditPostSubmission, (Boolean) -> Unit) -> Unit)? = null,
     onDeletePost: ((YouPostItem) -> Unit)? = null,
     photos: PhotoInput? = null,
     maxPhotoAttachments: Int? = null,
+    photoLocationsPublic: Boolean = false,
     writeMessages: Flow<WriteMessage> = emptyFlow(),
     nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
     timeZone: TimeZone = TimeZone.currentSystemDefault(),
@@ -215,10 +219,12 @@ fun MyPostsScreen(
     val editPost = onEditPost.takeUnless { signedIn?.signingOut == true }
     val deletePost = onDeletePost.takeUnless { signedIn?.signingOut == true }
     var editingPostUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var savingEdit by remember { mutableStateOf(false) }
     var deletingPostUri by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(isSignedInActive) {
         if (!isSignedInActive) {
             editingPostUri = null
+            savingEdit = false
             deletingPostUri = null
         }
     }
@@ -229,17 +235,32 @@ fun MyPostsScreen(
     }
 
     val editingPost = editingPostUri?.let { uri -> state.posts.firstOrNull { it.uri == uri && it.canEdit } }
+    LaunchedEffect(editingPost) {
+        if (editingPost == null) savingEdit = false
+    }
     if (editingPost != null && editPost != null) {
         EditPostPage(
             item = editingPost,
             nexusServers = state.nexusServers,
             onSave = { submission ->
-                editingPostUri = null
-                editPost(submission)
+                if (!savingEdit) {
+                    savingEdit = true
+                    editPost(submission) { queued ->
+                        if (editingPostUri == submission.item.uri) {
+                            savingEdit = false
+                            if (queued) editingPostUri = null
+                        }
+                    }
+                }
             },
-            onClose = { editingPostUri = null },
+            onClose = {
+                if (!savingEdit) editingPostUri = null
+            },
             photos = photos,
             maxPhotoAttachments = maxPhotoAttachments,
+            saving = savingEdit,
+            snackbars = snackbars,
+            photoLocationsPublic = photoLocationsPublic,
         )
         return
     }

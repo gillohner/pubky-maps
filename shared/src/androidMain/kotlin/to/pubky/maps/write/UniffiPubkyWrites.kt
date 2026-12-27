@@ -245,6 +245,7 @@ class UniffiPubkyWrites(
         text: String,
         keepAttachments: List<EditPostAttachment>?,
         addPhotos: List<PhotoAttachmentInput>,
+        baseAttachments: List<String>?,
     ): CachedOwnPost =
         mapped {
             val updated =
@@ -256,6 +257,7 @@ class UniffiPubkyWrites(
                         addPhotos.map { item ->
                             NewPhoto(image = item.image, mimeType = item.mimeType, alt = item.alt)
                         },
+                    baseAttachments = baseAttachments,
                 )
             CachedOwnPost(
                 uri = updated.uri,

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.account.CoreFailure
+import to.pubky.maps.account.toFailure
 import to.pubky.maps.core.CollectionEdit
 import to.pubky.maps.core.CollectionItem
 import to.pubky.maps.core.CoreException
@@ -545,4 +546,19 @@ class RealCoreWritesTest {
             assertEquals(PLACE, writes.normalize("https://osm.org/node/270803095"))
             assertEquals("not a place", writes.normalize("not a place"), "kept as it is when the core cannot read it")
         }
+
+    @Test
+    fun coreHttpStatusExceptionsMapToAuthBusyAndOtherFailures() {
+        val auth = CoreException.Auth("401 unauthorized").toFailure()
+        assertTrue(auth is CoreFailure.Auth)
+
+        val rateLimited = CoreException.RateLimited("429 too many requests").toFailure()
+        assertTrue(rateLimited is CoreFailure.Network && rateLimited.busy)
+
+        val server503 = CoreException.Server(503u, "503 unavailable").toFailure()
+        assertTrue(server503 is CoreFailure.Network && server503.busy)
+
+        val server400 = CoreException.Server(400u, "bad request").toFailure()
+        assertTrue(server400 is CoreFailure.Other)
+    }
 }

@@ -550,15 +550,30 @@ class WriteController(
         newText: String,
         keptAttachments: List<EditPostAttachment>? = null,
         addedPhotos: List<ComposerPhoto> = emptyList(),
+        baseAttachments: List<String>? = if (post.isPhoto && keptAttachments != null) post.attachments else null,
         onQueued: (Boolean) -> Unit = {},
     ) = enqueue {
         var queued = false
         try {
-            val postUri = post.uri ?: return@enqueue
+            val postUri = post.uri
+            if (postUri == null) {
+                tell("This post can't be edited yet.")
+                return@enqueue
+            }
             val trimmed = frozenTrim(newText)
-            if (codePointCount(trimmed) > POST_MAX) return@enqueue
+            if (codePointCount(trimmed) > POST_MAX) {
+                tell("Your post can have at most $POST_MAX characters.")
+                return@enqueue
+            }
             if (!post.isPhoto) {
-                if (trimmed.isEmpty() || keptAttachments != null || addedPhotos.isNotEmpty()) return@enqueue
+                if (trimmed.isEmpty()) {
+                    tell("Write something before saving.")
+                    return@enqueue
+                }
+                if (keptAttachments != null || addedPhotos.isNotEmpty()) {
+                    tell("Only photo posts can have photos.")
+                    return@enqueue
+                }
                 if (trimmed == frozenTrim(post.text)) {
                     queued = true
                     return@enqueue
@@ -576,8 +591,12 @@ class WriteController(
                     ?: post.attachments.mapIndexed { index, uri ->
                         EditPostAttachment(uri, post.attachmentAlts.getOrNull(index))
                     }
-            if (kept.isEmpty() && addedPhotos.isEmpty()) return@enqueue
+            if (kept.isEmpty() && addedPhotos.isEmpty()) {
+                tell("A photo post needs at least one photo.")
+                return@enqueue
+            }
             if (kept.any { altLength(it.alt.orEmpty()) > ALT_MAX } || addedPhotos.any { altLength(it.alt) > ALT_MAX }) {
+                tell("Each photo description can have at most $ALT_MAX characters.")
                 return@enqueue
             }
             val normalizedKeptAlts = kept.map { photoAlt(it.alt) }
@@ -640,6 +659,7 @@ class WriteController(
                         WriteOp.PhotoUpload(file = writtenFiles[index], filePath = remotePath)
                     }.orEmpty()
             val addedAlts = addedPhotos.map { photoAlt(it.alt) }
+            val effectiveBase = baseAttachments ?: post.attachments
             val op =
                 WriteOp.EditPost(
                     place = target.uri,
@@ -650,6 +670,7 @@ class WriteController(
                     keepAttachmentAlts = normalizedKeptAlts,
                     addUploads = uploads,
                     addAttachmentAlts = addedAlts,
+                    baseAttachments = effectiveBase,
                 )
             var enqueued = false
             try {
@@ -1845,7 +1866,7 @@ class WriteController(
                     op.keepAttachments?.mapIndexed { index, uri ->
                         EditPostAttachment(fileUri = uri, alt = op.keepAttachmentAlts.getOrNull(index))
                     }
-                core.editPost(op.postUri, op.text, keep, addPhotos)
+                core.editPost(op.postUri, op.text, keep, addPhotos, op.baseAttachments)
             }
 
             is WriteOp.DeletePost -> {
@@ -2093,23 +2114,31 @@ class WriteController(
             is WriteOp.EditPost -> {
                 val existing = cachedPosts.firstOrNull { it.uri == op.postUri }
                 val author = signedIn?.user?.publicKey
+                val addedUris =
+                    if (author != null) op.addUploads.map { "pubky://$author${it.filePath}" } else emptyList()
+                val concurrentExtras =
+                    if (op.keepAttachments != null && op.baseAttachments != null && existing != null) {
+                        val baseSet = op.baseAttachments.toSet()
+                        val keepSet = op.keepAttachments.toSet()
+                        val addedSet = addedUris.toSet()
+                        existing.attachments.mapIndexedNotNull { index, uri ->
+                            if (uri !in baseSet && uri !in keepSet && uri !in addedSet) {
+                                uri to existing.attachmentAlts.getOrNull(index)
+                            } else {
+                                null
+                            }
+                        }
+                    } else {
+                        emptyList()
+                    }
                 val fallbackAttachments =
                     when {
-                        op.keepAttachments != null && author != null -> {
-                            op.keepAttachments + op.addUploads.map { "pubky://$author${it.filePath}" }
-                        }
-
-                        op.keepAttachments != null -> {
-                            op.keepAttachments
-                        }
-
-                        else -> {
-                            existing?.attachments.orEmpty()
-                        }
+                        op.keepAttachments != null -> op.keepAttachments + concurrentExtras.map { it.first } + addedUris
+                        else -> existing?.attachments.orEmpty()
                     }
                 val fallbackAlts =
                     if (op.keepAttachments != null) {
-                        op.keepAttachmentAlts + op.addAttachmentAlts
+                        op.keepAttachmentAlts + concurrentExtras.map { it.second } + op.addAttachmentAlts
                     } else {
                         existing?.attachmentAlts.orEmpty()
                     }

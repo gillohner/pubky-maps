@@ -279,7 +279,7 @@ class ScreenshotTest {
             onOpenAllCollections = {},
             onCreateCollection = { _, _, _ -> },
             onOpenAllPosts = if (isSignedIn) ({}) else null,
-            onEditPost = {},
+            onEditPost = { _, _ -> },
             onDeletePost = {},
             updateReady = updateReady,
             nowMillis = now,

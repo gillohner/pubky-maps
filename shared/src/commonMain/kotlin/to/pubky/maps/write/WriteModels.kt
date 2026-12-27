@@ -365,6 +365,7 @@ sealed interface WriteOp {
         val keepAttachmentAlts: List<String?> = emptyList(),
         val addUploads: List<PhotoUpload> = emptyList(),
         val addAttachmentAlts: List<String?> = emptyList(),
+        val baseAttachments: List<String>? = null,
     ) : WriteOp
 
     /** Deletes one of the user's public `note` or `image` place posts (every version in its folder). */

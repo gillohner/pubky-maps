@@ -457,10 +457,11 @@ fun YouScreen(
     onOpenRoute: ((id: String) -> Unit)? = null,
     onOpenAllRoutes: (() -> Unit)? = null,
     onOpenAllPosts: (() -> Unit)? = null,
-    onEditPost: ((EditPostSubmission) -> Unit)? = null,
+    onEditPost: ((EditPostSubmission, (Boolean) -> Unit) -> Unit)? = null,
     onDeletePost: ((YouPostItem) -> Unit)? = null,
     photos: PhotoInput? = null,
     maxPhotoAttachments: Int? = null,
+    photoLocationsPublic: Boolean = false,
     writeMessages: Flow<WriteMessage> = emptyFlow(),
     routeMessages: Flow<SavedRouteMessage> = emptyFlow(),
     updateReady: Boolean = false,
@@ -479,6 +480,7 @@ fun YouScreen(
     var selectedTagLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var newCollectionOpen by rememberSaveable { mutableStateOf(false) }
     var editingPostUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var savingEdit by remember { mutableStateOf(false) }
     var deletingPostUri by rememberSaveable { mutableStateOf<String?>(null) }
     var focusNewRow by remember { mutableStateOf(false) }
     val scroll = rememberLazyListState()
@@ -492,6 +494,7 @@ fun YouScreen(
     LaunchedEffect(isSignedInActive) {
         if (!isSignedInActive) {
             editingPostUri = null
+            savingEdit = false
             deletingPostUri = null
         }
     }
@@ -538,17 +541,32 @@ fun YouScreen(
     }
 
     val editingPost = editingPostUri?.let { uri -> state.posts.firstOrNull { it.uri == uri && it.canEdit } }
+    LaunchedEffect(editingPost) {
+        if (editingPost == null) savingEdit = false
+    }
     if (editingPost != null && editPost != null) {
         EditPostPage(
             item = editingPost,
             nexusServers = state.nexusServers,
             onSave = { submission ->
-                editingPostUri = null
-                editPost(submission)
+                if (!savingEdit) {
+                    savingEdit = true
+                    editPost(submission) { queued ->
+                        if (editingPostUri == submission.item.uri) {
+                            savingEdit = false
+                            if (queued) editingPostUri = null
+                        }
+                    }
+                }
             },
-            onClose = { editingPostUri = null },
+            onClose = {
+                if (!savingEdit) editingPostUri = null
+            },
             photos = photos,
             maxPhotoAttachments = maxPhotoAttachments,
+            saving = savingEdit,
+            snackbars = snackbars,
+            photoLocationsPublic = photoLocationsPublic,
         )
         return
     }

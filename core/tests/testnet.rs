@@ -765,6 +765,7 @@ async fn own_lists_public_and_private() {
             "Even better coffee.".into(),
             None,
             vec![],
+            None,
         )
         .await
         .unwrap();
@@ -797,11 +798,56 @@ async fn own_lists_public_and_private() {
                 alt: Some("New alt".into()),
             }]),
             vec![],
+            Some(vec![posted_photo.file.uri.clone()]),
         )
         .await
         .unwrap();
     assert_eq!(edited_photo.content, "New caption");
     assert_eq!(edited_photo.attachment_alts, vec![Some("New alt".into())]);
+
+    // Another app writes a newer version adding a second photo before our stale edit runs: our new
+    // caption and alt win, and the photo the other app added is not dropped.
+    let mut other_jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    other_jpeg.extend_from_slice(b"JFIF other app photo");
+    let concurrent = core
+        .edit_post(
+            posted_photo.post.uri.clone(),
+            "Other app caption".into(),
+            None,
+            vec![pubky_maps_core::NewPhoto {
+                image: other_jpeg,
+                mime_type: "image/jpeg".into(),
+                alt: Some("Other app alt".into()),
+            }],
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(concurrent.attachments.len(), 2);
+    let other_file_uri = concurrent.attachments[1].clone();
+    let merged_edit = core
+        .edit_post(
+            posted_photo.post.uri.clone(),
+            "Final caption".into(),
+            Some(vec![PhotoAttachment {
+                file_uri: posted_photo.file.uri.clone(),
+                alt: Some("Updated alt".into()),
+            }]),
+            vec![],
+            Some(vec![posted_photo.file.uri.clone()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(merged_edit.content, "Final caption");
+    assert_eq!(
+        merged_edit.attachments,
+        vec![posted_photo.file.uri.clone(), other_file_uri]
+    );
+    assert_eq!(
+        merged_edit.attachment_alts,
+        vec![Some("Updated alt".into()), Some("Other app alt".into())]
+    );
+
     assert!(core.delete_post(public.uri.clone()).await.is_err());
     core.delete_post(review.uri.clone()).await.unwrap();
     core.delete_post(posted_photo.post.uri.clone())

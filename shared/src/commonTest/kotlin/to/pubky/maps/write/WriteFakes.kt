@@ -257,6 +257,7 @@ class FakePubkyWrites : PubkyWrites {
         text: String,
         keepAttachments: List<EditPostAttachment>?,
         addPhotos: List<PhotoAttachmentInput>,
+        baseAttachments: List<String>?,
     ): CachedOwnPost {
         call("editPost($postUri, text=$text, keep=${keepAttachments?.size}, add=${addPhotos.size})")
         val existing = scans[false]?.posts?.firstOrNull { it.uri == postUri }
@@ -267,17 +268,40 @@ class FakePubkyWrites : PubkyWrites {
                 .ifEmpty { "author" }
         val addedUris =
             addPhotos.mapIndexed { index, item ->
-                "pubky://$author/pub/social/v1/files/E${item.image.size}-$index.jpg"
+                "pubky://$author/pub/social/v1/files/F${item.image.size}-$index.jpg"
+            }
+        val existingAttachments = existing?.attachments.orEmpty()
+        val existingAlts = existing?.attachmentAlts.orEmpty()
+        val concurrentExtras =
+            if (keepAttachments != null && baseAttachments != null) {
+                val baseSet = baseAttachments.toSet()
+                val keepSet = keepAttachments.map { it.fileUri }.toSet()
+                val addedSet = addedUris.toSet()
+                existingAttachments.mapIndexedNotNull { index, uri ->
+                    if (uri !in baseSet && uri !in keepSet && uri !in addedSet) {
+                        uri to existingAlts.getOrNull(index)
+                    } else {
+                        null
+                    }
+                }
+            } else {
+                emptyList()
             }
         val nextAttachments =
             when {
-                keepAttachments != null -> keepAttachments.map { it.fileUri } + addedUris
-                else -> (existing?.attachments.orEmpty()) + addedUris
+                keepAttachments != null -> keepAttachments.map { it.fileUri } + concurrentExtras.map { it.first } + addedUris
+                else -> existingAttachments + addedUris.filterNot { it in existingAttachments }
             }
         val nextAlts =
             when {
-                keepAttachments != null -> keepAttachments.map { it.alt } + addPhotos.map { it.alt }
-                else -> (existing?.attachmentAlts.orEmpty()) + addPhotos.map { it.alt }
+                keepAttachments != null -> {
+                    keepAttachments.map { it.alt } + concurrentExtras.map { it.second } + addPhotos.map { it.alt }
+                }
+
+                else -> {
+                    val newIndices = addedUris.indices.filter { index -> addedUris[index] !in existingAttachments }
+                    existingAlts + newIndices.map { addPhotos[it].alt }
+                }
             }
         val updated =
             CachedOwnPost(

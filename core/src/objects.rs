@@ -546,6 +546,54 @@ pub(crate) fn post_attachments_of(post_json: &str) -> Vec<PhotoAttachment> {
         .unwrap_or_default()
 }
 
+/// Computes the next attachments list for an `image` post edit:
+/// - `keep == None` keeps `head` unchanged unless `add` is non-empty, appending new URIs without duplicates.
+/// - `keep == Some(kept)` keeps `kept`, preserves any attachment in `head` not in `base` (added concurrently
+///   by another app since the client's last scan), and appends `add` without duplicates.
+pub(crate) fn merge_post_attachments(
+    head: Vec<PhotoAttachment>,
+    keep: Option<Vec<PhotoAttachment>>,
+    add: Vec<PhotoAttachment>,
+    base: Option<Vec<String>>,
+) -> Option<Vec<PhotoAttachment>> {
+    match keep {
+        None if add.is_empty() => None,
+        None => {
+            let mut combined = head;
+            for item in add {
+                if !combined
+                    .iter()
+                    .any(|existing| existing.file_uri == item.file_uri)
+                {
+                    combined.push(item);
+                }
+            }
+            Some(combined)
+        }
+        Some(mut combined) => {
+            if let Some(base_uris) = base {
+                for head_att in head {
+                    if !base_uris.iter().any(|b| b == &head_att.file_uri)
+                        && !combined.iter().any(|k| k.file_uri == head_att.file_uri)
+                        && !add.iter().any(|a| a.file_uri == head_att.file_uri)
+                    {
+                        combined.push(head_att);
+                    }
+                }
+            }
+            for item in add {
+                if !combined
+                    .iter()
+                    .any(|existing| existing.file_uri == item.file_uri)
+                {
+                    combined.push(item);
+                }
+            }
+            Some(combined)
+        }
+    }
+}
+
 /// A new version of a public `note` or `image` place post with updated `text` and optional
 /// `attachments` applied to (`head_edit_id`, `head_json`). `None` when nothing changed. Unknown
 /// members of the post and kept attachments, as well as `parent`, `embed` and `lock`, survive.
@@ -2188,5 +2236,63 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn merge_post_attachments_preserves_concurrently_added_and_avoids_duplicates() {
+        let f1 = PhotoAttachment {
+            file_uri: format!("pubky://{AUTHOR}/pub/social/v1/files/F1.jpg"),
+            alt: Some("One".into()),
+        };
+        let f2 = PhotoAttachment {
+            file_uri: format!("pubky://{AUTHOR}/pub/social/v1/files/F2.jpg"),
+            alt: Some("Two".into()),
+        };
+        let f3 = PhotoAttachment {
+            file_uri: format!("pubky://{AUTHOR}/pub/social/v1/files/F3.jpg"),
+            alt: Some("Three (other app)".into()),
+        };
+        let f4 = PhotoAttachment {
+            file_uri: format!("pubky://{AUTHOR}/pub/social/v1/files/F4.jpg"),
+            alt: Some("Four (added)".into()),
+        };
+
+        // keep=None without additions leaves head untouched.
+        assert!(merge_post_attachments(vec![f1.clone()], None, vec![], None).is_none());
+
+        // keep=None with an already-uploaded URI deduplicates on retry.
+        let retry_none = merge_post_attachments(
+            vec![f1.clone(), f2.clone()],
+            None,
+            vec![f2.clone(), f4.clone()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(retry_none, vec![f1.clone(), f2.clone(), f4.clone()]);
+
+        // User removed f1, kept f2 (with new alt), added f4 while another app added f3:
+        // f1 stays removed, f2 and f4 stay, and f3 is preserved.
+        let f2_edited = PhotoAttachment {
+            file_uri: f2.file_uri.clone(),
+            alt: Some("Two edited".into()),
+        };
+        let merged = merge_post_attachments(
+            vec![f1.clone(), f2.clone(), f3.clone()],
+            Some(vec![f2_edited.clone()]),
+            vec![f4.clone()],
+            Some(vec![f1.file_uri.clone(), f2.file_uri.clone()]),
+        )
+        .unwrap();
+        assert_eq!(merged, vec![f2_edited.clone(), f3.clone(), f4.clone()]);
+
+        // Retrying the same keep=Some edit after put already wrote f4 and dropped f1 does not duplicate f4.
+        let retry_some = merge_post_attachments(
+            vec![f2_edited.clone(), f3.clone(), f4.clone()],
+            Some(vec![f2_edited.clone()]),
+            vec![f4.clone()],
+            Some(vec![f1.file_uri, f2.file_uri]),
+        )
+        .unwrap();
+        assert_eq!(retry_some, vec![f2_edited, f3, f4]);
     }
 }

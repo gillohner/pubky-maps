@@ -585,4 +585,79 @@ class OwnDataTest {
         assertTrue(rows[0].pending)
         assertFalse(rows[1].pending)
     }
+
+    @Test
+    fun editPlusEditAndEditPlusDeleteInOutboxAndConcurrentPhotoPreservation() {
+        val postUri = "pubky://$ME/pub/social/v1/posts/I2"
+        val deleteTargetUri = "pubky://$ME/pub/social/v1/posts/I3"
+        val f1 = "pubky://$ME/pub/social/v1/files/f1.jpg"
+        val f2 = "pubky://$ME/pub/social/v1/files/f2.jpg"
+        val f3Concurrent = "pubky://$ME/pub/social/v1/files/f3.jpg"
+        val addedA = "/outbox/a.photo"
+        val addedB = "/outbox/b.photo"
+        val addedAUrl = "pubky://$ME/f/a.jpg"
+        val addedBUrl = "pubky://$ME/f/b.jpg"
+
+        // cachedPosts has f3Concurrent (from a newer scan), while queued edits started from [f1, f2].
+        val cachedPosts =
+            listOf(
+                CachedOwnPost(
+                    postUri,
+                    OSM,
+                    "image",
+                    "Initial",
+                    10L,
+                    listOf(f1, f2, f3Concurrent),
+                    listOf("Alt 1", "Alt 2", "Concurrent alt"),
+                ),
+                CachedOwnPost(deleteTargetUri, OSM, "note", "Will delete", 20L, emptyList()),
+            )
+
+        val queue =
+            listOf(
+                WriteOp.EditPost(
+                    place = OSM,
+                    postUri = postUri,
+                    text = "First edit",
+                    at = 10L,
+                    keepAttachments = listOf(f2),
+                    keepAttachmentAlts = listOf("Alt 2 v1"),
+                    addUploads = listOf(WriteOp.PhotoUpload(addedA, "/f/a.jpg")),
+                    addAttachmentAlts = listOf("Added A"),
+                    baseAttachments = listOf(f1, f2),
+                ),
+                WriteOp.EditPost(
+                    place = OSM,
+                    postUri = postUri,
+                    text = "Second edit",
+                    at = 10L,
+                    keepAttachments = listOf(f2, addedAUrl),
+                    keepAttachmentAlts = listOf("Alt 2 v2", "Added A edited"),
+                    addUploads = listOf(WriteOp.PhotoUpload(addedB, "/f/b.jpg")),
+                    addAttachmentAlts = listOf("Added B"),
+                    baseAttachments = listOf(f2, addedAUrl),
+                ),
+                WriteOp.EditPost(
+                    place = OSM,
+                    postUri = deleteTargetUri,
+                    text = "Edited before delete",
+                    at = 20L,
+                ),
+                WriteOp.DeletePost(place = OSM, uri = deleteTargetUri),
+            )
+
+        val own = data(cachedPosts = cachedPosts, queue = queue)
+        assertTrue(deleteTargetUri in own.deletedPosts)
+        assertEquals(listOf(postUri), own.posts.map { it.uri })
+
+        val result = own.posts.single()
+        assertEquals("Second edit", result.text)
+        assertTrue(result.pending)
+        assertTrue(result.edited)
+        // f1 was removed by Edit #1, f2 kept with Edit #2's alt, f3Concurrent preserved from newer scan,
+        // addedA kept from Edit #1 (with local outbox path), addedB appended from Edit #2.
+        assertEquals(listOf(f2, addedAUrl, f3Concurrent, addedBUrl), result.attachments)
+        assertEquals(listOf("Alt 2 v2", "Added A edited", "Concurrent alt", "Added B"), result.attachmentAlts)
+        assertEquals(mapOf(addedAUrl to addedA, addedBUrl to addedB), result.localFiles)
+    }
 }
