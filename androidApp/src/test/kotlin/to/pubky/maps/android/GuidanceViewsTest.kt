@@ -427,9 +427,8 @@ class GuidanceViewsTest {
         compose.onNodeWithText("Coffee").performClick()
         compose.onNodeWithText("Coffee along route").assertIsDisplayed()
         compose.onNodeWithText("Café Odeon").assertIsDisplayed()
-        compose.onNodeWithText("800 m ahead").assertIsDisplayed()
+        compose.onNodeWithText("800 m ahead · 210 m off route").assertIsDisplayed()
         compose.onNodeWithText("+4 min").assertIsDisplayed()
-        compose.onNodeWithText("210 m off route").assertIsDisplayed()
         compose.onNodeWithText("Café Odeon").performClick()
         assertEquals(listOf("tile:Coffee", "pick:Café Odeon"), tapped)
     }

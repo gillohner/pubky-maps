@@ -270,9 +270,11 @@ planning fades out under them; when it ends they slide out again and route plann
 
 - Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on seven
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
-  **Groceries**) without opening the keyboard first, plus a search bar with voice input where
-  supported. Inside the Netherlands, **Charging** results also enrich connector summaries and show
-  live availability (`"3 of 6 available"` / `"Old"` when over 30 minutes old).
+  **Groceries**) without opening the keyboard first, plus a borderless search bar with voice input
+  where supported; each result shows its `+N min` detour beside the place name with the distance
+  ahead and off route below so prices and addresses stay legible at large fonts. Inside the
+  Netherlands, **Charging** results also enrich connector summaries and show live availability
+  (`"3 of 6 available"` / `"Old"` when over 30 minutes old).
 - Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,
   Pinakes, Photon and kept offline places. Overpass asks in one request for a narrow 300 m ring in
   front (0–1 km, 1–3 km and 3–10 km with dense route samples) followed by the wider 2.5 km bands

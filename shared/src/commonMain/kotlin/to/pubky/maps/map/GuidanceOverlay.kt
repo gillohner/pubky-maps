@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.routing.GuidanceBanner
@@ -156,11 +157,12 @@ internal fun GuidanceOverlay(
             }
         }
         val searchUi = ui.alongRouteSearch
+        val largeFont = LocalDensity.current.fontScale >= 1.5f
         val searchMaxHeight =
             if (wide) {
-                (maxHeight - 132.dp).coerceAtLeast(160.dp)
+                (maxHeight - if (largeFont) 156.dp else 132.dp).coerceAtLeast(160.dp)
             } else {
-                (maxHeight - 172.dp).coerceAtLeast(200.dp)
+                (maxHeight - if (largeFont) 236.dp else 172.dp).coerceAtLeast(200.dp)
             }
         AnimatedVisibility(
             visible = guiding && searchUi?.state?.open == true,

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -28,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,8 +40,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -51,6 +56,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.fuelSummaryText
 import to.pubky.maps.place.OpeningSchedule
@@ -65,8 +71,10 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.isAppDark
@@ -103,49 +111,20 @@ fun GuidanceSearchOverlay(
         border = MapSurfaces.edge,
         shadowElevation = Elevation.raised,
     ) {
+        val listMaxHeight = ALONG_ROUTE_MAX_HEIGHT * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
         Column(Modifier.fillMaxWidth().padding(Space.md)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { if (showingResults) ui.onBackToTiles() else ui.onClose() }) {
-                    Icon(AppIcons.ArrowBack, contentDescription = "Back")
-                }
-                OutlinedTextField(
-                    value = typed,
-                    onValueChange = { typed = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    placeholder = { Text("Search or speak along route", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions =
-                        KeyboardActions(
-                            onSearch = {
-                                if (typed.isNotBlank()) ui.onSubmitQuery(typed)
-                            },
-                        ),
-                    trailingIcon = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (typed.isNotEmpty()) {
-                                IconButton(
-                                    onClick = {
-                                        typed = ""
-                                        ui.onBackToTiles()
-                                    },
-                                ) { Icon(AppIcons.Cancel, contentDescription = "Clear search") }
-                            }
-                            ui.onVoiceSearch?.let { speak ->
-                                IconButton(onClick = speak) {
-                                    Icon(AppIcons.Mic, contentDescription = "Voice search")
-                                }
-                            }
-                        }
-                    },
-                )
-                if (typed.isNotBlank()) {
-                    IconButton(onClick = { ui.onSubmitQuery(typed) }) {
-                        Icon(AppIcons.Search, contentDescription = "Search")
-                    }
-                }
-            }
-            Spacer(Modifier.height(Space.md))
+            GuidanceSearchBar(
+                typed = typed,
+                onTypedChange = { typed = it },
+                onBack = { if (showingResults) ui.onBackToTiles() else ui.onClose() },
+                onClear = {
+                    typed = ""
+                    ui.onBackToTiles()
+                },
+                onSubmit = { if (typed.isNotBlank()) ui.onSubmitQuery(typed) },
+                onVoiceSearch = ui.onVoiceSearch,
+            )
+            Spacer(Modifier.height(Space.sm))
             if (!showingResults) {
                 Text(
                     "Add a stop along your route",
@@ -157,7 +136,7 @@ fun GuidanceSearchOverlay(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(max = 360.dp)
+                        .heightIn(max = listMaxHeight)
                         .verticalScroll(rememberScrollState()),
                 ) {
                     val columns =
@@ -262,13 +241,97 @@ fun GuidanceSearchOverlay(
                         }
                     }
                     Spacer(Modifier.height(Space.sm))
-                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 360.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = listMaxHeight)) {
                         items(state.results, key = { it.result.place.uri }) { item ->
                             AlongRouteResultRow(item, ui.now, state.activeFuelGrade) { ui.onPickPlace(item) }
                             HorizontalDivider()
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuidanceSearchBar(
+    typed: String,
+    onTypedChange: (String) -> Unit,
+    onBack: () -> Unit,
+    onClear: () -> Unit,
+    onSubmit: () -> Unit,
+    onVoiceSearch: (() -> Unit)?,
+) {
+    val bodyLarge = MaterialTheme.typography.bodyLarge
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val hideKeyboard = {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = TouchTarget), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            onClick = {
+                hideKeyboard()
+                onBack()
+            },
+        ) {
+            Icon(AppIcons.ArrowBack, contentDescription = "Back")
+        }
+        BasicTextField(
+            value = typed,
+            onValueChange = onTypedChange,
+            singleLine = true,
+            textStyle = bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions =
+                KeyboardActions(
+                    onSearch = {
+                        hideKeyboard()
+                        onSubmit()
+                    },
+                ),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "Search or speak along route" },
+            decorationBox = { innerTextField ->
+                Box(Modifier.fillMaxWidth().heightIn(min = TouchTarget), contentAlignment = Alignment.CenterStart) {
+                    if (typed.isEmpty()) {
+                        Text(
+                            "Search or speak along route",
+                            style = bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.clearAndSetSemantics {},
+                        )
+                    }
+                    innerTextField()
+                }
+            },
+        )
+        if (typed.isNotEmpty()) {
+            IconButton(
+                onClick = {
+                    hideKeyboard()
+                    onClear()
+                },
+            ) {
+                Icon(AppIcons.Cancel, contentDescription = "Clear search")
+            }
+            if (typed.isNotBlank()) {
+                IconButton(
+                    onClick = {
+                        hideKeyboard()
+                        onSubmit()
+                    },
+                ) {
+                    Icon(AppIcons.Search, contentDescription = "Search")
+                }
+            }
+        } else if (onVoiceSearch != null) {
+            IconButton(onClick = onVoiceSearch) {
+                Icon(AppIcons.Mic, contentDescription = "Voice search")
             }
         }
     }
@@ -285,17 +348,16 @@ private fun AlongRouteCategoryTile(
         modifier = modifier.heightIn(min = 64.dp),
         shape = MaterialTheme.shapes.large,
         color = if (isAppDark) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = MapSurfaces.edge,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
+            TextIcon(
                 tile.icon(),
                 contentDescription = null,
+                size = TILE_ICON_SIZE,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
             )
             Spacer(Modifier.width(Space.sm))
             Text(
@@ -329,7 +391,6 @@ private fun AlongRouteResultRow(
             "${formatDistance(item.detourMeters, unit)} off route"
         }
     val aheadLabel = "${formatDistance(item.alongMeters, unit)} ahead"
-    val largeFont = LocalDensity.current.fontScale >= 1.5f
     val rowFuelPrices = item.fuelPrices ?: item.result.fuelPrices
     val nowEpochSec = now?.now?.epochSeconds ?: rowFuelPrices?.meta?.fetchedAt ?: 0L
     val fuelSummary =
@@ -352,6 +413,7 @@ private fun AlongRouteResultRow(
         } else {
             null
         }
+    val badge = detourMinutesLabel(item.detourSeconds)
     Row(
         Modifier
             .fillMaxWidth()
@@ -368,22 +430,42 @@ private fun AlongRouteResultRow(
             modifier = Modifier.size(24.dp),
         )
         Spacer(Modifier.width(Space.md))
-        Column(Modifier.weight(1f)) {
-            Text(
-                place.title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            NoteWithAction(
+                note = {
+                    Text(
+                        place.title,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                action =
+                    badge?.let {
+                        {
+                            Box(Modifier.padding(start = Space.sm)) {
+                                DetourMinutesBadge(it)
+                            }
+                        }
+                    },
+                modifier = Modifier.fillMaxWidth(),
             )
             if (fuelSummary != null) {
                 Text(
                     fuelSummary,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Text(
+                "$aheadLabel · $offsetLabel",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (detailText.isNotEmpty() || opening != null || chargerStatus != null) {
                 val line =
                     buildAnnotatedString {
@@ -410,46 +492,16 @@ private fun AlongRouteResultRow(
                     line,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Spacer(Modifier.width(Space.sm))
-        Column(horizontalAlignment = Alignment.End) {
-            val badge = detourMinutesLabel(item.detourSeconds)
-            if (badge != null && !largeFont) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
-                ) {
-                    Text(
-                        aheadLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    DetourMinutesBadge(badge)
-                }
-                Spacer(Modifier.height(2.dp))
-            } else {
-                if (badge != null) {
-                    DetourMinutesBadge(badge)
-                    Spacer(Modifier.height(2.dp))
-                }
-                Text(
-                    aheadLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                offsetLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
+
+private val ALONG_ROUTE_MAX_HEIGHT = 360.dp
+private val TILE_ICON_SIZE = 24.sp
 
 @Composable
 private fun DetourMinutesBadge(badge: String) {
