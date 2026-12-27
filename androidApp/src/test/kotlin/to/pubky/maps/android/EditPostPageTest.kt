@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -385,5 +386,40 @@ class EditPostPageTest {
         compose.onNodeWithText("Updated caption").assertIsNotEnabled()
         compose.onNodeWithText("Add photos").assertIsNotEnabled()
         assertEquals(0, saveCalls)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun keptPhotoRemovalsAndAltEditsSurviveStateRestoration() {
+        var saved: EditPostSubmission? = null
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            CompositionLocalProvider(LocalRemoteImage provides fakeImages) {
+                PubkyMapsTheme {
+                    EditPostPage(
+                        item = photoItem(caption = "Original", attachments = listOf(file1, file2), alts = listOf("First", "Second")),
+                        nexusServers = emptyList(),
+                        onSave = { saved = it },
+                        onClose = {},
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithContentDescription("Remove photo 1").performClick()
+        compose
+            .onNode(
+                SemanticsMatcher("edit alt 1") {
+                    it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == "Edit alt text for photo 1"
+                },
+            ).performClick()
+        compose.onNode(hasText("Second") and hasSetTextAction()).performTextReplacement("Restored alt")
+        compose.onNodeWithContentDescription("Done").performClick()
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.onNodeWithContentDescription("Restored alt").assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        assertEquals(listOf(EditPostAttachment(file2, "Restored alt")), saved?.keptAttachments)
     }
 }

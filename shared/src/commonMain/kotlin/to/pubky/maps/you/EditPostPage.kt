@@ -95,24 +95,40 @@ data class EditPostSubmission(
     val baseAttachments: List<String>? = if (keptAttachments != null) item.photoAttachments else null,
 )
 
-private data class KeptPhotoItem(
+internal data class KeptPhotoItem(
     val id: Int,
     val attachment: EditPostAttachment,
 )
 
-private val KeptAttachmentsSaver: Saver<List<KeptPhotoItem>, Any> =
-    listSaver(
+internal val KeptAttachmentsSaver: Saver<List<KeptPhotoItem>, Any> =
+    listSaver<List<KeptPhotoItem>, Any?>(
         save = { list -> list.flatMap { listOf(it.id.toString(), it.attachment.fileUri, it.attachment.alt) } },
         restore = { raw ->
-            raw.chunked(3).map { chunk ->
-                KeptPhotoItem(
-                    id = checkNotNull(chunk[0]).toInt(),
-                    attachment =
-                        EditPostAttachment(
-                            fileUri = checkNotNull(chunk[1]),
-                            alt = chunk[2],
+            if (raw.size % 3 != 0) return@listSaver null
+            val seenIds = HashSet<Int>(raw.size / 3)
+            buildList(raw.size / 3) {
+                var i = 0
+                while (i < raw.size) {
+                    val id = (raw[i++] as? String)?.toIntOrNull() ?: return@listSaver null
+                    if (!seenIds.add(id)) return@listSaver null
+                    val fileUri = (raw[i++] as? String)?.takeIf { it.isNotBlank() } ?: return@listSaver null
+                    val alt =
+                        when (val rawAlt = raw[i++]) {
+                            null -> null
+                            is String -> rawAlt
+                            else -> return@listSaver null
+                        }
+                    add(
+                        KeptPhotoItem(
+                            id = id,
+                            attachment =
+                                EditPostAttachment(
+                                    fileUri = fileUri,
+                                    alt = alt,
+                                ),
                         ),
-                )
+                    )
+                }
             }
         },
     )

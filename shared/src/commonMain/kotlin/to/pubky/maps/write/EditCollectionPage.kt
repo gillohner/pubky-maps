@@ -84,24 +84,53 @@ internal data class EditCollectionEntry(
     val note: String?,
 )
 
-private val EntriesSaver: Saver<List<EditCollectionEntry>, Any> =
-    listSaver(
+internal val EntriesSaver: Saver<List<EditCollectionEntry>, Any> =
+    listSaver<List<EditCollectionEntry>, Any?>(
         save = { list ->
             list.flatMap { listOf(it.id, it.place, it.note) }
         },
         restore = { raw ->
-            raw.chunked(3).map { chunk ->
-                EditCollectionEntry(
-                    id = chunk[0] as Int,
-                    place = chunk[1] as String,
-                    note = chunk[2] as String?,
-                )
+            if (raw.size % 3 != 0) return@listSaver null
+            val seenIds = HashSet<Int>(raw.size / 3)
+            buildList(raw.size / 3) {
+                var i = 0
+                while (i < raw.size) {
+                    val id = raw[i++] as? Int ?: return@listSaver null
+                    if (!seenIds.add(id)) return@listSaver null
+                    val place = (raw[i++] as? String)?.takeIf { it.isNotBlank() } ?: return@listSaver null
+                    val note =
+                        when (val rawNote = raw[i++]) {
+                            null -> null
+                            is String -> rawNote
+                            else -> return@listSaver null
+                        }
+                    add(EditCollectionEntry(id = id, place = place, note = note))
+                }
             }
         },
     )
 
-private val BaselineSaver: Saver<CollectionBaseline, Any> =
-    listSaver(
+private inline fun readBaselineStringMap(
+    raw: List<Any?>,
+    startIndex: Int,
+    trailingSlots: Int,
+    onInvalid: () -> Nothing,
+): Pair<Map<String, String>, Int> {
+    var i = startIndex
+    val count = (raw[i++] as? Int)?.takeIf { it in 0..((raw.size - i - trailingSlots) / 2) } ?: onInvalid()
+    val map =
+        buildMap(count) {
+            repeat(count) {
+                val k = raw[i++] as? String ?: onInvalid()
+                val v = raw[i++] as? String ?: onInvalid()
+                put(k, v)
+            }
+        }
+    return map to i
+}
+
+internal val BaselineSaver: Saver<CollectionBaseline, Any> =
+    listSaver<CollectionBaseline, Any?>(
         save = { b ->
             buildList {
                 add(b.name)
@@ -122,30 +151,26 @@ private val BaselineSaver: Saver<CollectionBaseline, Any> =
             }
         },
         restore = { raw ->
+            if (raw.size < 6) return@listSaver null
             var i = 0
-            val name = raw[i++] as String
-            val description = raw[i++] as String?
-            val coverImage = raw[i++] as String?
-            val itemCount = raw[i++] as Int
-            val items = (0 until itemCount).map { raw[i++] as String }
-            val noteCount = raw[i++] as Int
-            val notes =
-                buildMap {
-                    repeat(noteCount) {
-                        val k = raw[i++] as String
-                        val v = raw[i++] as String
-                        put(k, v)
-                    }
+            val name = raw[i++] as? String ?: return@listSaver null
+            val description: String? =
+                when (val rawDesc = raw[i++]) {
+                    null -> null
+                    is String -> rawDesc
+                    else -> return@listSaver null
                 }
-            val nameCount = raw[i++] as Int
-            val names =
-                buildMap {
-                    repeat(nameCount) {
-                        val k = raw[i++] as String
-                        val v = raw[i++] as String
-                        put(k, v)
-                    }
+            val coverImage: String? =
+                when (val rawCover = raw[i++]) {
+                    null -> null
+                    is String -> rawCover
+                    else -> return@listSaver null
                 }
+            val itemCount = (raw[i++] as? Int)?.takeIf { it in 0..(raw.size - i - 2) } ?: return@listSaver null
+            val items = List(itemCount) { raw[i++] as? String ?: return@listSaver null }
+            val (notes, afterNotes) = readBaselineStringMap(raw, i, trailingSlots = 1) { return@listSaver null }
+            val (names, afterNames) = readBaselineStringMap(raw, afterNotes, trailingSlots = 0) { return@listSaver null }
+            if (afterNames != raw.size) return@listSaver null
             CollectionBaseline(name, description, items, notes, names, coverImage)
         },
     )

@@ -747,8 +747,40 @@ internal fun shownEditSend(
         null -> null
     }
 
+private inline fun <E : Enum<E>> restoreOptionalEnum(
+    raw: Any?,
+    entries: List<E>,
+    onInvalid: () -> Nothing,
+): E? =
+    when (raw) {
+        null -> null
+        is String -> entries.firstOrNull { it.name == raw } ?: onInvalid()
+        else -> onInvalid()
+    }
+
+internal fun encodeOsmPayments(payments: Map<OsmPaymentKind, Boolean?>): String =
+    payments.entries
+        .mapNotNull { (k, v) -> v?.let { "${k.name}=$it" } }
+        .joinToString(",")
+
+private inline fun decodeOsmPayments(
+    raw: String,
+    onInvalid: () -> Nothing,
+): Map<OsmPaymentKind, Boolean?> {
+    if (raw.isEmpty()) return emptyMap()
+    return buildMap {
+        for (entry in raw.split(',')) {
+            val parts = entry.split('=')
+            if (parts.size != 2) onInvalid()
+            val kind = OsmPaymentKind.entries.firstOrNull { it.name == parts[0] } ?: onInvalid()
+            val value = parts[1].toBooleanStrictOrNull() ?: onInvalid()
+            put(kind, value)
+        }
+    }
+}
+
 internal val OsmPlaceFormSaver: Saver<OsmPlaceFormState, Any> =
-    listSaver(
+    listSaver<OsmPlaceFormState, Any?>(
         save = { form ->
             listOf(
                 form.openingHours,
@@ -759,33 +791,31 @@ internal val OsmPlaceFormSaver: Saver<OsmPlaceFormState, Any> =
                 form.vegetarian?.name,
                 form.closedForGood,
                 form.surveyed,
-                form.payments.entries
-                    .mapNotNull { (k, v) -> v?.let { "${k.name}=$it" } }
-                    .joinToString(","),
+                encodeOsmPayments(form.payments),
             )
         },
         restore = { saved ->
-            val paymentsRaw = saved.getOrNull(8) as? String ?: ""
-            val payments =
-                paymentsRaw
-                    .split(',')
-                    .mapNotNull { entry ->
-                        val parts = entry.split('=')
-                        if (parts.size != 2) return@mapNotNull null
-                        val kind = OsmPaymentKind.entries.firstOrNull { it.name == parts[0] } ?: return@mapNotNull null
-                        val value = parts[1].toBooleanStrictOrNull() ?: return@mapNotNull null
-                        kind to value
-                    }.toMap()
+            if (saved.size != 9) return@listSaver null
+            val openingHours = saved[0] as? String ?: return@listSaver null
+            val phone = saved[1] as? String ?: return@listSaver null
+            val website = saved[2] as? String ?: return@listSaver null
+            val wheelchair = restoreOptionalEnum(saved[3], Wheelchair.entries) { return@listSaver null }
+            val vegan = restoreOptionalEnum(saved[4], OsmDietChoice.entries) { return@listSaver null }
+            val vegetarian = restoreOptionalEnum(saved[5], OsmDietChoice.entries) { return@listSaver null }
+            val closedForGood = saved[6] as? Boolean ?: return@listSaver null
+            val surveyed = saved[7] as? Boolean ?: return@listSaver null
+            val paymentsRaw = saved[8] as? String ?: return@listSaver null
+            val payments = decodeOsmPayments(paymentsRaw) { return@listSaver null }
             OsmPlaceFormState(
-                openingHours = saved[0] as? String ?: "",
-                phone = saved[1] as? String ?: "",
-                website = saved[2] as? String ?: "",
-                wheelchair = (saved[3] as? String)?.let { n -> Wheelchair.entries.firstOrNull { it.name == n } },
-                vegan = (saved[4] as? String)?.let { n -> OsmDietChoice.entries.firstOrNull { it.name == n } },
-                vegetarian = (saved[5] as? String)?.let { n -> OsmDietChoice.entries.firstOrNull { it.name == n } },
+                openingHours = openingHours,
+                phone = phone,
+                website = website,
+                wheelchair = wheelchair,
+                vegan = vegan,
+                vegetarian = vegetarian,
                 payments = payments,
-                closedForGood = saved[6] as? Boolean ?: false,
-                surveyed = saved[7] as? Boolean ?: false,
+                closedForGood = closedForGood,
+                surveyed = surveyed,
             )
         },
     )

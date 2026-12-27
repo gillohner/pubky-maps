@@ -697,10 +697,15 @@ private val BookmarkKeySetSaver =
     )
 
 /** [AccountTake] in saved state: not saved when null. */
-private val AccountTakeSaver =
+internal val AccountTakeSaver =
     Saver<AccountTake?, LongArray>(
         save = { take -> take?.let { longArrayOf(it.run, it.number.toLong()) } },
-        restore = { AccountTake(it[0], it[1].toInt()) },
+        restore = {
+            if (it.size != 2) return@Saver null
+            val number = it[1]
+            if (number !in 0L..Int.MAX_VALUE.toLong()) return@Saver null
+            AccountTake(it[0], number.toInt())
+        },
     )
 
 /** The row and the page title for the user's bookmarks, as pubky.app's Bookmarks card names its posts. */

@@ -219,10 +219,14 @@ class StartSearchPickTest {
                 RouteEndChoice.Other,
                 RouteEndChoice.Place,
                 RouteEndChoice.AddStop,
+                RouteEndChoice.ReplaceStop(0),
                 RouteEndChoice.ReplaceStop(3),
             )) {
                 val saved = with(RouteEndChoiceSaver) { SaverScope { true }.save(choice) }
                 assertEquals(choice, RouteEndChoiceSaver.restore(saved!!))
             }
+            assertNull(RouteEndChoiceSaver.restore("stop:-1"))
+            assertNull(RouteEndChoiceSaver.restore("stop:abc"))
+            assertNull(RouteEndChoiceSaver.restore("unknown"))
         }
 }
