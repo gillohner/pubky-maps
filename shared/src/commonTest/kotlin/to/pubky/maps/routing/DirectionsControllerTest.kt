@@ -1886,6 +1886,71 @@ class DirectionsControllerTest {
         }
 
     @Test
+    fun plainCarWithHasTollPopulatesCountriesAndExcludesVignetteStepsFromStepTollTag() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerTestSearchAssets()
+            val geneva = GeoPoint(46.2044, 6.1432)
+            val chMotorway = GeoPoint(46.1700, 6.1000)
+            val frA40 = GeoPoint(46.0800, 5.9500)
+            val lyon = GeoPoint(45.7640, 4.8357)
+            val chFrMotorway =
+                Route(
+                    points = listOf(geneva, chMotorway, frA40, lyon),
+                    seconds = 5_400.0,
+                    meters = 157_800.0,
+                    steps =
+                        listOf(
+                            RouteStep("Drive in Geneva.", Turn.Depart, 3_000.0, geneva, shapeIndex = 0, toll = false),
+                            RouteStep("Take A1a.", Turn.Merge, 6_000.0, chMotorway, shapeIndex = 1, toll = true),
+                            RouteStep("Take A40.", Turn.Straight, 148_800.0, frA40, shapeIndex = 2, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, lyon, shapeIndex = 3, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            val zurich = GeoPoint(47.3769, 8.5417)
+            val bern = GeoPoint(46.9480, 7.4474)
+            val chOnly =
+                Route(
+                    points = listOf(zurich, GeoPoint(47.25, 8.0), bern),
+                    seconds = 4_800.0,
+                    meters = 124_800.0,
+                    steps =
+                        listOf(
+                            RouteStep("Take A1.", Turn.Merge, 116_200.0, GeoPoint(47.25, 8.0), shapeIndex = 1, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, bern, shapeIndex = 2, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            val dispatcher =
+                kotlin.coroutines.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher
+            var answerRoute = chOnly
+            val c =
+                DirectionsController(
+                    Routing { _, _ -> RouteAnswer.Found(answerRoute, "s") },
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { VehicleProfile.Default },
+                    io = dispatcher,
+                    work = dispatcher,
+                )
+            c.start("osm:node/1", bern, zurich)
+            advanceUntilIdle()
+            val dirCh = c.directions.value!!
+            assertEquals(setOf("CH"), dirCh.tolledCountries)
+            assertEquals(emptySet(), dirCh.nonVignetteTollSteps)
+            assertEquals("Motorway vignette needed", routeTollLine(dirCh, chOnly))
+
+            answerRoute = chFrMotorway
+            c.start("osm:node/2", lyon, geneva)
+            advanceUntilIdle()
+            val dirMixed = c.directions.value!!
+            assertEquals(setOf("CH", "FR"), dirMixed.tolledCountries)
+            assertEquals(setOf(2), dirMixed.nonVignetteTollSteps)
+            assertEquals("Includes tolls", routeTollLine(dirMixed, chFrMotorway))
+        }
+
+    @Test
     fun stopChangeRerouteIsNotCancelledByOnRouteFixWhileCountryLookupSuspendsAndOptimizePopulatesCountries() =
         runTest {
             val lookupGate = CompletableDeferred<Unit>()

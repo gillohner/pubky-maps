@@ -381,6 +381,41 @@ class RouteScreenshotTest {
     fun vehicleLimitsLargeFontPhoneLight() =
         capture("route-plan-vehicle", Device.Phone, dark = false, largeFont = true) { RouteScreen(tallVehicleRoute) }
 
+    private val vignetteCarRoute =
+        RouteFixtures.ui(
+            RouteFixtures
+                .directions(
+                    status =
+                        RouteStatus.Found(
+                            RouteFixtures.route.copy(
+                                steps =
+                                    RouteFixtures.steps.mapIndexed { index, step ->
+                                        if (index == 1) step.copy(toll = true) else step
+                                    },
+                                hasToll = true,
+                            ),
+                            "https://valhalla1.openstreetmap.de",
+                        ),
+                    mode = TravelMode.Car,
+                ).copy(
+                    routeCountries = setOf("CH"),
+                    tolledCountries = setOf("CH"),
+                    nonVignetteTollSteps = emptySet(),
+                ),
+        )
+
+    @Test
+    fun vignetteCarPhoneLight() = capture("route-plan-vignette", Device.Phone, dark = false) { RouteScreen(vignetteCarRoute) }
+
+    @Test
+    fun vignetteCarPhoneDark() = capture("route-plan-vignette", Device.Phone, dark = true) { RouteScreen(vignetteCarRoute) }
+
+    @Test
+    fun vignetteCarTabletLight() = capture("route-plan-vignette", Device.Tablet, dark = false) { RouteScreen(vignetteCarRoute) }
+
+    @Test
+    fun vignetteCarTabletDark() = capture("route-plan-vignette", Device.Tablet, dark = true) { RouteScreen(vignetteCarRoute) }
+
     private val tolledVehicleRoute =
         RouteFixtures.ui(
             RouteFixtures
@@ -401,6 +436,7 @@ class RouteScreenshotTest {
                     vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, weightTonnes = 4.2, avoidTolls = true),
                     routeCountries = setOf("CH"),
                     tolledCountries = setOf("CH"),
+                    nonVignetteTollSteps = emptySet(),
                 ),
         )
 

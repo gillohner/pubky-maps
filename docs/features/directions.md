@@ -90,9 +90,13 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 - For **Car** routes:
   - **Route options** under the mode tabs applies an avoid switch at once and opens **My vehicle**
     for sizes, weight and fuel.
-  - When Valhalla reports tolls (`has_toll`), the route sheet shows **Includes tolls** (or
-    **Tolls on route — could not avoid** when **Avoid tolls** is on in Settings → My vehicle), and
-    tolled turn steps are tagged **· Toll**.
+  - On-device country checks (`countries.tsv.gz`, never sent to any server) classify Valhalla's
+    `has_toll` motorways and spans: when every tolled span lies inside vignette countries (`CH`,
+    `AT`, `SI`, `CZ`, `SK`, `HU`) for vehicles up to 3.5 t, the route sheet shows
+    a single muted **Motorway vignette needed** line (or **Motorway vignette needed — could not
+    avoid** when **Avoid tolls** is on) without tagging those steps as **· Toll**. When any tolled
+    span lies outside vignette countries, the route sheet shows **Includes tolls** (or **Tolls on
+    route — could not avoid**) and only steps outside vignette countries carry **· Toll**.
   - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
     only and sent to Valhalla in `costing_options.auto`), one line under the arrival time names what
     was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
@@ -100,13 +104,14 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle or an
     avoid switch re-routes an open car route at once, and if Valhalla refuses or fails a route within
     those sizes, route planning never silently retries without them.
-  - On-device country checks (`countries.tsv.gz`, never sent to any server) also surface concise
-    toll notices when your vehicle crosses them: Switzerland **Over 3.5 t: Swiss PSVA applies on all
-    roads**; Austria (on tolled motorways) **Over 3.5 t: GO-Box required on Austrian motorways**;
-    France (on tolled motorways) **France Class 2 tall-vehicle toll rates apply** (> 2.0 m..3.0 m,
-    <= 3.5 t) or **France Class 3 tall/heavy toll rates apply** (> 3.0 m or > 3.5 t); Germany and
-    Belgium for **Van** > 3.5 t **Over 3.5 t van: German/Belgian truck toll may apply** (private
-    motorhomes and cars are exempt).
+  - Country-specific vehicle toll rules replace the generic toll/vignette line on one muted line
+    (joined with ` · ` when several countries apply): Switzerland **Over 3.5 t: Swiss heavy vehicle
+    charge applies** (all roads, replaces any vignette notice); Austria (on tolled motorways)
+    **Over 3.5 t: GO-Box required on Austrian motorways** (replaces any vignette notice); France
+    (on tolled motorways, Décret art. 25.2) **Tolls, class 2 in France** (> 2.0 m and < 3.0 m,
+    <= 3.5 t) or **Tolls, class 3 in France** (>= 3.0 m or > 3.5 t); Germany and Belgium for **Van**
+    > 3.5 t **Over 3.5 t van: German/Belgian truck toll may apply** (private motorhomes and cars are
+    exempt).
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps

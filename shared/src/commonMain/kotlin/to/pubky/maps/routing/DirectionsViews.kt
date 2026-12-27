@@ -931,22 +931,15 @@ private fun RouteSummary(
                     Text(arrivalLine(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (directions.mode == TravelMode.Car) {
-                    routeTollNotice(directions, route)?.let { toll ->
+                    routeTollLine(directions, route)?.let { toll ->
                         Text(
-                            toll.text,
+                            toll,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (toll.unavoided) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     routeVehicleSummary(directions.vehicle, currentDistanceUnit)?.let { summary ->
                         Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    for (notice in routeVehicleTollNotices(directions, route)) {
-                        Text(
-                            notice,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                     if (directions.vehicle?.hasDimensions == true) {
                         Text(
@@ -1294,7 +1287,12 @@ private fun RouteStepRow(
         Spacer(Modifier.width(Space.lg))
         Column(Modifier.weight(1f)) {
             Text(step.instruction, style = MaterialTheme.typography.bodyLarge)
-            stepDetailText(step, directions.mode, currentDistanceUnit)?.let { detail ->
+            stepDetailText(
+                step,
+                directions.mode,
+                currentDistanceUnit,
+                showToll = isStepTolled(directions, index, step),
+            )?.let { detail ->
                 Text(
                     detail,
                     style = MaterialTheme.typography.bodyMedium,

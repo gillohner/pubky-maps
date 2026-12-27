@@ -287,10 +287,12 @@ data class Directions(
     val stopNotice: GuidanceAnnouncement? = null,
     /** Vehicle sizes and road avoid options active for this Car route; null when default or non-Car. */
     val vehicle: VehicleProfile? = null,
-    /** ISO 3166-1 alpha-2 country codes crossed by a found Car route when vehicle toll rules apply. */
+    /** ISO 3166-1 alpha-2 country codes crossed by a found Car route when toll or vehicle rules apply. */
     val routeCountries: Set<String> = emptySet(),
     /** ISO 3166-1 alpha-2 country codes where a found Car route uses tolled road spans. */
     val tolledCountries: Set<String> = emptySet(),
+    /** Indices of [steps] whose tolled span extends outside [VIGNETTE_COUNTRIES]; null when step lookup did not run. */
+    val nonVignetteTollSteps: Set<Int>? = null,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -714,6 +716,7 @@ class DirectionsController(
                 vehicle = activeVehicle,
                 routeCountries = emptySet(),
                 tolledCountries = emptySet(),
+                nonVignetteTollSteps = null,
             )
         state.value = asked
         asking = asked
@@ -725,7 +728,7 @@ class DirectionsController(
                 when (answer) {
                     is OptimizedRouteAnswer.Found -> {
                         health?.recovered(ServicePart.Routing)
-                        val (allCountries, tolledCountries) = computeRouteCountries(asked.mode, activeVehicle, answer.route)
+                        val tollGeo = computeRouteCountries(asked.mode, activeVehicle, answer.route)
                         val latest = state.value
                         if (asking !== asked || latest == null) return@launch
                         val validOrder =
@@ -743,8 +746,9 @@ class DirectionsController(
                                 status = RouteStatus.Found(answer.route, answer.server),
                                 stops = reordered,
                                 reachedStops = 0,
-                                routeCountries = allCountries,
-                                tolledCountries = tolledCountries,
+                                routeCountries = tollGeo.routeCountries,
+                                tolledCountries = tollGeo.tolledCountries,
+                                nonVignetteTollSteps = tollGeo.nonVignetteTollSteps,
                             )
                         onOptimized(asked.stops, changed)
                     }
@@ -1747,6 +1751,7 @@ class DirectionsController(
                 vehicle = activeVehicle,
                 routeCountries = emptySet(),
                 tolledCountries = emptySet(),
+                nonVignetteTollSteps = null,
             )
         state.value = asked
         asking = asked
@@ -1773,7 +1778,7 @@ class DirectionsController(
                     if (asking !== asked || now == null) return@launch
                     val status = statusOf(answer)
                     if (status is RouteStatus.Found) {
-                        val (allCountries, tolledCountries) = computeRouteCountries(asked.mode, activeVehicle, status.route)
+                        val tollGeo = computeRouteCountries(asked.mode, activeVehicle, status.route)
                         val latest = state.value
                         if (asking !== asked || latest == null) return@launch
                         state.value =
@@ -1781,8 +1786,9 @@ class DirectionsController(
                                 status = status,
                                 stops = remainingStops,
                                 reachedStops = 0,
-                                routeCountries = allCountries,
-                                tolledCountries = tolledCountries,
+                                routeCountries = tollGeo.routeCountries,
+                                tolledCountries = tollGeo.tolledCountries,
+                                nonVignetteTollSteps = tollGeo.nonVignetteTollSteps,
                             )
                     } else {
                         state.value = now.copy(status = status)
@@ -1795,14 +1801,28 @@ class DirectionsController(
         mode: TravelMode,
         activeVehicle: VehicleProfile?,
         route: Route,
-    ): Pair<Set<String>, Set<String>> {
-        if (mode != TravelMode.Car || activeVehicle?.hasTollCountryRule != true) return emptySet<String>() to emptySet()
-        routeCountriesLookup?.let { return it(route) }
+    ): RouteTollGeo {
+        if (mode != TravelMode.Car || (!route.hasToll && activeVehicle?.hasTollCountryRule != true)) return RouteTollGeo()
+        routeCountriesLookup?.let { lookup ->
+            val (all, tolled) = lookup(route)
+            val nonVignetteSteps =
+                if (route.hasToll) {
+                    if (tolled.isEmpty() || tolled.any { it !in VIGNETTE_COUNTRIES }) {
+                        route.steps
+                            .withIndex()
+                            .filter { it.value.toll }
+                            .mapTo(LinkedHashSet()) { it.index }
+                    } else {
+                        emptySet()
+                    }
+                } else {
+                    null
+                }
+            return RouteTollGeo(all, tolled, nonVignetteSteps)
+        }
         CountryLanguages.ensureLoaded(io)
         return withContext(work) {
-            val all = routeCountriesOf(route.points, CountryLanguages::countryCodeIfLoaded)
-            val tolled = if (route.hasToll) tolledCountriesOf(route, CountryLanguages::countryCodeIfLoaded) else emptySet()
-            all to tolled
+            analyzeRouteTolls(route, CountryLanguages::countryCodeIfLoaded)
         }
     }
 
@@ -1871,11 +1891,11 @@ class DirectionsController(
                     )
                     return@launch
                 }
-                val (allCountries, tolledCountries) =
+                val tollGeo =
                     if (status is RouteStatus.Found) {
                         computeRouteCountries(asked.mode, activeVehicle, status.route)
                     } else {
-                        emptySet<String>() to emptySet()
+                        RouteTollGeo()
                     }
                 val latest = state.value
                 if (asking !== asked || latest == null) return@launch
@@ -1889,14 +1909,16 @@ class DirectionsController(
                                     status = status,
                                     stops = targetRemaining,
                                     reachedStops = 0,
-                                    routeCountries = allCountries,
-                                    tolledCountries = tolledCountries,
+                                    routeCountries = tollGeo.routeCountries,
+                                    tolledCountries = tollGeo.tolledCountries,
+                                    nonVignetteTollSteps = tollGeo.nonVignetteTollSteps,
                                 )
                             } else {
                                 latest.copy(
                                     status = status,
                                     routeCountries = emptySet(),
                                     tolledCountries = emptySet(),
+                                    nonVignetteTollSteps = null,
                                 )
                             }
                         }
@@ -1919,8 +1941,9 @@ class DirectionsController(
                                 rerouting = false,
                                 announcement = announcementText?.let { GuidanceAnnouncement(++announcements, it) } ?: latest.announcement,
                                 stopNotice = null,
-                                routeCountries = allCountries,
-                                tolledCountries = tolledCountries,
+                                routeCountries = tollGeo.routeCountries,
+                                tolledCountries = tollGeo.tolledCountries,
+                                nonVignetteTollSteps = tollGeo.nonVignetteTollSteps,
                             )
                         }
 

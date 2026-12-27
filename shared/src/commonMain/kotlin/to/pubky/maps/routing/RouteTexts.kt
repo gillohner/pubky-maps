@@ -113,14 +113,15 @@ fun stepPositionText(
     return if (meters >= 5) "$position · ${formatDistance(meters, unit)}" else position
 }
 
-/** Secondary line under a turn step: its distance (when >= 5 m) and `"Toll"` on tolled car stretches. */
+/** Secondary line under a turn step: its distance (when >= 5 m) and `"Toll"` on non-vignette tolled car stretches. */
 fun stepDetailText(
     step: RouteStep,
     mode: TravelMode,
     unit: DistanceUnit = DistanceUnit.Kilometres,
+    showToll: Boolean = mode == TravelMode.Car && step.toll,
 ): String? {
     val distance = if (step.meters >= 5) formatDistance(step.meters, unit) else null
-    val toll = if (mode == TravelMode.Car && step.toll) "Toll" else null
+    val toll = if (mode == TravelMode.Car && showToll) "Toll" else null
     return listOfNotNull(distance, toll).joinToString(" · ").ifEmpty { null }
 }
 

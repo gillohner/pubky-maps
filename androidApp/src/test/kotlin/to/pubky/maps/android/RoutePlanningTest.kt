@@ -760,10 +760,27 @@ class RoutePlanningWideTest {
         compose.setContent { PubkyMapsTheme { RouteScreen(ui) } }
         compose.waitForIdle()
 
-        compose.onNodeWithText("Tolls on route — could not avoid").assertIsDisplayed()
-        compose.onNodeWithText("Over 3.5 t: Swiss PSVA applies on all roads").assertIsDisplayed()
-        compose.onNodeWithText("France Class 3 tall/heavy toll rates apply").assertIsDisplayed()
+        compose.onNodeWithText("Tolls on route — could not avoid").assertDoesNotExist()
+        compose
+            .onNodeWithText("Over 3.5 t: Swiss heavy vehicle charge applies · Tolls, class 3 in France")
+            .assertIsDisplayed()
         compose.onNodeWithText("1.2 km · Toll").assertIsDisplayed()
+
+        // Plain car in a vignette country shows "Motorway vignette needed" and hides "Toll" on its steps.
+        ui =
+            RouteFixtures.ui(
+                RouteFixtures
+                    .directions(status = RouteStatus.Found(tolledRoute, "s"), mode = TravelMode.Car)
+                    .copy(
+                        routeCountries = setOf("CH"),
+                        tolledCountries = setOf("CH"),
+                        nonVignetteTollSteps = emptySet(),
+                    ),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Motorway vignette needed").assertIsDisplayed()
+        compose.onNodeWithText("1.2 km · Toll").assertDoesNotExist()
+        compose.onNodeWithText("1.2 km").assertIsDisplayed()
 
         // Switching to a Van in Germany shows the HGV warning; switching to Bike hides car toll lines.
         ui =
@@ -782,6 +799,7 @@ class RoutePlanningWideTest {
         ui = RouteFixtures.ui(RouteFixtures.directions(status = RouteStatus.Found(tolledRoute, "s"), mode = TravelMode.Bike))
         compose.waitForIdle()
         compose.onNodeWithText("Includes tolls").assertDoesNotExist()
+        compose.onNodeWithText("Motorway vignette needed").assertDoesNotExist()
         compose.onNodeWithText("1.2 km · Toll").assertDoesNotExist()
         compose.onNodeWithText("1.2 km").assertIsDisplayed()
     }
