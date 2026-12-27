@@ -206,4 +206,25 @@ class TypedPlaceTest {
             exactLookUpUrl(LookUpSite.BookingCom, hotel, withOwnEvenOlderThanStranger.summary.facts?.ownTags),
         )
     }
+
+    @Test
+    fun aSecondLinkKeepsTheFirstOneAndANewValueReplacesTheOld() {
+        val menu = "https://cafe.example/menu"
+        val booking = "https://cafe.example/book"
+        val summary =
+            summarize(
+                listOf(
+                    post(ME, "M1", TypedContent.Facts(mapOf("website:menu" to "https://cafe.example/old"), null), at = 10),
+                    post(ME, "M2", TypedContent.Facts(mapOf("website:menu" to menu), null), at = 20),
+                    post(ME, "M3", TypedContent.Facts(mapOf("website:booking" to booking), null), at = 30),
+                ),
+                now,
+                viewer = ME,
+            )
+        assertEquals(mapOf("website:booking" to booking, "website:menu" to menu), summary.facts?.ownTags)
+        assertEquals(
+            listOf(FactLinkLine("website:booking", booking, ME), FactLinkLine("website:menu", menu, ME)),
+            summary.facts?.links,
+        )
+    }
 }

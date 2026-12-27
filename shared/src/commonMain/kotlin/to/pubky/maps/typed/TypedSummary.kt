@@ -77,8 +77,8 @@ data class TypedSummary(
  * - conditions: the newest per `about`, current ones first; one past its expiry is past, never current;
  * - paid: the newest payment (worked or refused) and how many posts say so (Nexus' [counts] when it knows more);
  * - rating: the average of each person's newest rating in stars (half stars divided by 2), so one person counts once;
- * - facts: the newest value per tag key (newest per person and place first), validated link rows
- *   with their author, the [viewer]'s own tags, and the newest notes;
+ * - facts: the newest value per tag key (a person's later post adds to their earlier ones), validated
+ *   link rows with their author, the [viewer]'s own tags, and each person's newest note;
  * - found: one line per species (by `embed` when set, else scientific name), newest find first.
  */
 fun summarize(
@@ -108,7 +108,6 @@ fun summarize(
     val factsPosts =
         newest
             .mapNotNull { post -> (post.content as? TypedContent.Facts)?.let { post.author to it } }
-            .distinctBy { it.first }
     val facts =
         factsPosts.takeIf { it.isNotEmpty() }?.let { all ->
             val merged = LinkedHashMap<String, String>()
@@ -128,7 +127,11 @@ fun summarize(
                     }
                 }
             }
-            val notes = all.mapNotNull { (_, item) -> item.note }.take(3)
+            val notes =
+                all
+                    .distinctBy { (author, _) -> author }
+                    .mapNotNull { (_, item) -> item.note }
+                    .take(3)
             if (merged.isEmpty() && notes.isEmpty()) {
                 null
             } else {

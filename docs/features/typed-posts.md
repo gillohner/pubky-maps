@@ -128,7 +128,7 @@ Nexus and the kept index.
 | Conditions | The newest condition about each subject, current ones first: "Drinking water: dry", "Now · 2 h ago · until 9 Dec". One past its expiry says "Past" and is never shown as current. |
 | Paid with Bitcoin here | The newest payment's date, whether it worked or was refused, and how ("Last on 3 Dec 2026 · Worked · Lightning"), plus how many typed posts say so |
 | Rating | The average of each person's newest rating ("★ 4.5", "2 ratings"): one person counts once |
-| Facts | The newest value per checked tag across users (plain-language labels, newest per person first), tappable rows for validated place links naming who posted them (your own also fill missing quick-action and **Look it up on** buttons on the place page), and the newest notes (up to three) |
+| Facts | The newest value per checked tag across users (plain-language labels; a later post adds to the same person's earlier ones), tappable rows for validated place links naming who posted them (your own also fill missing quick-action and **Look it up on** buttons on the place page), and the newest notes (up to three) |
 | Found here | One line per species (grouped by Wikidata `embed` when present, else scientific name; count, date, finds count, and Wikidata badge when linked) |
 | Yours | Your typed posts waiting to be sent, and your sent ones with **Delete** |
 
