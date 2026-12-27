@@ -175,7 +175,7 @@ place. An expired condition has no dot.
 Settings → **Experimental** → **Experimental Nexus** is a server list like the others (add, remove,
 reorder, reset; the next server when one fails). Its default is `Nexus (typed posts, experimental)`,
 a Nexus build that indexes typed posts: their kind, author and place, never what they say. It is not
-listed under Server lists, and Server lists still counts its 12 lists. It learns the places you
+listed or counted under Server lists. It learns the places you
 open while typed posts are on.
 
 ## Details
