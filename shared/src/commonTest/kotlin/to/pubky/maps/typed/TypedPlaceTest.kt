@@ -118,4 +118,20 @@ class TypedPlaceTest {
         assertTrue(ui.summary.isEmpty)
         assertTrue(ui.mine.isEmpty())
     }
+
+    @Test
+    fun summarizeDropsInvalidFactLinksAndOmitsEmptyFactsLine() {
+        val invalidOnly = post(FRIEND, "F1", TypedContent.Facts(mapOf("website" to "javascript:alert(1)"), null))
+        val summary = summarize(listOf(invalidOnly), now)
+        assertTrue(summary.isEmpty)
+
+        val mixed =
+            post(
+                FRIEND,
+                "F2",
+                TypedContent.Facts(mapOf("website" to "javascript:alert(1)", "website:menu" to "https://cafe.example/menu"), null),
+            )
+        val mixedSummary = summarize(listOf(mixed), now)
+        assertEquals(mapOf("website:menu" to "https://cafe.example/menu"), mixedSummary.facts?.tags)
+    }
 }

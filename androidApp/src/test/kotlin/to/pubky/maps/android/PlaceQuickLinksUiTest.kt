@@ -41,7 +41,13 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.PlaceWriteActions
+import to.pubky.maps.typed.TypedContent
+import to.pubky.maps.typed.TypedPlaceUi
+import to.pubky.maps.typed.TypedPostView
+import to.pubky.maps.typed.typedPlaceUi
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.write.OwnPlace
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w360dp-h800dp-notnight-mdpi")
@@ -65,6 +71,8 @@ class PlaceQuickLinksUiTest {
         facts: Map<String, String>,
         fontScale: Float = 1f,
         withPoint: Boolean = true,
+        writes: PlaceWriteActions? = null,
+        typed: TypedPlaceUi? = null,
     ) {
         openedLinks.clear()
         val uri = "https://www.openstreetmap.org/node/317024417"
@@ -109,6 +117,8 @@ class PlaceQuickLinksUiTest {
                 onOpenIn = {},
                 onOpenLink = { openedLinks += it },
                 onLoadMorePosts = {},
+                writes = writes,
+                typed = typed,
             )
         compose.setContent {
             val density = LocalDensity.current
@@ -219,5 +229,118 @@ class PlaceQuickLinksUiTest {
                 layout.getLineRight(0) - layout.getLineLeft(0) <= layout.size.width + 1f,
             )
         }
+    }
+
+    @Test
+    fun addALinkRowAndTypedFactLinksShowOnlyWhenEnabledAndOpenValidatedUrls() {
+        var addLinkClicks = 0
+        val uri = "https://www.openstreetmap.org/node/317024417"
+        val typedValue =
+            typedPlaceUi(
+                links = setOf(uri),
+                normalize = { it },
+                index =
+                    listOf(
+                        TypedPostView(
+                            uri = "pubky://8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo/pub/maps/v1/posts/1",
+                            author = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo",
+                            createdAt = 1_795_600_000_000L,
+                            parent = uri,
+                            content =
+                                TypedContent.Facts(
+                                    tags =
+                                        mapOf(
+                                            "website:menu" to "https://antica.example/menu_2026",
+                                            "contact:instagram" to "@antica_roma",
+                                            "website" to "javascript:alert(1)",
+                                        ),
+                                    note = null,
+                                ),
+                        ),
+                    ),
+                own = emptyList(),
+                deleted = emptySet(),
+                nexus = null,
+                viewer = null,
+                now = 1_795_608_000_000L,
+                onDelete = {},
+            )
+        val writesValue =
+            PlaceWriteActions(
+                own = OwnPlace.None,
+                viewer = null,
+                onToggleSave = {},
+                onTag = {},
+                onToggleTag = {},
+                onPost = {},
+                onPhoto = {},
+                onAddToList = {},
+                onTypedPost = {},
+                onAddLink = { addLinkClicks++ },
+            )
+        val writesState = androidx.compose.runtime.mutableStateOf<PlaceWriteActions?>(null)
+        val typedState = androidx.compose.runtime.mutableStateOf<TypedPlaceUi?>(null)
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = uri,
+                        name = "Antica Roma",
+                        point = GeoPoint(47.3722, 8.5446),
+                        osm = OsmId(OsmType.Node, 317024417),
+                        source = PlaceSource.Pinakes,
+                        address = "Napfgasse 4, 8001 Zürich",
+                        category = "Restaurant",
+                    ),
+                card = null,
+                loading = emptySet(),
+            )
+        openedLinks.clear()
+        compose.setContent {
+            PubkyMapsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaceSections(
+                        page = page,
+                        context = context,
+                        actions =
+                            PlacePageActions(
+                                onClose = {},
+                                onShare = null,
+                                openIn = emptyList(),
+                                onOpenIn = {},
+                                onOpenLink = { openedLinks += it },
+                                onLoadMorePosts = {},
+                                writes = writesState.value,
+                                typed = typedState.value,
+                            ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("Add a link").fetchSemanticsNodes().isEmpty())
+
+        compose.runOnIdle {
+            writesState.value = writesValue
+            typedState.value = typedValue
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Menu").performScrollTo().performClick()
+        assertEquals(listOf("https://antica.example/menu_2026"), openedLinks)
+
+        compose.onNodeWithText("Add a link").performScrollTo().performClick()
+        assertEquals(1, addLinkClicks)
+
+        compose.onNodeWithText("Menu: antica.example/menu_2026").performScrollTo().performClick()
+        assertEquals("https://antica.example/menu_2026", openedLinks.last())
+
+        compose.onNodeWithText("Instagram: www.instagram.com/antica_roma").performScrollTo().performClick()
+        assertEquals("https://www.instagram.com/antica_roma/", openedLinks.last())
+
+        assertTrue(
+            "unsafe link must not render",
+            compose.onAllNodesWithText("Website: javascript:alert(1)").fetchSemanticsNodes().isEmpty(),
+        )
     }
 }

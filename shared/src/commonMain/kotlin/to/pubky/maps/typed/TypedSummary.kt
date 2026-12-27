@@ -3,6 +3,8 @@ package to.pubky.maps.typed
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedKind
+import to.pubky.maps.write.factLinkTitle
+import to.pubky.maps.write.factLinkUrl
 
 /** One condition line: the newest post about [about] (`key=value`), current until [expiresAt] or past after it. */
 data class ConditionLine(
@@ -98,13 +100,12 @@ fun summarize(
             val merged = LinkedHashMap<String, String>()
             for (item in all) {
                 for ((k, v) in item.tags) {
+                    if (factLinkTitle(k) != null && factLinkUrl(k, v) == null) continue
                     if (k !in merged) merged[k] = v
                 }
             }
-            FactsLine(
-                tags = merged,
-                notes = all.mapNotNull { it.note }.take(3),
-            )
+            val notes = all.mapNotNull { it.note }.take(3)
+            if (merged.isEmpty() && notes.isEmpty()) null else FactsLine(tags = merged, notes = notes)
         }
     val found =
         newest

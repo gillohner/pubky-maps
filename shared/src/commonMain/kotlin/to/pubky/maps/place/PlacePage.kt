@@ -250,6 +250,8 @@ data class PlaceWriteActions(
     val busy: Boolean = false,
     /** Opens the typed post page (experimental); null while Settings > Experimental's switch is off. */
     val onTypedPost: (() -> Unit)? = null,
+    /** Opens "Add a link" in the typed post page's Facts kind; null while Settings > Experimental's switch is off. */
+    val onAddLink: (() -> Unit)? = null,
     /** Social posts deleted locally in this run (so stale Nexus results stay hidden). */
     val ownPostsDeleted: Set<String> = emptySet(),
 )
@@ -703,7 +705,14 @@ fun PlaceSections(
                 rowNotice = actions.departureRowNotice,
             )
         }
-        PlaceQuickLinksRow(page.osm, actions.onOpenLink)
+        PlaceQuickLinksRow(
+            page.osm,
+            actions.typed
+                ?.summary
+                ?.facts
+                ?.tags,
+            actions.onOpenLink,
+        )
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
         PhotoStrip(
             cardImage = card?.image,
@@ -743,7 +752,14 @@ fun PlaceSections(
                 // stay, so its coordinates show at once: waiting for the fresh card would push every section
                 // under Details down by a row when it comes.
                 val coordinates = page.coordinatesText
-                if (osm?.hasDetailRows == true || showMissingPlug || organizer != null || coordinates != null || websiteUrl != null) {
+                val onAddLink = writes?.onAddLink
+                if (osm?.hasDetailRows == true ||
+                    showMissingPlug ||
+                    organizer != null ||
+                    coordinates != null ||
+                    websiteUrl != null ||
+                    onAddLink != null
+                ) {
                     DetailsSection(
                         placeUri = page.place.uri,
                         osm = osm,
@@ -755,6 +771,7 @@ fun PlaceSections(
                         websitePreviewAsked = page.isWebsitePreviewAsked(websiteUrl),
                         onWebsiteImageFailed = { websiteImageRejected = true },
                         onWebsiteVisible = { websiteUrl?.let(actions.onWebsitePreviewVisible) },
+                        onAddLink = onAddLink,
                         context = context,
                         actions = actions,
                     )
@@ -792,10 +809,24 @@ fun PlaceSections(
             }
         }
         // Typed posts (experimental): both are null while their switch is off.
-        if (writes?.onTypedPost != null || actions.typed != null) TypedPostsSection(writes, actions.typed, context)
+        if (writes?.onTypedPost != null || actions.typed != null) {
+            TypedPostsSection(writes, actions.typed, context, actions.onOpenLink)
+        }
         if (page.nothingOnPubky && writes == null) NothingOnPubky()
         val lookUpCategory = lookUpCategoryOf(page.place, card)
-        val lookUpLinks = if (!page.cardLoading) placeLookUpLinks(page, actions.lookUpSites) else emptyList()
+        val lookUpLinks =
+            if (!page.cardLoading) {
+                placeLookUpLinks(
+                    page,
+                    actions.lookUpSites,
+                    actions.typed
+                        ?.summary
+                        ?.facts
+                        ?.tags,
+                )
+            } else {
+                emptyList()
+            }
         val excludedAlsoOn = if (lookUpCategory != null) lookUpSitesFor(lookUpCategory).toSet() else emptySet()
         val alsoOn =
             card
@@ -1323,6 +1354,7 @@ private fun DetailsSection(
     websitePreviewAsked: Boolean,
     onWebsiteImageFailed: () -> Unit,
     onWebsiteVisible: () -> Unit,
+    onAddLink: (() -> Unit)? = null,
     context: PlacePageContext,
     actions: PlacePageActions,
 ) {
@@ -1356,6 +1388,15 @@ private fun DetailsSection(
                     actions = actions,
                 )
             }
+        }
+        onAddLink?.let { addLink ->
+            DetailRow(
+                icon = AppIcons.Add,
+                text = "Add a link",
+                clickLabel = "Add a link",
+                role = Role.Button,
+                onClick = addLink,
+            )
         }
         coordinates?.let { CoordinatesRow(it) }
     }
@@ -1553,7 +1594,7 @@ private fun WebsitePreviewCard(
 }
 
 @Composable
-private fun DetailRow(
+internal fun DetailRow(
     icon: ImageVector,
     text: String,
     /** What TalkBack says a tap does ("Call"); set with [onClick]. */

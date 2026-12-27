@@ -166,4 +166,31 @@ class PlaceQuickLinksTest {
         val details = assertNotNull(OsmDetails.from(mapOf("phone" to "N/A", "website" to "https://example.ch")))
         assertEquals(listOf("Website"), placeQuickLinks(details).map { it.label })
     }
+
+    @Test
+    fun typedFactsFillMissingQuickLinksWhileKeepingOsmPrecedenceAndRejectingInvalidLinks() {
+        val osm = OsmDetails.from(mapOf("website" to "https://osm.example"))
+        val typedFacts =
+            mapOf(
+                "website" to "https://typed.example",
+                "website:menu" to "https://typed.example/menu",
+                "website:booking" to "https://book.typed.example",
+                "contact:instagram" to "@typed_cafe",
+                "contact:facebook" to "javascript:alert(1)",
+            )
+        val merged = placeQuickLinks(osm, typedFacts)
+        assertEquals(listOf("Book", "Menu", "Website", "Instagram"), merged.map { it.label })
+        assertEquals(
+            listOf(
+                "https://book.typed.example",
+                "https://typed.example/menu",
+                "https://osm.example",
+                "https://www.instagram.com/typed_cafe/",
+            ),
+            merged.map { it.url },
+        )
+
+        val withoutOsm = placeQuickLinks(osm = null, typedFacts = mapOf("website:menu" to "cafe.example/menu"))
+        assertEquals(listOf("Menu" to "https://cafe.example/menu"), withoutOsm.map { it.label to it.url })
+    }
 }

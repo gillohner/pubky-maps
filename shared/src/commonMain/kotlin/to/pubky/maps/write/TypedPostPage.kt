@@ -20,6 +20,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -73,6 +76,8 @@ data class TypedForm(
     val rating: Int = 0,
     val ratingText: String = "",
     val factTags: Map<String, String> = emptyMap(),
+    val factLinkKind: FactLinkKind = FactLinkKind.Website,
+    val factLinkValue: String = "",
     val factsNote: String = "",
     val scientificName: String = "",
     val vernacularName: String = "",
@@ -110,8 +115,16 @@ data class TypedForm(
             }
 
             TypedKind.Facts -> {
+                val linkTrimmed = frozenTrim(factLinkValue)
+                val tags =
+                    if (linkTrimmed.isNotEmpty()) {
+                        val normalized = normalizeFactLink(factLinkKind, linkTrimmed) ?: return null
+                        factTags + (factLinkKind.osmKey to normalized)
+                    } else {
+                        factTags
+                    }
                 TypedDraft.Facts(
-                    tags = factTags,
+                    tags = tags,
                     note = factsNote.takeIf { it.isNotBlank() },
                 )
             }
@@ -226,6 +239,7 @@ fun TypedPostPage(
     factQuestions: List<FactQuestion> = factQuestionsFor(category = null),
     snackbarHostState: SnackbarHostState? = null,
     posting: Boolean = false,
+    focusLink: Boolean = false,
 ) {
     val draft = form.draft(choices)
     val needsMapsGrant = form.kind != TypedKind.Rating && grant == TypedPostsGrant.NotAllowed
@@ -263,7 +277,7 @@ fun TypedPostPage(
             TypedKind.Paid -> PaidFields(form, onFormChange)
             TypedKind.Condition -> ConditionFields(form, onFormChange)
             TypedKind.Rating -> RatingFields(form, onFormChange)
-            TypedKind.Facts -> FactsFields(form, onFormChange, factQuestions)
+            TypedKind.Facts -> FactsFields(form, onFormChange, factQuestions, focusLink = focusLink)
             TypedKind.Found -> FoundFields(form, onFormChange, choices)
         }
         NoteText("Experimental: a typed post is public on your homeserver, as a reply to this place. Its format may change.")
@@ -372,7 +386,15 @@ private fun FactsFields(
     form: TypedForm,
     onFormChange: (TypedForm) -> Unit,
     questions: List<FactQuestion>,
+    focusLink: Boolean = false,
 ) {
+    val linkFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(focusLink) {
+        if (focusLink) linkFocusRequester.requestFocus()
+    }
+    if (focusLink) {
+        FactLinkSection(form, onFormChange, linkFocusRequester)
+    }
     for (question in questions) {
         val currentValue = form.factTags[question.key]
         WriteSection(question.title) {
@@ -391,8 +413,60 @@ private fun FactsFields(
             }
         }
     }
+    if (!focusLink) {
+        FactLinkSection(form, onFormChange, linkFocusRequester)
+    }
     LimitedField(form.factsNote, { onFormChange(form.copy(factsNote = it)) }, "Note (optional)", TypedLimits.NOTE)
-    NoteText("Answer at least one question. A second tap on a choice clears it.")
+    NoteText("Answer a question or enter a link. A second tap on a choice clears it.")
+}
+
+@Composable
+private fun FactLinkSection(
+    form: TypedForm,
+    onFormChange: (TypedForm) -> Unit,
+    focusRequester: FocusRequester,
+) {
+    val normalized = normalizeFactLink(form.factLinkKind, form.factLinkValue)
+    val error = factLinkError(form.factLinkKind, form.factLinkValue)
+    val preview = normalized?.takeIf { error == null && it != frozenTrim(form.factLinkValue) }
+    WriteSection("Link") {
+        ChipRow(
+            values = FactLinkKind.entries,
+            selected = form.factLinkKind,
+            label = { it.title },
+        ) { picked ->
+            onFormChange(form.copy(factLinkKind = picked))
+        }
+        OutlinedTextField(
+            value = form.factLinkValue,
+            onValueChange = { onFormChange(form.copy(factLinkValue = it)) },
+            label = { Text(form.factLinkKind.fieldLabel) },
+            supportingText =
+                when {
+                    error != null -> ({ Text(error) })
+                    preview != null -> ({ Text(preview) })
+                    else -> null
+                },
+            trailingIcon =
+                if (form.factLinkValue.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onFormChange(form.copy(factLinkValue = "")) }) {
+                            Icon(AppIcons.Close, contentDescription = "Clear link")
+                        }
+                    }
+                } else {
+                    null
+                },
+            isError = error != null,
+            singleLine = true,
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    capitalization = KeyboardCapitalization.None,
+                ),
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+        )
+    }
 }
 
 @Composable
@@ -617,6 +691,8 @@ fun TypedPostRoute(
     onClose: () -> Unit,
     placeCategory: String? = null,
     placeFacts: Map<String, String> = emptyMap(),
+    initialKind: TypedKind = TypedKind.Paid,
+    focusLink: Boolean = false,
 ) {
     val today =
         Clock.System
@@ -624,9 +700,10 @@ fun TypedPostRoute(
             .toLocalDateTime(TimeZone.currentSystemDefault())
             .date
             .toString()
-    var form by rememberSaveable(target.uri, stateSaver = TypedForm.saver) {
+    var form by rememberSaveable(target.uri, initialKind, stateSaver = TypedForm.saver) {
         mutableStateOf(
             TypedForm(
+                kind = initialKind,
                 about = prefillConditionAbout(placeCategory, placeFacts).orEmpty(),
                 eventDate = today,
             ),
@@ -663,5 +740,6 @@ fun TypedPostRoute(
         factQuestions = questions,
         snackbarHostState = snackbars,
         posting = posting,
+        focusLink = focusLink,
     )
 }

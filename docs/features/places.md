@@ -125,7 +125,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 5. A horizontally scrollable row of quick action buttons for what the place offers (**Book** from
    `website:booking` or **Reserve** from `reservation:website`, **Menu** from `website:menu`,
    **Call**, **Website**, **Instagram** from `contact:instagram` / `instagram`, and **Facebook**
-   from `contact:facebook` / `facebook`), showing only the links the place has and sending nothing
+   from `contact:facebook` / `facebook`), showing only the links the place has (plus any missing
+   links from typed `facts` posts while Experimental typed posts are on) and sending nothing
    before you tap.
 6. The photo strip: the Pinakes card's photo first (and its credit), followed by public Nexus
    photos for the place when present (when only the card's photo is present it sits in the wide
@@ -194,6 +195,11 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    timezone boundaries (`place/timezones.tsv.gz`), falling back to the phone's zone over open
    ocean or when no point is known (and to Central European boxes while the file finishes loading at
    start).
+   In **Details**, when Experimental [typed posts](typed-posts.md) are switched on, **Add a link**
+   opens **Facts** directly on a link picker (`Website`, `Menu`, `Booking`, `Instagram`, `Facebook`,
+   `Tripadvisor`) so you can attach a normalized link under its OpenStreetMap key (`website`,
+   `website:menu`, `website:booking`, `contact:instagram`, `contact:facebook`, `contact:tripadvisor`)
+   as a public `facts` typed post.
 9. **Posts**: a single section holding a borderless **Share your experience** prompt row at the top (opening
    the composer bottom sheet when signed in, or sign-in when signed out) followed by the posts
    about the place from Nexus and your own posts written here, newest first. Each post card shows its author's picture and name,
@@ -202,8 +208,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 10. The same place on other services ("Also on"), as full-width rows.
 11. **Look it up on**: for hotels (Booking.com, Tripadvisor, Google Maps) and for food places and
     sights (Tripadvisor, Google Maps), once the place card has settled, as full-width rows. When an exact link is known
-    from Pinakes "Also on" or OpenStreetMap tags (`contact:tripadvisor`, `tripadvisor`, or a
-    `booking.com` link in `website:booking` or `reservation:website`), the row names the site
+    from Pinakes "Also on", OpenStreetMap tags, or typed `facts` posts (`contact:tripadvisor`,
+    `tripadvisor`, or a `booking.com` link in `website:booking` or `reservation:website`), the row
+    names the site
     (**Booking.com**, **Tripadvisor**, **Google Maps**) and opens that page. Otherwise it opens the
     site's search for the place's name and town and reads **Search on Booking.com**, **Search on
     Tripadvisor**, or **Search on Google Maps** (never shown as an exact match, and omitted when the

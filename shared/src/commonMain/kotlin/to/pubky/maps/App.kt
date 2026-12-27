@@ -136,6 +136,7 @@ import to.pubky.maps.update.readyToInstall
 import to.pubky.maps.write.ListRoute
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.SavedRoute
+import to.pubky.maps.write.TypedKind
 import to.pubky.maps.write.TypedPostRoute
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteIntent
@@ -1210,9 +1211,9 @@ fun AppNavigation(
                         ?.collectAsStateWithLifecycle()
                         ?.value
                 val signedIn = (accountState as? AccountState.SignedIn)?.takeUnless { it.signingOut } != null
-                when (WriteIntent.entries.firstOrNull { it.name == route.intent }) {
+                when (val intent = WriteIntent.entries.firstOrNull { it.name == route.intent }) {
                     // Switched off meanwhile (a sign-in first that ended after it): no typed post page.
-                    WriteIntent.TypedPost -> {
+                    WriteIntent.TypedPost, WriteIntent.AddLink -> {
                         if (!settings.typedPosts) {
                             LaunchedEffect(Unit) { navController.popBackStack() }
                         } else {
@@ -1229,6 +1230,8 @@ fun AppNavigation(
                                 onClose = back,
                                 placeCategory = shown?.card?.category,
                                 placeFacts = shown?.card?.facts?.takeIf { it.isNotEmpty() } ?: shown?.keptDetails?.facts.orEmpty(),
+                                initialKind = if (intent == WriteIntent.AddLink) TypedKind.Facts else TypedKind.Paid,
+                                focusLink = intent == WriteIntent.AddLink,
                             )
                         }
                     }

@@ -40,6 +40,7 @@ import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.typed.typedPlaceUi
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.FactLinkKind
 import to.pubky.maps.write.FoundChoice
 import to.pubky.maps.write.FoundChoices
 import to.pubky.maps.write.OwnPlace
@@ -120,6 +121,7 @@ class TypedPostsScreenshotTest {
         form: TypedForm,
         choices: FoundChoices = mapped,
         grant: TypedPostsGrant = TypedPostsGrant.Allowed,
+        focusLink: Boolean = false,
     ) = TypedPostPage(
         placeName = "Conditorei Schober",
         form = form,
@@ -129,6 +131,7 @@ class TypedPostsScreenshotTest {
         onPost = {},
         onSignInAgain = {},
         onClose = {},
+        focusLink = focusLink,
     )
 
     private val condition =
@@ -143,6 +146,12 @@ class TypedPostsScreenshotTest {
         TypedForm(
             kind = TypedKind.Facts,
             factTags = mapOf("wheelchair" to "yes", "toilets:wheelchair" to "yes"),
+        )
+    private val addLink =
+        TypedForm(
+            kind = TypedKind.Facts,
+            factLinkKind = FactLinkKind.Instagram,
+            factLinkValue = "@conditoreischober",
         )
     private val found =
         TypedForm(
@@ -239,7 +248,15 @@ class TypedPostsScreenshotTest {
                                 anna,
                                 now - 50 * hour,
                                 osm,
-                                content = TypedContent.Facts(mapOf("wheelchair" to "yes", "toilets:wheelchair" to "yes"), null),
+                                content =
+                                    TypedContent.Facts(
+                                        mapOf(
+                                            "wheelchair" to "yes",
+                                            "toilets:wheelchair" to "yes",
+                                            "website:menu" to "https://schober.example/menu_2026",
+                                        ),
+                                        null,
+                                    ),
                             ),
                             TypedPostView(
                                 "pubky://$anna/pub/maps/v1/posts/6",
@@ -285,6 +302,7 @@ class TypedPostsScreenshotTest {
                         onAddToList = {},
                         waiting = true,
                         onTypedPost = {},
+                        onAddLink = {},
                     ),
                 typed = typed,
             )
@@ -361,6 +379,22 @@ class TypedPostsScreenshotTest {
     @Test fun factsPhoneLight() = capture("typed-post-facts", Device.Phone, dark = false) { Page(facts) }
 
     @Test fun factsPhoneDark() = capture("typed-post-facts", Device.Phone, dark = true) { Page(facts) }
+
+    @Test
+    fun addLinkPhoneLight() = capture("typed-post-add-link", Device.Phone, dark = false) { Page(addLink, focusLink = true) }
+
+    @Test
+    fun addLinkPhoneDark() = capture("typed-post-add-link", Device.Phone, dark = true) { Page(addLink, focusLink = true) }
+
+    @Test
+    fun addLinkTabletLight() = capture("typed-post-add-link", Device.Tablet, dark = false) { Page(addLink, focusLink = true) }
+
+    @Test
+    fun addLinkTabletDark() = capture("typed-post-add-link", Device.Tablet, dark = true) { Page(addLink, focusLink = true) }
+
+    @Test
+    fun addLinkLargeFontPhoneLight() =
+        capture("typed-post-add-link", Device.Phone, dark = false, largeFont = true) { Page(addLink, focusLink = true) }
 
     @Test fun foundPhoneLight() = capture("typed-post-found", Device.Phone, dark = false) { Page(found) }
 

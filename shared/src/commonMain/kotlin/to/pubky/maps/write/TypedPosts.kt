@@ -3,6 +3,8 @@ package to.pubky.maps.write
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.webUrlDisplayText
 
 /*
  * Typed posts (experimental, behind Settings > Experimental > "Typed posts (experimental)"): small
@@ -368,6 +370,90 @@ private val FoodCategories =
 private val OutdoorCategories =
     setOf("park", "viewpoint", "camp_site", "alpine_hut", "shelter", "drinking_water", "bench", "toilets", "peak", "spring")
 
+/** Link kinds a user can add to a place's `facts` under their OpenStreetMap tag key. */
+@Serializable
+enum class FactLinkKind(
+    val osmKey: String,
+    val title: String,
+    val fieldLabel: String,
+) {
+    Website("website", "Website", "Website address"),
+    Menu("website:menu", "Menu", "Menu link"),
+    Booking("website:booking", "Booking", "Booking link"),
+    Instagram("contact:instagram", "Instagram", "Instagram link or @handle"),
+    Facebook("contact:facebook", "Facebook", "Facebook link or page"),
+    Tripadvisor("contact:tripadvisor", "Tripadvisor", "Tripadvisor link"),
+}
+
+/** Normalizes and validates [raw] for [kind] within [TypedLimits.TAG_VALUE_MAX]; null when blank or invalid. */
+fun normalizeFactLink(
+    kind: FactLinkKind,
+    raw: String,
+): String? {
+    val trimmed = frozenTrim(raw)
+    if (trimmed.isEmpty()) return null
+    val normalized =
+        when (kind) {
+            FactLinkKind.Website, FactLinkKind.Menu, FactLinkKind.Booking -> OsmDetails.webLink(trimmed)
+            FactLinkKind.Instagram -> OsmDetails.instagramLink(trimmed)
+            FactLinkKind.Facebook -> OsmDetails.facebookLink(trimmed)
+            FactLinkKind.Tripadvisor -> OsmDetails.tripadvisorLink(trimmed)
+        } ?: return null
+    return normalized.takeIf { codePointCount(it) <= TypedLimits.TAG_VALUE_MAX }
+}
+
+/** Inline validation message for [raw] under [kind], or null when blank or valid. */
+fun factLinkError(
+    kind: FactLinkKind,
+    raw: String,
+): String? {
+    val trimmed = frozenTrim(raw)
+    if (trimmed.isEmpty()) return null
+    val url =
+        when (kind) {
+            FactLinkKind.Website, FactLinkKind.Menu, FactLinkKind.Booking -> OsmDetails.webLink(trimmed)
+            FactLinkKind.Instagram -> OsmDetails.instagramLink(trimmed)
+            FactLinkKind.Facebook -> OsmDetails.facebookLink(trimmed)
+            FactLinkKind.Tripadvisor -> OsmDetails.tripadvisorLink(trimmed)
+        }
+            ?: return when (kind) {
+                FactLinkKind.Website, FactLinkKind.Menu, FactLinkKind.Booking -> "Enter a valid website address"
+                FactLinkKind.Instagram -> "Enter an Instagram link or @handle"
+                FactLinkKind.Facebook -> "Enter a Facebook link or page"
+                FactLinkKind.Tripadvisor -> "Enter a Tripadvisor link"
+            }
+    if (codePointCount(url) > TypedLimits.TAG_VALUE_MAX) {
+        return "Too long (max ${TypedLimits.TAG_VALUE_MAX} characters)"
+    }
+    return null
+}
+
+/** Safe normalized URL when [key] is an OSM link tag in `facts` and [value] parses cleanly; null otherwise. */
+fun factLinkUrl(
+    key: String,
+    value: String,
+): String? =
+    when (key) {
+        "website", "contact:website", "website:menu", "website:booking", "reservation:website" -> OsmDetails.webLink(value)
+        "contact:instagram", "instagram" -> OsmDetails.instagramLink(value)
+        "contact:facebook", "facebook" -> OsmDetails.facebookLink(value)
+        "contact:tripadvisor", "tripadvisor" -> OsmDetails.tripadvisorLink(value)
+        else -> null
+    }
+
+/** Human-readable link title for an OSM link [key] in `facts`; null for non-link keys. */
+fun factLinkTitle(key: String): String? =
+    when (key) {
+        "website", "contact:website" -> "Website"
+        "website:menu" -> "Menu"
+        "website:booking" -> "Booking"
+        "reservation:website" -> "Reserve"
+        "contact:instagram", "instagram" -> "Instagram"
+        "contact:facebook", "facebook" -> "Facebook"
+        "contact:tripadvisor", "tripadvisor" -> "Tripadvisor"
+        else -> null
+    }
+
 /** Plain-language `facts` questions tailored to the place's category and tags (raw OSM tags stay hidden). */
 fun factQuestionsFor(
     category: String?,
@@ -486,8 +572,20 @@ fun formatFactTag(
         }
 
         else -> {
-            val label = key.replace(':', ' ').replace('_', ' ').replaceFirstChar { it.titlecase() }
-            "$label: ${value.replace('_', ' ')}"
+            val linkTitle = factLinkTitle(key)
+            if (linkTitle != null) {
+                val display = factLinkUrl(key, value)?.let(::webUrlDisplayText) ?: value
+                "$linkTitle: $display"
+            } else {
+                val label = key.replace(':', ' ').replace('_', ' ').replaceFirstChar { it.titlecase() }
+                val shownValue =
+                    if (value.startsWith("https://", ignoreCase = true) || value.startsWith("http://", ignoreCase = true)) {
+                        value
+                    } else {
+                        value.replace('_', ' ')
+                    }
+                "$label: $shownValue"
+            }
         }
     }
 

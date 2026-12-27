@@ -148,13 +148,14 @@ private fun categoryFromTypePath(typePath: List<String>): LookUpCategory? =
 internal fun placeLookUpLinks(
     page: PlacePageState,
     enabledSites: Set<LookUpSite>,
+    typedFacts: Map<String, String>? = null,
 ): List<LookUpLink> {
     val category = lookUpCategoryOf(page.place, page.card) ?: return emptyList()
     val query = lookUpQuery(page)
     return lookUpSitesFor(category)
         .filter { it in enabledSites }
         .mapNotNull { site ->
-            val exact = exactLookUpUrl(site, page)
+            val exact = exactLookUpUrl(site, page, typedFacts)
             if (exact != null) {
                 LookUpLink(
                     site = site,
@@ -197,6 +198,7 @@ internal fun lookUpSiteOfUrl(url: String): LookUpSite? {
 internal fun exactLookUpUrl(
     site: LookUpSite,
     page: PlacePageState,
+    typedFacts: Map<String, String>? = null,
 ): String? {
     if (lookUpSiteOfUrl(page.place.uri) == site) {
         return httpLink(page.place.uri)
@@ -218,11 +220,13 @@ internal fun exactLookUpUrl(
         LookUpSite.BookingCom -> {
             osm?.bookingUrl?.let(::bookingComLink)
                 ?: firstFactUrl(facts, listOf("website:booking", "reservation:website"), ::bookingComLink)
+                ?: firstFactUrl(typedFacts, listOf("website:booking", "reservation:website"), ::bookingComLink)
         }
 
         LookUpSite.Tripadvisor -> {
             osm?.tripadvisorUrl
                 ?: firstFactUrl(facts, listOf("contact:tripadvisor", "tripadvisor"), OsmDetails::tripadvisorLink)
+                ?: firstFactUrl(typedFacts, listOf("contact:tripadvisor", "tripadvisor"), OsmDetails::tripadvisorLink)
         }
 
         LookUpSite.GoogleMaps -> {

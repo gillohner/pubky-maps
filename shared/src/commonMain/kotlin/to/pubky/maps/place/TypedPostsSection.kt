@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.toLocalDateTime
@@ -34,6 +35,8 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.conditionAboutTitle
+import to.pubky.maps.write.factLinkTitle
+import to.pubky.maps.write.factLinkUrl
 import to.pubky.maps.write.formatFactTag
 import to.pubky.maps.write.pendingText
 import to.pubky.maps.write.title
@@ -50,6 +53,7 @@ internal fun TypedPostsSection(
     writes: PlaceWriteActions?,
     typed: TypedPlaceUi?,
     context: PlacePageContext,
+    onOpenLink: (String) -> Unit = {},
 ) {
     val onAdd = writes?.onTypedPost
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
@@ -67,7 +71,7 @@ internal fun TypedPostsSection(
             .filter { it.uri == null }
     val mine = typed?.mine.orEmpty()
     when {
-        !summary.isEmpty -> SummaryBlocks(summary, context)
+        !summary.isEmpty -> SummaryBlocks(summary, context, onOpenLink)
         typed?.loading == true -> Line("Reading typed posts…")
         waiting.isEmpty() && mine.isEmpty() -> Line(EMPTY)
     }
@@ -117,6 +121,7 @@ private const val EMPTY =
 private fun SummaryBlocks(
     summary: TypedSummary,
     context: PlacePageContext,
+    onOpenLink: (String) -> Unit,
 ) {
     if (summary.conditions.isNotEmpty()) {
         Group("Conditions")
@@ -136,10 +141,30 @@ private fun SummaryBlocks(
         Fact("★ $average", count)
     }
     summary.facts?.let { facts ->
-        Group("Facts")
-        val formatted = facts.tags.entries.map { (k, v) -> formatFactTag(k, v) }
-        if (formatted.isNotEmpty()) Fact(formatted.joinToString(" · "), null)
-        facts.notes.forEach { Fact(it, null) }
+        val linkFacts =
+            facts.tags.entries.mapNotNull { (k, v) ->
+                val title = factLinkTitle(k) ?: return@mapNotNull null
+                val url = factLinkUrl(k, v) ?: return@mapNotNull null
+                title to url
+            }
+        val nonLinkFormatted =
+            facts.tags.entries
+                .filter { (k, _) -> factLinkTitle(k) == null }
+                .map { (k, v) -> formatFactTag(k, v) }
+        if (linkFacts.isNotEmpty() || nonLinkFormatted.isNotEmpty() || facts.notes.isNotEmpty()) {
+            Group("Facts")
+            if (nonLinkFormatted.isNotEmpty()) Fact(nonLinkFormatted.joinToString(" · "), null)
+            linkFacts.forEach { (title, url) ->
+                DetailRow(
+                    icon = AppIcons.OpenInNew,
+                    text = "$title: ${webUrlDisplayText(url)}",
+                    clickLabel = "Open $title",
+                    role = Role.Button,
+                    onClick = { onOpenLink(url) },
+                )
+            }
+            facts.notes.forEach { Fact(it, null) }
+        }
     }
     if (summary.found.isNotEmpty()) {
         Group("Found here")

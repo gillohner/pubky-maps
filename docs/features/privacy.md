@@ -45,8 +45,10 @@ waypoint linked to an OpenStreetMap place opens as that place ([Tracks](tracks.m
 [Place pages](places.md#dropped-pins).
 
 Quick-action link buttons on a place page (**Book**, **Reserve**, **Menu**, **Call**, **Website**,
-**Instagram**, **Facebook**) are built from tags already on the card or kept offline details and send
-nothing until you tap one to open it in another app.
+**Instagram**, **Facebook**) are built from tags already on the card, kept offline details, or
+(when Experimental typed posts are on) public `facts` posts and send
+nothing until you tap one to open it in another app. Adding a link via **Add a link** writes a
+public `facts` typed post to your homeserver (`/pub/maps/v1/posts/`).
 
 For every file, see [Architecture](../architecture.md#data-on-the-phone).
 

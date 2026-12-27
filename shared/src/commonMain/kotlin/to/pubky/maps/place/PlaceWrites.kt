@@ -83,6 +83,7 @@ internal fun placeWriteActions(
         waiting = own.offline,
         busy = own.busy,
         onTypedPost = if (typedPosts) ({ open(WriteIntent.TypedPost) }) else null,
+        onAddLink = if (typedPosts) ({ open(WriteIntent.AddLink) }) else null,
         ownPostsDeleted = own.deletedPosts,
     )
 }

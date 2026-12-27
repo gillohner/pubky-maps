@@ -25,7 +25,7 @@ format may change.
 | Paid here | Whether Bitcoin worked or was refused here | Worked or Refused, methods (`Lightning`, `Lightning contactless`, `On-chain`), optional note |
 | Condition | The state of a water tap, toilet, trail, bench, shelter or place feature | Subject (prefilled from the place's own OpenStreetMap tags), state (`OK`, `Closed`, `Dirty`, `Broken`, `Dry`, `Blocked`, `Muddy`, `Icy`, `Snow`), optional note |
 | Rating | A star rating | 0.5 to 5 stars in half-star steps (tap a star again for a half star), optional text |
-| Facts | Plain-language facts checked about the place | Tailored yes/no/choice questions by place type (raw OpenStreetMap tags stay hidden), optional note |
+| Facts | Plain-language facts checked about the place | Tailored yes/no/choice questions by place type (raw OpenStreetMap tags stay hidden), optional place link (`website`, `website:menu`, `website:booking`, `contact:instagram`, `contact:facebook`, `contact:tripadvisor`), optional note |
 | Found | A species you found | Built-in species picker (with Wikidata link) or free name offline, optional Wikidata URL, count, date (`YYYY-MM-DD`), note, where |
 
 With the switch off, typed-post creation, other people's typed posts and `maps` typed posts stay
@@ -70,7 +70,11 @@ when you switch kinds.
   to clear (`1` to `10` half stars). **Post** is on once stars are picked.
 - **Facts**: answer at least one plain-language question (such as Entrance, Accessible toilet,
   Outdoor seating, Takeaway, Wi-Fi, Drinking water, Shelter, Card payment or Entry fee, matched to
-  the place's category). A second tap on a choice clears it.
+  the place's category), or enter a place link (`Website`, `Menu`, `Booking`, `Instagram`,
+  `Facebook`, or `Tripadvisor`, saved under its OpenStreetMap tag key; social handles such as
+  `@name` normalize to HTTPS links, and invalid or unsafe links are rejected before posting). You can
+  also jump straight to the link field from **Add a link** under **Details** on a place page. A
+  second tap on a choice clears it.
 - **Found**: picking a species from the picker fills its scientific and common names and links its
   Wikidata page (`https://www.wikidata.org/wiki/Q...`) as `embed`. Typing a scientific name works
   offline without an `embed` link; common name, count (1 to 10,000), date (`YYYY-MM-DD`) and
@@ -124,7 +128,7 @@ Nexus and the kept index.
 | Conditions | The newest condition about each subject, current ones first: "Drinking water: dry", "Now · 2 h ago · until 9 Dec". One past its expiry says "Past" and is never shown as current. |
 | Paid with Bitcoin here | The newest payment's date, whether it worked or was refused, and how ("Last on 3 Dec 2026 · Worked · Lightning"), plus how many typed posts say so |
 | Rating | The average of each person's newest rating ("★ 4.5", "2 ratings"): one person counts once |
-| Facts | The newest value per checked tag across users (plain-language labels, newest per person first), and the newest notes (up to three) |
+| Facts | The newest value per checked tag across users (plain-language labels, newest per person first), tappable rows for validated place links (also filling missing quick-action and **Look it up on** buttons on the place page), and the newest notes (up to three) |
 | Found here | One line per species (grouped by Wikidata `embed` when present, else scientific name; count, date, finds count, and Wikidata badge when linked) |
 | Yours | Your typed posts waiting to be sent, and your sent ones with **Delete** |
 
