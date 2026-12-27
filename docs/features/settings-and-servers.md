@@ -204,10 +204,11 @@ while TalkBack, Switch Access or Voice Access is on (see [Map](map.md#controls))
 
 **My vehicle**: Car (default), Motorhome or Van, plus optional height, width, length and weight
 limits (edited in the active Distance unit), preferred fuel or EV plug, and Avoid tolls, Avoid
-ferries and Avoid motorways switches, stored on this phone only. Car routing checks the active sizes
-and avoids against mapped OpenStreetMap limits (`costing_options.auto`), an EV plug pre-selects the
-matching **Plug** filter on charging station searches, and a fuel preference ranks stations offering
-that fuel higher without hiding others.
+ferries and Avoid motorways switches, stored on this phone only. The avoid switches are also under
+**Route options** while planning a car route, whose **My vehicle** row opens this page. Car routing
+checks the active sizes and avoids against mapped OpenStreetMap limits (`costing_options.auto`), an
+EV plug pre-selects the matching **Plug** filter on charging station searches, and a fuel preference
+ranks stations offering that fuel higher without hiding others.
 
 **Theme**: Same as the phone (the default), Light or Dark. It sets the app, its map style and the
 system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in daylight.
