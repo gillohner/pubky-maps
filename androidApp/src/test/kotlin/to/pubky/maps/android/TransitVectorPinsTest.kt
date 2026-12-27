@@ -6,19 +6,35 @@ import androidx.compose.runtime.Composition
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapType
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -39,9 +55,28 @@ import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_2_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_3_ID
 import to.pubky.maps.map.TappedTransitRoute
 import to.pubky.maps.map.TransitVectorMapLayers
+import to.pubky.maps.map.TransitVectorMapState
 import to.pubky.maps.map.TransitVectorRouteDetails
 import to.pubky.maps.map.TransitVectorStop
+import to.pubky.maps.map.rememberTransitVectorMapState
+import to.pubky.maps.net.NetworkKind
+import to.pubky.maps.offline.AreaBounds
+import to.pubky.maps.offline.regions.CatalogState
+import to.pubky.maps.offline.regions.FetchResult
+import to.pubky.maps.offline.regions.ManifestRegion
+import to.pubky.maps.offline.regions.RegionCatalog
+import to.pubky.maps.offline.regions.RegionDownloads
+import to.pubky.maps.offline.regions.RegionFetch
+import to.pubky.maps.offline.regions.RegionFile
+import to.pubky.maps.offline.regions.RegionFileKind
+import to.pubky.maps.offline.regions.RegionManifest
+import to.pubky.maps.offline.regions.RegionMapFiles
+import to.pubky.maps.offline.regions.RegionTree
+import to.pubky.maps.offline.regions.Regions
+import to.pubky.maps.offline.regions.RegionsState
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.update.SignatureVerifier
 import java.lang.reflect.Proxy
 
 /** Verifies [TransitVectorMapLayers] produces valid MapLibre JSON across Light, Dark, Satellite, and route highlights. */
@@ -50,13 +85,22 @@ class TransitVectorPinsTest {
     @get:Rule
     val compose = createComposeRule()
 
-    @Test
-    fun emitsAllRouteAndStopLayersInLightStyleWithoutInvalidFilters() = assertBaseLayers(satellite = false)
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
-    fun emitsAllRouteAndStopLayersInSatelliteStyleWithoutInvalidFilters() = assertBaseLayers(satellite = true)
+    fun emitsAllRouteAndStopLayersInLightStyleWithoutInvalidFilters() = assertBaseLayers(dark = false, satellite = false)
 
-    private fun assertBaseLayers(satellite: Boolean) {
+    @Test
+    fun emitsAllRouteAndStopLayersInDarkStyleWithoutInvalidFilters() = assertBaseLayers(dark = true, satellite = false)
+
+    @Test
+    fun emitsAllRouteAndStopLayersInSatelliteStyleWithoutInvalidFilters() = assertBaseLayers(dark = false, satellite = true)
+
+    private fun assertBaseLayers(
+        dark: Boolean,
+        satellite: Boolean,
+    ) {
         val layers =
             composeLayerMap {
                 TransitVectorMapLayers(
@@ -64,7 +108,7 @@ class TransitVectorPinsTest {
                     overlayAnchor = null,
                     stopsAnchor = null,
                     font = listOf("Noto Sans Regular"),
-                    dark = false,
+                    dark = dark,
                     satellite = satellite,
                 )
             }
@@ -98,6 +142,16 @@ class TransitVectorPinsTest {
 
         val ferryPaint = layers.getValue(TRANSIT_VECTOR_FERRY_ID).getJSONObject("paint")
         assertTrue(ferryPaint.has("line-dasharray"))
+        if (!dark && !satellite) {
+            val lightExpr = layers.getValue(TRANSIT_VECTOR_LINES_ID).getJSONObject("paint").getJSONArray("line-color")
+            assertEquals("to-color", lightExpr.getString(0))
+            assertFalse(lightExpr.toString().contains("to-rgba"))
+        } else {
+            val liftedExpr = layers.getValue(TRANSIT_VECTOR_LINES_ID).getJSONObject("paint").getJSONArray("line-color")
+            assertEquals("let", liftedExpr.getString(0))
+            assertTrue(liftedExpr.toString().contains("to-rgba"))
+            assertTrue(liftedExpr.toString().contains("rgb"))
+        }
     }
 
     @Test
@@ -152,6 +206,129 @@ class TransitVectorPinsTest {
         assertTrue(TRANSIT_VECTOR_SELECTED_LINE_ID in layers)
         assertTrue(TRANSIT_VECTOR_SELECTED_STOPS_ID in layers)
         assertTrue(TRANSIT_VECTOR_FOCUSED_STOP_ID in layers)
+    }
+
+    @Test
+    fun darkLineExpressionLightensDarkOsmColours() {
+        val layers =
+            composeLayerMap {
+                TransitVectorMapLayers(
+                    transitReloadToken = 0,
+                    overlayAnchor = null,
+                    stopsAnchor = null,
+                    font = listOf("Noto Sans Regular"),
+                    dark = true,
+                    satellite = false,
+                )
+            }
+        val lifted = layers.getValue(TRANSIT_VECTOR_LINES_ID).getJSONObject("paint").getJSONArray("line-color")
+        assertEquals("let", lifted.getString(0))
+        assertTrue(lifted.toString().contains("to-rgba"))
+        assertTrue(lifted.toString().contains("rgb"))
+    }
+
+    @Test
+    fun retryAwaitsClearingTransitFailuresBeforeAdvancingReloadToken() {
+        val clearGate = CompletableDeferred<Unit>()
+        var cleared = false
+        val mapFiles =
+            RegionMapFiles(
+                phone = MutableStateFlow(RegionsState(loaded = true, installed = emptyList())),
+                pathOf = { _, _ -> null },
+                asset = { null },
+                open = { error("unused") },
+                onClearTransitFailures = {
+                    clearGate.await()
+                    cleared = true
+                },
+            )
+        val phone = RegionsState(loaded = true, installed = emptyList())
+        val tree =
+            RegionTree(
+                RegionManifest(
+                    built = kotlin.time.Instant.parse("2026-12-26T00:00:00Z"),
+                    schema = "openmaptiles@3.16.0",
+                    mapData = null,
+                    world = null,
+                    boundaries = null,
+                    regions =
+                        listOf(
+                            ManifestRegion(
+                                id = "ch",
+                                name = "Switzerland",
+                                parent = null,
+                                bounds = AreaBounds(5.95, 45.81, 10.49, 47.81),
+                                files = mapOf(RegionFileKind.Transit to RegionFile("https://x/ch.transit.pmtiles", 10L, "0".repeat(64))),
+                            ),
+                        ),
+                ),
+            )
+        val folder = tempFolder.root.toOkioPath()
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val network = MutableStateFlow(NetworkKind.Unmetered)
+        val catalog =
+            RegionCatalog(
+                FileSystem.SYSTEM,
+                { folder / "manifest.json" },
+                { ByteArray(0) },
+                { emptyList() },
+                SignatureVerifier { _, _, _ -> false },
+            )
+        val downloads =
+            RegionDownloads(
+                FileSystem.SYSTEM,
+                { folder },
+                { null },
+                testScope,
+                RegionFetch { _, _, _, _ -> FetchResult.Unavailable("unused", gone = true) },
+                network,
+                MutableStateFlow(true),
+                { 1L shl 30 },
+            )
+        val regions =
+            Regions(
+                catalog = catalog,
+                downloads = downloads,
+                scope = testScope,
+                settings = MutableStateFlow(AppSettings()),
+                network = network,
+                removable = { null },
+                freeSpace = { 1L shl 30 },
+                internal = { folder },
+                mapFiles = mapFiles,
+            )
+        try {
+            var latestState: TransitVectorMapState? = null
+            compose.setContent {
+                val reloadState = remember { mutableIntStateOf(0) }
+                latestState =
+                    rememberTransitVectorMapState(
+                        regions = regions,
+                        phone = phone,
+                        catalog = CatalogState(loaded = true, tree = tree),
+                        boundaries = null,
+                        restView = GeoBox(8.45, 47.30, 8.65, 47.45),
+                        startView = null,
+                        servers = ServerDefaults.lists,
+                        layerChoice = MapLayerChoice(MapType.Default, setOf(MapDetail.Transit), usable = true),
+                        health = null,
+                        transitReloadTokenState = reloadState,
+                    )
+            }
+            compose.waitForIdle()
+            val initial = (latestState ?: error("missing state")).reloadToken
+            mapFiles.requestTransitRetry()
+            compose.waitForIdle()
+            // While clearTransitFailures is still suspended, reloadToken must stay at initial.
+            assertFalse(cleared)
+            assertEquals(initial, latestState.reloadToken)
+
+            clearGate.complete(Unit)
+            compose.waitUntil(5_000) { latestState.reloadToken != initial }
+            assertTrue(cleared)
+        } finally {
+            testScope.cancel()
+        }
     }
 
     private fun composeLayerMap(content: @androidx.compose.runtime.Composable () -> Unit): Map<String, JSONObject> {

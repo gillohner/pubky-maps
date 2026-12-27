@@ -212,4 +212,60 @@ class RemotePmtilesArchiveTest {
                 fetcher.readRange(file, mirrors = emptyList(), offset = 0, length = payload.size)
             }
         }
+
+    @Test
+    fun httpRegionRangeFetchDemotesMirrorOnETagMismatchAndOnRejectLastMirror() =
+        runTest {
+            val payload = ByteArray(200) { (it and 0xff).toByte() }
+            val file =
+                RegionFile(
+                    url = "https://origin.example/2026-12-26/ch.transit.pmtiles",
+                    size = payload.size.toLong(),
+                    sha256 = "c".repeat(64),
+                )
+            var mirrorEtag = "\"v1\""
+            val requests = mutableListOf<String>()
+            val client =
+                HttpClient(MockEngine) {
+                    engine {
+                        addHandler { req ->
+                            val url = req.url.toString()
+                            requests += url
+                            val bounds =
+                                req.headers[HttpHeaders.Range]!!
+                                    .removePrefix("bytes=")
+                                    .split('-')
+                                    .map { it.toInt() }
+                            val slice = payload.copyOfRange(bounds[0], bounds[1] + 1)
+                            val etag = if (url.startsWith("https://mirror.example/")) mirrorEtag else "\"origin\""
+                            respond(
+                                content = slice,
+                                status = HttpStatusCode.PartialContent,
+                                headers =
+                                    headersOf(
+                                        HttpHeaders.ContentRange to listOf("bytes ${bounds[0]}-${bounds[1]}/${payload.size}"),
+                                        HttpHeaders.ETag to listOf(etag),
+                                    ),
+                            )
+                        }
+                    }
+                }
+            val fetcher = HttpRegionRangeFetch { client }
+            assertContentEquals(payload.copyOfRange(0, 10), fetcher.readRange(file, listOf("https://mirror.example/"), 0, 10))
+            assertEquals("https://mirror.example/ch.transit.pmtiles", requests.last())
+
+            // Mirror changes ETag mid-stream -> rejected and immediately fails over to origin.
+            mirrorEtag = "\"v2\""
+            assertContentEquals(payload.copyOfRange(10, 20), fetcher.readRange(file, listOf("https://mirror.example/"), 10, 10))
+            assertEquals("https://origin.example/2026-12-26/ch.transit.pmtiles", requests.last())
+
+            // Clearing failures lets the mirror back in, and rejectMirror(file, badUrl) demotes only the bad mirror.
+            fetcher.clearFailures()
+            val (_, mirrorUrl) = fetcher.readRangeWithSource(file, listOf("https://mirror.example/"), 20, 10)
+            assertEquals("https://mirror.example/ch.transit.pmtiles", mirrorUrl)
+            fetcher.rejectMirror(file, mirrorUrl)
+            val (slice, fallbackUrl) = fetcher.readRangeWithSource(file, listOf("https://mirror.example/"), 30, 10)
+            assertContentEquals(payload.copyOfRange(30, 40), slice)
+            assertEquals("https://origin.example/2026-12-26/ch.transit.pmtiles", fallbackUrl)
+        }
 }

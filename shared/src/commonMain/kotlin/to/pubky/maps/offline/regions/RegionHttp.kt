@@ -143,12 +143,29 @@ class HttpRegionRangeFetch(
     private val lock = Mutex()
     private val preferredBySha = HashMap<String, String>()
     private val rejectedBySha = HashMap<String, MutableSet<String>>()
+    private val etagByKey = HashMap<String, String>()
 
     /** Clears remembered bad mirrors so a user-triggered retry tries every mirror and origin again. */
     suspend fun clearFailures() {
         lock.withLock {
             preferredBySha.clear()
             rejectedBySha.clear()
+            etagByKey.clear()
+        }
+    }
+
+    /**
+     * Marks [url] as rejected for [file] (e.g. after failing PMTiles header/tile parsing) so
+     * subsequent reads fall back to the remaining mirrors or origin without racing concurrent reads.
+     */
+    suspend fun rejectMirror(
+        file: RegionFile,
+        url: String,
+    ) {
+        lock.withLock {
+            rejectedBySha.getOrPut(file.sha256) { mutableSetOf() }.add(url)
+            if (preferredBySha[file.sha256] == url) preferredBySha.remove(file.sha256)
+            etagByKey.remove("${file.sha256}|$url")
         }
     }
 
@@ -157,7 +174,15 @@ class HttpRegionRangeFetch(
         mirrors: List<String>,
         offset: Long,
         length: Int,
-    ): ByteArray {
+    ): ByteArray = readRangeWithSource(file, mirrors, offset, length).first
+
+    /** Reads an exact byte range and returns the bytes alongside the serving URL for error attribution. */
+    suspend fun readRangeWithSource(
+        file: RegionFile,
+        mirrors: List<String>,
+        offset: Long,
+        length: Int,
+    ): Pair<ByteArray, String> {
         require(length > 0 && offset >= 0 && offset <= file.size - length) {
             "Invalid range $offset..${offset + length - 1} for ${file.name} (${file.size})"
         }
@@ -178,14 +203,30 @@ class HttpRegionRangeFetch(
             val outcome = fetchFromUrl(url, file.size, offset, length)
             when (outcome) {
                 is RangeOutcome.Bytes -> {
-                    lock.withLock { preferredBySha[file.sha256] = url }
-                    return outcome.bytes
+                    val etagMismatch =
+                        lock.withLock {
+                            val key = "${file.sha256}|$url"
+                            val seen = etagByKey[key]
+                            val etag = outcome.etag
+                            if (seen != null && etag != null && seen != etag) {
+                                rejectedBySha.getOrPut(file.sha256) { mutableSetOf() }.add(url)
+                                if (preferredBySha[file.sha256] == url) preferredBySha.remove(file.sha256)
+                                etagByKey.remove(key)
+                                true
+                            } else {
+                                if (etag != null) etagByKey[key] = etag
+                                preferredBySha[file.sha256] = url
+                                false
+                            }
+                        }
+                    if (!etagMismatch) return outcome.bytes to url
                 }
 
                 RangeOutcome.WrongFile -> {
                     lock.withLock {
                         rejectedBySha.getOrPut(file.sha256) { mutableSetOf() }.add(url)
                         if (preferredBySha[file.sha256] == url) preferredBySha.remove(file.sha256)
+                        etagByKey.remove("${file.sha256}|$url")
                     }
                 }
 
@@ -200,6 +241,7 @@ class HttpRegionRangeFetch(
     private sealed interface RangeOutcome {
         class Bytes(
             val bytes: ByteArray,
+            val etag: String? = null,
         ) : RangeOutcome
 
         data object WrongFile : RangeOutcome
@@ -222,6 +264,7 @@ class HttpRegionRangeFetch(
                     header(HttpHeaders.AcceptEncoding, "identity")
                     header(HttpHeaders.Range, "bytes=$offset-$end")
                 }.execute { response ->
+                    val etag = response.headers[HttpHeaders.ETag]?.trim()?.ifEmpty { null }
                     when (val status = response.status.value) {
                         206 -> {
                             val header = response.headers[HttpHeaders.ContentRange].orEmpty().trim()
@@ -232,14 +275,14 @@ class HttpRegionRangeFetch(
                             if (start != offset || rangeEnd != end || total != fileSize) {
                                 return@execute RangeOutcome.WrongFile
                             }
-                            RangeOutcome.Bytes(readExactBody(response, length) ?: return@execute RangeOutcome.WrongFile)
+                            RangeOutcome.Bytes(readExactBody(response, length) ?: return@execute RangeOutcome.WrongFile, etag)
                         }
 
                         200 -> {
                             if (offset != 0L || length.toLong() != fileSize) return@execute RangeOutcome.WrongFile
                             val contentLength = response.contentLength()
                             if (contentLength != null && contentLength != fileSize) return@execute RangeOutcome.WrongFile
-                            RangeOutcome.Bytes(readExactBody(response, length) ?: return@execute RangeOutcome.WrongFile)
+                            RangeOutcome.Bytes(readExactBody(response, length) ?: return@execute RangeOutcome.WrongFile, etag)
                         }
 
                         404, 410, 416 -> {

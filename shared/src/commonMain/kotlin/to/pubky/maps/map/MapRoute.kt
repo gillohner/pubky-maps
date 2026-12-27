@@ -114,14 +114,12 @@ import to.pubky.maps.offline.fitsInOneDownload
 import to.pubky.maps.offline.holds
 import to.pubky.maps.offline.overlaps
 import to.pubky.maps.offline.regions.RegionActions
-import to.pubky.maps.offline.regions.RegionFileKind
 import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.offline.regions.RegionQuestionDialogs
 import to.pubky.maps.offline.regions.RegionRow
 import to.pubky.maps.offline.regions.RegionRowState
 import to.pubky.maps.offline.regions.Regions
 import to.pubky.maps.offline.regions.RegionsUi
-import to.pubky.maps.offline.regions.hasTransitPackForView
 import to.pubky.maps.offline.regions.regionNotice
 import to.pubky.maps.offline.regions.regionsStyle
 import to.pubky.maps.offline.regions.rememberRegionQuestions
@@ -386,8 +384,6 @@ data class MapRegionConfig(
     val wifiOnly: Boolean = true,
 )
 
-private val TRANSIT_VECTOR_HEALTH_REPORTER = Any()
-
 /**
  * The live map: the first style of the server list for the current theme that loads, the user's
  * location on request, search ([search], null where it is not available), and the [MapScreen]
@@ -452,6 +448,11 @@ fun MapRoute(
         regions.regions
             ?.catalog
             ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val boundaries =
+        regions.regions
+            ?.boundaries
             ?.collectAsStateWithLifecycle()
             ?.value
     // "Without a connection" is one state (net/Connection.kt): the map's styles, the offline icon and the download chip read it.
@@ -562,6 +563,7 @@ fun MapRoute(
         },
     )
     val onCollectionPinSelect = remember { mutableStateOf<(CollectionMapPlace) -> Unit>({}) }
+    val onTransitStopSelect = remember { mutableStateOf<(TransitVectorStop) -> Unit>({}) }
     var clusterTarget by remember { mutableStateOf<Position?>(null) }
     val poiTiles = remember { PoiTiles() }
     val scope = rememberCoroutineScope()
@@ -661,65 +663,20 @@ fun MapRoute(
                 tapped = null
             },
         )
-    val hasCustomTransitServer = servers[Service.Transit] != ServerDefaults.lists[Service.Transit]
-    val restViewBox =
-        rest?.view?.let { viewBox(it.west, it.south, it.east, it.north) }
-            ?: startView?.let { viewBox(it.lon - 0.05, it.lat - 0.05, it.lon + 0.05, it.lat + 0.05) }
-    val transitVectorAvailable =
-        !hasCustomTransitServer &&
-            hasTransitPackForView(phone, catalog?.tree, restViewBox, online = layerChoice.usable)
+    val transitVector =
+        rememberTransitVectorMapState(
+            regions = regions.regions,
+            phone = phone,
+            catalog = catalog,
+            boundaries = boundaries,
+            restView = rest?.view?.let { viewBox(it.west, it.south, it.east, it.north) },
+            startView = startView,
+            servers = servers,
+            layerChoice = layerChoice,
+            health = places?.health,
+            transitReloadTokenState = ui.transitReloadTokenState,
+        )
     val transitOn = MapDetail.Transit in shownDetails
-    val transitRetryToken =
-        regions.regions
-            ?.mapFiles
-            ?.transitRetryToken
-            ?.collectAsStateWithLifecycle()
-            ?.value ?: 0
-    LaunchedEffect(regions.regions, transitOn, hasCustomTransitServer, layerChoice.usable) {
-        if (!layerChoice.usable) {
-            regions.regions?.mapFiles?.clearTransitFailures()
-        } else if (transitOn && !hasCustomTransitServer) {
-            regions.regions?.ensureCatalogForTransit()
-        }
-    }
-    LaunchedEffect(regions.regions, transitRetryToken, transitOn, hasCustomTransitServer, layerChoice.usable) {
-        if (transitRetryToken > 0 && layerChoice.usable) {
-            regions.regions?.mapFiles?.clearTransitFailures()
-            if (transitOn && !hasCustomTransitServer) regions.regions?.ensureCatalogForTransit()
-        }
-    }
-    val transitRemoteFailed =
-        regions.regions
-            ?.mapFiles
-            ?.transitRemoteFailed
-            ?.collectAsStateWithLifecycle()
-            ?.value == true
-    val transitRemoteOutage = transitVectorAvailable && transitOn && transitRemoteFailed && layerChoice.usable
-    LaunchedEffect(places?.health, transitRemoteOutage) {
-        val health = places?.health ?: return@LaunchedEffect
-        if (transitRemoteOutage) {
-            health.failed(ServicePart.MapLayers, reporter = TRANSIT_VECTOR_HEALTH_REPORTER)
-        } else {
-            health.recovered(ServicePart.MapLayers, reporter = TRANSIT_VECTOR_HEALTH_REPORTER)
-        }
-    }
-    DisposableEffect(places?.health) {
-        val health = places?.health
-        onDispose {
-            health?.recovered(ServicePart.MapLayers, reporter = TRANSIT_VECTOR_HEALTH_REPORTER)
-        }
-    }
-    val transitInstalledKey =
-        phone
-            ?.installed
-            ?.mapNotNull { it.file(RegionFileKind.Transit)?.sha256 }
-            .orEmpty()
-    val effectiveTransitReloadToken =
-        remember(ui.transitReloadTokenState.intValue, transitRetryToken, transitInstalledKey, layerChoice.usable) {
-            (ui.transitReloadTokenState.intValue + transitRetryToken) * 31 +
-                transitInstalledKey.hashCode() +
-                if (layerChoice.usable) 1 else 0
-        }
     val detailLayers =
         rememberMapDetailLayers(
             places = places,
@@ -729,18 +686,10 @@ fun MapRoute(
             foraging = foraging,
             foragingInSeason = isForagingSeason(rest?.lat ?: startView?.lat ?: 0.0),
             layers = layers,
-            transitVectorActive = transitVectorAvailable,
+            transitVectorActive = transitVector.active,
             transitVectorDrawn = ui.transitVectorDrawnState.value == true,
-            transitVectorRemoteFailed = transitRemoteFailed && layerChoice.usable,
-            onRetryTransit = {
-                scope.launch {
-                    regions.regions?.mapFiles?.clearTransitFailures()
-                    if (transitOn && !hasCustomTransitServer && layerChoice.usable) {
-                        regions.regions?.ensureCatalogForTransit()
-                    }
-                }
-                ui.transitReloadTokenState.intValue++
-            },
+            transitVectorRemoteFailed = transitVector.remoteFailed,
+            onRetryTransit = transitVector.onRetry,
         )
     // Pins while search is open; the picked result also when its card shows.
     val searchPins by rememberUpdatedState(searchState?.takeIf { it.mode != SearchMode.Idle })
@@ -799,11 +748,12 @@ fun MapRoute(
                     routeStart = routeStart,
                     visibleStops = visibleStops,
                     markedStep = markedStep,
-                    transitVectorActive = transitVectorAvailable && transitOn,
-                    transitReloadToken = effectiveTransitReloadToken,
+                    transitVectorActive = transitVector.active && transitOn,
+                    transitReloadToken = transitVector.reloadToken,
                     tappedTransitRoute = ui.tappedTransitRouteState.value,
                     tappedTransitRouteDetails = ui.tappedTransitRouteDetailsState.value,
                     focusedTransitVectorStop = ui.focusedTransitVectorStopState.value,
+                    onSelectTransitStop = { onTransitStopSelect.value(it) },
                 ),
             pins =
                 MapStylePinState(
@@ -944,9 +894,10 @@ fun MapRoute(
             onCollectionPinSelect = onCollectionPinSelect,
             foraging = foraging,
             detailLayers = detailLayers,
-            transitVectorActive = transitVectorAvailable,
-            transitReloadToken = effectiveTransitReloadToken,
-            transitVectorRemoteFailed = transitRemoteFailed && layerChoice.usable,
+            transitVectorActive = transitVector.active,
+            transitReloadToken = transitVector.reloadToken,
+            transitVectorRemoteFailed = transitVector.remoteFailed,
+            onTransitStopSelect = onTransitStopSelect,
             layerHeld = layerHeld,
             heldDetailsPendingMove = heldDetailsPendingMove,
             poiTiles = poiTiles,

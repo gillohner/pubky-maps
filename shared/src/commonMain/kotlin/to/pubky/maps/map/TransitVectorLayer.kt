@@ -1,8 +1,16 @@
 package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.DpOffset
@@ -10,7 +18,12 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -55,11 +68,23 @@ import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.MultiLineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.ServerLists
+import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.regions.CatalogState
 import to.pubky.maps.offline.regions.REGIONS_ORIGIN
+import to.pubky.maps.offline.regions.RegionBoundaries
+import to.pubky.maps.offline.regions.RegionFileKind
 import to.pubky.maps.offline.regions.RegionMapFiles
+import to.pubky.maps.offline.regions.Regions
+import to.pubky.maps.offline.regions.RegionsState
+import to.pubky.maps.offline.regions.hasTransitPackForView
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.TransitLegMode
@@ -68,9 +93,14 @@ import to.pubky.maps.routing.lightenForDarkSurface
 import to.pubky.maps.routing.parseRgbHexColor
 import to.pubky.maps.routing.toHexRgb
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.normalizeForMatch
+import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.TRAIN_GLYPH
 import to.pubky.maps.ui.TRAM_GLYPH
+import kotlin.math.PI
+import kotlin.math.cos
 
 const val TRANSIT_VECTOR_PREFIX = "transit-vector-"
 const val TRANSIT_VECTOR_BUS_CASING_ID = "${TRANSIT_VECTOR_PREFIX}bus-casing"
@@ -220,32 +250,90 @@ internal fun transitModeFallbackHex(
     return (if (dark) lightenForDarkSurface(base, minRatio = 3.5) else base).toHexRgb()
 }
 
-private fun transitLineColorExpr(dark: Boolean): JsonArray =
-    expr(
-        "to-color",
-        expr("get", "colour"),
+private fun transitLineColorExpr(dark: Boolean): JsonArray {
+    val base =
         expr(
-            "match",
-            expr("get", "mode"),
-            "train",
-            transitModeFallbackHex(TransitLegMode.Rail, dark),
-            "light_rail",
-            transitModeFallbackHex(TransitLegMode.RegionalRail, dark),
-            "monorail",
-            transitModeFallbackHex(TransitLegMode.Rail, dark),
-            "subway",
-            transitModeFallbackHex(TransitLegMode.Subway, dark),
-            "tram",
-            transitModeFallbackHex(TransitLegMode.Tram, dark),
-            "bus",
-            transitModeFallbackHex(TransitLegMode.Bus, dark),
-            "trolleybus",
-            transitModeFallbackHex(TransitLegMode.Bus, dark),
-            "ferry",
-            transitModeFallbackHex(TransitLegMode.Ferry, dark),
-            transitModeFallbackHex(TransitLegMode.Rail, dark),
+            "to-color",
+            expr("get", "colour"),
+            expr(
+                "match",
+                expr("get", "mode"),
+                "train",
+                transitModeFallbackHex(TransitLegMode.Rail, dark),
+                "light_rail",
+                transitModeFallbackHex(TransitLegMode.RegionalRail, dark),
+                "monorail",
+                transitModeFallbackHex(TransitLegMode.Rail, dark),
+                "subway",
+                transitModeFallbackHex(TransitLegMode.Subway, dark),
+                "tram",
+                transitModeFallbackHex(TransitLegMode.Tram, dark),
+                "bus",
+                transitModeFallbackHex(TransitLegMode.Bus, dark),
+                "trolleybus",
+                transitModeFallbackHex(TransitLegMode.Bus, dark),
+                "ferry",
+                transitModeFallbackHex(TransitLegMode.Ferry, dark),
+                transitModeFallbackHex(TransitLegMode.Rail, dark),
+            ),
+        )
+    if (!dark) return base
+    return lightenColorExprForDarkSurface(base)
+}
+
+/**
+ * Lifts low-luminance OSM `colour` lines toward white in dark mode and on Satellite so black or
+ * dark-blue lines (e.g. Northern line, Piccadilly, NYC A/C/E) stay readable against `#263238`
+ * casings and `#0C0C0C` backgrounds.
+ */
+internal fun lightenColorExprForDarkSurface(base: JsonArray): JsonArray {
+    val rgba = expr("to-rgba", expr("var", "base"))
+    val r = expr("at", 0, expr("var", "rgba"))
+    val g = expr("at", 1, expr("var", "rgba"))
+    val b = expr("at", 2, expr("var", "rgba"))
+    val lum =
+        expr(
+            "/",
+            expr(
+                "+",
+                expr("*", 0.2126, expr("*", r, r)),
+                expr("*", 0.7152, expr("*", g, g)),
+                expr("*", 0.0722, expr("*", b, b)),
+            ),
+            65025.0,
+        )
+    val s = expr("sqrt", expr("var", "lum"))
+    val t = expr("/", expr("-", 0.48, s), expr("-", 1.0, s))
+
+    fun lift(channel: JsonArray): JsonArray = expr("+", channel, expr("*", expr("-", 255.0, channel), expr("var", "t")))
+
+    return expr(
+        "let",
+        "base",
+        base,
+        expr(
+            "let",
+            "rgba",
+            rgba,
+            expr(
+                "let",
+                "lum",
+                lum,
+                expr(
+                    "case",
+                    expr(">=", expr("var", "lum"), 0.2304),
+                    expr("var", "base"),
+                    expr(
+                        "let",
+                        "t",
+                        t,
+                        expr("rgb", lift(r), lift(g), lift(b)),
+                    ),
+                ),
+            ),
         ),
     )
+}
 
 /** Parses compact `transit_routes.routes` JSON (`[[rel_id, ref, from, to, colour], ...]`). */
 internal fun parseCorridorRoutes(raw: String?): List<CorridorTransitRoute> {
@@ -350,6 +438,7 @@ internal fun orderStopsAlongSegments(
     val unique = stops.distinctBy { it.osmId }
     if (unique.size <= 1 || segments.isEmpty()) return unique
     val chained = chainSegments(segments)
+    if (chained.size < 2) return unique
     val cumulative = DoubleArray(chained.size)
     for (i in 1 until chained.size) {
         cumulative[i] = cumulative[i - 1] + distanceMeters(chained[i - 1], chained[i])
@@ -357,8 +446,10 @@ internal fun orderStopsAlongSegments(
     val ordered =
         unique
             .map { stop ->
+                val cosLat = cos(stop.point.lat * PI / 180.0).coerceAtLeast(0.01)
+                val cosLatSq = cosLat * cosLat
                 var bestPos = 0.0
-                var bestDist = Double.MAX_VALUE
+                var bestDistSq = Double.MAX_VALUE
                 for (i in 0 until chained.size - 1) {
                     val a = chained[i]
                     val b = chained[i + 1]
@@ -366,17 +457,16 @@ internal fun orderStopsAlongSegments(
                     val dy = b.lat - a.lat
                     val lenSq = dx * dx + dy * dy
                     val t =
-                        if (lenSq >
-                            0.0
-                        ) {
+                        if (lenSq > 0.0) {
                             (((stop.point.lon - a.lon) * dx + (stop.point.lat - a.lat) * dy) / lenSq).coerceIn(0.0, 1.0)
                         } else {
                             0.0
                         }
-                    val proj = GeoPoint(a.lat + t * dy, a.lon + t * dx)
-                    val d = distanceMeters(stop.point, proj)
-                    if (d < bestDist) {
-                        bestDist = d
+                    val dLat = stop.point.lat - (a.lat + t * dy)
+                    val dLon = stop.point.lon - (a.lon + t * dx)
+                    val distSq = dLat * dLat + dLon * dLon * cosLatSq
+                    if (distSq < bestDistSq) {
+                        bestDistSq = distSq
                         bestPos = cumulative[i] + t * (cumulative[i + 1] - cumulative[i])
                     }
                 }
@@ -394,26 +484,38 @@ internal fun orderStopsAlongSegments(
     return ordered
 }
 
+private fun approxSquaredDegrees(
+    a: GeoPoint,
+    b: GeoPoint,
+    cosLatSq: Double,
+): Double {
+    val dLat = a.lat - b.lat
+    val dLon = a.lon - b.lon
+    return dLat * dLat + dLon * dLon * cosLatSq
+}
+
 private fun chainSegments(segments: List<List<GeoPoint>>): List<GeoPoint> {
     val nonEmpty = segments.filter { it.size >= 2 }.toMutableList()
     if (nonEmpty.isEmpty()) return emptyList()
     val result = nonEmpty.removeAt(0).toMutableList()
+    val cosLat = cos(result.first().lat * PI / 180.0).coerceAtLeast(0.01)
+    val cosLatSq = cosLat * cosLat
     while (nonEmpty.isNotEmpty()) {
         val tail = result.last()
         var bestIdx = 0
         var reverse = false
-        var bestDist = Double.MAX_VALUE
+        var bestDistSq = Double.MAX_VALUE
         for (i in nonEmpty.indices) {
             val seg = nonEmpty[i]
-            val dStart = distanceMeters(tail, seg.first())
-            if (dStart < bestDist) {
-                bestDist = dStart
+            val dStart = approxSquaredDegrees(tail, seg.first(), cosLatSq)
+            if (dStart < bestDistSq) {
+                bestDistSq = dStart
                 bestIdx = i
                 reverse = false
             }
-            val dEnd = distanceMeters(tail, seg.last())
-            if (dEnd < bestDist) {
-                bestDist = dEnd
+            val dEnd = approxSquaredDegrees(tail, seg.last(), cosLatSq)
+            if (dEnd < bestDistSq) {
+                bestDistSq = dEnd
                 bestIdx = i
                 reverse = true
             }
@@ -427,6 +529,121 @@ private fun chainSegments(segments: List<List<GeoPoint>>): List<GeoPoint> {
         }
     }
     return result
+}
+
+private val TRANSIT_VECTOR_HEALTH_REPORTER = Any()
+
+/** Vector Transit availability, outage status and retry coordination extracted from `MapRoute`. */
+@Stable
+class TransitVectorMapState(
+    val active: Boolean,
+    val remoteFailed: Boolean,
+    val reloadToken: Int,
+    val onRetry: () -> Unit,
+)
+
+/**
+ * Tracks whether the vector Transit layer covers the current viewport, coordinates outage reporting
+ * on [ServicePart.MapLayers], and awaits failure cleanup before advancing [reloadToken].
+ */
+@Composable
+fun rememberTransitVectorMapState(
+    regions: Regions?,
+    phone: RegionsState?,
+    catalog: CatalogState?,
+    boundaries: RegionBoundaries?,
+    restView: GeoBox?,
+    startView: MapView?,
+    servers: ServerLists,
+    layerChoice: MapLayerChoice,
+    health: ServiceHealth?,
+    transitReloadTokenState: MutableIntState,
+): TransitVectorMapState {
+    val scope = rememberCoroutineScope()
+    val hasCustomTransitServer = servers[Service.Transit] != ServerDefaults.lists[Service.Transit]
+    val restViewBox =
+        restView
+            ?: startView?.let { viewBox(it.lon - 0.05, it.lat - 0.05, it.lon + 0.05, it.lat + 0.05) }
+    val transitVectorAvailable =
+        !hasCustomTransitServer &&
+            hasTransitPackForView(
+                phone = phone,
+                tree = catalog?.tree,
+                view = restViewBox,
+                online = layerChoice.usable,
+                boundaries = boundaries,
+            )
+    val transitOn = MapDetail.Transit in layerChoice.shownDetails
+    val transitRetryToken =
+        regions
+            ?.mapFiles
+            ?.transitRetryToken
+            ?.collectAsStateWithLifecycle()
+            ?.value ?: 0
+    var appliedRetryToken by remember { mutableIntStateOf(transitRetryToken) }
+    LaunchedEffect(regions, transitOn, hasCustomTransitServer, layerChoice.usable) {
+        if (!layerChoice.usable) {
+            regions?.mapFiles?.clearTransitFailures()
+        } else if (transitOn && !hasCustomTransitServer) {
+            regions?.ensureCatalogForTransit()
+        }
+    }
+    LaunchedEffect(regions, transitRetryToken, transitOn, hasCustomTransitServer, layerChoice.usable) {
+        if (transitRetryToken == 0) {
+            appliedRetryToken = 0
+            return@LaunchedEffect
+        }
+        if (layerChoice.usable) {
+            regions?.mapFiles?.clearTransitFailures()
+            if (transitOn && !hasCustomTransitServer) regions?.ensureCatalogForTransit()
+            appliedRetryToken = transitRetryToken
+        }
+    }
+    val transitRemoteFailed =
+        regions
+            ?.mapFiles
+            ?.transitRemoteFailed
+            ?.collectAsStateWithLifecycle()
+            ?.value == true
+    val transitRemoteOutage = transitVectorAvailable && transitOn && transitRemoteFailed && layerChoice.usable
+    LaunchedEffect(health, transitRemoteOutage) {
+        val target = health ?: return@LaunchedEffect
+        if (transitRemoteOutage) {
+            target.failed(ServicePart.MapLayers, reporter = TRANSIT_VECTOR_HEALTH_REPORTER)
+        } else {
+            target.recovered(ServicePart.MapLayers, reporter = TRANSIT_VECTOR_HEALTH_REPORTER)
+        }
+    }
+    DisposableEffect(health) {
+        onDispose {
+            health?.recovered(ServicePart.MapLayers, reporter = TRANSIT_VECTOR_HEALTH_REPORTER)
+        }
+    }
+    val transitInstalledKey =
+        phone
+            ?.installed
+            ?.mapNotNull { it.file(RegionFileKind.Transit)?.sha256 }
+            .orEmpty()
+    val effectiveTransitReloadToken =
+        remember(transitReloadTokenState.intValue, appliedRetryToken, transitInstalledKey, layerChoice.usable) {
+            (transitReloadTokenState.intValue + appliedRetryToken) * 31 +
+                transitInstalledKey.hashCode() +
+                if (layerChoice.usable) 1 else 0
+        }
+    return TransitVectorMapState(
+        active = transitVectorAvailable,
+        remoteFailed = transitRemoteFailed && layerChoice.usable,
+        reloadToken = effectiveTransitReloadToken,
+        onRetry = {
+            scope.launch {
+                regions?.mapFiles?.clearTransitFailures()
+                if (transitOn && !hasCustomTransitServer && layerChoice.usable) {
+                    regions?.ensureCatalogForTransit()
+                }
+                transitReloadTokenState.intValue++
+            }
+        },
+    )
 }
 
 /**
@@ -444,7 +661,7 @@ fun TransitVectorMapLayers(
     selectedRoute: TappedTransitRoute? = null,
     routeDetails: TransitVectorRouteDetails? = null,
     focusedStop: GeoPoint? = null,
-    onSelectStop: (PlaceRef) -> Boolean = { false },
+    onSelectStop: (TransitVectorStop) -> Boolean = { false },
 ) {
     val darkOrSatellite = dark || satellite
     val casingColor = if (darkOrSatellite) MapColors.TransitCasingDark else MapColors.TransitCasingLight
@@ -589,7 +806,7 @@ fun TransitVectorMapLayers(
                         val pt =
                             (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) }
                                 ?: return@firstNotNullOfOrNull null
-                        transitStopPlaceOf(feat.properties, pt)
+                        parseTransitStopFeature(feat.properties, pt)
                     }
                 if (hit != null && onSelectStop(hit)) {
                     ClickResult.Consume
@@ -691,7 +908,7 @@ fun TransitVectorMapLayers(
                 onClick = { clicked ->
                     val idx = clicked.firstNotNullOfOrNull { (it.properties?.get("stopIdx") as? JsonPrimitive)?.intOrNull }
                     val stop = idx?.let(routeDetails.stops::getOrNull)
-                    if (stop != null && onSelectStop(stop.toPlaceRef())) {
+                    if (stop != null && onSelectStop(stop)) {
                         ClickResult.Consume
                     } else {
                         ClickResult.Pass
@@ -724,7 +941,7 @@ private fun TransitAnchor(
     }
 }
 
-/** Returns the tapped transit stop place under [offset], if any. */
+/** Returns the tapped transit stop place under [offset], matching the base map's OSM element when present. */
 internal suspend fun MapState.transitStopAt(offset: DpOffset): PlaceRef? {
     val area = DpRect(offset.x - STOP_TAP_SLOP, offset.y - STOP_TAP_SLOP, offset.x + STOP_TAP_SLOP, offset.y + STOP_TAP_SLOP)
     val stopLayers =
@@ -740,10 +957,141 @@ internal suspend fun MapState.transitStopAt(offset: DpOffset): PlaceRef? {
         } catch (_: Exception) {
             return null
         }
-    return features.firstNotNullOfOrNull { feat ->
-        val pt = (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) } ?: return@firstNotNullOfOrNull null
-        transitStopPlaceOf(feat.properties, pt)
+    val stop =
+        features.firstNotNullOfOrNull { feat ->
+            val pt = (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) } ?: return@firstNotNullOfOrNull null
+            parseTransitStopFeature(feat.properties, pt)
+        } ?: return null
+    return resolveTransitStopPlace(stop)
+}
+
+/**
+ * Resolves [stop] to the OSM element used by the base map's POI layers (`poi` / `pois` /
+ * `public_transport`) when a matching transit POI sits within 200 m, so tags, posts and bookmarks
+ * land on the same place whether opened from the transit layer, base map or search.
+ */
+internal suspend fun MapState.resolveTransitStopPlace(
+    stop: TransitVectorStop,
+    workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): PlaceRef {
+    val poiSources =
+        style.layers
+            .filter { isTappablePoiLayer(it.id, it.sourceLayer) }
+            .mapNotNull { it.source }
+            .distinct()
+    if (poiSources.isEmpty()) return stop.toPlaceRef()
+    val baseFeatures =
+        poiSources.flatMap { sourceId ->
+            val handle = style.sources[sourceId] as? VectorTileSourceHandle ?: return@flatMap emptyList()
+            try {
+                handle.querySourceFeatures(PoiSourceLayers)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    if (baseFeatures.isEmpty()) return stop.toPlaceRef()
+    return withContext(workerDispatcher) {
+        resolveBaseTransitStop(stop, baseFeatures)
     }
+}
+
+private const val BASE_STOP_MATCH_METERS = 200.0
+private val TRANSIT_BASE_CLASSES = setOf("railway", "bus", "ferry", "public_transport", "entrance")
+private val TRANSIT_BASE_SUBCLASSES =
+    setOf("station", "halt", "tram_stop", "bus_stop", "bus_station", "subway", "ferry_terminal", "platform")
+
+internal fun isTransitBasePoi(props: JsonObject?): Boolean {
+    if (props == null) return false
+    val cls = (props["class"] as? JsonPrimitive)?.contentOrNull?.lowercase()
+    val sub = ((props["subclass"] ?: props["kind"]) as? JsonPrimitive)?.contentOrNull?.lowercase()
+    if (cls in TRANSIT_BASE_CLASSES || sub in TRANSIT_BASE_SUBCLASSES) return true
+    return props.containsKey("railway") || props.containsKey("public_transport") ||
+        (props["highway"] as? JsonPrimitive)?.contentOrNull?.equals("bus_stop", ignoreCase = true) == true
+}
+
+private fun isModeCompatibleBasePoi(
+    stopMode: TransitLegMode,
+    props: JsonObject?,
+): Boolean {
+    if (props == null) return false
+    val cls = (props["class"] as? JsonPrimitive)?.contentOrNull?.lowercase()
+    val sub = ((props["subclass"] ?: props["kind"]) as? JsonPrimitive)?.contentOrNull?.lowercase()
+    val railwayTag = (props["railway"] as? JsonPrimitive)?.contentOrNull?.lowercase()
+    val stationTag = (props["station"] as? JsonPrimitive)?.contentOrNull?.lowercase()
+    return when (stopMode) {
+        TransitLegMode.Bus -> {
+            cls == "bus" || sub == "bus_stop" || sub == "bus_station" ||
+                (props["highway"] as? JsonPrimitive)?.contentOrNull == "bus_stop"
+        }
+
+        TransitLegMode.Tram -> {
+            sub == "tram_stop" || railwayTag == "tram_stop"
+        }
+
+        TransitLegMode.Ferry -> {
+            cls == "ferry" || sub == "ferry_terminal" ||
+                (props["amenity"] as? JsonPrimitive)?.contentOrNull == "ferry_terminal"
+        }
+
+        TransitLegMode.Subway -> {
+            sub == "subway" || stationTag == "subway" ||
+                (props["subway"] as? JsonPrimitive)?.contentOrNull.equals("yes", ignoreCase = true)
+        }
+
+        else -> {
+            sub == "station" || sub == "halt" ||
+                (cls == "railway" && sub != "subway" && sub != "tram_stop") ||
+                (railwayTag in setOf("station", "halt") && stationTag != "subway")
+        }
+    }
+}
+
+internal fun resolveBaseTransitStop(
+    stop: TransitVectorStop,
+    baseFeatures: List<Feature<Geometry, JsonObject?>>,
+    maxDistanceMeters: Double = BASE_STOP_MATCH_METERS,
+): PlaceRef {
+    val targetName = normalizeForMatch(stop.name)
+    if (targetName.isEmpty()) return stop.toPlaceRef()
+    var bestOsmId: OsmId? = null
+    var bestTier = Int.MAX_VALUE
+    var bestRank = Int.MAX_VALUE
+    var bestExact = Int.MAX_VALUE
+    var bestDist = Double.MAX_VALUE
+    for (feat in baseFeatures) {
+        val pt = (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) } ?: continue
+        val props = feat.properties ?: continue
+        if (!isTransitBasePoi(props)) continue
+        val name =
+            ((props["name"] as? JsonPrimitive)?.contentOrNull ?: (props["name_int"] as? JsonPrimitive)?.contentOrNull)
+                ?.trim()
+                ?.ifEmpty { null }
+                ?: continue
+        if (normalizeForMatch(name) != targetName) continue
+        val dist = distanceMeters(stop.point, pt)
+        if (dist > maxDistanceMeters) continue
+        val tileId = feat.id?.contentOrNull?.toLongOrNull() ?: continue
+        val osmId = osmIdOfTileFeature(tileId) ?: continue
+        val tier = if (isModeCompatibleBasePoi(stop.mode, props)) 0 else 1
+        val rank = (props["rank"] as? JsonPrimitive)?.intOrNull ?: Int.MAX_VALUE
+        val exact = if (osmId == stop.osmId) 0 else 1
+        val better =
+            tier < bestTier ||
+                (tier == bestTier && rank < bestRank) ||
+                (tier == bestTier && rank == bestRank && exact < bestExact) ||
+                (tier == bestTier && rank == bestRank && exact == bestExact && dist < bestDist)
+        if (better) {
+            bestOsmId = osmId
+            bestTier = tier
+            bestRank = rank
+            bestExact = exact
+            bestDist = dist
+        }
+    }
+    val chosen = bestOsmId ?: return stop.toPlaceRef()
+    return stop.toPlaceRef().copy(uri = chosen.url, osm = chosen)
 }
 
 /** Returns the tapped transit line under [offset], if any. */
@@ -769,8 +1117,11 @@ internal suspend fun MapState.transitRouteAt(offset: DpOffset): TappedTransitRou
     return features.firstNotNullOfOrNull { feat -> parseTransitRouteFeature(feat.properties) }
 }
 
-/** Reads loaded vector tile segments and stops belonging to [route] (`relId`). */
-internal suspend fun MapState.loadTransitRouteDetails(route: TappedTransitRoute): TransitVectorRouteDetails {
+/** Reads loaded vector tile segments and stops belonging to [route] (`relId`), chaining off the main thread. */
+internal suspend fun MapState.loadTransitRouteDetails(
+    route: TappedTransitRoute,
+    workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): TransitVectorRouteDetails {
     val sourceId = style.layers.firstOrNull { it.id == TRANSIT_VECTOR_LINES_ID }?.source
     val handle =
         sourceId?.let { style.sources[it] as? VectorTileSourceHandle } ?: return TransitVectorRouteDetails(emptyList(), emptyList())
@@ -790,16 +1141,31 @@ internal suspend fun MapState.loadTransitRouteDetails(route: TappedTransitRoute)
         } catch (_: Exception) {
             emptyList()
         }
+    return withContext(workerDispatcher) {
+        computeTransitRouteDetails(route, routeFeatures, stopFeatures)
+    }
+}
+
+internal fun computeTransitRouteDetails(
+    route: TappedTransitRoute,
+    routeFeatures: List<Feature<Geometry, JsonObject?>>,
+    stopFeatures: List<Feature<Geometry, JsonObject?>>,
+): TransitVectorRouteDetails {
+    val relToken = route.relId.toString()
     val segments = mutableListOf<List<GeoPoint>>()
     var resolvedOperator: String? = null
     for (feat in routeFeatures) {
-        val parsed = parseTransitRouteFeature(feat.properties) ?: continue
-        if (parsed.relId == route.relId && resolvedOperator == null) {
-            resolvedOperator = parsed.operatorName
+        val props = feat.properties ?: continue
+        val featRelId = (props["rel_id"] as? JsonPrimitive)?.longOrNull
+        if (featRelId == route.relId && resolvedOperator == null) {
+            resolvedOperator = (props["operator"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
         }
         val matches =
-            parsed.relId == route.relId ||
-                parsed.corridorRoutes.any { it.relId == route.relId }
+            featRelId == route.relId ||
+                (props["routes"] as? JsonPrimitive)
+                    ?.contentOrNull
+                    ?.takeIf { relToken in it }
+                    ?.let { raw -> parseCorridorRoutes(raw).any { it.relId == route.relId } } == true
         if (!matches) continue
         when (val geom = feat.geometry) {
             is LineString -> {
@@ -819,8 +1185,11 @@ internal suspend fun MapState.loadTransitRouteDetails(route: TappedTransitRoute)
     }
     val stops =
         stopFeatures.mapNotNull { feat ->
+            val props = feat.properties ?: return@mapNotNull null
+            val relIdsRaw = (props["rel_ids"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            if (relToken !in relIdsRaw) return@mapNotNull null
             val pt = (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) } ?: return@mapNotNull null
-            val stop = parseTransitStopFeature(feat.properties, pt) ?: return@mapNotNull null
+            val stop = parseTransitStopFeature(props, pt) ?: return@mapNotNull null
             stop.takeIf { route.relId in it.relIds }
         }
     return TransitVectorRouteDetails(

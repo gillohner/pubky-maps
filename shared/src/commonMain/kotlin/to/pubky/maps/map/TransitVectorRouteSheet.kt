@@ -57,11 +57,12 @@ fun transitVectorRouteSlot(
     focusedStop: to.pubky.maps.links.GeoPoint?,
     onSelectCorridorRoute: (CorridorTransitRoute) -> Unit,
     onFocusStop: (TransitVectorStop) -> Unit,
-    onOpenStop: (PlaceRef) -> Unit,
+    onOpenStop: (PlaceRef) -> Unit = {},
     onOpenOsmRelation: (Long) -> Unit,
     onClose: () -> Unit,
     stop: SheetStop,
     onStopChange: (SheetStop) -> Unit,
+    onSelectStop: ((TransitVectorStop) -> Unit)? = null,
 ): PlacePageSlot {
     val title = routeTitleOf(route)
     val scroll = key(route.relId) { rememberScrollState(0) }
@@ -99,6 +100,7 @@ fun transitVectorRouteSlot(
                         onFocusStop = onFocusStop,
                         onOpenStop = onOpenStop,
                         onOpenOsmRelation = onOpenOsmRelation,
+                        onSelectStop = onSelectStop,
                     )
                 },
             )
@@ -125,6 +127,7 @@ fun transitVectorRouteSlot(
                     onFocusStop = onFocusStop,
                     onOpenStop = onOpenStop,
                     onOpenOsmRelation = onOpenOsmRelation,
+                    onSelectStop = onSelectStop,
                 )
             }
         },
@@ -211,9 +214,10 @@ fun TransitVectorRouteBody(
     focusedStop: to.pubky.maps.links.GeoPoint?,
     onSelectCorridorRoute: (CorridorTransitRoute) -> Unit,
     onFocusStop: (TransitVectorStop) -> Unit,
-    onOpenStop: (PlaceRef) -> Unit,
+    onOpenStop: (PlaceRef) -> Unit = {},
     onOpenOsmRelation: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onSelectStop: ((TransitVectorStop) -> Unit)? = null,
 ) {
     val lineColor = transitVectorColor(route.mode, route.colourHex, dark = isAppDark)
     val stops = details?.stops.orEmpty()
@@ -310,7 +314,7 @@ fun TransitVectorRouteBody(
                                         onClickLabel = "Open ${stop.name}",
                                         onClick = {
                                             onFocusStop(stop)
-                                            onOpenStop(stop.toPlaceRef())
+                                            onSelectStop?.invoke(stop) ?: onOpenStop(stop.toPlaceRef())
                                         },
                                     ).padding(horizontal = Space.sm, vertical = Space.xs),
                                 verticalAlignment = Alignment.CenterVertically,

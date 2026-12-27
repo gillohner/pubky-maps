@@ -62,10 +62,14 @@ class RegionMapFiles(
     private val canFetchOnline: () -> Boolean = { false },
     /** Reads an exact byte range from a remote [RegionFile] when streaming `.transit.pmtiles` online. */
     private val fetchRemoteRange: (suspend (RegionFile, offset: Long, length: Int) -> ByteArray)? = null,
+    /** Reads an exact byte range from a remote [RegionFile] along with the serving URL for error attribution. */
+    private val fetchRemoteRangeWithSource: (suspend (RegionFile, offset: Long, length: Int) -> Pair<ByteArray, String?>)? = null,
     /** Unpacks gzip-compressed PMTiles directories and tiles for [RemotePmtilesArchive]. */
     private val inflate: (bytes: ByteArray, limit: Int) -> ByteArray = { bytes, _ -> bytes },
     /** Clears remembered remote mirror/HTTP rejections when retrying transit failures. */
     private val onClearTransitFailures: (suspend () -> Unit)? = null,
+    /** Demotes the mirror URL that served malformed PMTiles bytes for [RegionFile]. */
+    private val onTransitFormatError: (suspend (RegionFile, String?) -> Unit)? = null,
 ) : LocalMapFiles {
     private class Opened(
         val pack: RegionPack,
@@ -83,8 +87,8 @@ class RegionMapFiles(
     /** Each pack's local transit archive, by the pack's id. Changed only under [lock]. */
     private var openedTransit: Map<String, Opened> = emptyMap()
 
-    /** Each region's streamed remote transit archive, by region id. Changed only under [lock]. */
-    private var openedRemoteTransit: Map<String, OpenedRemote> = emptyMap()
+    /** Most recently used streamed remote transit archives, by region id (capped at [MAX_OPEN_REMOTE_TRANSIT]). Changed only under [lock]. */
+    private val openedRemoteTransit = LinkedHashMap<String, OpenedRemote>()
 
     /** MapLibre reads many tiles at once: opening and closing packs happens one at a time. */
     private val lock = Mutex()
@@ -156,7 +160,7 @@ class RegionMapFiles(
         for (pack in packs) {
             val bytes =
                 try {
-                    archiveOf(state, pack, RegionFileKind.Tiles, opened) { updated -> opened = updated }?.tile(z, x, y)
+                    archiveOf(state, pack, RegionFileKind.Tiles, { opened }) { updated -> opened = updated }?.tile(z, x, y)
                 } catch (_: IOException) {
                     null
                 } catch (_: PmtilesFormatException) {
@@ -180,14 +184,20 @@ class RegionMapFiles(
         val regionBounds = boundaries()
         val localPacks = state.installed.filter { it.file(RegionFileKind.Transit) != null }
         val localCandidates = packsFor(localPacks, z, x, y, regionBounds)
+        val online = canFetchOnline()
+        // Only treat online catalog regions as border-tile owners when the phone may actually fetch them.
         val remoteCandidates =
-            catalog
-                ?.value
-                ?.tree
-                ?.manifest
-                ?.regions
-                ?.filter { RegionFileKind.Transit in it.files }
-                .orEmpty()
+            if (online) {
+                catalog
+                    ?.value
+                    ?.tree
+                    ?.manifest
+                    ?.regions
+                    ?.filter { RegionFileKind.Transit in it.files }
+                    .orEmpty()
+            } else {
+                emptyList()
+            }
         val localIds = localPacks.mapTo(HashSet()) { it.id }
         val allIds = (localIds + remoteCandidates.map { it.id }).distinct()
         val n = 2.0.pow(z)
@@ -199,7 +209,7 @@ class RegionMapFiles(
             for (pack in localCandidates) {
                 val bytes =
                     try {
-                        archiveOf(state, pack, RegionFileKind.Transit, openedTransit) { updated ->
+                        archiveOf(state, pack, RegionFileKind.Transit, { openedTransit }) { updated ->
                             openedTransit = updated
                         }?.tile(z, x, y)
                     } catch (_: IOException) {
@@ -212,8 +222,13 @@ class RegionMapFiles(
                 if (bytes != null) return LocalMapFile.Bytes(bytes)
             }
         }
-        if (ownedLocally || !canFetchOnline()) return LocalMapFile.Empty
-        val fetchRange = fetchRemoteRange ?: return LocalMapFile.Empty
+        if (ownedLocally || !online) return LocalMapFile.Empty
+        val rangeReader =
+            fetchRemoteRangeWithSource
+                ?: fetchRemoteRange?.let { plain ->
+                    { file: RegionFile, offset: Long, length: Int -> plain(file, offset, length) to null }
+                }
+                ?: return LocalMapFile.Empty
         if (remoteCandidates.isEmpty()) return LocalMapFile.Empty
         val orderedRemote =
             orderRegionsForTile(
@@ -228,23 +243,24 @@ class RegionMapFiles(
         var failed = false
         for (region in orderedRemote) {
             val file = region.files[RegionFileKind.Transit] ?: continue
-            try {
-                val archive = remoteTransitArchiveOf(region.id, file, fetchRange)
-                val bytes = archive.tile(z, x, y)
-                failedTransitRegions.update { it - region.id }
-                _transitRemoteFailed.value = failedTransitRegions.value.isNotEmpty()
-                if (bytes != null) return LocalMapFile.Bytes(bytes)
-                if (tileCentreInBox(region.bounds, z, x, y)) return LocalMapFile.Empty
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: IOException) {
-                failed = true
-                failedTransitRegions.update { it + region.id }
-                _transitRemoteFailed.value = true
-            } catch (_: PmtilesFormatException) {
-                failed = true
-                failedTransitRegions.update { it + region.id }
-                _transitRemoteFailed.value = true
+            when (val outcome = readRemoteTransitTile(region, file, z, x, y, rangeReader)) {
+                is RemoteTileOutcome.Bytes -> {
+                    failedTransitRegions.update { it - region.id }
+                    _transitRemoteFailed.value = failedTransitRegions.value.isNotEmpty()
+                    return LocalMapFile.Bytes(outcome.bytes)
+                }
+
+                RemoteTileOutcome.NotPresent -> {
+                    failedTransitRegions.update { it - region.id }
+                    _transitRemoteFailed.value = failedTransitRegions.value.isNotEmpty()
+                    if (tileCentreInBox(region.bounds, z, x, y)) return LocalMapFile.Empty
+                }
+
+                RemoteTileOutcome.Failed -> {
+                    failed = true
+                    failedTransitRegions.update { it + region.id }
+                    _transitRemoteFailed.value = true
+                }
             }
         }
         if (failed) {
@@ -254,14 +270,52 @@ class RegionMapFiles(
         return LocalMapFile.Empty
     }
 
+    private sealed interface RemoteTileOutcome {
+        class Bytes(
+            val bytes: ByteArray,
+        ) : RemoteTileOutcome
+
+        data object NotPresent : RemoteTileOutcome
+
+        data object Failed : RemoteTileOutcome
+    }
+
+    private suspend fun readRemoteTransitTile(
+        region: ManifestRegion,
+        file: RegionFile,
+        z: Int,
+        x: Int,
+        y: Int,
+        fetchRange: suspend (RegionFile, offset: Long, length: Int) -> Pair<ByteArray, String?>,
+    ): RemoteTileOutcome {
+        val attempts = if (onTransitFormatError != null) 2 else 1
+        repeat(attempts) { attempt ->
+            try {
+                val archive = remoteTransitArchiveOf(region.id, file, fetchRange)
+                val bytes = archive.tile(z, x, y)
+                return if (bytes != null) RemoteTileOutcome.Bytes(bytes) else RemoteTileOutcome.NotPresent
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PmtilesFormatException) {
+                lock.withLock { openedRemoteTransit.remove(region.id) }
+                onTransitFormatError?.invoke(file, e.sourceUrl)
+                if (attempt == attempts - 1) return RemoteTileOutcome.Failed
+            } catch (_: IOException) {
+                return RemoteTileOutcome.Failed
+            }
+        }
+        return RemoteTileOutcome.Failed
+    }
+
     private suspend fun archiveOf(
         state: RegionsState,
         pack: RegionPack,
         kind: RegionFileKind,
-        currentOpened: Map<String, Opened>,
+        getOpened: () -> Map<String, Opened>,
         setOpened: (Map<String, Opened>) -> Unit,
     ): PmtilesArchive? =
         lock.withLock {
+            val currentOpened = getOpened()
             val current = (state.installed + listOfNotNull(state.world)).associateBy { it.id }
             val gone = currentOpened.filter { (id, open) -> current[id]?.file(kind) != open.pack.file(kind) }
             val live =
@@ -284,17 +338,29 @@ class RegionMapFiles(
     private suspend fun remoteTransitArchiveOf(
         regionId: String,
         file: RegionFile,
-        fetchRange: suspend (RegionFile, offset: Long, length: Int) -> ByteArray,
+        fetchRange: suspend (RegionFile, offset: Long, length: Int) -> Pair<ByteArray, String?>,
     ): RemotePmtilesArchive =
         lock.withLock {
-            openedRemoteTransit[regionId]?.takeIf { it.sha256 == file.sha256 }?.let { return@withLock it.archive }
+            openedRemoteTransit[regionId]
+                ?.takeIf { it.sha256 == file.sha256 }
+                ?.let { hit ->
+                    openedRemoteTransit.remove(regionId)
+                    openedRemoteTransit[regionId] = hit
+                    return@withLock hit.archive
+                }
             val archive =
                 RemotePmtilesArchive(
                     size = file.size,
-                    readRange = { offset, length -> fetchRange(file, offset, length) },
+                    readRange = { offset, length -> fetchRange(file, offset, length).first },
                     gunzip = inflate,
+                    readRangeWithSource = { offset, length -> fetchRange(file, offset, length) },
                 )
-            openedRemoteTransit = openedRemoteTransit + (regionId to OpenedRemote(file.sha256, archive))
+            openedRemoteTransit.remove(regionId)
+            openedRemoteTransit[regionId] = OpenedRemote(file.sha256, archive)
+            while (openedRemoteTransit.size > MAX_OPEN_REMOTE_TRANSIT) {
+                val eldest = openedRemoteTransit.entries.firstOrNull()?.key ?: break
+                openedRemoteTransit.remove(eldest)
+            }
             archive
         }
 
@@ -308,6 +374,9 @@ class RegionMapFiles(
         /** Zoom range stored inside `<region>.transit.pmtiles` (`pubky-maps-transit@1`). */
         const val TRANSIT_MIN_ZOOM = 6
         const val TRANSIT_MAX_ZOOM = 14
+
+        /** Maximum number of streamed remote transit archives kept open per session. */
+        internal const val MAX_OPEN_REMOTE_TRANSIT = 4
 
         /** Whether the regions' style draws [pack]: a pack in another schema is listed but not drawn. */
         fun drawn(pack: RegionPack): Boolean = pack.schema?.startsWith(SCHEMA) == true
@@ -323,17 +392,43 @@ fun hasTransitPackForView(
     tree: RegionTree?,
     view: GeoBox?,
     online: Boolean,
+    boundaries: RegionBoundaries? = null,
 ): Boolean {
     val localWithTransit = phone?.installed.orEmpty().filter { it.file(RegionFileKind.Transit) != null }
-    if (localWithTransit.any { view == null || boundsOverlap(it.bounds, view) }) return true
-    if (!online) return false
     val remoteWithTransit =
-        tree
-            ?.manifest
-            ?.regions
-            .orEmpty()
-            .filter { RegionFileKind.Transit in it.files }
-    return remoteWithTransit.any { view == null || boundsOverlap(it.bounds, view) }
+        if (online) {
+            tree
+                ?.manifest
+                ?.regions
+                .orEmpty()
+                .filter { RegionFileKind.Transit in it.files }
+        } else {
+            emptyList()
+        }
+    val availableBounds =
+        buildMap {
+            for (pack in localWithTransit) put(pack.id, pack.bounds)
+            for (region in remoteWithTransit) if (region.id !in this) put(region.id, region.bounds)
+        }
+    if (availableBounds.isEmpty()) return false
+    if (view == null) return true
+    if (boundaries != null) {
+        val centreLon = (view.west + view.east) / 2.0
+        val centreLat = (view.south + view.north) / 2.0
+        val allKnownIds =
+            (
+                phone?.installed.orEmpty().map { it.id } +
+                    tree
+                        ?.manifest
+                        ?.regions
+                        .orEmpty()
+                        .map { it.id }
+            ).distinct()
+        val owner = boundaries.smallestAt(centreLon, centreLat, allKnownIds)
+        if (owner != null) return owner in availableBounds
+        return availableBounds.any { (id, bounds) -> !boundaries.hasShape(id) && boundsOverlap(bounds, view) }
+    }
+    return availableBounds.values.any { boundsOverlap(it, view) }
 }
 
 private fun boundsOverlap(

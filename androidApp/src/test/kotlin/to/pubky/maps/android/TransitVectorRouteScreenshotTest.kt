@@ -153,4 +153,7 @@ class TransitVectorRouteScreenshotTest {
 
     @Test
     fun routeSheetTabletLight() = capture("transit-vector-route-tablet-light", 1280, 800, dark = false)
+
+    @Test
+    fun routeSheetTabletDark() = capture("transit-vector-route-tablet-dark", 1280, 800, dark = true)
 }

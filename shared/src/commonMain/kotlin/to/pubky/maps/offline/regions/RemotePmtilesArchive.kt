@@ -16,6 +16,7 @@ class RemotePmtilesArchive(
     private val size: Long,
     private val readRange: suspend (offset: Long, length: Int) -> ByteArray,
     private val gunzip: (bytes: ByteArray, limit: Int) -> ByteArray,
+    private val readRangeWithSource: (suspend (offset: Long, length: Int) -> Pair<ByteArray, String?>)? = null,
 ) {
     private class Index(
         val header: PmtilesHeader,
@@ -61,8 +62,13 @@ class RemotePmtilesArchive(
                         length,
                         PmtilesArchive.MAX_TILE_BYTES,
                     )
-                val stored = readExact(absoluteOffset, length)
-                val unpacked = unpackTileBytes(header, stored, gunzip)
+                val (stored, sourceUrl) = readExactWithSource(absoluteOffset, length)
+                val unpacked =
+                    try {
+                        unpackTileBytes(header, stored, gunzip)
+                    } catch (e: PmtilesFormatException) {
+                        throw PmtilesFormatException(e.message ?: "The tile could not be unpacked", sourceUrl = sourceUrl, cause = e)
+                    }
                 cacheTile(id, unpacked)
                 return unpacked
             }
@@ -77,8 +83,13 @@ class RemotePmtilesArchive(
             index?.let { return@withLock it }
             if (size < PmtilesArchive.HEADER_LENGTH) throw PmtilesFormatException("The file is too short for a pack")
             val headLen = min(size, INITIAL_READ_BYTES).toInt()
-            val initial = readExact(0L, headLen)
-            val header = PmtilesHeader.parse(initial)
+            val (initial, initialUrl) = readExactWithSource(0L, headLen)
+            val header =
+                try {
+                    PmtilesHeader.parse(initial)
+                } catch (e: PmtilesFormatException) {
+                    throw PmtilesFormatException(e.message ?: "The pack's header is invalid", sourceUrl = initialUrl, cause = e)
+                }
             val rootLength = header.rootDirectoryLength.toIntOrThrow()
             val rootEnd =
                 validatedSectionOffset(
@@ -88,13 +99,19 @@ class RemotePmtilesArchive(
                     rootLength,
                     PmtilesArchive.MAX_DIRECTORY_BYTES,
                 ) + rootLength
-            val rootBytes =
+            val (rootBytes, rootUrl) =
                 if (rootEnd <= initial.size.toLong()) {
-                    initial.copyOfRange(header.rootDirectoryOffset.toInt(), rootEnd.toInt())
+                    initial.copyOfRange(header.rootDirectoryOffset.toInt(), rootEnd.toInt()) to initialUrl
                 } else {
-                    readExact(header.rootDirectoryOffset, rootLength)
+                    readExactWithSource(header.rootDirectoryOffset, rootLength)
                 }
-            Index(header, parseDirectoryBytes(header, rootBytes, gunzip)).also { index = it }
+            val root =
+                try {
+                    parseDirectoryBytes(header, rootBytes, gunzip)
+                } catch (e: PmtilesFormatException) {
+                    throw PmtilesFormatException(e.message ?: "The pack's root directory is invalid", sourceUrl = rootUrl, cause = e)
+                }
+            Index(header, root).also { index = it }
         }
     }
 
@@ -114,8 +131,12 @@ class RemotePmtilesArchive(
                     length,
                     PmtilesArchive.MAX_DIRECTORY_BYTES,
                 )
-            val stored = readExact(absoluteOffset, length)
-            parseDirectoryBytes(header, stored, gunzip).also { leaves.put(offset, it) }
+            val (stored, sourceUrl) = readExactWithSource(absoluteOffset, length)
+            try {
+                parseDirectoryBytes(header, stored, gunzip)
+            } catch (e: PmtilesFormatException) {
+                throw PmtilesFormatException(e.message ?: "The pack's leaf directory is invalid", sourceUrl = sourceUrl, cause = e)
+            }.also { leaves.put(offset, it) }
         }
     }
 
@@ -133,14 +154,16 @@ class RemotePmtilesArchive(
         }
     }
 
-    private suspend fun readExact(
+    private suspend fun readExactWithSource(
         offset: Long,
         length: Int,
-    ): ByteArray {
+    ): Pair<ByteArray, String?> {
         if (offset < 0 || offset > size - length) throw PmtilesFormatException("The pack ends before byte ${offset + length}")
-        val bytes = readRange(offset, length)
-        if (bytes.size != length) throw PmtilesFormatException("Expected $length bytes at $offset, got ${bytes.size}")
-        return bytes
+        val (bytes, sourceUrl) = readRangeWithSource?.invoke(offset, length) ?: (readRange(offset, length) to null)
+        if (bytes.size != length) {
+            throw PmtilesFormatException("Expected $length bytes at $offset, got ${bytes.size}", sourceUrl = sourceUrl)
+        }
+        return bytes to sourceUrl
     }
 
     companion object {

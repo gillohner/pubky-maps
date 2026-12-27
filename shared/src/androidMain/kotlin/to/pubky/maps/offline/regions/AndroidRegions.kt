@@ -91,8 +91,10 @@ fun androidRegions(
             catalog = catalog.state,
             canFetchOnline = { network.value != NetworkKind.None && !OfflineMode.on },
             fetchRemoteRange = { file, offset, length -> rangeFetch.readRange(file, mirrors.value, offset, length) },
+            fetchRemoteRangeWithSource = { file, offset, length -> rangeFetch.readRangeWithSource(file, mirrors.value, offset, length) },
             inflate = ::inflateZlibOrGzip,
             onClearTransitFailures = { rangeFetch.clearFailures() },
+            onTransitFormatError = { file, url -> if (url != null) rangeFetch.rejectMirror(file, url) },
         )
     health?.whenTriedAgain(ServicePart.MapLayers) {
         if (!mapFiles.transitRemoteFailed.value) {

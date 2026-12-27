@@ -255,7 +255,9 @@ internal fun unpackTileBytes(
 /** A file that is not a pack this reader can read. */
 class PmtilesFormatException(
     message: String,
-) : Exception(message)
+    val sourceUrl: String? = null,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /** The first [PmtilesArchive.HEADER_LENGTH] bytes of a pack: where its parts are and what it holds. */
 data class PmtilesHeader(
