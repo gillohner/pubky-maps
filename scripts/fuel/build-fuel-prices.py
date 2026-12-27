@@ -746,7 +746,8 @@ def parse_hr_payload(payload: dict[str, object], fetched_at: int, last_modified:
 
 
 def fetch_hr(fetched_at: int) -> dict[str, object]:
-    headers, raw = http_get("https://mzoe-gor.hr/data.json", timeout=40)
+    # The file the ministry's own map reads. mzoe-gor.hr/data.json is a leftover from 2026-10-22.
+    headers, raw = http_get("https://webservis.mzoe-gor.hr/data.gz", timeout=40)
     last_modified = None
     lm = headers.get("last-modified")
     if lm:

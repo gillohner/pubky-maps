@@ -123,6 +123,22 @@ class BuildFuelPricesTest(unittest.TestCase):
         grades = [p["grade"] for p in st["prices"]]
         self.assertEqual(["petrol95", "lpg"], grades)
 
+    def test_hr_reads_the_file_the_ministrys_map_reads(self):
+        asked = []
+        original = MOD.http_get
+
+        def fake_get(url, timeout=40, retries=3):
+            asked.append(url)
+            return {"last-modified": "Sun, 27 Dec 2026 05:40:28 GMT"}, b'{"postajas": [], "gorivos": []}'
+
+        MOD.http_get = fake_get
+        try:
+            out = MOD.fetch_hr(1_798_350_000)
+        finally:
+            MOD.http_get = original
+        self.assertEqual(asked, ["https://webservis.mzoe-gor.hr/data.gz"])
+        self.assertEqual(out["sourceUpdatedAt"], 1_798_350_028)
+
     def test_hr_swaps_lat_long_drops_gas_bottles_and_keeps_last_modified(self):
         payload = {
             "obvezniks": [{"id": 5, "naziv": "Tifon"}],
