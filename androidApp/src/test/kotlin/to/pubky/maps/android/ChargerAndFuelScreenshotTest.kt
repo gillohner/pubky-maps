@@ -17,6 +17,9 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,9 +35,12 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.place.ChargerConnectorAvailability
 import to.pubky.maps.place.KeptDetails
+import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePart
 import to.pubky.maps.place.PlaceRef
@@ -257,6 +263,7 @@ class ChargerAndFuelScreenshotTest {
     private fun Screen(
         search: SearchState = SearchState(),
         page: PlacePageState? = null,
+        searchClock: PlaceClock? = null,
     ) {
         val dark = isSystemInDarkTheme()
         MapScreen(
@@ -282,6 +289,7 @@ class ChargerAndFuelScreenshotTest {
                     search,
                     recents = emptyList(),
                     userLocation = berlin,
+                    now = searchClock,
                     actions = SearchActions(),
                 ),
         ) {
@@ -293,6 +301,105 @@ class ChargerAndFuelScreenshotTest {
             }
         }
     }
+
+    private val liveClock = zurichClock(LocalDateTime(LocalDate(2026, 12, 10), LocalTime(10, 0)))
+    private val liveNowMs = liveClock.now.toEpochMilliseconds()
+    private val placeFixedNowMs = 1_797_000_000_000L
+    private val amsterdamCentre = GeoPoint(52.3702, 4.9002)
+
+    private val liveAllegoStatus =
+        LiveChargerStatus(
+            stationId = "NL-ALL-001",
+            point = amsterdamCentre,
+            operator = "Allego",
+            address = "Damrak 1",
+            connectors =
+                listOf(
+                    ChargerConnectorAvailability("type2_combo", "CCS", total = 2, available = 1, powerKw = 180.0),
+                    ChargerConnectorAvailability("type2", "Type 2", total = 4, available = 2, powerKw = 22.1),
+                ),
+            fetchedAtMs = liveNowMs - 4 * 60_000L,
+        )
+
+    private val staleFastnedStatus =
+        LiveChargerStatus(
+            stationId = "NL-FAS-002",
+            point = GeoPoint(52.3712, 4.9022),
+            operator = "Fastned",
+            address = "Prins Hendrikkade 2",
+            connectors =
+                listOf(
+                    ChargerConnectorAvailability("type2_combo", "CCS", total = 4, available = 0, powerKw = 300.0),
+                    ChargerConnectorAvailability("type2_cable", "Type 2 cable", total = 2, available = 2, powerKw = 43.0),
+                ),
+            fetchedAtMs = liveNowMs - 45 * 60_000L,
+        )
+
+    private val chargerLiveSearchState =
+        SearchState(
+            mode = SearchMode.Results,
+            query = "charging",
+            resultsQuery = "charging",
+            resultsCategory = chargingCategory,
+            resultsCategoryQuery = "charging",
+            overpass = SourceState.Answered,
+            photon = SourceState.Answered,
+            pinakes = SourceState.Answered,
+            filters = SearchFilters(chargerPlug = "type2_combo", availableOnly = true),
+            results =
+                listOf(
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = "https://www.openstreetmap.org/node/9001",
+                                name = "Allego Damrak",
+                                point = amsterdamCentre,
+                                osm = OsmId(OsmType.Node, 9001L),
+                                source = PlaceSource.Map,
+                                address = "Damrak 1, Amsterdam",
+                                category = "Charging station",
+                                facts = mapOf("amenity" to "charging_station", "operator" to "Allego"),
+                            ),
+                        kind = PlaceKind.Fuel,
+                        osmDetails = OsmDetails.from(mapOf("amenity" to "charging_station", "operator" to "Allego")),
+                        chargerStatus = liveAllegoStatus,
+                    ),
+                    SearchResult(
+                        place = staleFastnedStatus.toStandalonePlaceRef(),
+                        kind = PlaceKind.Fuel,
+                        chargerStatus = staleFastnedStatus,
+                    ),
+                ),
+        )
+
+    private val chargerLivePage =
+        PlacePageState(
+            place =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9001",
+                    name = "Allego Damrak",
+                    point = amsterdamCentre,
+                    osm = OsmId(OsmType.Node, 9001L),
+                    source = PlaceSource.Map,
+                    address = "Damrak 1, Amsterdam",
+                    category = "Charging station",
+                    facts =
+                        mapOf(
+                            "amenity" to "charging_station",
+                            "operator" to "Allego",
+                            "opening_hours" to "24/7",
+                        ),
+                ),
+            loading = emptySet(),
+            chargerStatus = liveAllegoStatus.copy(fetchedAtMs = placeFixedNowMs - 4 * 60_000L),
+        )
+
+    private val chargerLiveOldPage =
+        PlacePageState(
+            place = staleFastnedStatus.toStandalonePlaceRef(),
+            loading = emptySet(),
+            chargerStatus = staleFastnedStatus.copy(fetchedAtMs = placeFixedNowMs - 45 * 60_000L),
+        )
 
     @Test
     fun chargerResultsPhoneLight() = capture("search-charger-results", Device.Phone, dark = false) { Screen(search = chargerSearchState) }
@@ -501,4 +608,53 @@ class ChargerAndFuelScreenshotTest {
     @Test
     fun fuelPricesPageLargeFontPhoneLight() =
         capture("place-fuel-prices", Device.Phone, dark = false, largeFont = true) { Screen(page = fuelPricesPage) }
+
+    @Test
+    fun chargerLiveSearchPhoneLight() =
+        capture("search-charger-live", Device.Phone, dark = false) {
+            Screen(search = chargerLiveSearchState, searchClock = liveClock)
+        }
+
+    @Test
+    fun chargerLiveSearchPhoneDark() =
+        capture("search-charger-live", Device.Phone, dark = true) {
+            Screen(search = chargerLiveSearchState, searchClock = liveClock)
+        }
+
+    @Test
+    fun chargerLiveSearchTabletLight() =
+        capture("search-charger-live", Device.Tablet, dark = false) {
+            Screen(search = chargerLiveSearchState, searchClock = liveClock)
+        }
+
+    @Test
+    fun chargerLiveSearchTabletDark() =
+        capture("search-charger-live", Device.Tablet, dark = true) {
+            Screen(search = chargerLiveSearchState, searchClock = liveClock)
+        }
+
+    @Test
+    fun chargerLiveSearchLargeFontPhoneLight() =
+        capture("search-charger-live", Device.Phone, dark = false, largeFont = true) {
+            Screen(search = chargerLiveSearchState, searchClock = liveClock)
+        }
+
+    @Test
+    fun chargerLivePagePhoneLight() = capture("place-charger-live", Device.Phone, dark = false) { Screen(page = chargerLivePage) }
+
+    @Test
+    fun chargerLivePagePhoneDark() = capture("place-charger-live", Device.Phone, dark = true) { Screen(page = chargerLivePage) }
+
+    @Test
+    fun chargerLivePageTabletLight() = capture("place-charger-live", Device.Tablet, dark = false) { Screen(page = chargerLivePage) }
+
+    @Test
+    fun chargerLivePageTabletDark() = capture("place-charger-live", Device.Tablet, dark = true) { Screen(page = chargerLivePage) }
+
+    @Test
+    fun chargerLivePageLargeFontPhoneLight() =
+        capture("place-charger-live", Device.Phone, dark = false, largeFont = true) { Screen(page = chargerLivePage) }
+
+    @Test
+    fun chargerLiveOldPagePhoneLight() = capture("place-charger-live-old", Device.Phone, dark = false) { Screen(page = chargerLiveOldPage) }
 }

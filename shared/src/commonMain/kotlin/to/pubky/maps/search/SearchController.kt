@@ -23,9 +23,12 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.place.ChargerStatusIndex
+import to.pubky.maps.place.ChargerStatusLookup
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.isChargingStation
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.write.LabelResult
@@ -149,6 +152,8 @@ data class SearchState(
     val activeFuelGrade: FuelGrade? = null,
     /** True when the area lies in a supported fuel-price country and the fuel-price source could not be reached. */
     val fuelPricesFailed: Boolean = false,
+    /** True when the live charger status feed could not be reached for an EV search in a covered country. */
+    val chargerStatusFailed: Boolean = false,
     /** Tag facets Pinakes returned for the current results ([PinakesAnswer.tagFacets]). */
     val tagFacets: List<PinakesTagFacet> = emptyList(),
     /** How many Pinakes items were returned before [SearchRanking.MAX_RESULTS] capped the list. */
@@ -175,10 +180,7 @@ data class SearchState(
                 (
                     results.any {
                         it.inView == true &&
-                            (
-                                !filters.hasChargerFilter ||
-                                    it.osmDetails?.matchesChargerFilter(filters.chargerPlug, filters.minPowerKw) == true
-                            )
+                            (!filters.hasChargerFilter || it.matchesChargerFilter(filters))
                     } || (!filters.hasChargerFilter && marked.any { it.liesIn(markedArea) })
                 )
             ) {
@@ -305,15 +307,22 @@ data class SearchState(
             if (filters.hasChargerFilter) return true
             if (!resultsAreCurrent) return false
             if (resolvedCategory()?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true) return true
-            return listed.any { it.isChargingStation && it.osmDetails?.sockets?.isNotEmpty() == true }
+            return listed.any { it.isChargingStation && (it.osmDetails?.sockets?.isNotEmpty() == true || it.chargerStatus != null) }
         }
+
+    /** True when the "Available now" EV charger chip should show alongside Plug / Min kW. */
+    val offersAvailableChargerFilter: Boolean
+        get() =
+            offersChargerFilter &&
+                (filters.availableOnly || results.any { it.chargerStatus != null } || listed.any { it.chargerStatus != null })
 
     /** True when the fuel-price sort or grade picker chips should show over the current results. */
     val offersFuelFilter: Boolean
         get() = filters.hasFuelFilter || (resultsAreCurrent && availableFuelGrades.isNotEmpty())
 
     /** True when any chip row (scope, type, EV charger, fuel or tag filter) is shown over the results. */
-    val offersChips: Boolean get() = offersScope || offersTypeFilter || offersChargerFilter || offersFuelFilter || offeredTags.isNotEmpty()
+    val offersChips: Boolean
+        get() = offersScope || offersTypeFilter || offersChargerFilter || offersFuelFilter || offeredTags.isNotEmpty()
 
     /** Neither source could be reached: search is offline. */
     val offline: Boolean
@@ -368,6 +377,7 @@ class SearchController(
     private val defaultChargerPlug: () -> String? = { null },
     private val preferredFuel: () -> String? = { null },
     private val fuelPrices: FuelPriceLookup? = null,
+    private val chargerStatus: ChargerStatusLookup? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onFuelMatch: (stationsExamined: Int) -> Unit = {},
 ) {
@@ -780,6 +790,14 @@ class SearchController(
         updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = current.showUnknownChargers)
     }
 
+    /** Filters the current EV charging results to stations with at least one connector available now. */
+    fun setAvailableOnly(availableOnly: Boolean) {
+        val current = state.value
+        val next = current.filters.copy(availableOnly = availableOnly)
+        if (next == current.filters) return
+        updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = false)
+    }
+
     /** Reveals charging stations omitted by the active charger filter for lacking plug or kW data. */
     fun showUnknownChargers() {
         val current = state.value
@@ -949,19 +967,35 @@ class SearchController(
         }
         select(result)
         val osm = place.osm
-        if (hours != null && osm != null) {
+        if ((hours != null && osm != null) || chargerStatus != null) {
             searchJob =
                 scope.launch {
-                    val found = keptDetails(listOf(osm))
-                    if (found.hours.isEmpty() && found.facts.isEmpty()) return@launch
+                    val found = if (hours != null && osm != null) keptDetails(listOf(osm)) else KeptData()
+                    val status =
+                        if (chargerStatus != null &&
+                            isChargingStation(category = place.category, facts = found.facts[osm] ?: place.facts)
+                        ) {
+                            chargerStatus.lookupForPlace(place, found.facts[osm])
+                        } else {
+                            null
+                        }
+                    if (found.hours.isEmpty() && found.facts.isEmpty() && status == null) return@launch
                     var updatedPlace: PlaceRef? = null
                     _state.update { s ->
                         if (s.mode != SearchMode.Idle && s.results.size == 1 && s.results.single().place == place) {
-                            val updated = s.results.single().withFacts(found.facts, found.hours, found.askedPlugs)
+                            val updated =
+                                s.results
+                                    .single()
+                                    .withFacts(found.facts, found.hours, found.askedPlugs)
+                                    .let { if (status != null) it.copy(chargerStatus = status) else it }
                             if (updated.place != place) updatedPlace = updated.place
                             s.copy(
                                 results = listOf(updated),
-                                selected = s.selected?.takeIf { it.place == place }?.withFacts(found.facts, found.hours, found.askedPlugs),
+                                selected =
+                                    s.selected
+                                        ?.takeIf { it.place == place }
+                                        ?.withFacts(found.facts, found.hours, found.askedPlugs)
+                                        ?.let { if (status != null) it.copy(chargerStatus = status) else it },
                             )
                         } else {
                             s
@@ -1274,6 +1308,7 @@ class SearchController(
             preferredFuel = preferredFuel(),
             fuelCountries = a.fuelCountries,
             precomputedFuel = resolvedFuel,
+            chargerIndex = a.chargerIndex,
         )
     }
 
@@ -1422,6 +1457,7 @@ class SearchController(
                     overpass = overpassState,
                     filters = nextFilters,
                     offlineMissingFactKeys = false,
+                    chargerStatusFailed = false,
                     mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
                     markedArea = if (nextFilters.pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
@@ -1514,6 +1550,7 @@ class SearchController(
                             availableFuelGrades = ranked.availableFuelGrades,
                             activeFuelGrade = ranked.activeFuelGrade,
                             fuelPricesFailed = a.fuelFailed,
+                            chargerStatusFailed = a.chargerStatusFailed,
                             resultsCategory = category,
                             resultsCategoryQuery = query,
                             resultsQuery = query,
@@ -1666,6 +1703,20 @@ class SearchController(
                     }
                 }
             }
+            var chargerStarted = false
+
+            fun ensureChargerStatus(needed: Boolean) {
+                if (!needed || chargerStarted || chargerStatus == null) return
+                chargerStarted = true
+                launch {
+                    val res = chargerStatus.loadIndexForArea(area)
+                    if (res.index != null || res.failed) {
+                        publish(answers.updateAndGet { it.copy(chargerIndex = res.index, chargerStatusFailed = res.failed) })
+                    }
+                }
+            }
+            val isChargingCategory = category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
+            ensureChargerStatus(isChargingCategory)
             val offlineCategoryJob =
                 if (category != null && offline != null) {
                     launch {
@@ -1677,6 +1728,7 @@ class SearchController(
                                     hasOfflineFactKeys(category.requiredFacts.keys, area) == false
                             if (places.isNotEmpty() || missingFactKeys) {
                                 val kept = if (places.isNotEmpty()) keptDetails(places.map { it.osm }) else KeptData()
+                                ensureChargerStatus(places.any { it.key == "amenity" && it.value == "charging_station" })
                                 publish(
                                     answers.updateAndGet {
                                         it.copy(
@@ -1709,6 +1761,10 @@ class SearchController(
                         }
                     // Read before the rows show, so a row does not grow a line under the finger.
                     val kept = keptDetails(answer.valueOrEmpty().map { it.osm } + places.orEmpty().map { it.osm })
+                    val hasCharger =
+                        answer.valueOrEmpty().any { it.osmKey == "amenity" && it.osmValue == "charging_station" } ||
+                            places.orEmpty().any { it.key == "amenity" && it.value == "charging_station" }
+                    ensureChargerStatus(hasCharger)
                     publish(
                         answers.updateAndGet {
                             val mergedOffline =
@@ -1766,6 +1822,14 @@ class SearchController(
                 val items = answer.pinakesItems()
                 val facets = answer.pinakesFacets()
                 val kept = keptDetails(items.map { it.osm })
+                ensureChargerStatus(
+                    items.any {
+                        isChargingStation(
+                            category = it.type?.let(::schemaTypeLabel),
+                            facts = it.osm?.let(kept.facts::get),
+                        )
+                    },
+                )
                 publish(
                     answers.updateAndGet {
                         it.copy(
@@ -1784,6 +1848,7 @@ class SearchController(
                 launch {
                     val answer = search.photon(text, area, within = view)
                     val kept = keptDetails(answer.valueOrEmpty().map { it.osm })
+                    ensureChargerStatus(answer.valueOrEmpty().any { it.osmKey == "amenity" && it.osmValue == "charging_station" })
                     publish(
                         answers.updateAndGet {
                             it.copy(
@@ -1811,6 +1876,14 @@ class SearchController(
                 val items = answer.pinakesItems()
                 val facets = answer.pinakesFacets()
                 val kept = keptDetails(items.map { it.osm })
+                ensureChargerStatus(
+                    items.any {
+                        isChargingStation(
+                            category = it.type?.let(::schemaTypeLabel),
+                            facts = it.osm?.let(kept.facts::get),
+                        )
+                    },
+                )
                 publish(
                     answers.updateAndGet {
                         it.copy(
@@ -1901,6 +1974,10 @@ class SearchController(
         /** Loaded fuel-price country datasets for matching fuel stations in this search. */
         val fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
         val fuelFailed: Boolean = false,
+        /** Live EV charger availability index for supported countries (e.g. NL). */
+        val chargerIndex: ChargerStatusIndex? = null,
+        /** True when live EV charger status could not be loaded for a covered area. */
+        val chargerStatusFailed: Boolean = false,
     )
 
     private fun activeFacets(

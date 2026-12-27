@@ -306,7 +306,8 @@ data class AppSettings(
                     listOf(AttributionLink(shownName, parsed.origin, chipLabel = shownName), ServerDefaults.openStreetMap)
                 }
 
-                service == Service.Terrain || service == Service.Satellite || service == Service.OpenMeteo -> {
+                service == Service.Terrain || service == Service.Satellite || service == Service.OpenMeteo ||
+                    service == Service.ChargerStatus -> {
                     listOf(AttributionLink(shownName, parsed.origin, chipLabel = shownName))
                 }
 

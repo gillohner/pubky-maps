@@ -34,6 +34,9 @@ enum class PlaceSource {
 
     /** An official fuel-price station that did not match an OpenStreetMap fuel station. */
     FuelPrice,
+
+    /** An unmatched EV charging location from a live national charger status feed (e.g. NDW Netherlands). */
+    ChargerStatus,
 }
 
 /**

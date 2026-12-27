@@ -102,6 +102,8 @@ The app uses only public sources that need no key. Each one is credited where it
   [DGEG Preços dos Combustíveis](https://precoscombustiveis.dgeg.gov.pt/), Slovenia
   [goriva.si / Ministry of the Economy](https://goriva.si/), and Croatia
   [mzoe-gor.hr](https://mzoe-gor.hr/).
+- Live EV charger status (Netherlands): [NDW Open Data](https://opendata.ndw.nu) (CC0 1.0),
+  credited on the live availability section and in the place page's Map data credit.
 - Icons: [Material icons](https://github.com/google/material-design-icons) (Apache-2.0).
 
 ## Where credits show

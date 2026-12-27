@@ -19,7 +19,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.Dispatchers
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,8 +45,10 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.ChargerConnectorAvailability
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
+import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
@@ -1155,5 +1161,341 @@ class ChargerAndFuelUiTest {
         compose.onNodeWithText("Old").assertIsDisplayed()
         compose.onAllNodesWithText("Old ·", substring = true).assertCountEquals(0)
         compose.onNodeWithText("Updated ", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun searchShowsAvailableNowChipLiveAvailabilityAndEmptyStatus() {
+        val nowClock = zurichClock(LocalDateTime(LocalDate(2026, 12, 10), LocalTime(10, 0)))
+        val nowMs = nowClock.now.toEpochMilliseconds()
+        val amsterdam = GeoPoint(52.3702, 4.9002)
+        val liveAllego =
+            LiveChargerStatus(
+                stationId = "NL-ALL-001",
+                point = amsterdam,
+                operator = "Allego",
+                address = "Damrak 1",
+                connectors =
+                    listOf(
+                        ChargerConnectorAvailability("type2_combo", "CCS", total = 2, available = 1, powerKw = 180.0),
+                        ChargerConnectorAvailability("type2", "Type 2", total = 4, available = 2, powerKw = 22.1),
+                    ),
+                fetchedAtMs = nowMs - 4 * 60_000L,
+            )
+        val staleFastned =
+            LiveChargerStatus(
+                stationId = "NL-FAS-002",
+                point = GeoPoint(52.3712, 4.9022),
+                operator = "Fastned",
+                address = "Prins Hendrikkade 2",
+                connectors =
+                    listOf(
+                        ChargerConnectorAvailability("type2_combo", "CCS", total = 4, available = 0, powerKw = 300.0),
+                    ),
+                fetchedAtMs = nowMs - 45 * 60_000L,
+            )
+        val chargingCategory =
+            SearchCategory(
+                tags = listOf(OsmTag("amenity", "charging_station")),
+                kind = PlaceKind.Fuel,
+                allowsUnnamed = true,
+            )
+        var availableOnlyClicks = 0
+        var availableOnlyFilter = false
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        MapSearch(
+                            state =
+                                SearchState(
+                                    mode = SearchMode.Results,
+                                    query = "charging",
+                                    resultsQuery = "charging",
+                                    resultsCategory = chargingCategory,
+                                    resultsCategoryQuery = "charging",
+                                    overpass = SourceState.Answered,
+                                    photon = SourceState.Answered,
+                                    pinakes = SourceState.Answered,
+                                    results =
+                                        listOf(
+                                            SearchResult(
+                                                place =
+                                                    PlaceRef(
+                                                        uri = "https://www.openstreetmap.org/node/9001",
+                                                        name = "Allego Damrak",
+                                                        point = amsterdam,
+                                                        osm = OsmId(OsmType.Node, 9001L),
+                                                        source = PlaceSource.Map,
+                                                        address = "Damrak 1",
+                                                        category = "Charging station",
+                                                        facts = mapOf("amenity" to "charging_station"),
+                                                    ),
+                                                kind = PlaceKind.Fuel,
+                                                osmDetails =
+                                                    OsmDetails.from(
+                                                        mapOf("amenity" to "charging_station", "operator" to "Allego"),
+                                                    ),
+                                                chargerStatus = liveAllego,
+                                            ),
+                                            SearchResult(
+                                                place =
+                                                    PlaceRef(
+                                                        uri = "charger:ndw:NL-FAS-002",
+                                                        name = "Fastned",
+                                                        point = GeoPoint(52.3712, 4.9022),
+                                                        osm = null,
+                                                        source = PlaceSource.ChargerStatus,
+                                                        address = "Prins Hendrikkade 2",
+                                                        category = "Charging station",
+                                                    ),
+                                                kind = PlaceKind.Fuel,
+                                                chargerStatus = staleFastned,
+                                            ),
+                                        ),
+                                ),
+                            recents = emptyList(),
+                            userLocation = amsterdam,
+                            now = nowClock,
+                            actions =
+                                SearchActions(
+                                    onAvailableOnlyChange = {
+                                        availableOnlyClicks++
+                                        availableOnlyFilter = it
+                                    },
+                                ),
+                        ),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+
+        compose.onNodeWithText("Available now").assertIsDisplayed().performClick()
+        assertEquals(1, availableOnlyClicks)
+        assertTrue(availableOnlyFilter)
+        compose.onNode(hasText("3 of 6 available", substring = true)).assertIsDisplayed()
+        compose.onNode(hasText("0 of 4 available · Old", substring = true)).assertIsDisplayed()
+    }
+
+    @Test
+    fun searchShowsAvailableNowEmptyStatusMessage() {
+        val chargingCategory =
+            SearchCategory(
+                tags = listOf(OsmTag("amenity", "charging_station")),
+                kind = PlaceKind.Fuel,
+                allowsUnnamed = true,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        MapSearch(
+                            state =
+                                SearchState(
+                                    mode = SearchMode.Results,
+                                    query = "charging",
+                                    resultsQuery = "charging",
+                                    resultsCategory = chargingCategory,
+                                    resultsCategoryQuery = "charging",
+                                    overpass = SourceState.Answered,
+                                    photon = SourceState.Answered,
+                                    pinakes = SourceState.Answered,
+                                    scope = SearchScope.ThisArea,
+                                    resultsViewKnown = true,
+                                    filters = SearchFilters(availableOnly = true),
+                                    results = emptyList(),
+                                ),
+                            recents = emptyList(),
+                            userLocation = GeoPoint(52.3702, 4.9002),
+                            actions = SearchActions(),
+                        ),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+
+        compose.onNodeWithText("No available charging stations in this area").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchShowsChargerOutageInsteadOfEmptyAvailableMessage() {
+        val chargingCategory =
+            SearchCategory(
+                tags = listOf(OsmTag("amenity", "charging_station")),
+                kind = PlaceKind.Fuel,
+                allowsUnnamed = true,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        MapSearch(
+                            state =
+                                SearchState(
+                                    mode = SearchMode.Results,
+                                    query = "charging",
+                                    resultsQuery = "charging",
+                                    resultsCategory = chargingCategory,
+                                    resultsCategoryQuery = "charging",
+                                    overpass = SourceState.Answered,
+                                    photon = SourceState.Answered,
+                                    pinakes = SourceState.Answered,
+                                    chargerStatusFailed = true,
+                                    scope = SearchScope.ThisArea,
+                                    resultsViewKnown = true,
+                                    filters = SearchFilters(availableOnly = true),
+                                    results = emptyList(),
+                                ),
+                            recents = emptyList(),
+                            userLocation = GeoPoint(52.3702, 4.9002),
+                            actions = SearchActions(),
+                        ),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+
+        compose.onNodeWithText("Live charger status is not answering").assertIsDisplayed()
+        compose.onNodeWithText("No available charging stations in this area").assertDoesNotExist()
+    }
+
+    @Test
+    fun placePageShowsLiveAvailabilityAndHidesOsmWritesForStandalonePin() {
+        val fixedNow = 1_797_000_000_000L
+        val amsterdam = GeoPoint(52.3702, 4.9002)
+        val freshStatus =
+            LiveChargerStatus(
+                stationId = "NL-ALL-001",
+                point = amsterdam,
+                operator = "Allego",
+                address = "Damrak 1",
+                connectors =
+                    listOf(
+                        ChargerConnectorAvailability("type2_combo", "CCS", total = 2, available = 1, powerKw = 180.0),
+                        ChargerConnectorAvailability("type2", "Type 2", total = 4, available = 2, powerKw = 22.1),
+                    ),
+                fetchedAtMs = fixedNow - 4 * 60_000L,
+            )
+        val osmChargerWithLive =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/9001",
+                        name = "Allego Damrak",
+                        point = amsterdam,
+                        osm = OsmId(OsmType.Node, 9001L),
+                        source = PlaceSource.Map,
+                        address = "Damrak 1, Amsterdam",
+                        category = "Charging station",
+                        facts = mapOf("amenity" to "charging_station", "operator" to "Allego"),
+                    ),
+                loading = emptySet(),
+                chargerStatus = freshStatus,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(osmChargerWithLive, stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+
+        compose.onNodeWithText("Live availability").assertIsDisplayed()
+        compose.onNodeWithText("CCS 180 kW").assertIsDisplayed()
+        compose.onNodeWithText("1 of 2 available").assertIsDisplayed()
+        compose.onNodeWithText("Type 2 22.1 kW").assertIsDisplayed()
+        compose.onNodeWithText("2 of 4 available").assertIsDisplayed()
+        compose.onNode(hasText("Checked 15:36", substring = true)).assertIsDisplayed()
+        compose.onNodeWithText("Plug not known").assertDoesNotExist()
+    }
+
+    @Test
+    fun placePageStandaloneChargerStatusShowsOldBadgeAndSkipsOsmActions() {
+        val fixedNow = 1_797_000_000_000L
+        val amsterdam = GeoPoint(52.3712, 4.9022)
+        val staleStatus =
+            LiveChargerStatus(
+                stationId = "NL-FAS-002",
+                point = amsterdam,
+                operator = "Fastned",
+                address = "Prins Hendrikkade 2",
+                connectors =
+                    listOf(
+                        ChargerConnectorAvailability("type2_combo", "CCS", total = 4, available = 0, powerKw = 300.0),
+                    ),
+                fetchedAtMs = fixedNow - 45 * 60_000L,
+            )
+        val standalonePage =
+            PlacePageState(
+                place = staleStatus.toStandalonePlaceRef(),
+                loading = emptySet(),
+                chargerStatus = staleStatus,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(standalonePage, stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+
+        compose.onNodeWithText("Live availability").assertIsDisplayed()
+        compose.onNodeWithText("0 of 4 available").assertIsDisplayed()
+        compose.onNode(hasText("Old · Checked 14:55 · NDW Open Data", substring = true)).assertIsDisplayed()
+        compose.onNodeWithText("Live charger status: NDW Open Data").assertExists()
+        compose.onNodeWithText("Correct this place").assertDoesNotExist()
+        compose.onNodeWithText("Report a map problem").assertDoesNotExist()
+        compose.onNode(hasText("OpenStreetMap contributors", substring = true)).assertDoesNotExist()
     }
 }

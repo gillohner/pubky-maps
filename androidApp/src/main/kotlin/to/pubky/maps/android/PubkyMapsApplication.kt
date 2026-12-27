@@ -73,6 +73,7 @@ import to.pubky.maps.osm.osmAuthClient
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.TypedPostsInputs
+import to.pubky.maps.place.androidChargerStatusRepository
 import to.pubky.maps.place.androidPlaceServices
 import to.pubky.maps.routes.SavedRoutesController
 import to.pubky.maps.routes.androidSavedRoutesStore
@@ -168,6 +169,16 @@ class PubkyMapsApplication : Application() {
         )
     }
 
+    /** Shared live EV charger availability repository (NDW Netherlands), cached in noBackupFilesDir. */
+    private val chargerStatusRepository by lazy {
+        androidChargerStatusRepository(
+            context = this,
+            appVersion = BuildConfig.VERSION_NAME,
+            servers = { (settingsRepository.settings.value ?: AppSettings()).servers[Service.ChargerStatus] },
+            hasNetwork = { PhoneConnection.connected(this).value },
+        )
+    }
+
     /**
      * Search and the recent searches, kept while the process lives (rotation keeps the results).
      * Pinakes ranks what the signed-in user's follows referenced higher.
@@ -185,6 +196,7 @@ class PubkyMapsApplication : Application() {
             pinakesShapes = pinakesShapes,
             overpassFallback = overpassFallback,
             fuelPrices = fuelPrices,
+            chargerStatus = chargerStatusRepository,
         )
     }
 
@@ -225,6 +237,7 @@ class PubkyMapsApplication : Application() {
             onOsmUnauthorized = { token -> osmAccount.controller.onTokenRejected(token) },
             overpassFallback = overpassFallback,
             fuelPrices = fuelPrices,
+            chargerStatus = chargerStatusRepository,
         )
     }
 

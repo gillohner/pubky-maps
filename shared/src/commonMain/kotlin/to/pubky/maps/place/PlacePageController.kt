@@ -119,6 +119,8 @@ data class PlacePageState(
     val localCreatedOsmPlace: LocalCreatedOsmPlace? = null,
     /** Live or cached official fuel prices matched to this fuel station (FR, ES, IT, AT, PT, SI, HR). */
     val fuelPrices: FuelStationPrices? = null,
+    /** Live EV charger availability matched from a national feed (e.g. NDW Netherlands). */
+    val chargerStatus: LiveChargerStatus? = null,
 ) {
     /** Some part could not be loaded: the page shows saved data, or less. */
     val offline: Boolean get() = failed.isNotEmpty()
@@ -252,6 +254,7 @@ class PlacePageController(
     private val onLocalOsmEditCheck: ((OsmId, Map<String, String>?, KeptDetails?) -> Unit)? = null,
     private val localCreatedOsmPlaces: StateFlow<List<LocalCreatedOsmPlace>>? = null,
     private val fuelPrices: FuelPriceLookup? = null,
+    private val chargerStatus: ChargerStatusLookup? = null,
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
 
@@ -510,6 +513,9 @@ class PlacePageController(
             val kept = if (place.source == PlaceSource.Overture) keptDetailsOf(place) else null
             // Marked at once, so a dropped pin's page does not offer "Dropped pin" alone as its summary to a save.
             update(place) { it.copy(keptDetails = kept, loading = emptySet(), localityLoading = needsLocality(place)) }
+            if (place.source == PlaceSource.ChargerStatus) {
+                loadChargerStatus(place, card = null, keptFacts = null)
+            }
             loadLocality(place)
             return
         }
@@ -602,6 +608,7 @@ class PlacePageController(
                 launch { loadResolved(place, resolveLink, activeKept) }
             } else {
                 launch { loadGuides(place, card, keptFacts, checkedKept, clearIfEmpty = answer is SourceAnswer.Answered) }
+                launch { loadChargerStatus(place, card, keptFacts) }
             }
             launch { loadSocial(place, card, viewer) }
         }
@@ -641,7 +648,26 @@ class PlacePageController(
             onLocalOsmEditCheck?.invoke(osm, freshCardFacts, keptDetails.takeIf { !resolvedHasOsm })
         }
         maybeLoadFuelPrices(place)
-        loadGuides(place, card, keptFacts, checkedKept = true, clearIfEmpty = resolved is SourceAnswer.Answered)
+        coroutineScope {
+            launch { loadGuides(place, card, keptFacts, checkedKept = true, clearIfEmpty = resolved is SourceAnswer.Answered) }
+            launch { loadChargerStatus(place, card, keptFacts) }
+        }
+    }
+
+    private suspend fun loadChargerStatus(
+        place: PlaceRef,
+        card: PlaceCardInfo?,
+        keptFacts: Map<String, String>?,
+    ) {
+        val lookup = chargerStatus ?: return
+        val point = place.point ?: card?.point ?: return
+        val facts = card?.facts ?: keptFacts ?: place.facts
+        val isCharger =
+            place.source == PlaceSource.ChargerStatus ||
+                isChargingStation(category = place.category, osmCategory = card?.category, facts = facts)
+        if (!isCharger) return
+        val status = lookup.lookupForPlace(place.copy(point = point), facts) ?: return
+        update(place) { it.copy(chargerStatus = status) }
     }
 
     private fun maybeLoadFuelPrices(place: PlaceRef) {

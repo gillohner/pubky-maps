@@ -165,8 +165,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    cuisine, vegan options, operator, fee (`charge=free`, `none`, or `0` is shown as `"Free"` unless
    `fee=yes`), payment methods (contactless, cards, cash, app, RFID,
    DKV, UTA, Bitcoin/Lightning), EV charging sockets with plug counts and output power in kW
-   (showing **"Plug not known"** on a charging station when socket tags are missing and the active
-   source queried plug tags), fuel types
+   (showing **"Plug not known"** on a charging station when socket tags are missing, no live
+   charger status is attached, and the active source queried plug tags), fuel types
    (diesel, petrol grades, LPG, CNG, AdBlue, E85), live or cached fuel prices (`Fuel prices` with
    price per unit, fuel grade, update time, **`Old`** badge on stale grade rows and `Old · …` on the
    summary timestamp when the feed or latest timestamp itself is older than that source's own
@@ -207,6 +207,13 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    `Tripadvisor`) so you can attach a normalized link under its OpenStreetMap key (`website`,
    `website:menu`, `website:booking`, `contact:instagram`, `contact:facebook`, `contact:tripadvisor`)
    as a public `facts` typed post.
+   For EV charging stations inside the Netherlands, a **Live availability** section shows real-time
+   available vs. total connectors per plug kind and power rating (from NDW Open Data, green when
+   any connector of that group is free and red at 0), with its checked timestamp (`Checked HH:mm`),
+   an `"Old"` tag when the cached feed is more than 30 minutes old, and a link to NDW Open Data.
+   Stations present only in the live feed open as standalone live-charger pins (`Live charger status:
+   NDW Open Data` in Map data) without OpenStreetMap edits, map-problem reports, Pinakes resolve,
+   or Nexus lookups.
 9. **Posts**: a single section holding a borderless **Share your experience** prompt row at the top (opening
    the composer bottom sheet when signed in, or sign-in when signed out) followed by the posts
    about the place from Nexus and your own posts written here, newest first. Each post card shows its author's picture and name,

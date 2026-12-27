@@ -106,6 +106,7 @@ With an empty field the page shows, in this order:
   | Neither answers, your offline maps do | "Search is offline: places from your offline maps" |
   | Photon does not answer | "Search is not answering: no addresses or streets", or with your offline maps "Search is not answering: places from your offline maps" |
   | Pinakes does not answer | "Pubky places are not answering" |
+  | Live charger status does not answer (in Netherlands EV charging search) | "Live charger status is not answering" |
   | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", in offline maps that lack the required tag (such as `LPG`) "Your offline maps don't say who sells LPG" (or "Your offline maps don't hold those details"), for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
   | A search for events | Pinakes not answering: "Events are not answering. Check the server lists in Settings.", without a connection "Events need a connection. Check your connection.", in Offline mode "Events need a connection: Offline mode is on"; none found: "No upcoming events nearby", in **This area** "No upcoming events in this area" |
   | A `#tag` search | Pinakes not answering: "Pubky tags are not answering. Check the server lists in Settings.", without a connection "Pubky tags need a connection. Check your connection.", in Offline mode "Pubky tags need a connection: Offline mode is on"; none found: "No results for “…”" or "Nothing in this area matches “…”" |
@@ -204,10 +205,17 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   kept offline details also carry plug counts and output power (`socket:*`, `socket:*:output`),
   fuel types (`fuel:*` including `lpg` and `adblue`), `operator`, `fee`/`charge`, and `payment:*`
   tags into the search list (and along-route search) and onto the opened place page while the card
-  loads or when Pinakes has no card. Charging station searches also offer **Plug** (`Any plug`,
+  loads or when Pinakes has no card. Inside the Netherlands, EV charging searches also fetch the
+  country's live availability feed (`Service.ChargerStatus`, NDW Open Data, cached for 5 minutes
+  and skipped in Offline mode except to read cached data), show live counts (`"4 of 6 available"`,
+  or `"Old"` when the cached snapshot is over 30 minutes old), fill in missing plug and operator
+  summaries, include unmatched NDW stations in the searched box, and never request the feed for
+  points outside the Netherlands. Charging station searches also offer **Plug** (`Any plug`,
   `CCS`, `Type 2`, `Type 2 cable`, `CHAdeMO`, `Tesla Supercharger`, `Schuko`, `CEE blue`, `Type 1`,
-  `CCS1`, `NACS`) and **Min kW** (`Any power`, `11+`, `22+`, `50+`, `100+`, `150+`, `300+ kW`)
-  filtering and the visible list locally without re-asking Overpass. Petrol station searches (`fuel`) and
+  `CCS1`, `NACS`), **Min kW** (`Any power`, `11+`, `22+`, `50+`, `100+`, `150+`, `300+ kW`), and
+  (when live charger status is available for any station in the list) **Available now**
+  dropdown/filter chips that filter results
+  and the visible list locally without re-asking Overpass. Petrol station searches (`fuel`) and
   named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`) also
   attach official fuel prices off the main thread from a per-country spatial grid, matching
   OpenStreetMap stations 1-to-1 by distance and brand (without repeating OpenStreetMap fuel grade
@@ -217,11 +225,12 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   truncating to the 15-result list without re-matching or extra network requests; prices older than their source's
   rhythm show `(Old)`, and when every server in the **Fuel prices** list fails and no cache is
   present, `"Fuel prices are not answering"` appears under the results without blocking the list.
-  When a plug or power filter omits
-  stations that lack plug or kW tags in OpenStreetMap, one short line under the list (`"N more
-  without plug or power data"`) shows how many were hidden, and tapping it appends them after the
-  matching results (empty filter messages appear before `"Pubky places are not answering"` when
-  Overpass or offline maps answered).
+  When a plug, power or **Available now**
+  filter omits stations that lack live status or plug/kW tags (`"No available charging stations
+  in this area"` or `"No available charging stations match your filter"` when nothing matches
+  **Available now**), one short line under the list (`"N more without plug or power data"`) shows
+  how many were hidden, and tapping it appends them after the matching results (empty filter
+  messages appear before `"Pubky places are not answering"` when Overpass or offline maps answered).
 - If an EV plug is saved in **Settings → My vehicle**, charging station searches pre-select its
   **Plug** chip (clearing the chip keeps all plugs until you clear or change the query); if a fuel
   type is saved there, fuel station searches rank matching stations higher without hiding others.

@@ -1568,6 +1568,7 @@ private fun rememberMapSearch(
                 onTypeFilterChange = controller::setTypeFilter,
                 onChargerPlugChange = controller::setChargerPlug,
                 onMinPowerKwChange = controller::setMinPowerKw,
+                onAvailableOnlyChange = controller::setAvailableOnly,
                 onShowUnknownChargers = controller::showUnknownChargers,
                 onToggleCheapestFuel = controller::toggleCheapestFuel,
                 onFuelGradeChange = controller::setFuelGrade,

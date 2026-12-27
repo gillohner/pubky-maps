@@ -155,6 +155,12 @@ enum class Service(
     Mangrove("mangrove"),
     Nexus("nexus"),
     Overpass("overpass"),
+
+    /**
+     * Live EV charger availability feeds (Netherlands NDW GeoJSON first): fetched as a whole
+     * country file and matched locally so no phone position leaves the device.
+     */
+    ChargerStatus("charger_status"),
     Valhalla("valhalla"),
 
     /** Public transport routing servers (MOTIS 2 / Transitous), worldwide. */

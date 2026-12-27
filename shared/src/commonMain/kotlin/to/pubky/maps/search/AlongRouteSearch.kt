@@ -25,6 +25,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.place.ChargerStatusLookup
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.isFuelStation
@@ -149,6 +150,7 @@ class AlongRouteSearch(
     val viewer: () -> String? = { null },
     val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesForIfLoaded(area.centre, "en") },
     val fuelPrices: FuelPriceLookup? = null,
+    val chargerStatus: ChargerStatusLookup? = null,
     val io: CoroutineDispatcher = Dispatchers.IO,
 )
 
@@ -369,11 +371,32 @@ class AlongRouteController(
                     )
                 val kept = sources.hours.readDetails(merged.map { it.place.osm })
                 val withFacts = merged.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
+                val hasCharging =
+                    tile == AlongRouteTile.Charging ||
+                        category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true ||
+                        withFacts.any { it.isChargingStation }
+                val chargerIndex =
+                    if (hasCharging) {
+                        sources.chargerStatus?.loadIndexForPoints(ahead)?.index
+                    } else {
+                        null
+                    }
+                val withLiveStatus =
+                    if (chargerIndex != null) {
+                        attachChargerStatus(
+                            rows = withFacts,
+                            index = chargerIndex,
+                            viewBox = null,
+                            appendUnmatched = false,
+                        )
+                    } else {
+                        withFacts
+                    }
                 val fuelCountries = fuelTask?.await().orEmpty()
                 val (availableGrades, activeGrade, corridorHits) =
                     if (fuelCountries.isNotEmpty()) {
                         withContext(sources.io) {
-                            val withFuel = attachCorridorFuelPrices(withFacts, fuelCountries, ahead)
+                            val withFuel = attachCorridorFuelPrices(withLiveStatus, fuelCountries, ahead)
                             val grades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
                             val active =
                                 preferredFuelGradeForQuery(
@@ -390,7 +413,7 @@ class AlongRouteController(
                             Triple(grades, active, hits)
                         }
                     } else {
-                        val hits = rankCorridorCandidates(withFacts, ahead).map { it.copy(fuelPrices = it.result.fuelPrices) }
+                        val hits = rankCorridorCandidates(withLiveStatus, ahead).map { it.copy(fuelPrices = it.result.fuelPrices) }
                         Triple(emptyList(), null, hits)
                     }
                 allCorridorHits = corridorHits

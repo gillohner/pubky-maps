@@ -88,10 +88,10 @@ class ServerConfigTest {
         assertEquals("Nexus (typed posts, experimental)", defaults[Service.ExperimentalNexus].single().name)
         assertEquals(Service.entries - Service.ExperimentalNexus, Service.listed)
         assertEquals(
-            26,
+            27,
             Service.listed.size,
             "Server lists counts the lists it always did, Offline regions, Pubky Passport, the five map layer lists, " +
-                "BTC Map, Wikipedia, Wikivoyage, Mangrove, Open-Meteo, Transit routes and Fuel prices",
+                "BTC Map, Wikipedia, Wikivoyage, Mangrove, Open-Meteo, Live charger status, Transit routes and Fuel prices",
         )
     }
 
