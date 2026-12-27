@@ -114,12 +114,14 @@ import to.pubky.maps.offline.fitsInOneDownload
 import to.pubky.maps.offline.holds
 import to.pubky.maps.offline.overlaps
 import to.pubky.maps.offline.regions.RegionActions
+import to.pubky.maps.offline.regions.RegionFileKind
 import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.offline.regions.RegionQuestionDialogs
 import to.pubky.maps.offline.regions.RegionRow
 import to.pubky.maps.offline.regions.RegionRowState
 import to.pubky.maps.offline.regions.Regions
 import to.pubky.maps.offline.regions.RegionsUi
+import to.pubky.maps.offline.regions.hasTransitPackForView
 import to.pubky.maps.offline.regions.regionNotice
 import to.pubky.maps.offline.regions.regionsStyle
 import to.pubky.maps.offline.regions.rememberRegionQuestions
@@ -384,6 +386,8 @@ data class MapRegionConfig(
     val wifiOnly: Boolean = true,
 )
 
+private val TRANSIT_VECTOR_HEALTH_REPORTER = Any()
+
 /**
  * The live map: the first style of the server list for the current theme that loads, the user's
  * location on request, search ([search], null where it is not available), and the [MapScreen]
@@ -441,6 +445,12 @@ fun MapRoute(
     val phone =
         regions.regions
             ?.downloads
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val catalog =
+        regions.regions
+            ?.catalog
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
@@ -619,6 +629,10 @@ fun MapRoute(
             return
         }
         savedPinJob?.cancel()
+        ui.tappedTransitRouteState.value = null
+        ui.tappedTransitRouteDetailsState.value = null
+        ui.focusedTransitVectorStopState.value = null
+        ui.transitRouteSheetStopState.value = null
         clearDepartureRunNavigation(ui, places?.departures)
         search?.controller?.close()
         links.onClosePlace()
@@ -647,6 +661,65 @@ fun MapRoute(
                 tapped = null
             },
         )
+    val hasCustomTransitServer = servers[Service.Transit] != ServerDefaults.lists[Service.Transit]
+    val restViewBox =
+        rest?.view?.let { viewBox(it.west, it.south, it.east, it.north) }
+            ?: startView?.let { viewBox(it.lon - 0.05, it.lat - 0.05, it.lon + 0.05, it.lat + 0.05) }
+    val transitVectorAvailable =
+        !hasCustomTransitServer &&
+            hasTransitPackForView(phone, catalog?.tree, restViewBox, online = layerChoice.usable)
+    val transitOn = MapDetail.Transit in shownDetails
+    val transitRetryToken =
+        regions.regions
+            ?.mapFiles
+            ?.transitRetryToken
+            ?.collectAsStateWithLifecycle()
+            ?.value ?: 0
+    LaunchedEffect(regions.regions, transitOn, hasCustomTransitServer, layerChoice.usable) {
+        if (!layerChoice.usable) {
+            regions.regions?.mapFiles?.clearTransitFailures()
+        } else if (transitOn && !hasCustomTransitServer) {
+            regions.regions?.ensureCatalogForTransit()
+        }
+    }
+    LaunchedEffect(regions.regions, transitRetryToken, transitOn, hasCustomTransitServer, layerChoice.usable) {
+        if (transitRetryToken > 0 && layerChoice.usable) {
+            regions.regions?.mapFiles?.clearTransitFailures()
+            if (transitOn && !hasCustomTransitServer) regions.regions?.ensureCatalogForTransit()
+        }
+    }
+    val transitRemoteFailed =
+        regions.regions
+            ?.mapFiles
+            ?.transitRemoteFailed
+            ?.collectAsStateWithLifecycle()
+            ?.value == true
+    val transitRemoteOutage = transitVectorAvailable && transitOn && transitRemoteFailed && layerChoice.usable
+    LaunchedEffect(places?.health, transitRemoteOutage) {
+        val health = places?.health ?: return@LaunchedEffect
+        if (transitRemoteOutage) {
+            health.failed(ServicePart.MapLayers, reporter = TRANSIT_VECTOR_HEALTH_REPORTER)
+        } else {
+            health.recovered(ServicePart.MapLayers, reporter = TRANSIT_VECTOR_HEALTH_REPORTER)
+        }
+    }
+    DisposableEffect(places?.health) {
+        val health = places?.health
+        onDispose {
+            health?.recovered(ServicePart.MapLayers, reporter = TRANSIT_VECTOR_HEALTH_REPORTER)
+        }
+    }
+    val transitInstalledKey =
+        phone
+            ?.installed
+            ?.mapNotNull { it.file(RegionFileKind.Transit)?.sha256 }
+            .orEmpty()
+    val effectiveTransitReloadToken =
+        remember(ui.transitReloadTokenState.intValue, transitRetryToken, transitInstalledKey, layerChoice.usable) {
+            (ui.transitReloadTokenState.intValue + transitRetryToken) * 31 +
+                transitInstalledKey.hashCode() +
+                if (layerChoice.usable) 1 else 0
+        }
     val detailLayers =
         rememberMapDetailLayers(
             places = places,
@@ -656,6 +729,18 @@ fun MapRoute(
             foraging = foraging,
             foragingInSeason = isForagingSeason(rest?.lat ?: startView?.lat ?: 0.0),
             layers = layers,
+            transitVectorActive = transitVectorAvailable,
+            transitVectorDrawn = ui.transitVectorDrawnState.value == true,
+            transitVectorRemoteFailed = transitRemoteFailed && layerChoice.usable,
+            onRetryTransit = {
+                scope.launch {
+                    regions.regions?.mapFiles?.clearTransitFailures()
+                    if (transitOn && !hasCustomTransitServer && layerChoice.usable) {
+                        regions.regions?.ensureCatalogForTransit()
+                    }
+                }
+                ui.transitReloadTokenState.intValue++
+            },
         )
     // Pins while search is open; the picked result also when its card shows.
     val searchPins by rememberUpdatedState(searchState?.takeIf { it.mode != SearchMode.Idle })
@@ -714,6 +799,11 @@ fun MapRoute(
                     routeStart = routeStart,
                     visibleStops = visibleStops,
                     markedStep = markedStep,
+                    transitVectorActive = transitVectorAvailable && transitOn,
+                    transitReloadToken = effectiveTransitReloadToken,
+                    tappedTransitRoute = ui.tappedTransitRouteState.value,
+                    tappedTransitRouteDetails = ui.tappedTransitRouteDetailsState.value,
+                    focusedTransitVectorStop = ui.focusedTransitVectorStopState.value,
                 ),
             pins =
                 MapStylePinState(
@@ -854,6 +944,9 @@ fun MapRoute(
             onCollectionPinSelect = onCollectionPinSelect,
             foraging = foraging,
             detailLayers = detailLayers,
+            transitVectorActive = transitVectorAvailable,
+            transitReloadToken = effectiveTransitReloadToken,
+            transitVectorRemoteFailed = transitRemoteFailed && layerChoice.usable,
             layerHeld = layerHeld,
             heldDetailsPendingMove = heldDetailsPendingMove,
             poiTiles = poiTiles,
@@ -3146,6 +3239,7 @@ internal class MapDetailLayers(
     val veganState: State<VeganLayerState?>,
     val motorhomesState: State<MotorhomeLayerState?>,
     val trailConditionsState: State<TrailConditionsLayerState?>,
+    val transitVectorDrawn: State<Boolean>,
     val onRetryDetail: (MapDetail) -> Unit,
 ) {
     val satelliteActive: Boolean get() = typeTiles.value?.first == MapType.Satellite
@@ -3154,7 +3248,8 @@ internal class MapDetailLayers(
             bitcoinOsmPlaces.value != null ||
                 veganPlaces.value != null ||
                 motorhomePlaces.value != null ||
-                trailWays.value != null
+                trailWays.value != null ||
+                transitVectorDrawn.value
 
     fun creditLayers(satelliteCredits: List<AttributionLink>): List<AttributionLink> =
         (
@@ -3181,6 +3276,10 @@ private fun rememberMapDetailLayers(
     foraging: ForagingMapState,
     foragingInSeason: Boolean,
     layers: MapLayerConfig,
+    transitVectorActive: Boolean = false,
+    transitVectorDrawn: Boolean = false,
+    transitVectorRemoteFailed: Boolean = false,
+    onRetryTransit: () -> Unit = {},
 ): MapDetailLayers {
     val shownDetails = layerChoice.shownDetails
     val streetPhotosLayer = MapDetail.StreetPhotos in shownDetails
@@ -3282,7 +3381,7 @@ private fun rememberMapDetailLayers(
             ?.collectAsStateWithLifecycle()
             ?.value
             .orEmpty()
-    val tileServices = remember(layerChoice) { layerChoice.tileServices() }
+    val tileServices = remember(layerChoice, transitVectorActive) { layerChoice.tileServices(transitVectorActive) }
     LaunchedEffect(tileLayers, tileServices, servers) {
         if (tileLayers == null) return@LaunchedEffect
         for (service in TILE_LAYER_SERVICES) {
@@ -3294,9 +3393,11 @@ private fun rememberMapDetailLayers(
     val typeTiles = rememberUpdatedState(shownServer(layerChoice.shownType.service)?.let { layerChoice.shownType to it })
     val overlayTiles =
         rememberUpdatedState(
-            shownDetails.filter { it.service in TILE_LAYER_SERVICES }.mapNotNull { detail ->
-                shownServer(detail.service)?.let { detail to it }
-            },
+            shownDetails
+                .filter { it.service in TILE_LAYER_SERVICES && (!transitVectorActive || it != MapDetail.Transit) }
+                .mapNotNull { detail ->
+                    shownServer(detail.service)?.let { detail to it }
+                },
         )
     // Only where both runners are, so every toggle of the panel draws what it says.
     val layersUi =
@@ -3314,6 +3415,8 @@ private fun rememberMapDetailLayers(
                         hikingTrailsDrawn = trailWays.value != null,
                         foragingUnreachable =
                             foraging.on && foraging.cellsState.value == null && foraging.unreachable,
+                        transitVectorActive = transitVectorActive,
+                        transitVectorDrawn = transitVectorDrawn,
                     ),
                 onMapTypeChange = layers.onMapTypeChange,
                 onDetailChange = layers.onMapDetailChange,
@@ -3328,6 +3431,8 @@ private fun rememberMapDetailLayers(
                         motorhomesUnreachable = motorhomesOn && motorhomesState?.unreachable == true,
                         trailConditionsUnreachable = hikingOn && trailConditionsState?.unreachable == true,
                         foragingUnreachable = foraging.on && foraging.anyLayerUnreachable,
+                        transitVectorUnreachable = transitVectorRemoteFailed,
+                        transitVectorActive = transitVectorActive,
                     ),
                 onRetry = {
                     if (MapDetail.PubkyPlaces in shownDetails && places.layer.state.value.unreachable) {
@@ -3340,6 +3445,7 @@ private fun rememberMapDetailLayers(
                     motorhomesLayer?.tryAgain()
                     trailConditionsLayer?.tryAgain()
                     foraging.retryAll()
+                    if (transitVectorActive && MapDetail.Transit in shownDetails) onRetryTransit()
                     for (service in tileServices) tileLayers.retry(service, servers[service])
                 },
                 bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
@@ -3357,6 +3463,7 @@ private fun rememberMapDetailLayers(
     val veganStateHolder = rememberUpdatedState(veganState)
     val motorhomesStateHolder = rememberUpdatedState(motorhomesState)
     val trailConditionsStateHolder = rememberUpdatedState(trailConditionsState)
+    val transitVectorDrawnHolder = rememberUpdatedState(transitVectorActive && MapDetail.Transit in shownDetails && transitVectorDrawn)
     return MapDetailLayers(
         typeTiles = typeTiles,
         overlayTiles = overlayTiles,
@@ -3378,6 +3485,7 @@ private fun rememberMapDetailLayers(
         veganState = veganStateHolder,
         motorhomesState = motorhomesStateHolder,
         trailConditionsState = trailConditionsStateHolder,
+        transitVectorDrawn = transitVectorDrawnHolder,
         onRetryDetail = { detail ->
             when (detail) {
                 MapDetail.PubkyPlaces -> {
@@ -3388,7 +3496,15 @@ private fun rememberMapDetailLayers(
                     photoLayer?.show(panoramaxServers)
                 }
 
-                MapDetail.Transit, MapDetail.Cycling -> {
+                MapDetail.Transit -> {
+                    if (transitVectorActive) {
+                        onRetryTransit()
+                    } else {
+                        detail.service?.let { service -> tileLayers?.retry(service, servers[service]) }
+                    }
+                }
+
+                MapDetail.Cycling -> {
                     detail.service?.let { service -> tileLayers?.retry(service, servers[service]) }
                 }
 

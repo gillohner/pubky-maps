@@ -7,6 +7,7 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.config.effectiveTileSpec
 import to.pubky.maps.config.reaches
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.offline.regions.RegionMapFiles
 import to.pubky.maps.place.BitcoinLayer
 import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.CellLayerState
@@ -103,6 +104,9 @@ data class MapDetailStatusSignals(
     val foragingForests: ForagingForestLayerState? = null,
     val foragingFinds: ForagingFindsState? = null,
     val foragingUnreachable: Boolean = false,
+    val transitVectorActive: Boolean = false,
+    val transitVectorDrawn: Boolean? = null,
+    val transitVectorRemoteFailed: Boolean = false,
     val held: Boolean = false,
     val heldDetails: Set<MapDetail> = emptySet(),
 ) {
@@ -141,7 +145,11 @@ fun detailStatus(
             streetPhotosStatus(zoom, signals.streetPhotos, signals.streetPhotosDrawn)
         }
 
-        MapDetail.Transit, MapDetail.Cycling -> {
+        MapDetail.Transit -> {
+            transitStatus(zoom, signals)
+        }
+
+        MapDetail.Cycling -> {
             tileOverlayStatus(detail.service, zoom, signals)
         }
 
@@ -254,6 +262,25 @@ private fun streetPhotosStatus(
                 null -> MapDetailStatus.Loading
             }
         }
+    }
+}
+
+private fun transitStatus(
+    zoom: Double,
+    signals: MapDetailStatusSignals,
+): MapDetailStatus {
+    if (!signals.transitVectorActive) {
+        if (!signals.choice.usable) return MapDetailStatus.NeedsConnection
+        return tileOverlayStatus(Service.Transit, zoom, signals)
+    }
+    if (!(zoom reaches RegionMapFiles.TRANSIT_MIN_ZOOM)) {
+        return MapDetailStatus.TooFarOut(RegionMapFiles.TRANSIT_MIN_ZOOM.toDouble())
+    }
+    return when {
+        signals.transitVectorDrawn == true -> MapDetailStatus.Drawn
+        signals.transitVectorRemoteFailed && signals.choice.usable -> MapDetailStatus.Unreachable
+        signals.transitVectorDrawn == false -> MapDetailStatus.Empty()
+        else -> MapDetailStatus.Loading
     }
 }
 
@@ -426,13 +453,33 @@ fun layerStatusMessage(
     status: MapDetailStatus,
 ): String? =
     when (status) {
-        MapDetailStatus.Drawn -> null
-        MapDetailStatus.Offline -> "${detail.title} needs a connection"
-        MapDetailStatus.NeedsConnection -> "${detail.title} needs a connection once"
-        is MapDetailStatus.TooFarOut -> "Zoom in to see ${detail.zoomPhrase()}"
-        MapDetailStatus.Loading -> "Loading ${detail.loadingPhrase()}"
-        is MapDetailStatus.Empty -> "No ${detail.emptyPhrase()} here"
-        MapDetailStatus.Unreachable -> detail.servicePart?.missingText ?: "Can't reach ${detail.reachName}"
+        MapDetailStatus.Drawn -> {
+            null
+        }
+
+        MapDetailStatus.Offline -> {
+            "${detail.title} needs a connection"
+        }
+
+        MapDetailStatus.NeedsConnection -> {
+            if (detail == MapDetail.Bitcoin) "${detail.title} needs a connection once" else "${detail.title} needs a connection"
+        }
+
+        is MapDetailStatus.TooFarOut -> {
+            "Zoom in to see ${detail.zoomPhrase()}"
+        }
+
+        MapDetailStatus.Loading -> {
+            "Loading ${detail.loadingPhrase()}"
+        }
+
+        is MapDetailStatus.Empty -> {
+            "No ${detail.emptyPhrase()} here"
+        }
+
+        MapDetailStatus.Unreachable -> {
+            detail.servicePart?.missingText ?: "Can't reach ${detail.reachName}"
+        }
     }
 
 /** Builds the map notice for the layer switched on last, or null when it draws or is disabled offline. */

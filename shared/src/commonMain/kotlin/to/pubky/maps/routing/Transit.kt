@@ -946,24 +946,22 @@ fun transitLegColor(
 fun transitWalkColor(dark: Boolean): Color =
     if (dark) lightenForDarkSurface(MapColors.TransitWalk, minRatio = 3.5) else MapColors.TransitWalk
 
-/** Canonical `#rrggbb` key for grouping map layers by distinct line colour. */
-fun transitLegColorKey(leg: TransitLeg): String {
-    leg.routeColorHex?.let(::normalizeHexColor)?.let { return "#$it" }
-    val c = leg.mode.fallbackColor()
+/** Canonical `#rrggbb` string for any Compose [Color]. */
+internal fun Color.toHexRgb(): String {
     val r =
-        (c.red * 255f)
+        (red * 255f)
             .roundToInt()
             .coerceIn(0, 255)
             .toString(16)
             .padStart(2, '0')
     val g =
-        (c.green * 255f)
+        (green * 255f)
             .roundToInt()
             .coerceIn(0, 255)
             .toString(16)
             .padStart(2, '0')
     val b =
-        (c.blue * 255f)
+        (blue * 255f)
             .roundToInt()
             .coerceIn(0, 255)
             .toString(16)
@@ -971,12 +969,23 @@ fun transitLegColorKey(leg: TransitLeg): String {
     return "#$r$g$b"
 }
 
+/** Canonical `#rrggbb` key for grouping map layers by distinct line colour. */
+fun transitLegColorKey(leg: TransitLeg): String {
+    leg.routeColorHex?.let(::normalizeHexColor)?.let { return "#$it" }
+    return leg.mode.fallbackColor().toHexRgb()
+}
+
 /** Background and high-contrast foreground colour pair for a transit line badge. */
 fun transitBadgeColors(
     leg: TransitLeg,
     dark: Boolean = false,
+): Pair<Color, Color> = transitBadgeColorsFor(transitLegColor(leg), dark)
+
+/** Background and high-contrast foreground colour pair for a transit line badge with [raw] colour. */
+fun transitBadgeColorsFor(
+    raw: Color,
+    dark: Boolean = false,
 ): Pair<Color, Color> {
-    val raw = transitLegColor(leg)
     val bg = if (dark) lightenForDarkSurface(raw, minRatio = 3.0) else raw
     val bgLum = relativeLuminance(bg)
     val lightLum = relativeLuminance(MapColors.TransitBadgeLightText)

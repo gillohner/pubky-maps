@@ -233,12 +233,14 @@ class MapLayerStatusUiTest {
                     } else {
                         detail.title.replaceFirstChar(Char::lowercaseChar)
                     }
+                val expectedSuffix =
+                    if (detail == MapDetail.Bitcoin) "needs a connection once" else "needs a connection"
                 compose
                     .onNode(isToggleable() and hasText(detail.title))
                     .assert(
                         SemanticsMatcher.expectValue(
                             SemanticsProperties.StateDescription,
-                            "On, $spokenTitle needs a connection once",
+                            "On, $spokenTitle $expectedSuffix",
                         ),
                     )
             }

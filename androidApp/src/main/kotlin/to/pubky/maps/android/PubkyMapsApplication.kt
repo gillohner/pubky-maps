@@ -345,6 +345,7 @@ class PubkyMapsApplication : Application() {
             trustedKeys = { BuildConfig.REGIONS_PUBLIC_KEYS.split(',').map(::decodePublicKey) + regionsTestKeys(this) },
             verifier = Ed25519Verifier,
             allowLocalHttp = BuildConfig.DEBUG,
+            health = serviceHealth,
         )
     }
 

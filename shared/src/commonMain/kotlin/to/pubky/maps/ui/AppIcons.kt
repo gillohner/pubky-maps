@@ -739,17 +739,7 @@ object AppIcons {
     }
 
     /** The Layers panel's Transit (Material Symbols "train"). */
-    val Train: ImageVector by lazy {
-        icon(
-            "Train",
-            "M160-340v-380q0-53 27.5-84.5t72.5-48q45-16.5 102.5-22T480-880q66 0 124.5 5.5t102 22q43.5 16.5 68.5 48t25 84.5v380" +
-                "q0 59-40.5 99.5T660-200l20 20q17 17 8 38.5T655-120q-7 0-13.5-2.5T630-130l-70-70H400l-70 70q-5 5-11.5 7.5T305-120" +
-                "q-23 0-32.5-21.5T280-180l20-20q-59 0-99.5-40.5T160-340Zm320-460q-106 0-155 12.5T258-760h448q-15-17-64.5-28.5T480-800Z" +
-                "M240-560h200v-120H240v120Zm420 80H240h480-60Zm-140-80h200v-120H520v120ZM340-320q26 0 43-17t17-43q0-26-17-43t-43-17" +
-                "q-26 0-43 17t-17 43q0 26 17 43t43 17Zm280 0q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Z" +
-                "m-320 40h360q26 0 43-17t17-43v-140H240v140q0 26 17 43t43 17Zm180-480h226-448 222Z",
-        )
-    }
+    val Train: ImageVector by lazy { icon("Train", TRAIN_GLYPH) }
 
     /** Public transport bus leg (Material Symbols "directions_bus"). */
     val Bus: ImageVector by lazy {
@@ -765,17 +755,7 @@ object AppIcons {
     }
 
     /** Public transport tram leg (Material Symbols "tram"). */
-    val Tram: ImageVector by lazy {
-        icon(
-            "Tram",
-            "M160-260v-380q0-97 85-127t195-33l30-60H310q-13 0-21.5-8.5T280-890q0-13 8.5-21.5T310-920h340q13 0 21.5 8.5T680-890" +
-                "q0 13-8.5 21.5T650-860H550l-30 60q119 3 199.5 32.5T800-640v380q0 59-40.5 99.5T660-120l20 20q17 17 8 38.5T655-40" +
-                "q-7 0-13.5-2.5T630-50l-70-70H400l-70 70q-5 5-11.5 7.5T305-40q-23 0-32.5-21.5T280-100l20-20q-59 0-99.5-40.5T160-260Z" +
-                "m500-140H240h480-60ZM480-240q25 0 42.5-17.5T540-300q0-25-17.5-42.5T480-360q-25 0-42.5 17.5T420-300q0 25 17.5 42.5" +
-                "T480-240Zm-2-440h228-450 222ZM240-480h480v-120H240v120Zm60 280h360q26 0 43-17t17-43v-140H240v140q0 26 17 43t43 17Z" +
-                "m178-520q-134 0-172 14.5T256-680h450q-12-14-52-27t-176-13Z",
-        )
-    }
+    val Tram: ImageVector by lazy { icon("Tram", TRAM_GLYPH) }
 
     /** Public transport subway/metro leg (Material Symbols "directions_subway"). */
     val Subway: ImageVector by lazy {
@@ -1275,6 +1255,24 @@ object AppIcons {
             ).clearGroup()
             .build()
 }
+
+/** Material Symbols Rounded "train" (filled, weight 400; Apache-2.0), used by transit station badges. */
+internal const val TRAIN_GLYPH =
+    "M160-340v-380q0-53 27.5-84.5t72.5-48q45-16.5 102.5-22T480-880q66 0 124.5 5.5t102 22q43.5 16.5 68.5 48t25 84.5v380" +
+        "q0 59-40.5 99.5T660-200l20 20q17 17 8 38.5T655-120q-7 0-13.5-2.5T630-130l-70-70H400l-70 70q-5 5-11.5 7.5T305-120" +
+        "q-23 0-32.5-21.5T280-180l20-20q-59 0-99.5-40.5T160-340Zm320-460q-106 0-155 12.5T258-760h448q-15-17-64.5-28.5T480-800Z" +
+        "M240-560h200v-120H240v120Zm420 80H240h480-60Zm-140-80h200v-120H520v120ZM340-320q26 0 43-17t17-43q0-26-17-43t-43-17" +
+        "q-26 0-43 17t-17 43q0 26 17 43t43 17Zm280 0q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Z" +
+        "m-320 40h360q26 0 43-17t17-43v-140H240v140q0 26 17 43t43 17Zm180-480h226-448 222Z"
+
+/** Material Symbols Rounded "tram" (filled, weight 400; Apache-2.0), used by tram/halt stop badges. */
+internal const val TRAM_GLYPH =
+    "M160-260v-380q0-97 85-127t195-33l30-60H310q-13 0-21.5-8.5T280-890q0-13 8.5-21.5T310-920h340q13 0 21.5 8.5T680-890" +
+        "q0 13-8.5 21.5T650-860H550l-30 60q119 3 199.5 32.5T800-640v380q0 59-40.5 99.5T660-120l20 20q17 17 8 38.5T655-40" +
+        "q-7 0-13.5-2.5T630-50l-70-70H400l-70 70q-5 5-11.5 7.5T305-40q-23 0-32.5-21.5T280-100l20-20q-59 0-99.5-40.5T160-260Z" +
+        "m500-140H240h480-60ZM480-240q25 0 42.5-17.5T540-300q0-25-17.5-42.5T480-360q-25 0-42.5 17.5T420-300q0 25 17.5 42.5" +
+        "T480-240Zm-2-440h228-450 222ZM240-480h480v-120H240v120Zm60 280h360q26 0 43-17t17-43v-140H240v140q0 26 17 43t43 17Z" +
+        "m178-520q-134 0-172 14.5T256-680h450q-12-14-52-27t-176-13Z"
 
 /** Material Symbols Rounded "accessible" (filled, weight 400; Apache-2.0), also the wheelchair access layer's badge. */
 internal const val ACCESSIBLE_GLYPH =

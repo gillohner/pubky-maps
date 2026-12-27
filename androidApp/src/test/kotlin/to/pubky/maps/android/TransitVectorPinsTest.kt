@@ -1,0 +1,269 @@
+package to.pubky.maps.android
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.Applier
+import androidx.compose.runtime.Composition
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.rememberCompositionContext
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.junit4.createComposeRule
+import kotlinx.coroutines.CoroutineScope
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.CorridorTransitRoute
+import to.pubky.maps.map.TRANSIT_VECTOR_BUS_CASING_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_BUS_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_CASING_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_FERRY_CASING_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_FERRY_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_FOCUSED_STOP_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_LINES_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_REF_LABELS_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_SELECTED_CASING_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_SELECTED_LINE_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_SELECTED_STOPS_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_1_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_2_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_3_ID
+import to.pubky.maps.map.TappedTransitRoute
+import to.pubky.maps.map.TransitVectorMapLayers
+import to.pubky.maps.map.TransitVectorRouteDetails
+import to.pubky.maps.map.TransitVectorStop
+import to.pubky.maps.routing.TransitLegMode
+import java.lang.reflect.Proxy
+
+/** Verifies [TransitVectorMapLayers] produces valid MapLibre JSON across Light, Dark, Satellite, and route highlights. */
+@RunWith(RobolectricTestRunner::class)
+class TransitVectorPinsTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun emitsAllRouteAndStopLayersInLightStyleWithoutInvalidFilters() = assertBaseLayers(satellite = false)
+
+    @Test
+    fun emitsAllRouteAndStopLayersInSatelliteStyleWithoutInvalidFilters() = assertBaseLayers(satellite = true)
+
+    private fun assertBaseLayers(satellite: Boolean) {
+        val layers =
+            composeLayerMap {
+                TransitVectorMapLayers(
+                    transitReloadToken = 0,
+                    overlayAnchor = null,
+                    stopsAnchor = null,
+                    font = listOf("Noto Sans Regular"),
+                    dark = false,
+                    satellite = satellite,
+                )
+            }
+        val expectedBaseIds =
+            listOf(
+                TRANSIT_VECTOR_BUS_CASING_ID,
+                TRANSIT_VECTOR_BUS_ID,
+                TRANSIT_VECTOR_FERRY_CASING_ID,
+                TRANSIT_VECTOR_FERRY_ID,
+                TRANSIT_VECTOR_CASING_ID,
+                TRANSIT_VECTOR_LINES_ID,
+                TRANSIT_VECTOR_REF_LABELS_ID,
+                TRANSIT_VECTOR_STOPS_3_ID,
+                TRANSIT_VECTOR_STOPS_2_ID,
+                TRANSIT_VECTOR_STOPS_1_ID,
+            )
+        for (id in expectedBaseIds) {
+            assertTrue("missing $id when satellite=$satellite: ${layers.keys}", id in layers)
+        }
+        assertEquals(13, layers.getValue(TRANSIT_VECTOR_BUS_ID).optInt("minzoom"))
+        assertEquals(6, layers.getValue(TRANSIT_VECTOR_FERRY_ID).optInt("minzoom"))
+        assertEquals(6, layers.getValue(TRANSIT_VECTOR_LINES_ID).optInt("minzoom"))
+        assertEquals(12, layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID).optInt("minzoom"))
+        assertEquals(10, layers.getValue(TRANSIT_VECTOR_STOPS_1_ID).optInt("minzoom"))
+        assertEquals(12, layers.getValue(TRANSIT_VECTOR_STOPS_2_ID).optInt("minzoom"))
+        assertEquals(13, layers.getValue(TRANSIT_VECTOR_STOPS_3_ID).optInt("minzoom"))
+
+        val refLayout = layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID).getJSONObject("layout")
+        assertEquals("viewport", refLayout.getString("text-rotation-alignment"))
+        assertEquals("line", refLayout.getString("symbol-placement"))
+
+        val ferryPaint = layers.getValue(TRANSIT_VECTOR_FERRY_ID).getJSONObject("paint")
+        assertTrue(ferryPaint.has("line-dasharray"))
+    }
+
+    @Test
+    fun emitsSelectedRouteSegmentsAndFocusedStopWhenInspectingLine() {
+        val route =
+            TappedTransitRoute(
+                relId = 101L,
+                modeRaw = "train",
+                mode = TransitLegMode.Rail,
+                ref = "S2",
+                refs = listOf("S2"),
+                colourHex = "#0066CC",
+                name = null,
+                from = "Zürich HB",
+                to = "Ziegelbrücke",
+                operatorName = "SBB",
+                corridorRoutes = listOf(CorridorTransitRoute(101L, "S2", "Zürich HB", "Ziegelbrücke", "#0066CC")),
+            )
+        val stopPoint = GeoPoint(47.37818, 8.54021)
+        val details =
+            TransitVectorRouteDetails(
+                segments = listOf(listOf(stopPoint, GeoPoint(47.291, 8.565))),
+                stops =
+                    listOf(
+                        TransitVectorStop(
+                            OsmId(OsmType.Node, 1),
+                            "Zürich HB",
+                            "train",
+                            TransitLegMode.Rail,
+                            stopPoint,
+                            1,
+                            null,
+                            setOf(101L),
+                        ),
+                    ),
+            )
+        val layers =
+            composeLayerMap {
+                TransitVectorMapLayers(
+                    transitReloadToken = 0,
+                    overlayAnchor = null,
+                    stopsAnchor = null,
+                    font = null,
+                    dark = true,
+                    satellite = false,
+                    selectedRoute = route,
+                    routeDetails = details,
+                    focusedStop = stopPoint,
+                )
+            }
+        assertTrue(TRANSIT_VECTOR_SELECTED_CASING_ID in layers)
+        assertTrue(TRANSIT_VECTOR_SELECTED_LINE_ID in layers)
+        assertTrue(TRANSIT_VECTOR_SELECTED_STOPS_ID in layers)
+        assertTrue(TRANSIT_VECTOR_FOCUSED_STOP_ID in layers)
+    }
+
+    private fun composeLayerMap(content: @androidx.compose.runtime.Composable () -> Unit): Map<String, JSONObject> {
+        val styleBindingClass = Class.forName("org.maplibre.compose.style.StyleBinding")
+        val styleNodeClass = Class.forName("org.maplibre.compose.style.StyleNode")
+        val applierClass = Class.forName("org.maplibre.compose.style.MapNodeApplier")
+        val layerNodeClass = Class.forName("org.maplibre.compose.style.LayerNode")
+
+        @Suppress("UNCHECKED_CAST")
+        val localStyleNode =
+            Class
+                .forName("org.maplibre.compose.style.RememberStyleCompositionKt")
+                .getMethod("getLocalStyleNode")
+                .invoke(null) as ProvidableCompositionLocal<Any>
+        val styleBinding = stubStyleBinding(styleBindingClass)
+        val resolvedImageClass = Class.forName("org.maplibre.compose.map.ResolvedStyleImage")
+        val resolvedImageCompanion = resolvedImageClass.getField("Companion").get(null)
+        val imageStretchClass = Class.forName("org.maplibre.compose.util.ImageStretch")
+        val fromBitmapDefault =
+            resolvedImageCompanion.javaClass.getMethod(
+                "fromBitmap\$default",
+                resolvedImageCompanion.javaClass,
+                ImageBitmap::class.java,
+                Boolean::class.javaPrimitiveType,
+                imageStretchClass,
+                Int::class.javaPrimitiveType,
+                Any::class.java,
+            )
+        val dummyBitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val dummyImage = fromBitmapDefault.invoke(null, resolvedImageCompanion, dummyBitmap, false, null, 6, null)!!
+        val prepareImage: suspend (Any?) -> Any? = { dummyImage }
+        val publish: (Any?) -> Unit = {}
+        val getChildren = styleNodeClass.getMethod("getChildren")
+        val getDefinition = layerNodeClass.getMethod("getDefinition")
+        var styleNode: Any? = null
+
+        fun currentLayers(): Map<String, JSONObject> {
+            val node = styleNode ?: return emptyMap()
+            val children = getChildren.invoke(node) as List<*>
+            return children.filter { layerNodeClass.isInstance(it) }.associate { layerNode ->
+                val def = getDefinition.invoke(layerNode)!!
+                val id = def.javaClass.getMethod("getId").invoke(def) as String
+                val value = def.javaClass.getMethod("getValue").invoke(def)!!
+                val layer = JSONObject(value.toString())
+                assertTrue(
+                    "filter of $id must be left out or an array: $layer",
+                    !layer.has("filter") || layer.optJSONArray("filter") != null,
+                )
+                id to layer
+            }
+        }
+
+        compose.setContent {
+            val parentContext = rememberCompositionContext()
+            val scope = rememberCoroutineScope()
+            DisposableEffect(Unit) {
+                val node =
+                    styleNodeClass
+                        .getConstructor(
+                            styleBindingClass,
+                            CoroutineScope::class.java,
+                            Set::class.java,
+                            Set::class.java,
+                            Function2::class.java,
+                            Function1::class.java,
+                        ).newInstance(styleBinding, scope, emptySet<String>(), emptySet<String>(), prepareImage, publish)
+                styleNode = node
+                @Suppress("UNCHECKED_CAST")
+                val applier = applierClass.getConstructor(styleNodeClass).newInstance(node) as Applier<Any?>
+                val subComposition = Composition(applier, parentContext)
+                subComposition.setContent {
+                    CompositionLocalProvider(localStyleNode provides node) {
+                        content()
+                    }
+                }
+                onDispose {
+                    subComposition.dispose()
+                    styleNodeClass.getMethod("close").invoke(node)
+                    styleNode = null
+                }
+            }
+        }
+        compose.waitUntil(5_000) { currentLayers().isNotEmpty() }
+        return currentLayers()
+    }
+
+    private fun stubStyleBinding(styleBindingClass: Class<*>): Any =
+        Proxy.newProxyInstance(
+            styleBindingClass.classLoader,
+            arrayOf(styleBindingClass),
+        ) { _, method, _ ->
+            when (method.name) {
+                "getBaseLayers" -> emptyList<Any>()
+
+                "getBaseSources" -> emptyMap<String, Any>()
+
+                "sourceIds", "layerIds" -> emptyList<String>()
+
+                "isLoaded", "addLayer", "addSource", "addGeoJsonSource" -> true
+
+                "layerExists", "sourceExists", "imageExists", "removeImage" -> false
+
+                "getSupportsPlacementTransitions",
+                "getSupportsSky",
+                "getSupportsProjection",
+                "getSupportsCustomDemEncoding",
+                "getSupportsRasterDemScheme",
+                -> false
+
+                "getAnimatorDurationScale" -> 1f
+
+                else -> null
+            }
+        }
+}

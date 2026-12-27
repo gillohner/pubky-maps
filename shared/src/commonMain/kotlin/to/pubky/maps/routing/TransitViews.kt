@@ -840,8 +840,21 @@ private fun ClockWithDelay(
 private fun TransitLineBadge(
     leg: TransitLeg,
     modifier: Modifier = Modifier,
+) = TransitLineColorBadge(
+    mode = leg.mode,
+    label = leg.badgeLabel,
+    color = transitLegColor(leg),
+    modifier = modifier,
+)
+
+@Composable
+internal fun TransitLineColorBadge(
+    mode: TransitLegMode,
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier,
 ) {
-    val (bg, fg) = transitBadgeColors(leg, dark = isAppDark)
+    val (bg, fg) = transitBadgeColorsFor(color, dark = isAppDark)
     Row(
         modifier
             .background(bg, MaterialTheme.shapes.small)
@@ -850,13 +863,13 @@ private fun TransitLineBadge(
         horizontalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         Icon(
-            leg.mode.icon,
+            mode.icon,
             contentDescription = null,
             tint = fg,
             modifier = Modifier.size(14.dp),
         )
         Text(
-            leg.badgeLabel,
+            label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = fg,
@@ -1126,7 +1139,7 @@ internal fun TransitRunHeader(
     }
 }
 
-private sealed interface TrackSegment {
+internal sealed interface TrackSegment {
     data class Solid(
         val color: Color,
     ) : TrackSegment
@@ -1991,7 +2004,7 @@ private fun TransitTimelineStopRow(
 }
 
 @Composable
-private fun TransitTimelineTrack(
+internal fun TransitTimelineTrack(
     topSegment: TrackSegment?,
     bottomSegment: TrackSegment?,
     dotColor: Color?,

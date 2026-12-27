@@ -5,6 +5,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -12,6 +13,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +70,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
+import to.pubky.maps.offline.regions.RegionMapFiles
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.DepartureRunRestore
@@ -104,6 +107,7 @@ import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.reducedMotion
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -239,6 +243,11 @@ internal class MapStyleRouteState(
     val routeStart: GeoPoint?,
     val visibleStops: Pair<List<RouteStop>, Int>,
     val markedStep: GeoPoint?,
+    val transitVectorActive: Boolean = false,
+    val transitReloadToken: Int = 0,
+    val tappedTransitRoute: TappedTransitRoute? = null,
+    val tappedTransitRouteDetails: TransitVectorRouteDetails? = null,
+    val focusedTransitVectorStop: GeoPoint? = null,
 )
 
 @Stable
@@ -307,6 +316,28 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     for ((detail, server) in detailLayers.overlayTiles.value) {
         DetailTiles(detail, server, overlayAnchor = poiBase?.overlayAnchor, reducedMotion = noMotion)
     }
+    val routes = input.routes
+    if (routes.transitVectorActive) {
+        TransitVectorMapLayers(
+            transitReloadToken = routes.transitReloadToken,
+            overlayAnchor = poiBase?.overlayAnchor,
+            stopsAnchor = poiBase?.streetNames,
+            font = poiBase?.font,
+            dark = input.dark,
+            satellite = detailLayers.satelliteActive,
+            selectedRoute = routes.tappedTransitRoute,
+            routeDetails = routes.tappedTransitRouteDetails,
+            focusedStop = routes.focusedTransitVectorStop,
+            onSelectStop = { place ->
+                if (mapTapBlocked(input.transitGuiding, input.pickingArea)) {
+                    false
+                } else {
+                    openTapped(place)
+                    true
+                }
+            },
+        )
+    }
     // Over the base map's fills, roads, and bridges; under its labels after them, the route, and every pin.
     detailLayers.photoTiles.value?.let { StreetPhotoCoverage(it, overlayAnchor = poiBase?.overlayAnchor) }
     detailLayers.trailWays.value?.let { shown ->
@@ -316,7 +347,6 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             onSelect = { trail, at -> openTapped(trail.toPlaceRef(at)) },
         )
     }
-    val routes = input.routes
     val pins = input.pins
     // Under a route, the location dot and every pin.
     routes.shownTrack?.let { TrackLine(it) }
@@ -523,6 +553,12 @@ class MapRouteUiState(
     val lastSwitchedOnDetailState: MutableState<MapDetail?> = mutableStateOf(null),
     val outdoorDrawnState: MutableState<Boolean?> = mutableStateOf(null),
     val streetPhotosDrawnState: MutableState<Boolean?> = mutableStateOf(null),
+    val transitReloadTokenState: MutableIntState = mutableIntStateOf(0),
+    val transitVectorDrawnState: MutableState<Boolean?> = mutableStateOf(null),
+    val tappedTransitRouteState: MutableState<TappedTransitRoute?> = mutableStateOf(null),
+    val tappedTransitRouteDetailsState: MutableState<TransitVectorRouteDetails?> = mutableStateOf(null),
+    val transitRouteSheetStopState: MutableState<SheetStop?> = mutableStateOf(null),
+    val focusedTransitVectorStopState: MutableState<GeoPoint?> = mutableStateOf(null),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
 
@@ -571,6 +607,12 @@ fun rememberMapRouteUiState(): MapRouteUiState {
     val lastSwitchedOnDetailState = remember { mutableStateOf<MapDetail?>(null) }
     val outdoorDrawnState = remember { mutableStateOf<Boolean?>(null) }
     val streetPhotosDrawnState = remember { mutableStateOf<Boolean?>(null) }
+    val transitReloadTokenState = remember { mutableIntStateOf(0) }
+    val transitVectorDrawnState = remember { mutableStateOf<Boolean?>(null) }
+    val tappedTransitRouteState = remember { mutableStateOf<TappedTransitRoute?>(null) }
+    val tappedTransitRouteDetailsState = remember { mutableStateOf<TransitVectorRouteDetails?>(null) }
+    val transitRouteSheetStopState = remember { mutableStateOf<SheetStop?>(null) }
+    val focusedTransitVectorStopState = remember { mutableStateOf<GeoPoint?>(null) }
     return remember(
         tappedState,
         routeHostPlaceState,
@@ -603,6 +645,12 @@ fun rememberMapRouteUiState(): MapRouteUiState {
         lastSwitchedOnDetailState,
         outdoorDrawnState,
         streetPhotosDrawnState,
+        transitReloadTokenState,
+        transitVectorDrawnState,
+        tappedTransitRouteState,
+        tappedTransitRouteDetailsState,
+        transitRouteSheetStopState,
+        focusedTransitVectorStopState,
     ) {
         MapRouteUiState(
             tappedState = tappedState,
@@ -636,6 +684,12 @@ fun rememberMapRouteUiState(): MapRouteUiState {
             lastSwitchedOnDetailState = lastSwitchedOnDetailState,
             outdoorDrawnState = outdoorDrawnState,
             streetPhotosDrawnState = streetPhotosDrawnState,
+            transitReloadTokenState = transitReloadTokenState,
+            transitVectorDrawnState = transitVectorDrawnState,
+            tappedTransitRouteState = tappedTransitRouteState,
+            tappedTransitRouteDetailsState = tappedTransitRouteDetailsState,
+            transitRouteSheetStopState = transitRouteSheetStopState,
+            focusedTransitVectorStopState = focusedTransitVectorStopState,
         )
     }
 }
@@ -692,6 +746,9 @@ internal class MapRouteMapState(
     val onCollectionPinSelect: MutableState<(CollectionMapPlace) -> Unit>,
     val foraging: ForagingMapState,
     val detailLayers: MapDetailLayers,
+    val transitVectorActive: Boolean = false,
+    val transitReloadToken: Int = 0,
+    val transitVectorRemoteFailed: Boolean = false,
     val layerHeld: MutableState<Boolean>,
     val heldDetailsPendingMove: MutableState<Set<MapDetail>>,
     val poiTiles: PoiTiles,
@@ -730,6 +787,7 @@ private class MapRouteScreenSlots(
     val update: UpdateNotice?,
     val collectionSlot: PlacePageSlot?,
     val trackSlot: PlacePageSlot?,
+    val transitRouteSlot: PlacePageSlot?,
     val satellite: SatelliteImageryState,
     val mapCredits: List<AttributionLink>,
     val regionsUi: MapRegionsUi?,
@@ -1067,6 +1125,86 @@ internal fun MapRouteOverlaysAndScreen(
             moves = map.moves,
         )
 
+    val transitLineOn = map.transitVectorActive && MapDetail.Transit in map.layerChoice.shownDetails
+    val linkedPlaceOpen = session.linkOpening || session.linkedShownPlace != null
+    val searchCardOpen = selected != null
+    LaunchedEffect(
+        transitLineOn,
+        session.searchOpen,
+        searchCardOpen,
+        linkedPlaceOpen,
+        mapTaken,
+        context.tracks.track != null,
+        map.collectionData != null,
+        session.directionsState != null,
+    ) {
+        if (!transitLineOn ||
+            session.searchOpen ||
+            searchCardOpen ||
+            linkedPlaceOpen ||
+            mapTaken ||
+            context.tracks.track != null ||
+            map.collectionData != null ||
+            session.directionsState != null
+        ) {
+            ui.tappedTransitRouteState.value = null
+            ui.tappedTransitRouteDetailsState.value = null
+            ui.focusedTransitVectorStopState.value = null
+            ui.transitRouteSheetStopState.value = null
+        }
+    }
+    LaunchedEffect(
+        ui.tappedTransitRouteState.value,
+        map.transitVectorActive,
+        map.transitReloadToken,
+        map.restState.value,
+        ui.transitVectorDrawnState.value,
+    ) {
+        val route = ui.tappedTransitRouteState.value
+        if (route != null && transitLineOn) {
+            ui.tappedTransitRouteDetailsState.value = map.mapState.loadTransitRouteDetails(route)
+        } else if (route == null) {
+            ui.tappedTransitRouteDetailsState.value = null
+        }
+    }
+    SystemBack(enabled = ui.tappedTransitRouteState.value != null && !hasPlacePage) {
+        ui.tappedTransitRouteState.value = null
+        ui.tappedTransitRouteDetailsState.value = null
+        ui.focusedTransitVectorStopState.value = null
+        ui.transitRouteSheetStopState.value = null
+    }
+    val transitRouteSlot =
+        ui.tappedTransitRouteState.value?.let { tappedRoute ->
+            transitVectorRouteSlot(
+                route = tappedRoute,
+                details = ui.tappedTransitRouteDetailsState.value,
+                focusedStop = ui.focusedTransitVectorStopState.value,
+                onSelectCorridorRoute = { entry ->
+                    ui.focusedTransitVectorStopState.value = null
+                    ui.tappedTransitRouteState.value = tappedRoute.selectCorridorRoute(entry)
+                },
+                onFocusStop = { stop ->
+                    ui.focusedTransitVectorStopState.value = stop.point
+                },
+                onOpenStop = { stopPlace ->
+                    ui.focusedTransitVectorStopState.value = stopPlace.point
+                    clearDepartureRunNavigation(ui, places?.departures)
+                    search?.controller?.close()
+                    links.onClosePlace()
+                    ui.tappedState.value = stopPlace
+                },
+                onOpenOsmRelation = { relId -> openLink("https://www.openstreetmap.org/relation/$relId") },
+                onClose = {
+                    ui.tappedTransitRouteState.value = null
+                    ui.tappedTransitRouteDetailsState.value = null
+                    ui.focusedTransitVectorStopState.value = null
+                    ui.transitRouteSheetStopState.value = null
+                },
+                stop = ui.transitRouteSheetStopState.value ?: SheetStop.Half,
+                onStopChange = { ui.transitRouteSheetStopState.value = it },
+            )
+        }
+
     val satellite = rememberSatelliteImageryState(map.mapState, servers, map.detailLayers.typeTiles.value, map.satelliteWindow)
     val mapCredits =
         mapCreditsOf(
@@ -1102,6 +1240,7 @@ internal fun MapRouteOverlaysAndScreen(
             update = update,
             collectionSlot = collectionSlot,
             trackSlot = trackSlot,
+            transitRouteSlot = transitRouteSlot,
             satellite = satellite,
             mapCredits = mapCredits,
             regionsUi = regionsUi,
@@ -1284,6 +1423,7 @@ private fun MapRouteScreen(
         onDismissLayerNotice = layerStatusPresentation.onDismissNotice,
         track = slots.trackSlot,
         collection = slots.collectionSlot,
+        transitRoute = slots.transitRouteSlot,
     ) {
         MaplibreMap(
             state = mapState,
@@ -1302,6 +1442,11 @@ private fun MapRouteScreen(
                                             !liveSession.guiding &&
                                                 liveMap.detailLayers.photoTiles.value != null &&
                                                 ui.onMapRoutePickState.value == null
+                                        val transitVectorOn =
+                                            !liveSession.guiding &&
+                                                ui.onMapRoutePickState.value == null &&
+                                                liveMap.transitVectorActive &&
+                                                MapDetail.Transit in liveMap.layerChoice.shownDetails
                                         liveMap.scope.launch {
                                             // A place at the tap opens; else street view's coverage opens street view there;
                                             // a tap on neither closes an open place sheet (outside route planning) or does nothing.
@@ -1311,10 +1456,21 @@ private fun MapRouteScreen(
                                                         coverage,
                                                         placeAt = { mapState.tappedAt(event.screenOffset, highlighted) },
                                                         streetAt = { mapState.streetViewAt(event.screenOffset) },
+                                                        transitActive = transitVectorOn,
+                                                        transitStopAt = { mapState.transitStopAt(event.screenOffset) },
+                                                        transitRouteAt = { mapState.transitRouteAt(event.screenOffset) },
+                                                        isNamedPlace = { !it.name.isNullOrBlank() },
                                                     )
                                             ) {
                                                 is MapTap.Place -> {
                                                     liveSession.openTapped(tap.place)
+                                                }
+
+                                                is MapTap.TransitRoute -> {
+                                                    ui.tappedState.value = null
+                                                    ui.focusedTransitVectorStopState.value = null
+                                                    ui.transitRouteSheetStopState.value = SheetStop.Half
+                                                    ui.tappedTransitRouteState.value = tap.route
                                                 }
 
                                                 is MapTap.Street -> {
@@ -1337,6 +1493,11 @@ private fun MapRouteScreen(
                                                                     routeOpen = open.place.uri == currentRouteUri,
                                                                     closePlace = open.onClose,
                                                                 )
+                                                            } else if (ui.tappedTransitRouteState.value != null) {
+                                                                ui.tappedTransitRouteState.value = null
+                                                                ui.tappedTransitRouteDetailsState.value = null
+                                                                ui.focusedTransitVectorStopState.value = null
+                                                                ui.transitRouteSheetStopState.value = null
                                                             }
                                                         }
                                                     }
@@ -1437,6 +1598,18 @@ private fun rememberLayerStatusPresentation(
         )
     }
 
+    val transitVectorOn = map.transitVectorActive && MapDetail.Transit in map.layerChoice.shownDetails
+    LaunchedEffect(mapState, transitVectorOn, styleUrl) {
+        if (!transitVectorOn) ui.transitVectorDrawnState.value = null
+        observeRenderedLayerDrawn(
+            mapState = mapState,
+            active = transitVectorOn,
+            minZoom = RegionMapFiles.TRANSIT_MIN_ZOOM.toDouble(),
+            layerPrefix = TRANSIT_VECTOR_PREFIX,
+            targetState = ui.transitVectorDrawnState,
+        )
+    }
+
     return rememberLayerStatusPresentation(
         activeDetailState = ui.lastSwitchedOnDetailState,
         baseLayersUi = map.detailLayers.layersUi,
@@ -1470,6 +1643,9 @@ private fun rememberLayerStatusPresentation(
                 foragingForests = currentMap.foraging.forestLayerState,
                 foragingFinds = currentMap.foraging.findLayerState,
                 foragingUnreachable = currentMap.foraging.anyLayerUnreachable,
+                transitVectorActive = currentMap.transitVectorActive,
+                transitVectorDrawn = ui.transitVectorDrawnState.value,
+                transitVectorRemoteFailed = currentMap.transitVectorRemoteFailed,
                 held = currentMap.layerHeld.value,
                 heldDetails = currentMap.heldDetailsPendingMove.value,
             )

@@ -33,6 +33,9 @@ enum class RegionFileKind(
 
     /** The region's routing data, once the pipeline builds it. */
     Routing("routing"),
+
+    /** The region's passenger public transport routes and stops: PMTiles 3, gzip, zoom 6 to 14. */
+    Transit("transit"),
     ;
 
     companion object {

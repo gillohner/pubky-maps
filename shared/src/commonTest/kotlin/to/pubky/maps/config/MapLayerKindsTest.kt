@@ -101,6 +101,7 @@ class MapLayerKindsTest {
             listOf(
                 MapDetail.PubkyPlaces,
                 MapDetail.Bookmarks,
+                MapDetail.Transit,
                 MapDetail.Bitcoin,
                 MapDetail.Vegan,
                 MapDetail.Wheelchair,
@@ -109,6 +110,7 @@ class MapLayerKindsTest {
             ),
             offline.shownDetails,
         )
+        assertTrue(offline.available(MapDetail.Transit))
         assertTrue(offline.available(MapDetail.Vegan))
         assertTrue(offline.available(MapDetail.Motorhomes))
         assertFalse(offline.available(MapDetail.Hiking))
@@ -168,11 +170,14 @@ class MapLayerKindsTest {
         assertTrue(ServerDefaults.SAO_PAULO_URL in satelliteUrls)
         assertEquals(ServerDefaults.SENTINEL2_URL, satelliteUrls.last())
         assertEquals(41, satelliteUrls.size)
-        // Each layer that needs a server names its list; Bitcoin and Wheelchair access name theirs but draw from the phone too.
+        // Each layer that needs a server names its list; Transit, Bitcoin and Wheelchair access name theirs but draw from the phone too.
         for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
-        for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan - MapDetail.Motorhomes) {
+        for (detail in MapDetail.entries - MapDetail.Transit - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan -
+            MapDetail.Motorhomes) {
             assertEquals(detail.needsConnection, detail.service != null, "$detail")
         }
+        assertEquals(Service.Transit, MapDetail.Transit.service)
+        assertFalse(MapDetail.Transit.needsConnection)
         assertEquals(Service.BtcMap, MapDetail.Bitcoin.service)
         assertFalse(MapDetail.Bitcoin.needsConnection)
         assertFalse(Service.BtcMap.isTileTemplate)

@@ -131,6 +131,25 @@ class RegionManifestTest {
     }
 
     @Test
+    fun readsTransitFileKindWhenListed() {
+        val regions =
+            listOf(
+                regionJson("europe", "Europe", null, files = false),
+                """{"id":"switzerland","name":"Switzerland","parent":"europe","bbox":[5.9,45.8,10.5,47.8],"files":{""" +
+                    """"tiles":${fileJson("ch.openmaptiles.pmtiles", 300, sha(1))},""" +
+                    """"transit":${fileJson("ch.transit.pmtiles", 90, sha(4))}}}""",
+            ).joinToString(",")
+        val manifest = assertIs<ManifestReadResult.Valid>(readTest(signedFile(manifestJson(regions = regions)))).manifest
+        val ch = manifest.regions.last()
+        assertEquals(setOf(RegionFileKind.Tiles, RegionFileKind.Transit), ch.files.keys)
+        val transit = ch.files.getValue(RegionFileKind.Transit)
+        assertEquals("ch.transit.pmtiles", transit.name)
+        val pack = RegionTree(manifest).packOf(ch, external = false)
+        assertEquals("ch.transit.pmtiles", pack.file(RegionFileKind.Transit)?.name)
+        assertEquals(390L, ch.bytes)
+    }
+
+    @Test
     fun readsAPlanetilerBuildWithSourcesByKindAndADateForEachRegion() {
         // The shape of the pipeline's OpenMapTiles builds: sources by kind of file, the world its own.
         val manifest =

@@ -205,6 +205,10 @@ internal sealed interface MapTap<out P> {
         val place: P,
     ) : MapTap<P>
 
+    data class TransitRoute(
+        val route: TappedTransitRoute,
+    ) : MapTap<Nothing>
+
     data class Street(
         val start: StreetViewStart,
     ) : MapTap<Nothing>
@@ -214,16 +218,29 @@ internal sealed interface MapTap<out P> {
 }
 
 /**
- * What a tap opens: a place under it ([placeAt]) first, as lines of street view's coverage run past
- * most shops in a town; else, with the coverage drawn, street view where it was hit ([streetAt]).
- * Street view's coverage is asked only when no place was hit.
+ * What a tap opens: with the vector Transit layer active ([transitActive]), a tapped transit stop
+ * wins first; else a named place under it ([placeAt]) wins, as lines of transit or street view run
+ * past shops in a town; else a tapped transit line ([transitRouteAt]) wins over an unnamed place or
+ * empty map; else an unnamed place; else, with street view coverage drawn, street view ([streetAt]).
  */
 internal suspend fun <P : Any> mapTapAt(
     coverage: Boolean,
     placeAt: suspend () -> P?,
     streetAt: suspend () -> StreetViewStart?,
+    transitActive: Boolean = false,
+    transitStopAt: suspend () -> P? = { null },
+    transitRouteAt: suspend () -> TappedTransitRoute? = { null },
+    isNamedPlace: (P) -> Boolean = { true },
 ): MapTap<P> {
-    placeAt()?.let { return MapTap.Place(it) }
+    if (transitActive) {
+        transitStopAt()?.let { return MapTap.Place(it) }
+    }
+    val place = placeAt()
+    if (place != null && isNamedPlace(place)) return MapTap.Place(place)
+    if (transitActive) {
+        transitRouteAt()?.let { return MapTap.TransitRoute(it) }
+    }
+    if (place != null) return MapTap.Place(place)
     if (!coverage) return MapTap.Empty
     return streetAt()?.let { MapTap.Street(it) } ?: MapTap.Empty
 }
