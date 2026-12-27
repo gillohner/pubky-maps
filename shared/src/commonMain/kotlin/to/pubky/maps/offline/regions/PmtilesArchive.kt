@@ -50,8 +50,7 @@ class PmtilesArchive private constructor(
             if (run != 0L) {
                 if (id - directory.tileIds[entry] >= run) return null
                 val stored = read(header.tileDataOffset, header.tileDataLength, offset, length, MAX_TILE_BYTES)
-                val gzip = header.tileCompression == PmtilesHeader.COMPRESSION_GZIP && stored.isGzip()
-                return if (gzip) unpack(stored, MAX_TILE_BYTES) else stored
+                return unpackTileBytes(header, stored, gunzip)
             }
             directory = leaf(offset, length)
         }
@@ -65,25 +64,11 @@ class PmtilesArchive private constructor(
         length: Int,
     ): Directory =
         leaves.get(offset)
-            ?: directoryOf(read(header.leafDirectoriesOffset, header.leafDirectoriesLength, offset, length, MAX_DIRECTORY_BYTES))
-                .also { leaves.put(offset, it) }
-
-    private fun directoryOf(stored: ByteArray): Directory =
-        parseDirectory(if (header.internalCompression == PmtilesHeader.COMPRESSION_GZIP) unpack(stored, MAX_DIRECTORY_BYTES) else stored)
-
-    private fun unpack(
-        stored: ByteArray,
-        limit: Int,
-    ): ByteArray {
-        val unpacked =
-            try {
-                gunzip(stored, limit)
-            } catch (e: Exception) {
-                throw PmtilesFormatException("A part of the pack could not be unpacked: ${e.message}")
-            }
-        if (unpacked.size > limit) throw PmtilesFormatException("A part of the pack unpacks to more than $limit bytes")
-        return unpacked
-    }
+            ?: parseDirectoryBytes(
+                header,
+                read(header.leafDirectoriesOffset, header.leafDirectoriesLength, offset, length, MAX_DIRECTORY_BYTES),
+                gunzip,
+            ).also { leaves.put(offset, it) }
 
     /** [length] bytes at [offset] of the section that starts at [sectionOffset] and is [sectionLength] long. */
     private fun read(
@@ -93,10 +78,8 @@ class PmtilesArchive private constructor(
         length: Int,
         limit: Int,
     ): ByteArray {
-        if (length <= 0 || length > limit || offset < 0 || offset > sectionLength - length) {
-            throw PmtilesFormatException("The pack names $length bytes at $offset, outside its $sectionLength bytes")
-        }
-        return readAt(sectionOffset + offset, length)
+        val absoluteOffset = validatedSectionOffset(sectionOffset, sectionLength, offset, length, limit)
+        return readAt(absoluteOffset, length)
     }
 
     private fun readAt(
@@ -138,7 +121,7 @@ class PmtilesArchive private constructor(
         internal const val MAX_TILE_BYTES = 8 shl 20
 
         /** Leaf directories kept unpacked; one holds the tiles around a place at one zoom. */
-        private const val LEAF_CACHE_SIZE = 16
+        internal const val LEAF_CACHE_SIZE = 16
 
         /**
          * Opens the pack at [path]. Throws [PmtilesFormatException] for a file that is not a PMTiles
@@ -171,7 +154,7 @@ class PmtilesArchive private constructor(
                         header.rootDirectoryLength.toIntOrThrow(),
                         MAX_DIRECTORY_BYTES,
                     )
-                return PmtilesArchive(file, size, header, archive.directoryOf(stored), gunzip)
+                return PmtilesArchive(file, size, header, parseDirectoryBytes(header, stored, gunzip), gunzip)
             } catch (e: Throwable) {
                 file.close()
                 throw e
@@ -214,15 +197,67 @@ class PmtilesArchive private constructor(
             return id
         }
 
-        private fun Long.toIntOrThrow(): Int =
+        internal fun Long.toIntOrThrow(): Int =
             if (this in 0..Int.MAX_VALUE) toInt() else throw PmtilesFormatException("The pack names a part of $this bytes")
     }
+}
+
+internal fun validatedSectionOffset(
+    sectionOffset: Long,
+    sectionLength: Long,
+    offset: Long,
+    length: Int,
+    limit: Int,
+): Long {
+    if (length <= 0 || length > limit || offset < 0 || offset > sectionLength - length) {
+        throw PmtilesFormatException("The pack names $length bytes at $offset, outside its $sectionLength bytes")
+    }
+    return sectionOffset + offset
+}
+
+internal fun unpackPmtilesBytes(
+    stored: ByteArray,
+    limit: Int,
+    gunzip: (bytes: ByteArray, limit: Int) -> ByteArray,
+): ByteArray {
+    val unpacked =
+        try {
+            gunzip(stored, limit)
+        } catch (e: Exception) {
+            throw PmtilesFormatException("A part of the pack could not be unpacked: ${e.message}")
+        }
+    if (unpacked.size > limit) throw PmtilesFormatException("A part of the pack unpacks to more than $limit bytes")
+    return unpacked
+}
+
+internal fun parseDirectoryBytes(
+    header: PmtilesHeader,
+    stored: ByteArray,
+    gunzip: (bytes: ByteArray, limit: Int) -> ByteArray,
+): Directory =
+    parseDirectory(
+        if (header.internalCompression == PmtilesHeader.COMPRESSION_GZIP) {
+            unpackPmtilesBytes(stored, PmtilesArchive.MAX_DIRECTORY_BYTES, gunzip)
+        } else {
+            stored
+        },
+    )
+
+internal fun unpackTileBytes(
+    header: PmtilesHeader,
+    stored: ByteArray,
+    gunzip: (bytes: ByteArray, limit: Int) -> ByteArray,
+): ByteArray {
+    val gzip = header.tileCompression == PmtilesHeader.COMPRESSION_GZIP && stored.isGzip()
+    return if (gzip) unpackPmtilesBytes(stored, PmtilesArchive.MAX_TILE_BYTES, gunzip) else stored
 }
 
 /** A file that is not a pack this reader can read. */
 class PmtilesFormatException(
     message: String,
-) : Exception(message)
+    val sourceUrl: String? = null,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /** The first [PmtilesArchive.HEADER_LENGTH] bytes of a pack: where its parts are and what it holds. */
 data class PmtilesHeader(
@@ -398,7 +433,7 @@ private class Varints(
  * reads from several threads need no lock; two threads that add at once may keep only one of the
  * two, which is then read again when next needed.
  */
-private class LeafCache(
+internal class LeafCache(
     private val capacity: Int,
 ) {
     @Volatile

@@ -68,9 +68,10 @@ internal const val POI_EDIT_TRIES = 3
  * a write the map always refuses would otherwise be tried on every frame.
  */
 internal class PoiEditsOfStyle {
-    private var planned: List<PoiLayerEdit>? = null
+    private var planned: List<PoiLayerSpec>? = null
     private val made = mutableSetOf<String>()
     private val failed = mutableMapOf<String, Int>()
+    private var appliedHideTransit: Boolean? = null
 
     /**
      * Writes ([write]) the edits not yet written whole to the style's [layers] (by id; one the
@@ -78,17 +79,26 @@ internal class PoiEditsOfStyle {
      * that reads every layer; a failing [spec] throws and the next call reads the plan again. A
      * failing [write] throws on the first tries and the next call goes on from that edit; on
      * failure number [POI_EDIT_TRIES], that layer is marked done (left as the last try left it)
-     * and the same call goes on with the layers after it.
+     * and the same call goes on with the layers after it. When [hideTransit] changes on the same
+     * style, layers whose transit filter depends on it are re-applied.
      */
     suspend fun <L> make(
         layers: Map<String, L>,
         spec: suspend (L) -> PoiLayerSpec,
+        hideTransit: Boolean = false,
         write: suspend (L, PoiLayerEdit) -> Unit,
     ) {
+        val specs =
+            planned ?: layers.values.map { spec(it) }.also { planned = it }
+        if (appliedHideTransit != null && appliedHideTransit != hideTransit) {
+            val transitIds = transitAffectedLayerIds(specs)
+            made.removeAll(transitIds)
+            for (id in transitIds) failed.remove(id)
+        }
         val edits =
-            planned ?: layers.values.map { spec(it) }.let { specs ->
-                (poiDensityEdits(specs) + shortbreadPoiEdits(specs)).also { planned = it }
-            }
+            poiDensityEdits(specs, hideTransit = hideTransit) +
+                shortbreadPoiEdits(specs, hideTransit = hideTransit) +
+                transitSymbolHideEdits(specs, hideTransit = hideTransit, alreadyEdited = appliedHideTransit != null)
         for (edit in edits) {
             if (edit.id in made) continue
             val layer = layers[edit.id] ?: continue
@@ -107,30 +117,21 @@ internal class PoiEditsOfStyle {
             }
             made += edit.id
         }
+        appliedHideTransit = hideTransit
     }
 }
 
-/**
- * The edits that draw the base map's ranked points of interest from lower zooms, by zoom bands
- * ([POI_TOP_FROM_ZOOM] to [POI_CLUTTER_FROM_ZOOM]), for each symbol layer of [layers] on OpenMapTiles' `poi` source layer
- * that the style draws from [POI_TOP_FROM_ZOOM] or later and whose filter (an expression) asks for
- * a `rank`: OpenFreeMap Liberty's `poi_r1`, `poi_r7` and `poi_r20`. Its own filter still applies at
- * every zoom; a layer drawn sooner already (Liberty's `poi_transit`), a style with other source
- * layers (VersaTiles' Shortbread `pois`: [shortbreadPoiEdits]) and a layer already edited are left as they are.
- *
- * OpenMapTiles' `poi` layer (OpenFreeMap's tiles) holds every point of interest from zoom 14, each
- * with a `rank`: its place among the points of its cell of the tile (1 the most important:
- * stations, schools, hospitals; then shops, food and drink; unnamed ones and street furniture
- * last). Liberty draws ranks 1-6 from 15, 7-19 from 16 and the rest only from 17: at 16 in
- * Zürich's old town no café or restaurant showed. The style's own layers are kept (their icons,
- * fonts, colours, order) and drawn from [POI_TOP_FROM_ZOOM]; from its own minzoom on a layer draws
- * what it drew there, but [POI_CLUTTER], which waits for [POI_CLUTTER_FROM_ZOOM] at every rank.
- *
- * Collisions pick among the many points then in view: the rank is set as the layer's
- * `symbol-sort-key` (the most important point of a cell placed first), and a name with no room
- * leaves its icon on the map (`text-optional`), as the names of the base map's other layers do.
- */
-fun poiDensityEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
+private fun transitAffectedLayerIds(specs: List<PoiLayerSpec>): Set<String> =
+    (
+        poiDensityEdits(specs, hideTransit = true).map { it.id } +
+            shortbreadPoiEdits(specs, hideTransit = true).map { it.id } +
+            transitSymbolHideEdits(specs, hideTransit = true, alreadyEdited = true).map { it.id }
+    ).toSet()
+
+fun poiDensityEdits(
+    layers: List<PoiLayerSpec>,
+    hideTransit: Boolean = false,
+): List<PoiLayerEdit> =
     layers
         .filter { layer ->
             val filter = layer.filter
@@ -149,7 +150,12 @@ fun poiDensityEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
                     put("text-optional", JsonPrimitive(true))
                     unnamedIconSize(layer.iconSize)?.let { put("icon-size", it) }
                 }
-            PoiLayerEdit(layer.id, POI_TOP_FROM_ZOOM, densityFilter(layer.filter!!, layer.minZoom!!), layout)
+            PoiLayerEdit(
+                layer.id,
+                POI_TOP_FROM_ZOOM,
+                densityFilter(layer.filter!!, layer.minZoom!!, hideTransit = hideTransit),
+                layout,
+            )
         }
 
 /**
@@ -180,21 +186,60 @@ private val notClutter =
  * what 16 shows). Before [ownMinZoom], only the named points of the zoom's band; from it, every
  * point of [own] but [POI_CLUTTER], so none shows later than the style has it but street furniture.
  */
+private val OMT_TRANSIT_CLASSES = listOf("bus", "rail", "railway", "ferry", "ferry_terminal")
+private val OMT_TRANSIT_SUBCLASSES =
+    listOf("bus_stop", "bus_station", "tram_stop", "station", "halt", "subway", "subway_entrance", "ferry_terminal")
+
+/** Excludes OpenMapTiles bus, tram, ferry terminal, and rail station symbols while keeping airports. */
+internal val notTransitBaseOmt: JsonElement =
+    expr(
+        "!",
+        expr(
+            "any",
+            expr("match", expr("get", "class"), JsonArray(OMT_TRANSIT_CLASSES.map(::JsonPrimitive)), true, false),
+            expr("match", expr("get", "subclass"), JsonArray(OMT_TRANSIT_SUBCLASSES.map(::JsonPrimitive)), true, false),
+        ),
+    )
+
+private val SHORTBREAD_TRANSIT_KINDS =
+    listOf("station", "halt", "tram_stop", "bus_stop", "bus_station", "ferry_terminal", "subway", "subway_entrance")
+
+/** Excludes Shortbread bus, tram, ferry terminal, and station symbols while keeping aerodromes/airports. */
+internal val notTransitBaseShortbread: JsonElement =
+    expr(
+        "!",
+        expr(
+            "any",
+            expr("match", expr("get", "kind"), JsonArray(SHORTBREAD_TRANSIT_KINDS.map(::JsonPrimitive)), true, false),
+            expr("match", expr("get", "amenity"), JsonArray(listOf("bus_station", "ferry_terminal").map(::JsonPrimitive)), true, false),
+            expr("match", expr("get", "highway"), JsonArray(listOf("bus_stop").map(::JsonPrimitive)), true, false),
+            expr(
+                "match",
+                expr("get", "railway"),
+                JsonArray(listOf("station", "halt", "tram_stop", "subway_entrance").map(::JsonPrimitive)),
+                true,
+                false,
+            ),
+        ),
+    )
+
 internal fun densityFilter(
     own: JsonElement,
     ownMinZoom: Double,
+    hideTransit: Boolean = false,
 ): JsonElement {
-    val asOwn = expr("all", own, notClutter)
+    val base = if (hideTransit) expr("all", own, notTransitBaseOmt) else own
+    val asOwn = expr("all", base, notClutter)
     return expr(
         "step",
         expr("zoom"),
-        if (ownMinZoom <= POI_TOP_FROM_ZOOM) asOwn else expr("all", own, named, notClutter, expr("<", poiRank, POI_TOP_RANK)),
+        if (ownMinZoom <= POI_TOP_FROM_ZOOM) asOwn else expr("all", base, named, notClutter, expr("<", poiRank, POI_TOP_RANK)),
         POI_NAMED_FROM_ZOOM,
-        if (ownMinZoom <= POI_NAMED_FROM_ZOOM) asOwn else expr("all", own, named, notClutter),
+        if (ownMinZoom <= POI_NAMED_FROM_ZOOM) asOwn else expr("all", base, named, notClutter),
         POI_UNNAMED_FROM_ZOOM,
         asOwn,
         POI_CLUTTER_FROM_ZOOM,
-        own,
+        base,
     )
 }
 
@@ -283,7 +328,10 @@ const val SHORTBREAD_ICON_SIZE_AT_16 = 0.55
  * layer drawn from later than [POI_NAMED_FROM_ZOOM], one whose filter is not an expression that
  * reads the point's tags (an old-style one) and one already edited are left as they are.
  */
-fun shortbreadPoiEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
+fun shortbreadPoiEdits(
+    layers: List<PoiLayerSpec>,
+    hideTransit: Boolean = false,
+): List<PoiLayerEdit> =
     layers
         .filter { layer ->
             val filter = layer.filter
@@ -296,7 +344,7 @@ fun shortbreadPoiEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
                 readsAProperty(filter) &&
                 !isDensityFilter(filter)
         }.map { layer ->
-            val own = layer.filter!!
+            val own = if (hideTransit) expr("all", layer.filter!!, notTransitBaseShortbread) else layer.filter!!
             PoiLayerEdit(
                 id = layer.id,
                 minZoom = POI_NAMED_FROM_ZOOM,
@@ -329,6 +377,42 @@ fun shortbreadPoiEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
                 paint = mapOf("icon-opacity" to JsonPrimitive(1), "text-opacity" to JsonPrimitive(1)),
             )
         }
+
+internal const val SHORTBREAD_PUBLIC_TRANSPORT_LAYER = "public_transport"
+
+/**
+ * Hides (or restores) base-style dedicated transit symbol layers (`poi_transit` on OpenMapTiles,
+ * `public_transport` stop layers on Shortbread) when the vector Transit layer draws its own stops.
+ */
+fun transitSymbolHideEdits(
+    layers: List<PoiLayerSpec>,
+    hideTransit: Boolean,
+    alreadyEdited: Boolean = false,
+): List<PoiLayerEdit> {
+    if (!hideTransit && !alreadyEdited) return emptyList()
+    return layers.mapNotNull { layer ->
+        if (layer.type != "symbol" || isAppLayer(layer.id) || layer.id.startsWith(TRANSIT_VECTOR_PREFIX)) {
+            return@mapNotNull null
+        }
+        val filter = layer.filter as? JsonArray ?: return@mapNotNull null
+        val exclusion =
+            when {
+                layer.sourceLayer == OMT_POI_LAYER &&
+                    (layer.minZoom ?: 0.0) < POI_TOP_FROM_ZOOM &&
+                    !asksForRank(filter) -> notTransitBaseOmt
+
+                layer.sourceLayer == SHORTBREAD_PUBLIC_TRANSPORT_LAYER -> notTransitBaseShortbread
+
+                else -> null
+            } ?: return@mapNotNull null
+        PoiLayerEdit(
+            id = layer.id,
+            minZoom = layer.minZoom ?: 0.0,
+            filter = if (hideTransit) expr("all", filter, exclusion) else filter,
+            layout = emptyMap(),
+        )
+    }
+}
 
 /**
  * The ids of the layers the app adds on the base map's points of interest (the highlights of Pubky

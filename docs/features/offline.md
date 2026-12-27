@@ -182,8 +182,8 @@ region's name ("Download Zürich", "Pause the download of Zürich").
 - The list is taken only when it is signed with the app's key (the update feed's key) and names its
   type; a list older than the one kept is not taken. **Try again** fetches it when it could not be.
 - A region is the files the list names for it: its map, its search file where the list has one
-  (the builds from December 2026 on), its Overture places file where the list has one, and its land
-  cover where the list has one. A region downloaded from an earlier list gets its search and
+  (the builds from December 2026 on), its Overture places file where the list has one, its land
+  cover where the list has one, and its passenger transit layer where the list has one. A region downloaded from an earlier list gets its search and
   Overture files as an update.
   The first region also brings the map of the whole world at zoom 0 to 6 (34 MB), which draws
   around the regions; the world's land cover is not downloaded.
@@ -466,10 +466,12 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
   with them with the app closed.
 - `offline/regions/RegionRows.kt`, `offline/regions/RegionViews.kt`, `offline/OfflineMapsScreen.kt`
   (`RegionPageScreen`): the page, the region pages and the rows.
-- `offline/regions/PmtilesArchive.kt`, `offline/LocalMapFiles.kt`: reading a region pack and
-  answering the map from files on the phone; `offline/regions/RegionMapFiles.kt`: the regions'
-  style, sprite, glyphs (`androidApp/src/main/assets/regions/`, written by
-  `scripts/regions/regions_style.py`) and tiles.
+- `offline/regions/PmtilesArchive.kt`, `offline/regions/RemotePmtilesArchive.kt`,
+  `offline/LocalMapFiles.kt`: reading a region pack (`openmaptiles`, `landcover`, and `transit`)
+  from the phone and streaming remote `.transit.pmtiles` via HTTP `Range` requests online;
+  `offline/regions/RegionMapFiles.kt`: the regions' style, sprite, glyphs
+  (`androidApp/src/main/assets/regions/`, written by `scripts/regions/regions_style.py`), tiles,
+  and transit vector routing.
 - `net/OfflineMode.kt`: Offline mode and the gate of the services' clients.
 - `offline/regions/RegionBoundaries.kt`, `offline/regions/RegionNotice.kt`, `map/MapRegions.kt`:
   the region around a point, the notice on the map, the offline sheet and switch.

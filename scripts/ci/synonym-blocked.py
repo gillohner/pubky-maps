@@ -25,7 +25,9 @@ boot), then:
   app's process for that job (OutboxJobService). The homeserver stays unreachable, so no run can
   send: the app is closed again and its process killed during a run, and Android starts the app
   once more and runs the job: at once (Android restarts the crashed job service itself, on some
-  runs) or for the run's guard job, which schedules the outbox job anew (on the others).
+  runs) or for the run's guard job, which schedules the outbox job anew (on the others). That run
+  then ends on its own with `jobFinished(reschedule=true)` while the app stays closed, and Android
+  starts the closed app again on time after its backoff.
 
 - (`openfreemap` case, with `DNS_DIR` or `RUNNER_TEMP` set) after the checks above, clears app data, blocks both map
   style hosts (`tiles.openfreemap.org` and `tiles.versatiles.org`) as well, confirms "The map could
@@ -482,14 +484,7 @@ def outbox_wakes_the_closed_app(dev):
     (dev.out / "standby-bucket.txt").write_text(dev.shell(f"am get-standby-bucket {PKG}") + "\n")
     if not after:
         dev.fail("with the network back, the closed app was not started for its waiting write (jobs-after.txt)")
-    # ActivityManager names why it started the process: "Start proc <pid>:<pkg>/... for service {<job
-    # service>}", and the events log "am_proc_start: [<user>,<pid>,<uid>,<pkg>,service,{<job service>}]".
-    log_lines = dev.adb("logcat", "-d", "-b", "all", check=False, timeout=120).splitlines()
-    reasons = [line for line in log_lines
-               if JOB_SERVICE in line and (f"Start proc {after}:" in line or f",{after}," in line)]
-    (dev.out / "outbox-start.txt").write_text("\n".join(reasons) + "\n")
-    if not reasons:
-        dev.fail(f"process {after} was not started for the outbox job (outbox-start.txt, logcat.txt)")
+    verify_outbox_proc_start(dev, after, "outbox-start.txt")
     if len(STARTED.findall(jobs)) <= starts_before:
         dev.fail(f"no new run of the outbox job after the network came back ({starts_before} before; jobs-after.txt)")
     log(f"with the network back, Android started the closed app (pid {before} -> {after}) for its outbox job")
@@ -498,6 +493,7 @@ def outbox_wakes_the_closed_app(dev):
         dev.fail("the map screen did not appear after the outbox job ran")
     dev.check_alive("map after the outbox job")
     outbox_retries_the_closed_app(dev)
+    outbox_backoff_reruns_the_closed_app(dev)
 
 
 def seconds(age):
@@ -507,17 +503,114 @@ def seconds(age):
             + parts.get("ms", 0) / 1000)
 
 
+def job_events(jobs, job_id=1):
+    """Chronological `(kind, rest, age_s)` history entries of `OutboxJobService` job `job_id`."""
+    return [(m.group("kind"), m.group("rest").strip(), seconds(m.group("age")))
+            for m in HISTORY.finditer(jobs) if m.group("id") == str(job_id)]
+
+
 def history(jobs, kind, job_id=1):
     """How long ago (s) each START or STOP of the outbox job (or its guard, job 2) in the job history was."""
-    return [(m.group("rest"), seconds(m.group("age"))) for m in HISTORY.finditer(jobs)
-            if m.group("kind") == kind and m.group("id") == str(job_id)]
+    return [(rest, age) for event_kind, rest, age in job_events(jobs, job_id) if event_kind == kind]
+
+
+def job_block(jobs, job_id):
+    """The registered `JOB #.../<job_id>` block from `dumpsys jobscheduler`, or None when absent."""
+    match = re.search(rf"^\s*JOB #u\d+a\d+/{job_id}: .*?(?=^\s*JOB #|^\S|\Z)", jobs, re.M | re.S)
+    return match.group(0) if match else None
 
 
 def enqueued(jobs, job_id):
     """How long ago (s) the registered job `job_id` was scheduled, None when it is not registered."""
-    block = re.search(rf"^\s*JOB #u\d+a\d+/{job_id}: .*?(?=^\s*JOB #|^\S|\Z)", jobs, re.M | re.S)
-    age = block and re.search(r"Enqueue time: -(\S+)", block.group(0))
+    block = job_block(jobs, job_id)
+    age = block and re.search(r"Enqueue time: -(\S+)", block)
     return seconds(age.group(1)) if age else None
+
+
+def backoff_earliest_s(jobs, job_id=1):
+    """Signed seconds until `Run time: earliest=...` of registered job `job_id`, or None when none/absent."""
+    block = job_block(jobs, job_id)
+    if not block:
+        return None
+    match = re.search(r"Run time: earliest=([+-][^,\s]+|none)", block)
+    if not match or match.group(1) == "none":
+        return None
+    raw = match.group(1)
+    value = seconds(raw[1:])
+    return value if raw.startswith("+") else -value
+
+
+def backoff_ready_after_finished(jobs):
+    """`(stop_age_s, earliest_s)` once job 1's latest history entry is `STOP ... app called jobFinished`
+    and its registered job holds a backoff `earliest`; None otherwise."""
+    events = job_events(jobs, 1)
+    if not events:
+        return None
+    kind, rest, stop_age = events[-1]
+    if kind != "STOP" or rest != "app called jobFinished":
+        return None
+    earliest = backoff_earliest_s(jobs, 1)
+    return (stop_age, earliest) if earliest is not None else None
+
+
+def backoff_started_after_finished(jobs):
+    """Ages (s) of job 1 `START` entries recorded after its latest `STOP ... app called jobFinished`."""
+    events = job_events(jobs, 1)
+    last_finished = max((i for i, (kind, rest, _) in enumerate(events)
+                         if kind == "STOP" and rest == "app called jobFinished"), default=-1)
+    if last_finished < 0:
+        return []
+    return [age for kind, _, age in events[last_finished + 1:] if kind == "START"]
+
+
+def backoff_wait_limit(earliest_s):
+    """Maximum seconds after `jobFinished` to wait for the backoff rerun: `earliest` plus room for
+    Android 15 `TimeController` (`AlarmManager.WINDOW_HEURISTIC` ~0.75 * delay and 30 s coalescing)."""
+    delay = max(earliest_s, 0.0)
+    return delay + max(60.0, 0.75 * delay + 30.0)
+
+
+def verify_outbox_proc_start(dev, pid, out_name):
+    """Checks ActivityManager/events logcat for `pid` starting for `OutboxJobService` and writes `out_name`."""
+    log_lines = dev.adb("logcat", "-d", "-b", "all", check=False, timeout=120).splitlines()
+    reasons = [line for line in log_lines
+               if JOB_SERVICE in line and (f"Start proc {pid}:" in line or f",{pid}," in line)]
+    (dev.out / out_name).write_text("\n".join(reasons) + "\n")
+    if not reasons:
+        dev.fail(f"process {pid} was not started for the outbox job ({out_name}, logcat.txt)")
+
+
+def kill_in_background(dev, log_name, require_running=True, now=time.time, sleep=time.sleep):
+    """Moves the app off-screen if resumed, kills its process, and checks ActivityManager saw a background death.
+
+    Returns the killed pid ("" when none ran) and the time right before the kill was sent: Android can start the
+    job again a few ms after the process died, long before this function is done, and that start counts."""
+    if PKG in dev.shell("dumpsys activity activities | grep -i resumedactivity"):
+        dev.shell("input keyevent KEYCODE_HOME")
+        deadline = now() + 15
+        while now() < deadline and PKG in dev.shell("dumpsys activity activities | grep -i resumedactivity"):
+            sleep(1)
+        sleep(2)
+    before = app_pid(dev)
+    if not before:
+        if require_running:
+            dev.fail("the app's process is not running before it is killed again")
+        return "", now()
+    killed = now()
+    dev.shell(f"run-as {PKG} kill {before}")
+    deadline = killed + 20
+    while now() < deadline and app_pid(dev) == before:
+        sleep(1)
+    if app_pid(dev) == before:
+        dev.fail(f"the app's process {before} did not end")
+    # ActivityManager names the state the process died in: "Process <pkg> (pid <pid>) has died: prcl TRNB".
+    died_as = [line for line in dev.adb("logcat", "-d", "-b", "all", "-s", "ActivityManager:I", check=False,
+                                        timeout=120).splitlines()
+               if f"Process {PKG} (pid {before}) has died" in line]
+    (dev.out / log_name).write_text("\n".join(died_as) + "\n")
+    if not died_as or " TOP" in died_as[-1]:
+        dev.fail(f"the app was not killed in the background ({log_name}: {died_as[-1:]})")
+    return before, killed
 
 
 def died_since(jobs, since_kill):
@@ -576,28 +669,7 @@ def outbox_retries_the_closed_app(dev):
         dev.fail("the outbox job is not an expedited one (jobs-retry-before.txt)")
     # Off the screen first: a process that dies on top makes JobScheduler look at the app's jobs again
     # (its state changes), one that dies in the background, as Android kills it, does not.
-    dev.shell("input keyevent KEYCODE_HOME")
-    deadline = time.time() + 15
-    while time.time() < deadline and PKG in dev.shell("dumpsys activity activities | grep -i resumedactivity"):
-        time.sleep(1)
-    time.sleep(2)
-    before = app_pid(dev)
-    if not before:
-        dev.fail("the app's process is not running before it is killed again")
-    dev.shell(f"run-as {PKG} kill {before}")
-    killed = time.time()
-    deadline = killed + 20
-    while time.time() < deadline and app_pid(dev) == before:
-        time.sleep(1)
-    if app_pid(dev) == before:
-        dev.fail(f"the app's process {before} did not end")
-    # ActivityManager names the state the process died in: "Process <pkg> (pid <pid>) has died: prcl TRNB".
-    died_as = [line for line in dev.adb("logcat", "-d", "-b", "all", "-s", "ActivityManager:I", check=False,
-                                        timeout=120).splitlines()
-               if f"Process {PKG} (pid {before}) has died" in line]
-    (dev.out / "outbox-killed.txt").write_text("\n".join(died_as) + "\n")
-    if not died_as or " TOP" in died_as[-1]:
-        dev.fail(f"the app was not killed in the background (outbox-killed.txt: {died_as[-1:]})")
+    before, killed = kill_in_background(dev, "outbox-killed.txt")
     log("the app is closed during a run of its outbox job, while its write still cannot be sent")
     # Android starts the app again and runs the job: at once, when it restarts the crashed service itself,
     # or for the run's guard job (after 90 s), which schedules the outbox job anew (rerun_after_kill). The
@@ -632,18 +704,73 @@ def outbox_retries_the_closed_app(dev):
     if not how:
         dev.fail("the outbox job ran again after the kill, but no dump showed the guard job run or a guard "
                  "scheduled after the latest start (jobs-retry-*.txt)")
-    log_lines = dev.adb("logcat", "-d", "-b", "all", check=False, timeout=120).splitlines()
-    reasons = [line for line in log_lines
-               if JOB_SERVICE in line and (f"Start proc {after}:" in line or f",{after}," in line)]
-    (dev.out / "outbox-retry.txt").write_text("\n".join(reasons) + "\n")
-    if not reasons:
-        dev.fail(f"process {after} was not started for the outbox job (outbox-retry.txt, logcat.txt)")
+    verify_outbox_proc_start(dev, after, "outbox-retry.txt")
     if not REGISTERED.search(jobs):
         dev.fail("the outbox job is gone while the write still waits (jobs-retry-after.txt)")
     by = ("for the run's guard job, which scheduled the outbox job anew" if how == "guard"
           else "itself, restarting the crashed job service")
     log(f"Android started the killed app again (pid {before} -> {after}) {by}; the outbox job ran again "
         f"about {since_kill - max(restarted):.0f} s after the kill")
+
+
+def outbox_backoff_reruns_the_closed_app(dev, now=time.monotonic, sleep=time.sleep):
+    """After a run ends with `jobFinished(reschedule=true)`, Android runs the backoff rerun on time.
+
+    Never polls `dumpsys jobscheduler` past `Run time: earliest`: on Android 15 `dumpLocked` calls
+    `TimeController.evaluateStateLocked`, which satisfies `TIMING_DELAY` and removes the job from
+    `mTrackedJobs` without notifying `JobSchedulerService`, causing the delay alarm to miss the job
+    and stall it indefinitely (`Ready: true`, `!pending=true`). Instead we wait out the 60 s run,
+    read `earliest` while it is still > 5 s away, close the app, poll `pidof` only, and inspect
+    `dumpsys jobscheduler` once after the restart (or deadline)."""
+    jobs = dev.shell(f"dumpsys jobscheduler {PKG}", timeout=60)
+    dumped_at = now()
+    ready = backoff_ready_after_finished(jobs)
+    if ready is None:
+        starts = [age for _, age in history(jobs, "START")]
+        start_age = min(starts) if starts else 0.0
+        if start_age < 58.0:
+            sleep(58.0 - start_age)
+        deadline = now() + 45.0
+        while now() < deadline:
+            jobs = dev.shell(f"dumpsys jobscheduler {PKG}", timeout=60)
+            dumped_at = now()
+            ready = backoff_ready_after_finished(jobs)
+            if ready is not None:
+                break
+            sleep(2)
+    (dev.out / "jobs-backoff-before.txt").write_text(jobs)
+    if ready is None:
+        dev.fail("the outbox job run did not finish with jobFinished(reschedule=true) (jobs-backoff-before.txt)")
+    stop_age, earliest_s = ready
+    if earliest_s <= 5.0:
+        dev.fail(f"the post-jobFinished dump ran too close to or past Run time: earliest ({earliest_s:.1f} s); "
+                 "dumpsys would trigger Android 15 TimeController.evaluateStateLocked (jobs-backoff-before.txt)")
+    before, _ = kill_in_background(dev, "outbox-backoff-killed.txt", require_running=False, now=now, sleep=sleep)
+    finished_at = dumped_at - stop_age
+    delay_after_finished = stop_age + earliest_s
+    limit_s = backoff_wait_limit(delay_after_finished)
+    deadline = finished_at + limit_s
+    after = ""
+    while now() < deadline:
+        after = app_pid(dev)
+        if after and after != before:
+            break
+        sleep(2)
+    jobs = dev.shell(f"dumpsys jobscheduler {PKG}", timeout=60)
+    (dev.out / "jobs-backoff-after.txt").write_text(jobs)
+    if not after or (before and after == before):
+        dev.fail(f"the closed app was not started again within {limit_s:.0f} s after jobFinished "
+                 f"(earliest +{delay_after_finished:.1f} s; jobs-backoff-after.txt)")
+    restarts = backoff_started_after_finished(jobs)
+    if not restarts:
+        dev.fail("the app started after backoff, but dumpsys jobscheduler shows no START of OutboxJobService "
+                 "after app called jobFinished (jobs-backoff-after.txt)")
+    verify_outbox_proc_start(dev, after, "outbox-backoff.txt")
+    if not REGISTERED.search(jobs):
+        dev.fail("the outbox job is gone while the write still waits (jobs-backoff-after.txt)")
+    since_finished = now() - finished_at
+    log(f"after jobFinished(reschedule=true), Android started the closed app again (pid {before or 'closed'} -> "
+        f"{after}) ~{since_finished:.0f} s later (earliest +{delay_after_finished:.1f} s)")
 
 
 if __name__ == "__main__":

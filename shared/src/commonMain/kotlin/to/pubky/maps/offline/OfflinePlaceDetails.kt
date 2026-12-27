@@ -62,6 +62,7 @@ import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.UnmappedRegionException
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.readSearchTextOrThrow
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
@@ -564,8 +565,8 @@ class SqlOfflineDetails(
         val candidates = ArrayList<Pair<TimedMotorhome, to.pubky.maps.place.MotorhomePlace>>()
         for (row in queries.motorhomePlacesInBox(expanded.south, expanded.north, expanded.west, expanded.east).executeAsList()) {
             val type = OsmType.entries.firstOrNull { it.name == row.osm_type } ?: continue
+            if (row.osm_id <= 0L) continue
             val osm = OsmId(type, row.osm_id)
-            if (!seen.add(osm)) continue
             val place =
                 motorhomePlaceFromFacts(
                     osm = osm,
@@ -576,6 +577,7 @@ class SqlOfflineDetails(
                     tagValue = row.tag_value,
                     factsJson = row.facts,
                 ) ?: continue
+            if (!seen.add(osm)) continue
             candidates += TimedMotorhome(osm, place, row.fetched_at) to place
         }
         return filterTimedMotorhomes(candidates, box)
@@ -589,6 +591,8 @@ class SqlOfflineDetails(
         val found = ArrayList<T>()
         for (row in queries.detailsInBox(box.south, box.north, box.west, box.east).executeAsList()) {
             val type = OsmType.entries.firstOrNull { it.name == row.osm_type } ?: continue
+            if (row.osm_id <= 0L) continue
+            geoPointOrNull(row.lat, row.lon) ?: continue
             val osm = OsmId(type, row.osm_id)
             // Rows come newest fetch first: keep the newest area's decision even if it dropped the tag.
             if (!seen.add(osm)) continue

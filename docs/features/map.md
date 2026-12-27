@@ -266,7 +266,8 @@ sheet:
 2. **On the map**: one toggle per layer, four to a row on a phone (fewer on a narrow phone or at a
    large font, each row filled edge to edge).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
-   **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes), and
+   **Transit** (trains, subways, light rail, trams, buses and ferries with tappable lines and
+   stops), **Cycling** (signed cycle routes), and
    **Hiking** (signed hiking trails and mountain trail difficulty from `sac_scale` at zoom 14+) are
    off until you turn them on.
 3. **Highlight places**: **Bitcoin** (places that take bitcoin), **Vegan**, **Wheelchair access**,
@@ -283,7 +284,7 @@ sheet:
 | Satellite | National and regional aerial orthophotos inside their coverage boxes (from zoom 12, or 14 in Veneto and 16 in Hesse; to zoom 20 in Switzerland, Flanders, Veneto, Lombardy, Gothenburg, ACT Canberra, New South Wales, Queensland, Melbourne, Toronto, São Paulo, Rio de Janeiro and Curitiba; 19 in France, all 16 German states, Austria, the Netherlands, Spain, Poland, South Tyrol, Stockholm and Tasmania; 18 in Japan and Finland; 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, Flanders, all 16 German states, Veneto, South Tyrol, Lombardy, Finland (MML), Stockholm, Gothenburg, basemap.at, swisstopo, PDOK, PNOA, Poland (GUGiK), Japan (GSI), ACT Canberra, New South Wales, Queensland, Melbourne, Tasmania, Toronto, São Paulo, Rio de Janeiro, Curitiba, USGS, then Sentinel-2 cloudless 2016 by EOX |
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
-| Transit | Tiles at 90 % opacity, to zoom 19 | Transit layer: OpenRailwayMap |
+| Transit | Vector lines by mode/OSM `colour` (ferries dashed, buses/trolleybuses from zoom 13; dark colours lifted on dark and Satellite maps), upright `ref` corridor labels (ferries show their name or nothing), stop symbols and names from base-map zooms (`z13` stations, `z14` trams/hubs, `z15` buses) replacing base map transit icons while keeping Pubky teal rings, tappable stops opening their canonical OpenStreetMap element with Departures, and tappable lines opening route stops & single-chip corridor switcher (OpenRailwayMap raster fallback outside published region polygons) | Downloaded region packs, Offline regions list (streamed via HTTP Range), or Transit layer: OpenRailwayMap |
 | Cycling | Tiles at 90 % opacity, to zoom 18 | Cycling layer: Waymarked Trails |
 | Hiking | Tiles at 90 % opacity to zoom 18, plus yellow (T0–T1), red (T2–T3) and blue (T4–T6) `sac_scale` trail lines from zoom 14 ([below](#hiking)) | Hiking layer: Waymarked Trails, and Place details and map layers: Overpass online |
 | Bitcoin | Small amber dots below zoom 16 (from zoom 14 for kept regions and areas, plus cluster dots to zoom 14), amber badges from zoom 16 ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
@@ -305,12 +306,13 @@ sheet:
   away, or when the app starts again. While the map settles, the panel tile and chip keep what
   they showed instead of flashing "Loading".
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
-  servers](settings-and-servers.md)); Terrain, Transit, Cycling, Hiking (including its `sac_scale`
+  servers](settings-and-servers.md)); Terrain, Transit (raster fallback), Cycling, Hiking (including its `sac_scale`
   trail lines) and Street view all draw above every fill, building, road and bridge of the base map
   (and Transit, Cycling, Hiking and Street view over Satellite too) and under the street and
   place names after them (labels a dark style puts lower, such as water names, stay readable
   through them, and thin border lines that follow street names may cross over an overlay), in both
-  light and dark themes. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
+  light and dark themes. Vector **Transit** stops anchor below street names and lines adjust stroke
+  colours and dark/light casings for readability over light, dark and Satellite maps. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
   Wheelchair access, Vegan and Motorhomes from Overpass online or from your regions and areas offline (below),
   Hiking's `sac_scale` trail lines from Overpass online from zoom 14, and Foraging from Open-Meteo
   online from zoom 10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows
@@ -331,7 +333,7 @@ sheet:
   a BTC Map list on the phone it keeps drawing that one, and with kept OpenStreetMap places in
   view it still draws those while reporting that BTC Map could not be reached.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
-  Street view, Transit, Cycling, Hiking, Foraging) is greyed out, asks nothing and
+  Street view, Cycling, Hiking, Foraging) is greyed out, asks nothing and
   is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
@@ -667,6 +669,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapTap.kt`: which place a tap opens.
 - `map/MapLayers.kt`, `map/MapLayerStatus.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, per-layer active status and map notice messages, style list fallback,
   the list tried again by itself.
+- `map/TransitVectorLayer.kt`, `map/TransitVectorRouteSheet.kt`: passenger vector transit layer (`transit_routes`, `transit_stops`), tap handling and route/corridor sheet.
 - `config/ServerConfig.kt`, `config/ServerDefaults.kt`, `config/SatelliteImagery.kt`, `map/SatelliteOverlay.kt`, `map/LayerTilesOnMap.kt`: per-server raster tile size/zoom/coverage specs (`RasterTileSpec`), Satellite aerial layers and the hybrid overlay built from the loaded style's layers.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 - `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.

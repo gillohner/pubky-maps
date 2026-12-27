@@ -575,6 +575,49 @@ class PoiDensityTest {
         assertEquals(1, poiDensityEdits(listOf(ranked.copy(id = "poi_r1"))).size)
     }
 
+    @Test
+    fun hidingBaseTransitSymbolsSuppressesBusTramAndStationAndRestoresWhenOff() =
+        runTest {
+            val layers = liberty.associate { it.id to FakeLayer(it) }
+            val plan = PoiEditsOfStyle()
+            plan.make(layers, spec = { it.spec }, hideTransit = true) { layer, edit ->
+                write(layer, edit)
+            }
+            val busStop = poi("bus", 2, name = "Löwenplatz", subclass = "bus_stop")
+            val station = poi("railway", 3, name = "Luzern", subclass = "station")
+            val airport = poi("airport", 1, name = "Zürich Airport", subclass = "aerodrome")
+            val cafe = poi("cafe", 20, name = "Cafe", subclass = "cafe")
+
+            fun visibleOnLiberty(feature: Map<String, JsonElement>): Boolean =
+                layers.values.any { layer ->
+                    layer.spec.sourceLayer == "poi" &&
+                        layer.spec.type == "symbol" &&
+                        16 >= (layer.spec.minZoom ?: 0.0) &&
+                        truthy(eval(layer.spec.filter!!, feature, 16, "Point"))
+                }
+
+            assertTrue(!visibleOnLiberty(busStop), "bus stop should be hidden while vector Transit draws")
+            assertTrue(!visibleOnLiberty(station), "station should be hidden while vector Transit draws")
+            assertTrue(visibleOnLiberty(airport), "airport must stay visible")
+            assertTrue(visibleOnLiberty(cafe), "non-transit POI must stay visible")
+
+            // Toggling vector Transit off restores all base transit symbols.
+            plan.make(layers, spec = { it.spec }, hideTransit = false) { layer, edit ->
+                write(layer, edit)
+            }
+            assertTrue(visibleOnLiberty(busStop), "bus stop must restore when Transit hides")
+            assertTrue(visibleOnLiberty(station), "station must restore when Transit hides")
+
+            // Shortbread public_transport & pois: hides bus/tram/station, keeps aerodrome.
+            val sbBus = mapOf("kind" to JsonPrimitive("bus_stop"), "name" to JsonPrimitive("B"))
+            val sbStation = mapOf("kind" to JsonPrimitive("station"), "name" to JsonPrimitive("S"))
+            val sbAero = mapOf("kind" to JsonPrimitive("aerodrome"), "iata" to JsonPrimitive("ZRH"), "name" to JsonPrimitive("ZRH"))
+            val sbHidden = transitSymbolHideEdits(colorful, hideTransit = true).associateBy { it.id }
+            assertTrue(!truthy(eval(sbHidden.getValue("symbol-transit-bus").filter, sbBus, 16, "Point")))
+            assertTrue(!truthy(eval(notTransitBaseShortbread, sbStation, 14, "Point")))
+            assertTrue(truthy(eval(notTransitBaseShortbread, sbAero, 14, "Point")))
+        }
+
     /** The same as Liberty's own layers draw it. */
     private fun firstZoomBefore(feature: Map<String, JsonElement>): Int? =
         (14..22).firstOrNull { zoom ->

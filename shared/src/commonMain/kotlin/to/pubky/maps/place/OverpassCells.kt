@@ -25,6 +25,7 @@ import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.UnmappedRegionException
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.readSearchTextOrThrow
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -426,7 +427,11 @@ internal class OverpassCellLayer<P : Any>(
                             }
                         }
                     if (!shown || offlineToken != token) return@launch
-                    offlineInView = loaded.groupBy { gridCellOf(latOf(it), lonOf(it), cellStep) }.filterKeys { it in cells }
+                    offlineInView =
+                        loaded
+                            .filter { geoPointOrNull(latOf(it), lonOf(it)) != null }
+                            .groupBy { gridCellOf(latOf(it), lonOf(it), cellStep) }
+                            .filterKeys { it in cells }
                 } finally {
                     if (offlineToken == token) {
                         readingOffline = false

@@ -1056,4 +1056,22 @@ class WheelchairPlacesTest {
     ) : Clock {
         override fun now(): Instant = at
     }
+
+    @Test
+    fun corruptCoordinatesInToPlaceRefAndOfflineCellGroupingDoNotCrashOrPoisonCellZero() =
+        runTest {
+            assertNull(WheelchairPlace(OsmId(OsmType.Node, 1), 95.0, 8.5, "Bad", Wheelchair.Yes).toPlaceRef().point)
+            assertNull(ForagingForest(OsmId(OsmType.Way, 1), Double.NaN, 8.5, "Bad", ForestType.Mixed).toPlaceRef().point)
+
+            val badOffline = WheelchairPlace(OsmId(OsmType.Node, 1), Double.NaN, 8.5, "NaN Place", Wheelchair.Yes)
+            val nullIsland = GridCell(0, 0)
+            val run =
+                LayerRun(
+                    this,
+                    offline = KeptWheelchairPlaces { listOf(badOffline) },
+                )
+            run.layer.onCameraIdle(nullIsland.box, zoom = 16.0, servers = listOf(server), online = false)
+            runCurrent()
+            assertEquals(emptyList(), run.layer.state.value.places)
+        }
 }

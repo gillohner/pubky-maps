@@ -26,6 +26,7 @@ import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.getSearchText
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -51,7 +52,8 @@ data class BitcoinPlace(
     /** The place page of the place: its OpenStreetMap element, as a point of interest tapped on the map. */
     fun toPlaceRef(): PlaceRef? {
         val element = osmId ?: return null
-        return PlaceRef(uri = element.url, name = name, point = GeoPoint(lat, lon), osm = element, source = PlaceSource.Map)
+        val point = geoPointOrNull(lat, lon) ?: return null
+        return PlaceRef(uri = element.url, name = name, point = point, osm = element, source = PlaceSource.Map)
     }
 }
 
@@ -351,7 +353,11 @@ class BitcoinLayer(
                 refreshViewMatch()
                 publishState()
                 val onPhone = kept
-                val due = onPhone == null || clock.now() - Instant.fromEpochMilliseconds(onPhone.fetchedAt) >= refreshEvery
+                val nowInstant = clock.now()
+                val due =
+                    onPhone == null ||
+                        onPhone.fetchedAt > nowInstant.toEpochMilliseconds() ||
+                        nowInstant - Instant.fromEpochMilliseconds(onPhone.fetchedAt) >= refreshEvery
                 if (!due) {
                     recoverOutage()
                     return@launch
@@ -558,8 +564,13 @@ class BitcoinLayer(
             } catch (e: Exception) {
                 null
             } ?: return null
-        // An unreadable copy is fetched again.
-        return withContext(work) { runCatching { BtcMapJson.decodeFromString<KeptBitcoinPlaces>(text) }.getOrNull() }
+        // An unreadable copy (or corrupt epoch/coordinates) is filtered or fetched again.
+        return withContext(work) {
+            val decoded = runCatching { BtcMapJson.decodeFromString<KeptBitcoinPlaces>(text) }.getOrNull() ?: return@withContext null
+            if (decoded.fetchedAt !in 0L..MAX_BTC_MAP_EPOCH_MS) return@withContext null
+            val validPlaces = decoded.places.filter { geoPointOrNull(it.lat, it.lon) != null && it.osmId != null }
+            decoded.copy(places = validPlaces)
+        }
     }
 
     private suspend fun writeKept(copy: KeptBitcoinPlaces) {
@@ -586,14 +597,18 @@ internal fun computeBitcoinViewMatch(
     places: List<BitcoinPlace>,
     osmPlaces: List<BitcoinPlace>,
 ): Pair<Boolean, GeoPoint?> {
-    val visibleBtc = places.any { view.contains(it.lat, it.lon) }
-    val visibleOsm = zoom reaches BitcoinLayer.MIN_OSM_ZOOM && osmPlaces.any { view.contains(it.lat, it.lon) }
+    val visibleBtc = places.any { geoPointOrNull(it.lat, it.lon)?.let(view::contains) == true }
+    val visibleOsm =
+        zoom reaches BitcoinLayer.MIN_OSM_ZOOM &&
+            osmPlaces.any { geoPointOrNull(it.lat, it.lon)?.let(view::contains) == true }
     if (visibleBtc || visibleOsm) return true to null
     val candidates = if (zoom reaches BitcoinLayer.MIN_OSM_ZOOM) places + osmPlaces else places
     if (candidates.isEmpty()) return false to null
-    val center = view.center
+    val center = view.centerOrNull() ?: return false to null
     val nearest =
-        candidates.minByOrNull { distanceMeters(center, GeoPoint(it.lat, it.lon)) }?.let { GeoPoint(it.lat, it.lon) }
+        candidates
+            .mapNotNull { candidate -> geoPointOrNull(candidate.lat, candidate.lon) }
+            .minByOrNull { distanceMeters(center, it) }
     return false to nearest
 }
 
@@ -628,3 +643,5 @@ private const val WHOLE_SET_TIMEOUT_MS = 180_000L
 private const val CHANGES_TIMEOUT_MS = 60_000L
 
 private val BtcMapJson = Json { ignoreUnknownKeys = true }
+
+private const val MAX_BTC_MAP_EPOCH_MS = 253_402_300_799_999L

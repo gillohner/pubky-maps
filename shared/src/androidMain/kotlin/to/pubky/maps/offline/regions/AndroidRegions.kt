@@ -15,8 +15,12 @@ import okio.Path
 import okio.Path.Companion.toOkioPath
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.net.NetworkKind
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.net.PhoneConnection
 import to.pubky.maps.offline.inflateZlibOrGzip
+import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.status.ServicePart
 import to.pubky.maps.update.SignatureVerifier
 import java.io.File
 
@@ -40,6 +44,7 @@ fun androidRegions(
     trustedKeys: () -> List<ByteArray>,
     verifier: SignatureVerifier,
     allowLocalHttp: Boolean = false,
+    health: ServiceHealth? = null,
 ): Regions {
     val internal = { File(context.noBackupFilesDir, "regions").toOkioPath() }
     val removable = { removableFolder(context) }
@@ -75,6 +80,7 @@ fun androidRegions(
         )
     // Made below; the map files read its boundaries once they are there.
     var regions: Regions? = null
+    val rangeFetch = HttpRegionRangeFetch { client }
     val mapFiles =
         RegionMapFiles(
             phone = downloads.state,
@@ -82,7 +88,22 @@ fun androidRegions(
             asset = { path -> runCatching { context.assets.open("regions/$path").use { it.readBytes() } }.getOrNull() },
             open = { path -> PmtilesArchive.open(FileSystem.SYSTEM, path, ::inflateZlibOrGzip) },
             boundaries = { regions?.boundaries?.value },
+            catalog = catalog.state,
+            canFetchOnline = { network.value != NetworkKind.None && !OfflineMode.on },
+            fetchRemoteRange = { file, offset, length -> rangeFetch.readRange(file, mirrors.value, offset, length) },
+            fetchRemoteRangeWithSource = { file, offset, length -> rangeFetch.readRangeWithSource(file, mirrors.value, offset, length) },
+            inflate = ::inflateZlibOrGzip,
+            onClearTransitFailures = { rangeFetch.clearFailures() },
+            onTransitFormatError = { file, url -> if (url != null) rangeFetch.rejectMirror(file, url) },
         )
+    health?.whenTriedAgain(ServicePart.MapLayers) {
+        if (!mapFiles.transitRemoteFailed.value) {
+            false
+        } else {
+            mapFiles.requestTransitRetry()
+            true
+        }
+    }
     // The boundaries file is a few MB at most unpacked (Europe's: 1.7 MB).
     val boundaries = Regions.BoundariesFile(FileSystem.SYSTEM, { url -> fetchManifest(client, url) }, { inflateZlibOrGzip(it, 64 shl 20) })
     return Regions(

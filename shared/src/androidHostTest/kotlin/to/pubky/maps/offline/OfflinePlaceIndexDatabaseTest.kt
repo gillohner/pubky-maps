@@ -923,4 +923,49 @@ class OfflinePlaceIndexDatabaseTest {
         /** Looking up the district and town a place page names, by a point among them. */
         val LOCALITY_BOUND = 50.milliseconds
     }
+
+    @Test
+    fun corruptPlaceCoordinatesAndNonPositiveOsmIdsAreSkippedAcrossSearchAndLocalityReads() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "corrupt-places.db").path}", Properties())
+        OfflinePlacesDatabase.Schema.create(driver)
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        index.replace(
+            "zh",
+            1,
+            sequenceOf(
+                place("Café Valid", 47.3769, 8.5417, osm = 1),
+                place("Zürich", 47.3770, 8.5420, osm = 2, key = "place", value = "city", category = "City"),
+            ),
+        )
+        driver.execute(
+            null,
+            "INSERT INTO place(area, name, osm_type, osm_id, tag_key, tag_value, category, lat, lon) VALUES " +
+                "('zh', 'Café Bad Lat', 'Node', 0, 'amenity', 'cafe', 'Café', 999.0, 8.5417)," +
+                "('zh', 'Corrupt City', 'Node', 99, 'place', 'city', 'City', 47.3771, 999.0)",
+            0,
+        )
+        driver.execute(null, "INSERT INTO word(word, place) SELECT 'cafe', id FROM place WHERE name = 'Café Bad Lat'", 0)
+        driver.execute(
+            null,
+            "INSERT INTO details_area VALUES ('zh', 100, 1); " +
+                "INSERT INTO details VALUES ('zh', 'Node', 0, '{\"fuel:lpg\":\"yes\"}')",
+            0,
+        )
+        val wide = GeoBox(west = -180.0, south = -90.0, east = 180.0, north = 1000.0)
+        val wideArea = SearchArea(GeoPoint(47.3769, 8.5417), zoom = 14.0, halfDiagonalMeters = 3_000.0, view = wide)
+        assertEquals(listOf("Café Valid"), runBlocking { index.search("cafe", wideArea) }?.map { it.name })
+        val categoryMatches = runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), wideArea) }
+        assertEquals(listOf("Café Valid"), categoryMatches?.map { it.name })
+        assertEquals(
+            emptyList(),
+            runBlocking {
+                index.searchCategory(
+                    listOf(OsmTag("amenity", "cafe")),
+                    wideArea,
+                    requiredFacts = mapOf("fuel:lpg" to setOf("yes")),
+                )
+            },
+        )
+        assertEquals("Zürich", index.localityOf(null, GeoPoint(47.3769, 8.5417), null))
+    }
 }

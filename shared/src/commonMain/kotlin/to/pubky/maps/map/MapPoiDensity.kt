@@ -2,7 +2,9 @@ package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -11,8 +13,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import org.maplibre.compose.expressions.dsl.const
@@ -40,12 +46,17 @@ import to.pubky.maps.ui.MapColors
  * first read planned them ([PoiEditsOfStyle]).
  */
 @Composable
-internal fun DensePois(mapState: MapState) {
+internal fun DensePois(
+    mapState: MapState,
+    hideTransit: Boolean = false,
+) {
+    val hideTransitNow by rememberUpdatedState(hideTransit)
     LaunchedEffect(mapState) {
         densePoiEditsOf(
             styles = snapshotFlow { mapState.style.baseStyle.takeIf { mapState.style.loadState is StyleLoadState.Ready } },
+            hideTransit = snapshotFlow { hideTransitNow }.distinctUntilChanged(),
             idle = mapState.events.filter { it == MapEvent.Idle }.map { },
-        ) { mapState.drawPoisSooner(it) }.collect()
+        ) { plan, hide -> mapState.drawPoisSooner(plan, hide) }.collect()
     }
 }
 
@@ -53,23 +64,50 @@ internal fun DensePois(mapState: MapState) {
  * The edits [edit] makes to each style in place ([styles]: the style once it is ready, null while
  * none is), with one [PoiEditsOfStyle] for each style it brings: made at once, and while they fail
  * (null) again each time the map is next [idle] ([eachStyleRead]), until they are made or another
- * style comes. One failed try would otherwise leave the style with its own zooms (no café or shop
- * at 16 in a town) until the next style.
+ * style comes. When [hideTransit] changes on the same style, affected layers update immediately.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+internal fun densePoiEditsOf(
+    styles: Flow<Any?>,
+    idle: Flow<Unit>,
+    hideTransit: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
+    edit: suspend (PoiEditsOfStyle, Boolean) -> Unit?,
+): Flow<Unit?> =
+    styles.transformLatest { style ->
+        if (style == null) {
+            emit(null)
+            return@transformLatest
+        }
+        val plan = PoiEditsOfStyle()
+        hideTransit.distinctUntilChanged().collectLatest { hide ->
+            eachStyleRead(kotlinx.coroutines.flow.flowOf(style), idle) { edit(plan, hide) }.collect { emit(it) }
+        }
+    }
+
+/** Backward-compatible overload when transit hiding is not varied. */
 internal fun densePoiEditsOf(
     styles: Flow<Any?>,
     idle: Flow<Unit>,
     edit: suspend (PoiEditsOfStyle) -> Unit?,
-): Flow<Unit?> = eachStyleRead(styles.map { style -> style?.let { PoiEditsOfStyle() } }, idle) { edit(it) }
+): Flow<Unit?> = densePoiEditsOf(styles, idle) { plan, _ -> edit(plan) }
 
 /** Makes [edits] on the style in place; null when the map could not list or edit its layers. */
-private suspend fun MapState.drawPoisSooner(edits: PoiEditsOfStyle): Unit? =
+private suspend fun MapState.drawPoisSooner(
+    edits: PoiEditsOfStyle,
+    hideTransit: Boolean = false,
+): Unit? =
     try {
         // The handles of this style: one of a style replaced meanwhile writes nothing.
         val layers =
             style.layers
-                .filter { it.type == "symbol" && (it.sourceLayer == OMT_POI_LAYER || it.sourceLayer == SHORTBREAD_POI_LAYER) }
-                .associateBy { it.id }
+                .filter {
+                    it.type == "symbol" &&
+                        (
+                            it.sourceLayer == OMT_POI_LAYER ||
+                                it.sourceLayer == SHORTBREAD_POI_LAYER ||
+                                it.sourceLayer == SHORTBREAD_PUBLIC_TRANSPORT_LAYER
+                        )
+                }.associateBy { it.id }
         edits.make(
             layers,
             spec = { layer ->
@@ -82,6 +120,7 @@ private suspend fun MapState.drawPoisSooner(edits: PoiEditsOfStyle): Unit? =
                     iconSize = layer.getProperty("icon-size"),
                 )
             },
+            hideTransit = hideTransit,
         ) { layer, edit ->
             val mutable = layer.asMutable ?: return@make
             mutable.setRootProperty("filter", edit.filter)
@@ -107,6 +146,7 @@ internal fun AddedBasePois(
     base: PoiBase,
     dark: Boolean,
     satellite: Boolean = false,
+    hideTransit: Boolean = false,
 ) {
     val added = base.addedPois ?: return
     // Keyed: another style has its road names in another layer.
@@ -115,9 +155,9 @@ internal fun AddedBasePois(
         val source = getBaseSource(added.source) as? VectorSource
         val under = added.under
         if (source != null && under != null) {
-            Anchor.Below(under) { AddedPoiLayers(source, base.font, dark, satellite) }
+            Anchor.Below(under) { AddedPoiLayers(source, base.font, dark, satellite, hideTransit) }
         } else if (source != null) {
-            AddedPoiLayers(source, base.font, dark, satellite)
+            AddedPoiLayers(source, base.font, dark, satellite, hideTransit)
         }
     }
 }
@@ -128,8 +168,17 @@ private fun AddedPoiLayers(
     font: List<String>?,
     dark: Boolean,
     satellite: Boolean,
+    hideTransit: Boolean,
 ) {
     for (layer in addedPoiLayers) {
+        val layerFilter =
+            if (hideTransit) {
+                kotlinx.serialization.json.JsonArray(
+                    listOf(kotlinx.serialization.json.JsonPrimitive("all"), layer.filter, notTransitBaseOmt),
+                )
+            } else {
+                layer.filter
+            }
         val nameColor =
             when {
                 satellite -> MapColors.SatelliteLabel
@@ -149,7 +198,7 @@ private fun AddedPoiLayers(
             source = source,
             sourceLayer = OMT_POI_LAYER,
             minZoom = layer.minZoom.toFloat(),
-            filter = expressionOf(layer.filter),
+            filter = expressionOf(layerFilter),
             sortKey = expressionOf(layer.sortKey),
             iconImage = image(expressionOf<StringValue>(layer.iconImage)),
             iconSize = expressionOf(layer.iconSize),

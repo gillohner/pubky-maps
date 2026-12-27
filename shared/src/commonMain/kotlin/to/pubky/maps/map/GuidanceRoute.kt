@@ -38,12 +38,14 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.place.placeTimeZone
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.GuidedPlaceCardUi
 import to.pubky.maps.routing.KeepScreenOn
+import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitStepKind
@@ -107,6 +109,7 @@ internal fun rememberGuidance(
     guidedTappedPlace: PlaceRef? = null,
     onClearGuidedTappedPlace: () -> Unit = {},
     snackbarHostState: SnackbarHostState? = null,
+    zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
 ): GuidanceUi? {
     val guiding = open?.guiding == true
     val isTransit = open?.mode == TravelMode.Transit
@@ -238,7 +241,7 @@ internal fun rememberGuidance(
                 }
             at?.let { arrivalText(it, zone) }
         } else {
-            guidanceArrival(open, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
+            rememberGuidanceArrival(open, now, zonesVersion)
         }
     val unit = currentDistanceUnit
     val guidedPlaceUi =
@@ -333,6 +336,87 @@ internal fun arrivalText(
 ): String {
     val time = at.toLocalDateTime(zone).time
     return "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
+}
+
+internal fun Directions.destinationPoint(route: Route? = (status as? RouteStatus.Found)?.route): GeoPoint? =
+    if (reversed) from?.point ?: position ?: route?.points?.lastOrNull() else place
+
+/** Time zone for an arrival at [destination] from bundled offline boundaries, else [phoneZone]. */
+internal fun routeArrivalZone(
+    destination: GeoPoint?,
+    phoneZone: TimeZone = TimeZone.currentSystemDefault(),
+): TimeZone = destination?.let(::placeTimeZone) ?: phoneZone
+
+internal fun plannedRouteArrival(
+    directions: Directions,
+    route: Route,
+    departure: Instant,
+    phoneZone: TimeZone = TimeZone.currentSystemDefault(),
+): String = arrivalText(departure.plus(route.seconds.seconds), routeArrivalZone(directions.destinationPoint(route), phoneZone))
+
+internal fun plannedLegArrivals(
+    directions: Directions,
+    route: Route,
+    departure: Instant,
+    phoneZone: TimeZone = TimeZone.currentSystemDefault(),
+): List<String> {
+    if (route.legs.size <= 1) return emptyList()
+    val dest = directions.destinationPoint(route)
+    val hasPerLegTargets = route.legs.size == directions.stops.size + 1
+    var elapsed = 0.0
+    return route.legs.mapIndexed { index, leg ->
+        elapsed += leg.seconds
+        val target = if (hasPerLegTargets) directions.stops.getOrNull(index)?.point ?: dest else dest
+        arrivalText(departure.plus(elapsed.seconds), routeArrivalZone(target, phoneZone))
+    }
+}
+
+internal fun guidanceArrivalText(
+    directions: Directions,
+    now: Instant,
+    phoneZone: TimeZone = TimeZone.currentSystemDefault(),
+): String? = guidanceArrival(directions, now)?.let { arrivalText(it, routeArrivalZone(directions.destinationPoint(), phoneZone)) }
+
+@Composable
+internal fun rememberRouteTimeZoneVersion(
+    active: Boolean,
+    zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
+): Int {
+    LaunchedEffect(active) { if (active) PlaceTimeZones.ensureLoaded() }
+    val tzVersion by zonesVersion.collectAsStateWithLifecycle()
+    return tzVersion
+}
+
+/** Computes and updates the active guidance bar arrival time as [zonesVersion] changes. */
+@Composable
+fun rememberGuidanceArrival(
+    open: Directions,
+    now: Instant,
+    zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
+    phoneZone: TimeZone = TimeZone.currentSystemDefault(),
+): String? {
+    val tzVersion = rememberRouteTimeZoneVersion(active = open.guiding, zonesVersion = zonesVersion)
+    return remember(open, now, tzVersion, phoneZone) { guidanceArrivalText(open, now, phoneZone) }
+}
+
+/** Computes and updates planned route and per-leg arrival times as [zonesVersion] changes. */
+@Composable
+fun rememberPlannedArrivals(
+    directionsState: Directions?,
+    foundRoute: RouteStatus.Found?,
+    clockInstant: Instant?,
+    zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
+    phoneZone: TimeZone = TimeZone.currentSystemDefault(),
+): Pair<String?, List<String>> {
+    val tzVersion = rememberRouteTimeZoneVersion(active = directionsState != null, zonesVersion = zonesVersion)
+    return remember(directionsState, foundRoute, clockInstant, tzVersion, phoneZone) {
+        if (directionsState != null && foundRoute != null && clockInstant != null) {
+            plannedRouteArrival(directionsState, foundRoute.route, clockInstant, phoneZone) to
+                plannedLegArrivals(directionsState, foundRoute.route, clockInstant, phoneZone)
+        } else {
+            null to emptyList()
+        }
+    }
 }
 
 private val LocationMeasurement.point: GeoPoint? get() = position.toGeoPointOrNull()

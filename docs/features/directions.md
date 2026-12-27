@@ -102,7 +102,10 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   With the sheet raised to the steps (or in the side panel), grey rows hold the place of the last
   route's steps meanwhile, so the sheet stays at its stop when you pick another mode or swap; a
   route that cannot come lowers the sheet to its lowest stop.
-  A new route's time is read out; the arrival, which moves on with the clock, is not.
+  A new route's time is read out; the arrival, which moves on with the clock, is not. Car, bike and
+  walk arrival times (for the route, each intermediate stop and guidance) use each stop or
+  destination's own local time zone from the bundled boundaries (`PlaceTimeZones`), falling back to
+  the phone's zone where none applies.
 - At a large font **Start** and **More** go under the route's time when they do not fit beside it.
 - On a wide screen the route is in the side panel under the route panel: its time, **Start** and
   **More** at the top, the steps under them.
@@ -270,9 +273,11 @@ planning fades out under them; when it ends they slide out again and route plann
 
 - Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on seven
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
-  **Groceries**) without opening the keyboard first, plus a search bar with voice input where
-  supported. Inside the Netherlands, **Charging** results also enrich connector summaries and show
-  live availability (`"3 of 6 available"` / `"Old"` when over 30 minutes old).
+  **Groceries**) without opening the keyboard first, plus a borderless search bar with voice input
+  where supported; each result shows its `+N min` detour beside the place name with the distance
+  ahead and off route below so prices and addresses stay legible at large fonts. Inside the
+  Netherlands, **Charging** results also enrich connector summaries and show live availability
+  (`"3 of 6 available"` / `"Old"` when over 30 minutes old).
 - Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,
   Pinakes, Photon and kept offline places. Overpass asks in one request for a narrow 300 m ring in
   front (0–1 km, 1–3 km and 3–10 km with dense route samples) followed by the wider 2.5 km bands
@@ -282,7 +287,7 @@ planning fades out under them; when it ends they slide out again and route plann
   (`+4 min`, ordered by minutes then distance ahead) within its 1 request per second limit. For
   **Fuel** in supported European countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`), official
   prices attach inline with a **Cheapest** chip and grade dropdown that re-rank corridor stations
-  locally (including unmatched feed stations inside the corridor).
+  locally (including unmatched feed stations inside the corridor), or `"Fuel prices for <country> are not available now"` when the live manifest omits that country and no cache is present.
 - While the along-route search is open, the guidance bar hides any open place card and upcoming-stop
   row so it never overlaps the search panel on landscape phones.
 - Tapping any result—or tapping **Add stop** on a place tapped on the map—inserts it as the next

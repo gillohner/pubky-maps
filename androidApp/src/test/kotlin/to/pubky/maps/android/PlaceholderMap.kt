@@ -76,6 +76,7 @@ internal fun PlaceholderMapBox(
 @Composable
 internal fun PlaceholderMap(
     placePage: PlacePageSlot? = null,
+    transitRoute: PlacePageSlot? = null,
     collection: PlacePageSlot? = null,
     track: PlacePageSlot? = null,
     search: MapSearch? = null,
@@ -148,6 +149,7 @@ internal fun PlaceholderMap(
         collection = collection,
         search = search,
         placePage = placePage,
+        transitRoute = transitRoute,
         areaPicker = areaPicker,
         onUncoveredMap = onUncoveredMap,
         onSheetAtTop = onSheetAtTop,

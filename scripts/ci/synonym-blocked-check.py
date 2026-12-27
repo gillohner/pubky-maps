@@ -10,6 +10,9 @@ then not (Wi-Fi dropping after the boot, run 46040293875) is waited for until it
 the wait says how long it took and how many checks missed. How it names the phone's Wi-Fi state for
 the log (wifi_state), on `cmd wifi status` as Android 15 writes it. How it finds the map's
 missing-services notice (notice_chip) on a dump.
+How it reads a closed-app `jobFinished(reschedule=true)` backoff rerun (`job_events`, `backoff_earliest_s`,
+`backoff_ready_after_finished`, `backoff_started_after_finished`, `backoff_wait_limit`, and
+`outbox_backoff_reruns_the_closed_app` without polling `dumpsys jobscheduler` past `earliest`).
 CI: android.yml, build job.
 
 Usage: synonym-blocked-check.py
@@ -225,14 +228,220 @@ SOME = ET.fromstring('<hierarchy><node text="Some services can\'t be reached" bo
 expect(blocked.notice_chip(list(SOME.iter("node"))).get("text"), "Some services can't be reached", "several parts")
 expect(blocked.notice_chip(nodes[2:]), None, "no notice")
 
+# Closed-app backoff rerun helpers (`job_events`, `backoff_earliest_s`, `backoff_ready_after_finished`,
+# `backoff_wait_limit`, `backoff_started_after_finished`, `outbox_backoff_reruns_the_closed_app`).
+# Note: calling `dumpsys jobscheduler` between `earliest` and Android's delay alarm triggers AOSP
+# Android 15 `TimeController.evaluateStateLocked`, so the wait loop must poll `pidof` only.
+def job_with_earliest(job_id, key, enqueue, earliest):
+    return (f"  JOB #u0a209/{job_id}: {key} to.pubky.maps/.android.OutboxJobService\n"
+            "    u0a209 tag=*job*/to.pubky.maps/.android.OutboxJobService\n"
+            "    Source: uid=u0a209 user=0 pkg=to.pubky.maps\n"
+            f"    Enqueue time: -{enqueue}\n"
+            f"    Run time: earliest={earliest}, latest=none, original latest=none\n"
+            "    Ready: false (job=true user=true !restricted=true !pending=true !active=false)\n")
 
-# A boot without a network (run 49628998510): with the step's output file the run saves the boot's log,
-# writes network=missing there (after what the step wrote before) and warns instead of failing; without
-# one it fails as before.
+
+finished_only = dump(
+    [job_with_earliest(1, "783f626", "1s200ms", "+28s800ms")],
+    [entry("-1m2s0ms", "START", 1), entry("-1s200ms", "STOP", 1, " app called jobFinished")],
+)
+expect(blocked.job_events(finished_only, 1),
+       [("START", "", 62.0), ("STOP", "app called jobFinished", 1.2)],
+       "job_events chronological")
+expect(blocked.backoff_earliest_s(finished_only, 1), 28.8, "backoff_earliest_s positive")
+expect(blocked.backoff_earliest_s(dump([job_with_earliest(1, "783f626", "35s", "-5s87ms")], []), 1),
+       -5.087, "backoff_earliest_s negative")
+expect(blocked.backoff_earliest_s(dump([job_with_earliest(1, "783f626", "1s", "none")], []), 1),
+       None, "backoff_earliest_s none")
+expect(blocked.backoff_ready_after_finished(finished_only), (1.2, 28.8),
+       "backoff_ready_after_finished after jobFinished")
+expect(blocked.backoff_ready_after_finished(
+    dump([job_with_earliest(1, "783f626", "1s", "+29s")],
+         [entry("-1m", "START", 1), entry("-1s", "STOP", 1, " app called jobFinished"),
+          entry("-500ms", "START", 1)])),
+    None, "backoff_ready_after_finished ignores when already restarted")
+expect(blocked.backoff_ready_after_finished(
+    dump([job_with_earliest(1, "783f626", "1s", "none")],
+         [entry("-1m", "START", 1), entry("-1s", "STOP", 1, " unexpectedly disconnected")])),
+    None, "backoff_ready_after_finished ignores kill STOP")
+expect(blocked.backoff_started_after_finished(finished_only), [],
+       "backoff_started_after_finished empty before restart")
+restarted_after_backoff = dump(
+    [job_with_earliest(1, "783f626", "54s", "-24s")],
+    [entry("-1m54s", "START", 1), entry("-54s", "STOP", 1, " app called jobFinished"),
+     entry("-1s900ms", "START", 1)],
+)
+expect(blocked.backoff_started_after_finished(restarted_after_backoff), [1.9],
+       "backoff_started_after_finished finds post-backoff START only")
+expect(blocked.backoff_wait_limit(30.0), 90.0, "backoff_wait_limit 30s")
+expect(blocked.backoff_wait_limit(60.0), 135.0, "backoff_wait_limit 60s")
+expect(blocked.backoff_wait_limit(-2.0), 60.0, "backoff_wait_limit clamps negative")
+
+
 class Failed(Exception):
     pass
 
 
+class BackoffDevice:
+    """Fake device for outbox_backoff_reruns_the_closed_app without touching adb."""
+
+    def __init__(self, tmp_dir, dumps_sequence, pid_sequence, logcat_lines=None, resumed=""):
+        self.out = Path(tmp_dir)
+        self.dumps = list(dumps_sequence)
+        self.pids = list(pid_sequence)
+        self.t = 0.0
+        self.dumpsys_calls = []
+        self.shells = []
+        self.logcat_lines = logcat_lines if logcat_lines is not None else [
+            "ActivityManager: Start proc 5493:to.pubky.maps/u0a217 for service {to.pubky.maps/.android.OutboxJobService}"
+        ]
+        self.resumed = resumed
+
+    def now(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+    def shell(self, cmd, check=False, timeout=60):
+        self.shells.append(cmd)
+        if cmd == "input keyevent KEYCODE_HOME":
+            self.resumed = ""
+            return ""
+        if cmd.startswith("dumpsys jobscheduler"):
+            self.dumpsys_calls.append(self.t)
+            return self.dumps.pop(0) if len(self.dumps) > 1 else self.dumps[0]
+        if cmd == f"pidof {blocked.PKG}":
+            return self.pids.pop(0) if len(self.pids) > 1 else self.pids[0]
+        if cmd.startswith("dumpsys activity activities"):
+            return self.resumed
+        return ""
+
+    def adb(self, *args, check=False, timeout=120):
+        if "ActivityManager:I" in args:
+            return "Process to.pubky.maps (pid 4800) has died: cch \n"
+        if "logcat" in args:
+            return "\n".join(self.logcat_lines)
+        return ""
+
+    def fail(self, msg):
+        raise Failed(msg)
+
+
+# Run 52072645286: Android started the job again 7 ms after the process died, while the script was still
+# reading the log for the death. The kill is timed before it is sent, so that start counts as after it.
+with tempfile.TemporaryDirectory() as tmp:
+    class SlowKill(BackoffDevice):
+        def shell(self, cmd, check=False, timeout=60):
+            if cmd.startswith("run-as"):
+                self.t += 2.0
+            return super().shell(cmd, check, timeout)
+
+    kdev = SlowKill(tmp, dumps_sequence=[""], pid_sequence=["4800", "5775"])
+    kdev.t = 10.0
+    expect(blocked.kill_in_background(kdev, "killed.txt", now=kdev.now, sleep=kdev.sleep), ("4800", 10.0),
+           "the kill is timed before it is sent")
+at_once = dump([job(1, "ef8248d", "1s900ms"), job(2, "e2ee8f8", "1s200ms")],
+               [entry("-17s", "START", 1), entry("-1s907ms", "STOP", 1, " unexpectedly disconnected"),
+                entry("-1s900ms", "START", 1)])
+expect(blocked.rerun_after_kill(at_once, 2.0), "android", "a restart 7 ms after the death")
+
+with tempfile.TemporaryDirectory() as tmp:
+    # First dumpsys sees active run at 2 s; sleeps 56 s; second dumpsys sees jobFinished (earliest +28.8 s);
+    # kills pid 4800; polls pidof only (zero dumpsys!) until pid 5493 appears; final dumpsys sees START.
+    active_dump = dump([job(1, "783f626", "2s")], [entry("-2s", "START", 1)])
+    dev = BackoffDevice(
+        tmp,
+        dumps_sequence=[active_dump, finished_only, restarted_after_backoff],
+        pid_sequence=["4800", "", ""] + [""] * 25 + ["5493"],
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+        blocked.outbox_backoff_reruns_the_closed_app(dev, now=dev.now, sleep=dev.sleep)
+    # Only 3 dumpsys calls total: initial active check, post-jobFinished, and post-restart (none during wait!).
+    expect(len(dev.dumpsys_calls), 3, "zero dumpsys calls while waiting for backoff restart")
+    expect(dev.dumpsys_calls[1] < dev.dumpsys_calls[2], True, "final dumpsys ran after restart")
+    expect((Path(tmp) / "jobs-backoff-before.txt").exists(), True, "saved jobs-backoff-before.txt")
+    expect((Path(tmp) / "jobs-backoff-after.txt").exists(), True, "saved jobs-backoff-after.txt")
+    expect((Path(tmp) / "outbox-backoff.txt").exists(), True, "saved outbox-backoff.txt")
+
+    # Resumed app moves to HOME before kill; already-exited app skips kill cleanly; large stop_age
+    # keeps full backoff_wait_limit(stop_age + earliest_s) from finished_at (90 s from -20 s = t 70 s).
+    resumed_dir = Path(tmp) / "resumed_home"
+    resumed_dir.mkdir()
+    rdev = BackoffDevice(
+        resumed_dir,
+        dumps_sequence=[finished_only, restarted_after_backoff],
+        pid_sequence=["4800", "", "", "5493"],
+        resumed=f"mResumedActivity: ActivityRecord{{123 u0 {blocked.PKG}/.android.MainActivity}}",
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+        blocked.outbox_backoff_reruns_the_closed_app(rdev, now=rdev.now, sleep=rdev.sleep)
+    expect("input keyevent KEYCODE_HOME" in rdev.shells, True, "moves resumed app off-screen before kill")
+
+    exited_dir = Path(tmp) / "already_exited_large_stop_age"
+    exited_dir.mkdir()
+    late_dump = dump(
+        [job_with_earliest(1, "783f626", "20s", "+10s")],
+        [entry("-1m20s", "START", 1), entry("-20s", "STOP", 1, " app called jobFinished")],
+    )
+    # stop_age=20s, earliest_s=10s -> delay_after_finished=30s -> limit=90s -> deadline=t+70s.
+    # Restart at iteration 32 (t=64s, past the old 50s bug!).
+    edev = BackoffDevice(
+        exited_dir,
+        dumps_sequence=[late_dump, restarted_after_backoff],
+        pid_sequence=[""] * 33 + ["5493"],
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+        blocked.outbox_backoff_reruns_the_closed_app(edev, now=edev.now, sleep=edev.sleep)
+    expect(any(cmd.startswith("run-as") for cmd in edev.shells), False, "skips kill when app already exited")
+    expect(len(edev.dumpsys_calls), 2, "zero dumpsys calls during large-stop-age wait")
+
+    for name, kwargs in (
+        ("jobFinished never arrived within 45 s", dict(
+            dumps_sequence=[active_dump],
+            pid_sequence=["4800"],
+        )),
+        ("dumpsys ran past earliest", dict(
+            dumps_sequence=[dump([job_with_earliest(1, "783f626", "27s", "+3s")],
+                                 [entry("-87s", "START", 1), entry("-27s", "STOP", 1, " app called jobFinished")])],
+            pid_sequence=["4800", ""],
+        )),
+        ("process stalled and never restarted", dict(
+            dumps_sequence=[finished_only, finished_only],
+            pid_sequence=["4800", ""] + [""] * 60,
+        )),
+        ("process restarted without OutboxJobService START", dict(
+            dumps_sequence=[finished_only, finished_only],
+            pid_sequence=["4800", "", "", "5493"],
+        )),
+        ("process restarted without logcat Start proc", dict(
+            dumps_sequence=[finished_only, restarted_after_backoff],
+            pid_sequence=["4800", "", "", "5493"],
+            logcat_lines=["unrelated log line"],
+        )),
+        ("outbox job vanished after restart", dict(
+            dumps_sequence=[finished_only, dump([], [
+                entry("-1m54s", "START", 1), entry("-54s", "STOP", 1, " app called jobFinished"),
+                entry("-1s900ms", "START", 1),
+            ])],
+            pid_sequence=["4800", "", "", "5493"],
+        )),
+    ):
+        sub = Path(tmp) / name.replace(" ", "_")
+        sub.mkdir()
+        bdev = BackoffDevice(sub, **kwargs)
+        failed = False
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                blocked.outbox_backoff_reruns_the_closed_app(bdev, now=bdev.now, sleep=bdev.sleep)
+        except Failed:
+            failed = True
+        expect(failed, True, f"outbox_backoff_reruns_the_closed_app must fail when {name}")
+
+
+# A boot without a network (run 49628998510): with the step's output file the run saves the boot's log,
+# writes network=missing there (after what the step wrote before) and warns instead of failing; without
+# one it fails as before.
 class NoNetworkPhone:
     def __init__(self):
         self.failed = None
@@ -453,5 +662,5 @@ if failures:
     print("FAIL synonym-blocked.py:\n  " + "\n  ".join(failures))
     sys.exit(1)
 print("synonym-blocked.py waits for a network that stays up, says how long it took, names the Wi-Fi state, "
-      "reads the job states as Android 15 writes them, finds the notice chip, and on a boot without network "
-      "has android.yml run the case on a new boot")
+      "reads the job states as Android 15 writes them (including backoff reruns without dumpsys polling), "
+      "finds the notice chip, and on a boot without network has android.yml run the case on a new boot")

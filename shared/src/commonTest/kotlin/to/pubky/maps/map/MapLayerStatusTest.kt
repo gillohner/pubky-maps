@@ -1003,6 +1003,95 @@ class MapLayerStatusTest {
         assertEquals(MapDetailStatus.Unreachable, detailStatus(MapDetail.Hiking, bothDown))
     }
 
+    @Test
+    fun transitStatusUsesVectorSignalsAndFallsBackWhenInactive() {
+        val base = MapLayerChoice(MapType.Default, setOf(MapDetail.Transit), usable = true)
+        assertEquals(
+            MapDetailStatus.TooFarOut(6.0),
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(choice = base, zoom = 5.5, view = lucerneView, transitVectorActive = true),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Loading,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 10.0,
+                    view = lucerneView,
+                    transitVectorActive = true,
+                    transitVectorDrawn = null,
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Drawn,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 10.0,
+                    view = lucerneView,
+                    transitVectorActive = true,
+                    transitVectorDrawn = true,
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Empty(),
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 10.0,
+                    view = lucerneView,
+                    transitVectorActive = true,
+                    transitVectorDrawn = false,
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Unreachable,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 10.0,
+                    view = lucerneView,
+                    transitVectorActive = true,
+                    transitVectorDrawn = false,
+                    transitVectorRemoteFailed = true,
+                ),
+            ),
+        )
+        // Offline without a local or remote vector pack -> NeedsConnection ("Transit needs a connection").
+        val offlineStatus =
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(choice = base.copy(usable = false), zoom = 14.0, view = lucerneView, transitVectorActive = false),
+            )!!
+        assertEquals(MapDetailStatus.NeedsConnection, offlineStatus)
+        assertEquals("Transit needs a connection", layerStatusMessage(MapDetail.Transit, offlineStatus))
+
+        // Stale remote failure flag never reports Unreachable offline over a local/empty pack.
+        assertEquals(
+            MapDetailStatus.Empty(),
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base.copy(usable = false),
+                    zoom = 10.0,
+                    view = lucerneView,
+                    transitVectorActive = true,
+                    transitVectorDrawn = false,
+                    transitVectorRemoteFailed = true,
+                ),
+            ),
+        )
+    }
+
     private fun minZoomOf(detail: MapDetail): Double =
         when (detail) {
             MapDetail.PubkyPlaces -> MapPlacesLayer.MIN_ZOOM

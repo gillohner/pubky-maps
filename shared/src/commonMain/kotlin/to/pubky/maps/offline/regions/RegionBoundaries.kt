@@ -47,6 +47,9 @@ class RegionBoundaries(
             }.minByOrNull { it.second }
             ?.first
 
+    /** Whether [id] has a loaded boundary polygon in this table. */
+    fun hasShape(id: String): Boolean = id in shapes
+
     companion object {
         /** Reads a GeoJSON FeatureCollection of Polygons and MultiPolygons with the regions' ids; null when it is not one. */
         fun parse(text: String): RegionBoundaries? {

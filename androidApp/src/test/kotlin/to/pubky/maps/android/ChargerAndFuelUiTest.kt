@@ -53,10 +53,16 @@ import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.GuidanceSearchOverlay
+import to.pubky.maps.routing.GuidanceSearchUi
+import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.InMemoryRecentSearchStore
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.PhotonPlace
 import to.pubky.maps.search.PinakesAnswer
+import to.pubky.maps.search.PinakesPlace
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.PlaceSearch
 import to.pubky.maps.search.SearchActions
@@ -1767,5 +1773,179 @@ class ChargerAndFuelUiTest {
         compose.onNode(hasText("3 of 6 available · 09:50", substring = true)).assertIsDisplayed()
         // 45 min old -> shows Old
         compose.onNode(hasText("0 of 4 available · Old", substring = true)).assertIsDisplayed()
+    }
+
+    @Test
+    fun fuelSearchAndPlacePageAndAlongRouteShowUnavailableCountryNotice() {
+        val madrid = GeoPoint(40.4168, -3.7038)
+        val area = SearchArea(madrid, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(-3.72, 40.40, -3.68, 40.43))
+        val madridStation =
+            OfflinePlace(
+                osm = OsmId(OsmType.Node, 4375),
+                name = "Repsol Madrid",
+                point = madrid,
+                category = "Petrol station",
+                key = "amenity",
+                value = "fuel",
+                facts = mapOf("amenity" to "fuel", "brand" to "Repsol"),
+            )
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ) = SourceAnswer.Answered(listOf(madridStation), "https://ovp.example")
+            }
+        val fuelLookup =
+            object : FuelPriceLookup {
+                override suspend fun countriesForArea(area: SearchArea) = listOf("es")
+
+                override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
+
+                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(unavailableCountries = setOf("es"))
+
+                override suspend fun lookupForPlace(place: PlaceRef) = null
+            }
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller =
+                remember {
+                    SearchController(
+                        search,
+                        InMemoryRecentSearchStore(),
+                        scope,
+                        fuelPrices = fuelLookup,
+                        io = Dispatchers.Unconfined,
+                    ).apply {
+                        searchKind(
+                            to.pubky.maps.search
+                                .SearchGridKind("Petrol stations"),
+                            area,
+                        )
+                    }
+                }
+            val state by controller.state.collectAsState()
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search = MapSearch(state, recents = emptyList(), userLocation = madrid, actions = SearchActions()),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Repsol Madrid").assertIsDisplayed()
+        compose.onNodeWithText("Fuel prices for Spain are not available now").assertIsDisplayed()
+    }
+
+    @Test
+    fun placePageAndAlongRouteShowUnavailableCountryNotice() {
+        val madrid = GeoPoint(40.4168, -3.7038)
+        val unavailablePage =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/4375",
+                        name = "Repsol Madrid",
+                        point = madrid,
+                        osm = OsmId(OsmType.Node, 4375),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel"),
+                    ),
+                loading = emptySet(),
+                fuelPricesUnavailableCountry = "es",
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(unavailablePage, fixedPlaceContext(), stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Fuel prices").assertIsDisplayed()
+        compose.onNodeWithText("Fuel prices for Spain are not available now").assertIsDisplayed()
+    }
+
+    @Test
+    fun alongRouteFuelSearchShowsUnavailableCountryNotice() {
+        val madrid = GeoPoint(40.4168, -3.7038)
+        val row =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = "https://www.openstreetmap.org/node/4375",
+                                name = "Repsol Madrid",
+                                point = madrid,
+                                osm = OsmId(OsmType.Node, 4375),
+                                source = PlaceSource.Map,
+                                category = "Petrol station",
+                            ),
+                        kind = PlaceKind.Fuel,
+                    ),
+                detourMeters = 120.0,
+                alongMeters = 800.0,
+                detourSeconds = 60.0,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                GuidanceSearchOverlay(
+                    GuidanceSearchUi(
+                        state =
+                            AlongRouteState(
+                                open = true,
+                                query = "Fuel",
+                                activeTile = AlongRouteTile.Fuel,
+                                results = listOf(row),
+                                fuelUnavailableCountries = setOf("es"),
+                            ),
+                        onClose = {},
+                        onBackToTiles = {},
+                        onPickTile = {},
+                        onSubmitQuery = {},
+                        onPickPlace = {},
+                    ),
+                )
+            }
+        }
+        compose.onNodeWithText("Repsol Madrid").assertIsDisplayed()
+        compose.onNodeWithText("Fuel prices for Spain are not available now").assertIsDisplayed()
     }
 }

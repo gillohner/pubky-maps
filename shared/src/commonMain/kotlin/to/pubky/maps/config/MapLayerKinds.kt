@@ -88,13 +88,13 @@ enum class MapDetail(
         section = MapDetailSection.OnTheMap,
     ),
 
-    /** Railways, trams, subways and their stations (OpenRailwayMap). */
+    /** Passenger public transport routes and stops from regional vector packs, with OpenRailwayMap/custom tile fallback. */
     Transit(
         "transit",
         "Transit",
         onByDefault = false,
         service = Service.Transit,
-        needsConnection = true,
+        needsConnection = false,
         section = MapDetailSection.OnTheMap,
     ),
 

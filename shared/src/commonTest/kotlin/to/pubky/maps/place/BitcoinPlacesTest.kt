@@ -561,4 +561,56 @@ class BitcoinPlacesTest {
     }
 
     private fun fixture(name: String): String = FileSystem.SYSTEM.read("src/commonTest/fixtures/btcmap/$name".toPath()) { readUtf8() }
+
+    @Test
+    fun corruptCoordinatesAndSavedCacheEntriesAreFilteredWithoutCrashing() =
+        runTest {
+            assertNull(BitcoinPlace(1L, 95.0, 8.5, "Bad Lat", "node:1").toPlaceRef())
+            assertNull(BitcoinPlace(2L, Double.NaN, 8.5, "NaN", "node:2").toPlaceRef())
+
+            val badSaved =
+                KeptBitcoinPlaces(
+                    fetchedAt = now.toEpochMilliseconds(),
+                    since = "2026-12-14T11:42:12.555Z",
+                    places =
+                        listOf(
+                            pane,
+                            BitcoinPlace(9L, 95.0, 8.5, "Out of range", "node:9"),
+                            BitcoinPlace(10L, 46.0, 8.9, "Bad OSM", "area:10"),
+                        ),
+                )
+            val run = LayerRun(this, file = MemoryFile(Json.encodeToString(KeptBitcoinPlaces.serializer(), badSaved)))
+            run.layer.show(listOf(server), online = false)
+            run.layer.onCameraIdle(GeoBox(west = 7.0, south = 45.0, east = 8.0, north = 46.0), zoom = 14.0)
+            runCurrent()
+            val shown = assertIs<BitcoinLayerState.Shown>(run.layer.state.value)
+            assertEquals(listOf(pane), shown.places)
+            assertEquals(pane.let { GeoPoint(it.lat, it.lon) }, shown.nearestOutOfView)
+
+            val corruptCandidates = listOf(BitcoinPlace(9L, Double.NaN, 8.5, "NaN", "node:9"), pane)
+            assertEquals(
+                false to GeoPoint(pane.lat, pane.lon),
+                computeBitcoinViewMatch(GeoBox(7.0, 45.0, 8.0, 46.0), 14.0, corruptCandidates, emptyList()),
+            )
+            assertEquals(false to null, computeBitcoinViewMatch(GeoBox(7.0, 95.0, 8.0, 96.0), 14.0, corruptCandidates, emptyList()))
+            val badInBox = listOf(BitcoinPlace(9L, 95.5, 8.5, "Out of range in wide box", "node:9"))
+            assertEquals(false to null, computeBitcoinViewMatch(GeoBox(7.0, 94.0, 9.0, 96.0), 14.0, badInBox, emptyList()))
+
+            val badEpoch = KeptBitcoinPlaces(fetchedAt = Long.MAX_VALUE, since = "2026-12-14T11:42:12.555Z", places = listOf(pane))
+            val refetchRun = LayerRun(this, file = MemoryFile(Json.encodeToString(KeptBitcoinPlaces.serializer(), badEpoch)))
+            refetchRun.layer.show(listOf(server), online = true)
+            runCurrent()
+            assertEquals(listOf<Instant?>(null), refetchRun.source.asked)
+
+            val futureEpoch =
+                KeptBitcoinPlaces(
+                    fetchedAt = now.toEpochMilliseconds() + 365L * 86_400_000L,
+                    since = "2026-12-14T11:42:12.555Z",
+                    places = listOf(pane),
+                )
+            val futureRun = LayerRun(this, file = MemoryFile(Json.encodeToString(KeptBitcoinPlaces.serializer(), futureEpoch)))
+            futureRun.layer.show(listOf(server), online = true)
+            runCurrent()
+            assertEquals(1, futureRun.source.asked.size)
+        }
 }

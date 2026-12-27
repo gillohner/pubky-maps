@@ -253,6 +253,16 @@ class Regions(
         scope.launch { refresh() }
     }
 
+    /** Loads or fetches the region catalog when the Transit layer turns on online so `.transit.pmtiles` can stream. */
+    fun ensureCatalogForTransit() {
+        scope.launch {
+            catalog.load()
+            if (network.value != NetworkKind.None && (catalog.state.value.tree == null || catalog.isOlderThan())) {
+                refresh()
+            }
+        }
+    }
+
     private suspend fun refresh() {
         if (network.value == NetworkKind.None && catalog.state.value.tree != null) return
         catalog.refresh(settings.first().servers[Service.Regions].map { it.url })

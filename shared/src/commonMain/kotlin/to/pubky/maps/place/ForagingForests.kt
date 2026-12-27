@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
-import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.degrees
@@ -54,7 +53,7 @@ data class ForagingForest(
         PlaceRef(
             uri = osm.url,
             name = name ?: leafType.title,
-            point = GeoPoint(lat, lon),
+            point = geoPointOrNull(lat, lon),
             osm = osm,
             source = PlaceSource.Map,
         )

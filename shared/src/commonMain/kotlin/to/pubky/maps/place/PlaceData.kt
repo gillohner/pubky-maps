@@ -23,6 +23,7 @@ import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.mayResolve
 import to.pubky.maps.search.parameter
 import to.pubky.maps.search.postSearchText
@@ -115,6 +116,9 @@ data class GeoBox(
     ): Boolean = lon in west..east && lat in south..north
 
     val center: GeoPoint get() = GeoPoint((south + north) / 2.0, (west + east) / 2.0)
+
+    /** Returns [center] when finite and within WGS84 bounds, or null otherwise. */
+    internal fun centerOrNull(): GeoPoint? = geoPointOrNull((south + north) / 2.0, (west + east) / 2.0)
 
     /** This box widened to the [step]-degree grid around it, kept on the globe. */
     fun snappedOutward(step: Double): GeoBox =

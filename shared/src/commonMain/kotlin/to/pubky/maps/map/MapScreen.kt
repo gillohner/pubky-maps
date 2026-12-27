@@ -245,6 +245,8 @@ fun MapScreen(
     track: PlacePageSlot? = null,
     /** An open collection's sheet or panel, shown while no place page is. */
     collection: PlacePageSlot? = null,
+    /** A tapped transit line's sheet or panel, shown while no place page is. */
+    transitRoute: PlacePageSlot? = null,
     search: MapSearch? = null,
     placePage: PlacePageSlot? = null,
     areaPicker: AreaPickerUi? = null,
@@ -356,8 +358,8 @@ fun MapScreen(
         val wide = maxWidth >= SidePanelMinWidth
         val panelWidth = sidePanelWidth(maxWidth)
         val mode = search?.state?.mode ?: SearchMode.Idle
-        // A place's page, else a collection's, else an open track's: one sheet or panel at a time.
-        val page = if (routePickPrompt != null) null else (placePage ?: collection ?: track)
+        // A place's page, else a tapped transit line's, else a collection's, else an open track's: one sheet or panel at a time.
+        val page = if (routePickPrompt != null) null else (placePage ?: transitRoute ?: collection ?: track)
         val sheetShown = routePickPrompt == null && search != null && !wide && mode == SearchMode.Results && page == null
         val pageSheet = page != null && !wide
         val pagePanel = page != null && wide
@@ -468,7 +470,14 @@ fun MapScreen(
         // The card with the controls over it shows in the bottom column below (its height is reported
         // once my location is placed over it); elsewhere nothing covers the map as a card does.
         val reportCover by rememberUpdatedState(onCardCover)
-        val trackSheet = placePage == null && collection == null && track != null && pageSheet && !pickingMode && guidance == null
+        val trackSheet =
+            placePage == null &&
+                transitRoute == null &&
+                collection == null &&
+                track != null &&
+                pageSheet &&
+                !pickingMode &&
+                guidance == null
         if (!trackSheet) SideEffect { reportCover(null) }
         map()
         val buttons =

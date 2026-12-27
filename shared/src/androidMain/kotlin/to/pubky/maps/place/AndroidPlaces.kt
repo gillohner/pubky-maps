@@ -359,5 +359,6 @@ fun androidPlaceServices(
                 )
             },
         findOverturePlace = findOverturePlace,
+        health = health,
     )
 }

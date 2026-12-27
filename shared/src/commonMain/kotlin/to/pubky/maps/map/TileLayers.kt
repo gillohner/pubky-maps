@@ -277,8 +277,12 @@ val TILE_LAYER_SERVICES: List<Service> =
     (MapType.entries.mapNotNull { it.service } + MapDetail.entries.mapNotNull { it.service }).filter { it.isTileTemplate }
 
 /** The tile lists the map asks now: the map type's and the overlays' that are shown. */
-fun MapLayerChoice.tileServices(): Set<Service> =
-    (listOfNotNull(shownType.service) + shownDetails.mapNotNull { it.service }).filter { it in TILE_LAYER_SERVICES }.toSet()
+fun MapLayerChoice.tileServices(transitVectorActive: Boolean = false): Set<Service> {
+    if (!usable) return emptySet()
+    return (listOfNotNull(shownType.service) + shownDetails.mapNotNull { it.service })
+        .filter { it in TILE_LAYER_SERVICES && (!transitVectorActive || it != Service.Transit) }
+        .toSet()
+}
 
 /**
  * Copies this [MapLayerChoice] with [MapLayerChoice.notDrawnTypes] and
@@ -297,6 +301,8 @@ fun MapLayerChoice.withNotDrawn(
     motorhomesUnreachable: Boolean = false,
     hikingTrailsDrawn: Boolean = false,
     foragingUnreachable: Boolean = false,
+    transitVectorActive: Boolean = false,
+    transitVectorDrawn: Boolean = false,
 ): MapLayerChoice {
     val notDrawnTypes =
         setOfNotNull(
@@ -313,6 +319,7 @@ fun MapLayerChoice.withNotDrawn(
                     MapDetail.Motorhomes -> motorhomesUnreachable
                     MapDetail.Hiking -> tileStates[Service.Hiking] !is TileLayerState.Shown && !hikingTrailsDrawn
                     MapDetail.Foraging -> foragingUnreachable
+                    MapDetail.Transit if transitVectorActive -> !transitVectorDrawn
                     else -> detail.service in TILE_LAYER_SERVICES && tileStates[detail.service] !is TileLayerState.Shown
                 }
             }.toSet()
@@ -336,6 +343,9 @@ fun unreachableLayers(
     trailConditionsUnreachable: Boolean = false,
     /** Foraging is on and no Open-Meteo server answered for a part of the view. */
     foragingUnreachable: Boolean = false,
+    /** Transit vector tiles failed to stream over HTTP Range when no local pack held them. */
+    transitVectorUnreachable: Boolean = false,
+    transitVectorActive: Boolean = false,
 ): List<String> {
     fun unreachable(service: Service?) = service != null && tileStates[service] == TileLayerState.Unreachable
     val type = choice.shownType.takeIf { unreachable(it.service) }?.let { "the ${it.title.lowercase()} map" }
@@ -372,6 +382,10 @@ fun unreachableLayers(
 
                 MapDetail.Foraging -> {
                     if (foragingUnreachable) listOf(detail.reachName) else emptyList()
+                }
+
+                MapDetail.Transit if transitVectorActive -> {
+                    if (transitVectorUnreachable) listOf(detail.reachName) else emptyList()
                 }
 
                 else -> {

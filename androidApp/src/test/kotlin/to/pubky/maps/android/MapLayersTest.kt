@@ -315,12 +315,14 @@ class MapLayersTest {
         mapType("Satellite").assertIsNotEnabled().assert(stateIs("Not selected, needs a connection"))
         mapType("Default").assertIsEnabled()
         detail("Hiking").assertIsNotEnabled().assert(stateIs("On, needs a connection"))
-        for (name in listOf("Street view", "Transit", "Cycling")) {
+        for (name in listOf("Street view", "Cycling")) {
             detail(name).assertIsNotEnabled().assert(stateIs("Off, needs a connection"))
         }
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.
         detail("Pubky places").assertIsEnabled()
         detail("Bookmarks").assertIsEnabled()
+        // And transit routes & stops from downloaded region packs.
+        detail("Transit").assertIsEnabled().assertIsOff()
         // And the places that take bitcoin, drawn from BTC Map's copy on the phone.
         detail("Bitcoin").assertIsEnabled().assertIsOn()
         // And wheelchair access, vegan places and outdoor essentials, drawn from the regions' and areas' kept data.

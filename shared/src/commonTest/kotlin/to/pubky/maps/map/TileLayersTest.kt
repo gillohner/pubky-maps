@@ -256,10 +256,12 @@ class TileLayersTest {
         assertEquals(emptySet(), all.notDrawnTypes)
         assertEquals(emptySet(), all.notDrawnDetails)
         assertEquals("Terrain, Street view, Transit, Hiking on", all.changedFromDefault)
-        // Street photos off or unusable are not counted as missing.
+        // Layers that need a connection are not in shownDetails when unusable; Transit stays enabled
+        // with needsConnection = false and sits in notDrawnDetails offline until a pack draws it.
         val unusable = chosen.copy(usable = false).withNotDrawn(emptyMap(), streetPhotosDrawn = false)
         assertEquals(emptySet(), unusable.notDrawnTypes)
-        assertEquals(emptySet(), unusable.notDrawnDetails)
+        assertEquals(setOf(MapDetail.Transit), unusable.notDrawnDetails)
+        assertNull(unusable.changedFromDefault)
     }
 
     @Test
@@ -543,4 +545,38 @@ class TileLayersTest {
             probe.probe(ServerDefaults.SENTINEL2_URL)
             assertEquals(listOf("http://127.0.0.1:18493/sat/probe.png"), requested)
         }
+
+    @Test
+    fun transitVectorReplacesRasterTileServiceInChoiceHelpersWhenActive() {
+        val choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Transit, MapDetail.Hiking), usable = true)
+        assertEquals(setOf(Service.Transit, Service.Hiking), choice.tileServices(transitVectorActive = false))
+        assertEquals(setOf(Service.Hiking), choice.tileServices(transitVectorActive = true))
+
+        val unreachableOnline =
+            unreachableLayers(
+                choice = choice,
+                streetPhotosUnreachable = false,
+                tileStates = mapOf(Service.Transit to TileLayerState.Unreachable),
+                transitVectorActive = true,
+                transitVectorUnreachable = true,
+            )
+        assertEquals(listOf("the transit layer"), unreachableOnline)
+
+        val drawnChoice =
+            choice.withNotDrawn(
+                mapOf(Service.Hiking to TileLayerState.Shown(ServerDefaults.lists[Service.Hiking].first())),
+                streetPhotosDrawn = false,
+                transitVectorActive = true,
+                transitVectorDrawn = false,
+            )
+        assertEquals(setOf(MapDetail.Transit), drawnChoice.notDrawnDetails)
+        val drawnOk =
+            choice.withNotDrawn(
+                mapOf(Service.Hiking to TileLayerState.Shown(ServerDefaults.lists[Service.Hiking].first())),
+                streetPhotosDrawn = false,
+                transitVectorActive = true,
+                transitVectorDrawn = true,
+            )
+        assertEquals(emptySet(), drawnOk.notDrawnDetails)
+    }
 }

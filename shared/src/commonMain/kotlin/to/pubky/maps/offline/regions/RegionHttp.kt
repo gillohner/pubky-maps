@@ -12,6 +12,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.contentLength
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okio.IOException
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
@@ -127,6 +129,207 @@ class HttpRegionFetch(
         const val BUFFER_BYTES = 64 * 1024
         const val OTHER_FILE = "The server has another file than the list of regions names."
         val CONTENT_RANGE = Regex("bytes (\\d+)-\\d+/(\\d+)")
+    }
+}
+
+/**
+ * Fetches exact byte ranges of a [RegionFile] over HTTP `Range` requests, trying the user's region
+ * mirrors first and verifying the `Content-Range` total length against [RegionFile.size].
+ */
+class HttpRegionRangeFetch(
+    createClient: () -> HttpClient,
+) {
+    private val client by lazy(createClient)
+    private val lock = Mutex()
+    private val preferredBySha = HashMap<String, String>()
+    private val rejectedBySha = HashMap<String, MutableSet<String>>()
+    private val etagByKey = HashMap<String, String>()
+
+    /** Clears remembered bad mirrors so a user-triggered retry tries every mirror and origin again. */
+    suspend fun clearFailures() {
+        lock.withLock {
+            preferredBySha.clear()
+            rejectedBySha.clear()
+            etagByKey.clear()
+        }
+    }
+
+    /**
+     * Marks [url] as rejected for [file] (e.g. after failing PMTiles header/tile parsing) so
+     * subsequent reads fall back to the remaining mirrors or origin without racing concurrent reads.
+     */
+    suspend fun rejectMirror(
+        file: RegionFile,
+        url: String,
+    ) {
+        lock.withLock {
+            rejectedBySha.getOrPut(file.sha256) { mutableSetOf() }.add(url)
+            if (preferredBySha[file.sha256] == url) preferredBySha.remove(file.sha256)
+            etagByKey.remove("${file.sha256}|$url")
+        }
+    }
+
+    suspend fun readRange(
+        file: RegionFile,
+        mirrors: List<String>,
+        offset: Long,
+        length: Int,
+    ): ByteArray = readRangeWithSource(file, mirrors, offset, length).first
+
+    /** Reads an exact byte range and returns the bytes alongside the serving URL for error attribution. */
+    suspend fun readRangeWithSource(
+        file: RegionFile,
+        mirrors: List<String>,
+        offset: Long,
+        length: Int,
+    ): Pair<ByteArray, String> {
+        require(length > 0 && offset >= 0 && offset <= file.size - length) {
+            "Invalid range $offset..${offset + length - 1} for ${file.name} (${file.size})"
+        }
+        val base = (mirrors.mapNotNull { mirrorAddress(it, file.name) } + file.url).distinct()
+        val candidates =
+            lock.withLock {
+                val rejected = rejectedBySha[file.sha256].orEmpty()
+                val preferred = preferredBySha[file.sha256]
+                val active = base.filter { it !in rejected }
+                if (preferred != null && preferred in active) {
+                    listOf(preferred) + active.filter { it != preferred }
+                } else {
+                    active
+                }
+            }
+        var lastError: IOException? = null
+        for (url in candidates) {
+            val outcome = fetchFromUrl(url, file.size, offset, length)
+            when (outcome) {
+                is RangeOutcome.Bytes -> {
+                    val etagMismatch =
+                        lock.withLock {
+                            val key = "${file.sha256}|$url"
+                            val seen = etagByKey[key]
+                            val etag = outcome.etag
+                            if (seen != null && etag != null && seen != etag) {
+                                rejectedBySha.getOrPut(file.sha256) { mutableSetOf() }.add(url)
+                                if (preferredBySha[file.sha256] == url) preferredBySha.remove(file.sha256)
+                                etagByKey.remove(key)
+                                true
+                            } else {
+                                if (etag != null) etagByKey[key] = etag
+                                preferredBySha[file.sha256] = url
+                                false
+                            }
+                        }
+                    if (!etagMismatch) return outcome.bytes to url
+                }
+
+                RangeOutcome.WrongFile -> {
+                    lock.withLock {
+                        rejectedBySha.getOrPut(file.sha256) { mutableSetOf() }.add(url)
+                        if (preferredBySha[file.sha256] == url) preferredBySha.remove(file.sha256)
+                        etagByKey.remove("${file.sha256}|$url")
+                    }
+                }
+
+                is RangeOutcome.RetryableError -> {
+                    lastError = outcome.error
+                }
+            }
+        }
+        throw lastError ?: IOException("No server could serve ${file.name}")
+    }
+
+    private sealed interface RangeOutcome {
+        class Bytes(
+            val bytes: ByteArray,
+            val etag: String? = null,
+        ) : RangeOutcome
+
+        data object WrongFile : RangeOutcome
+
+        class RetryableError(
+            val error: IOException,
+        ) : RangeOutcome
+    }
+
+    private suspend fun fetchFromUrl(
+        url: String,
+        fileSize: Long,
+        offset: Long,
+        length: Int,
+    ): RangeOutcome =
+        try {
+            val end = offset + length - 1
+            client
+                .prepareGet(url) {
+                    header(HttpHeaders.AcceptEncoding, "identity")
+                    header(HttpHeaders.Range, "bytes=$offset-$end")
+                }.execute { response ->
+                    val etag = response.headers[HttpHeaders.ETag]?.trim()?.ifEmpty { null }
+                    when (val status = response.status.value) {
+                        206 -> {
+                            val header = response.headers[HttpHeaders.ContentRange].orEmpty().trim()
+                            val match = CONTENT_RANGE.matchEntire(header) ?: return@execute RangeOutcome.WrongFile
+                            val start = match.groupValues[1].toLongOrNull()
+                            val rangeEnd = match.groupValues[2].toLongOrNull()
+                            val total = match.groupValues[3].toLongOrNull()
+                            if (start != offset || rangeEnd != end || total != fileSize) {
+                                return@execute RangeOutcome.WrongFile
+                            }
+                            RangeOutcome.Bytes(readExactBody(response, length) ?: return@execute RangeOutcome.WrongFile, etag)
+                        }
+
+                        200 -> {
+                            if (offset != 0L || length.toLong() != fileSize) return@execute RangeOutcome.WrongFile
+                            val contentLength = response.contentLength()
+                            if (contentLength != null && contentLength != fileSize) return@execute RangeOutcome.WrongFile
+                            RangeOutcome.Bytes(readExactBody(response, length) ?: return@execute RangeOutcome.WrongFile, etag)
+                        }
+
+                        404, 410, 416 -> {
+                            RangeOutcome.WrongFile
+                        }
+
+                        429 -> {
+                            RangeOutcome.RetryableError(IOException("The server is busy."))
+                        }
+
+                        in 500..599 -> {
+                            RangeOutcome.RetryableError(IOException("The server failed (HTTP $status)."))
+                        }
+
+                        else -> {
+                            RangeOutcome.WrongFile
+                        }
+                    }
+                }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            RangeOutcome.RetryableError(e)
+        } catch (e: Exception) {
+            RangeOutcome.RetryableError(IOException("The server could not be reached.", e))
+        }
+
+    private suspend fun readExactBody(
+        response: HttpResponse,
+        expectedLength: Int,
+    ): ByteArray? {
+        val channel = response.bodyAsChannel()
+        val out = ByteArray(expectedLength)
+        var total = 0
+        while (total < expectedLength) {
+            val read = channel.readAvailable(out, total, expectedLength - total)
+            if (read < 0) return null
+            total += read
+        }
+        // Reject servers sending extra trailing bytes past the requested range.
+        val extra = ByteArray(1)
+        if (channel.readAvailable(extra, 0, 1) > 0) return null
+        return out
+    }
+
+    private companion object {
+        val CONTENT_RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
     }
 }
 

@@ -174,7 +174,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    `pt`, `si`, `hr`) when the station matches a feed entry by 1-to-1 distance and brand (or an
    unambiguous single unbranded feed station within 100 m with none within 200 m) or opens from its
    own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
-   actions), motorhome facts (`caravans`/`motorhome` and
+   actions), or shows `"Fuel prices for <country> are not available now"` when the live manifest
+   omits that supported country and no cached dataset is on the phone, motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
    station and grey water / chemical toilet support, max length and seasonal opening), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/

@@ -31,6 +31,7 @@ import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.geoPointOrNull
 import kotlin.concurrent.Volatile
 
 private const val MANIFEST_FILE = "fuel-manifest.json"
@@ -43,7 +44,22 @@ data class FuelCountriesAnswer(
     val countries: Map<String, LoadedFuelCountry> = emptyMap(),
     /** True when at least one requested country had no cached data and the server list failed online. */
     val failed: Boolean = false,
+    /** Requested supported countries whose manifest has no entry for them online and no cached data exists. */
+    val unavailableCountries: Set<String> = emptySet(),
 )
+
+/** Outcome of looking up official fuel prices for a single opened place. */
+sealed interface FuelPlaceLookupResult {
+    data class Found(
+        val prices: FuelStationPrices,
+    ) : FuelPlaceLookupResult
+
+    data class CountryUnavailable(
+        val country: String,
+    ) : FuelPlaceLookupResult
+
+    data object NotFound : FuelPlaceLookupResult
+}
 
 /** Outcome of fetching a country bundle from [FuelPriceSource]. */
 sealed interface FuelFileFetch {
@@ -72,6 +88,10 @@ interface FuelPriceLookup {
 
     /** Looks up prices for an opened [place] (direct ID for [PlaceSource.FuelPrice] or distance/brand match). */
     suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices?
+
+    /** Looks up prices for an opened [place], distinguishing a manifest-omitted supported country from an unmatched station. */
+    suspend fun lookupForPlaceResult(place: PlaceRef): FuelPlaceLookupResult =
+        lookupForPlace(place)?.let(FuelPlaceLookupResult::Found) ?: FuelPlaceLookupResult.NotFound
 }
 
 /** Network source for `fuel-manifest.json` and `<cc>-<sha8>.json.gz`. */
@@ -271,7 +291,9 @@ class FileFuelPriceDiskCache(
         try {
             val path = dir / "${country.lowercase()}.meta.json"
             if (!fileSystem.exists(path)) return null
-            Json.decodeFromString(FuelCountryMeta.serializer(), fileSystem.read(path) { readUtf8() })
+            Json
+                .decodeFromString(FuelCountryMeta.serializer(), fileSystem.read(path) { readUtf8() })
+                .takeIf { it.country.equals(country, ignoreCase = true) && it.file.isNotBlank() }
         } catch (_: Exception) {
             null
         }
@@ -329,12 +351,12 @@ class FuelPriceRepository(
             buildList {
                 add(area.centre)
                 area.view?.let { box ->
-                    add(GeoPoint(box.north, box.west))
-                    add(GeoPoint(box.north, box.east))
-                    add(GeoPoint(box.south, box.west))
-                    add(GeoPoint(box.south, box.east))
-                    add(GeoPoint((box.north + box.south) / 2.0, box.west))
-                    add(GeoPoint((box.north + box.south) / 2.0, box.east))
+                    geoPointOrNull(box.north, box.west)?.let(::add)
+                    geoPointOrNull(box.north, box.east)?.let(::add)
+                    geoPointOrNull(box.south, box.west)?.let(::add)
+                    geoPointOrNull(box.south, box.east)?.let(::add)
+                    geoPointOrNull((box.north + box.south) / 2.0, box.west)?.let(::add)
+                    geoPointOrNull((box.north + box.south) / 2.0, box.east)?.let(::add)
                 }
             }
         return samplePoints
@@ -365,7 +387,9 @@ class FuelPriceRepository(
         val offline = offlineMode()
         val manifestResult = loadManifest(offline, forceRefresh = false)
         val manifest = manifestResult.first
-        var anyFailed = manifestResult.second && manifest == null
+        val manifestFetchFailed = manifestResult.second
+        var anyFailed = manifestFetchFailed && manifest == null
+        val unavailable = LinkedHashSet<String>()
         val out = LinkedHashMap<String, LoadedFuelCountry>()
 
         for (cc in wanted) {
@@ -374,15 +398,24 @@ class FuelPriceRepository(
             val loaded = loadOneCountry(cc, meta, offline)
             if (loaded != null) {
                 out[cc] = loaded
-            } else if (!offline && meta != null) {
-                anyFailed = true
+            } else if (!offline) {
+                val latestManifest = mutex.withLock { cachedManifest } ?: currentManifest
+                val latestMeta = latestManifest?.countries?.firstOrNull { it.country.equals(cc, ignoreCase = true) }
+                if (latestMeta != null || manifestFetchFailed || latestManifest == null) {
+                    anyFailed = true
+                } else {
+                    unavailable += cc
+                }
             }
         }
-        return FuelCountriesAnswer(out, anyFailed && out.isEmpty())
+        return FuelCountriesAnswer(out, anyFailed && out.isEmpty(), unavailable)
     }
 
-    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? {
-        val point = place.point ?: return null
+    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? =
+        (lookupForPlaceResult(place) as? FuelPlaceLookupResult.Found)?.prices
+
+    override suspend fun lookupForPlaceResult(place: PlaceRef): FuelPlaceLookupResult {
+        val point = place.point ?: return FuelPlaceLookupResult.NotFound
         val parsedDirect = parseFuelStationUri(place.uri)
         val country =
             parsedDirect?.first
@@ -390,22 +423,31 @@ class FuelPriceRepository(
                     withContext(io) { CountryLanguages.ensureLoaded(io) }
                     CountryLanguages.countryCodeOf(point)?.lowercase()?.takeIf { it in SUPPORTED_FUEL_COUNTRIES }
                 }
-                ?: return null
-        val loaded = loadCountries(listOf(country)).countries[country] ?: return null
+                ?: return FuelPlaceLookupResult.NotFound
+        val answer = loadCountries(listOf(country))
+        val loaded =
+            answer.countries[country]
+                ?: return if (country in answer.unavailableCountries) {
+                    FuelPlaceLookupResult.CountryUnavailable(country)
+                } else {
+                    FuelPlaceLookupResult.NotFound
+                }
         if (parsedDirect != null) {
-            val directStation = loaded.stations.firstOrNull { it.id == parsedDirect.second } ?: return null
-            return FuelStationPrices(directStation, loaded.meta)
+            val directStation = loaded.stations.firstOrNull { it.id == parsedDirect.second } ?: return FuelPlaceLookupResult.NotFound
+            return FuelPlaceLookupResult.Found(FuelStationPrices(directStation, loaded.meta))
         }
         val nearby = runCatching { nearbyOsmFuelStations(point) }.getOrDefault(emptyList())
-        return matchSingleFuelStation(
-            point = point,
-            name = place.name,
-            brand = place.facts["brand"],
-            operator = place.facts["operator"],
-            loaded = loaded,
-            nearbyOsmCandidates = nearby,
-            targetKey = place.osm?.url ?: place.uri,
-        )
+        val matched =
+            matchSingleFuelStation(
+                point = point,
+                name = place.name,
+                brand = place.facts["brand"],
+                operator = place.facts["operator"],
+                loaded = loaded,
+                nearbyOsmCandidates = nearby,
+                targetKey = place.osm?.url ?: place.uri,
+            ) ?: return FuelPlaceLookupResult.NotFound
+        return FuelPlaceLookupResult.Found(matched)
     }
 
     private suspend fun loadManifest(
@@ -420,7 +462,9 @@ class FuelPriceRepository(
                 if (previousDiskManifest == null) previousDiskManifest = disk
             }
             val current = cachedManifest
-            if (offline || (!forceRefresh && current != null && now - manifestFetchedAtMs in 0L until MANIFEST_TTL_MS)) {
+            if (offline ||
+                (!forceRefresh && current != null && manifestFetchedAtMs != 0L && now - manifestFetchedAtMs in 0L until MANIFEST_TTL_MS)
+            ) {
                 return current to false
             }
         }
@@ -457,7 +501,10 @@ class FuelPriceRepository(
     ): LoadedFuelCountry? {
         val current = mutex.withLock { inMemory[country] }
         if (current != null &&
-            (offline || meta == null || (current.meta.sha256 == meta.sha256 && current.meta.fetchedAt == meta.fetchedAt))
+            (
+                offline || meta == null ||
+                    (current.meta.sha256.equals(meta.sha256, ignoreCase = true) && current.meta.fetchedAt == meta.fetchedAt)
+            )
         ) {
             return current
         }
@@ -517,13 +564,13 @@ class FuelPriceRepository(
         meta: FuelCountryMeta,
         bytes: ByteArray,
     ): LoadedFuelCountry? {
+        val parsed = decodeCountryBytes(country, meta, bytes) ?: return null
         diskMutex.withLock {
             withContext(io) {
                 cache?.writeCountryGz(country, bytes)
                 cache?.writeCountryMeta(country, meta)
             }
         }
-        val parsed = decodeCountryBytes(country, meta, bytes) ?: return null
         mutex.withLock { inMemory[country] = parsed }
         return parsed
     }
@@ -535,11 +582,16 @@ class FuelPriceRepository(
         val (bytes, diskMeta) =
             diskMutex.withLock {
                 withContext(io) {
-                    val gz = cache?.readCountryGz(country, expectedSha256 = "") ?: return@withContext null to null
+                    val activeCache = cache ?: return@withContext null to null
+                    val countryMeta = activeCache.readCountryMeta(country)
+                    if (countryMeta != null) {
+                        val gz = activeCache.readCountryGz(country, expectedSha256 = countryMeta.sha256)
+                        return@withContext gz to countryMeta
+                    }
+                    val gz = activeCache.readCountryGz(country, expectedSha256 = "") ?: return@withContext null to null
                     val meta =
-                        cache.readCountryMeta(country)
-                            ?: previousDiskManifest?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
-                            ?: cache.readManifest()?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
+                        previousDiskManifest?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
+                            ?: activeCache.readManifest()?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
                             ?: fallbackMeta
                     gz to meta
                 }

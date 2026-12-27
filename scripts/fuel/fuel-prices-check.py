@@ -252,6 +252,12 @@ class BuildFuelPricesTest(unittest.TestCase):
             unpacked = json.loads(gzip.decompress((out / filename).read_bytes()))
             self.assertEqual("1", unpacked["stations"][0]["id"])
 
+    def test_it_rhythm_covers_daily_delayed_extract_and_price_rhythms_stay_wide(self):
+        # MIMIT publishes ~07:45Z with yesterday's 07:00Z snapshot (25 h to 49 h old); 60 h prevents daily false "Old".
+        self.assertEqual(60, MOD.SOURCES["it"]["rhythmHours"])
+        for cc in ("fr", "it", "pt", "hr"):
+            self.assertGreaterEqual(MOD.SOURCES[cc]["priceRhythmHours"], 168)
+
     def test_partial_country_keeps_previous_and_stale_fallback_turns_red(self):
         def make_stations(count: int):
             return [
