@@ -28,6 +28,7 @@ import to.pubky.maps.place.splitViewBoxes
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.TAG_LABELS_BY_VALUE
 import to.pubky.maps.search.categoryOf
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.schemaTypeLabel
 import to.pubky.maps.status.ServiceHealth
@@ -177,7 +178,7 @@ class MapPlacesLayer(
                     health?.failed(ServicePart.Pinakes)
                     val kept = keptIn(area)
                     if (askToken != token) return@launch
-                    val carriedFollowed = shownFollowed.filter { area.contains(GeoPoint(it.lat, it.lon)) }
+                    val carriedFollowed = shownFollowed.filter { area.contains(it.lat, it.lon) }
                     if (kept != null || carriedFollowed.isNotEmpty()) {
                         val initial = (kept.orEmpty() + carriedFollowed).distinctBy { it.uri }
                         val initialFallback =
@@ -309,7 +310,7 @@ fun MapPlace.toPlaceRef(): PlaceRef =
     PlaceRef(
         uri = uri,
         name = name,
-        point = GeoPoint(lat, lon),
+        point = geoPointOrNull(lat, lon),
         osm = osmIdFromUrl(uri),
         source = PlaceSource.Pinakes,
         category =

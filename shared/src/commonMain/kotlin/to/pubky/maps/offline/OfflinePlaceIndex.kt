@@ -18,6 +18,7 @@ import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.matchesRequiredFacts
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.math.PI
@@ -153,7 +154,7 @@ class SqlOfflinePlaceIndex internal constructor(
         val near = Box.around(point, NEAR_METERS)
         if (queries.anyIn(near.south, near.north, near.west, near.east).executeAsOneOrNull() == null) return null
         val reach = Box.around(point, Localities.MAX_REACH_METERS)
-        val labels = queries.labelsIn(reach.south, reach.north, reach.west, reach.east, placeOfRow).executeAsList()
+        val labels = queries.labelsIn(reach.south, reach.north, reach.west, reach.east, placeOfRow).executeAsList().skipIdentity(SKIP_PLACE)
         return Localities(labels).named(name, point.lat, point.lon)
     }
 
@@ -195,9 +196,13 @@ class SqlOfflinePlaceIndex internal constructor(
                                         limit,
                                         placeOfRow,
                                     ).executeAsList()
+                                    .skipIdentity(SKIP_PLACE)
                         }
                         found +=
-                            queries.placesByTag(tag.key, tag.value, area.centre.lat, area.centre.lon, limit, placeOfRow).executeAsList()
+                            queries
+                                .placesByTag(tag.key, tag.value, area.centre.lat, area.centre.lon, limit, placeOfRow)
+                                .executeAsList()
+                                .skipIdentity(SKIP_PLACE)
                     }
                     found.distinctBy { it.osm ?: it }.sortedBy { distanceMeters(it.point, area.centre) }
                 } else {
@@ -220,15 +225,19 @@ class SqlOfflinePlaceIndex internal constructor(
                         factsText: String,
                         ->
                         val base = placeOfRow(id, areaId, name, osmType, osmId, key, value, category, lat, lon, locality)
-                        val facts =
-                            try {
-                                SearchJson.decodeFromString(factsSerializer, factsText)
-                            } catch (_: SerializationException) {
-                                emptyMap()
-                            } catch (_: IllegalArgumentException) {
-                                emptyMap()
-                            }
-                        if (facts.matchesRequiredFacts(requiredFacts)) base.copy(facts = facts) else base.copy(facts = emptyMap())
+                        if (base === SKIP_PLACE) {
+                            SKIP_PLACE
+                        } else {
+                            val facts =
+                                try {
+                                    SearchJson.decodeFromString(factsSerializer, factsText)
+                                } catch (_: SerializationException) {
+                                    emptyMap()
+                                } catch (_: IllegalArgumentException) {
+                                    emptyMap()
+                                }
+                            if (facts.matchesRequiredFacts(requiredFacts)) base.copy(facts = facts) else base.copy(facts = emptyMap())
+                        }
                     }
                     for (tag in tags) {
                         if (view != null) {
@@ -248,6 +257,7 @@ class SqlOfflinePlaceIndex internal constructor(
                                         REQUIRED_FACT_FETCH_LIMIT,
                                         mapper,
                                     ).executeAsList()
+                                    .skipIdentity(SKIP_PLACE)
                         }
                         candidates +=
                             queries
@@ -261,6 +271,7 @@ class SqlOfflinePlaceIndex internal constructor(
                                     REQUIRED_FACT_FETCH_LIMIT,
                                     mapper,
                                 ).executeAsList()
+                                .skipIdentity(SKIP_PLACE)
                     }
                     candidates
                         .filter { it.facts.matchesRequiredFacts(requiredFacts) }
@@ -300,7 +311,8 @@ class SqlOfflinePlaceIndex internal constructor(
                     word: String,
                     at: GeoPoint,
                     limit: Long,
-                ): List<OfflinePlace> = queries.withWordFrom(word, word.until(), at.lat, at.lon, limit, placeOfRow).executeAsList()
+                ): List<OfflinePlace> =
+                    queries.withWordFrom(word, word.until(), at.lat, at.lon, limit, placeOfRow).executeAsList().skipIdentity(SKIP_PLACE)
 
                 override fun fromIn(
                     word: String,
@@ -311,6 +323,7 @@ class SqlOfflinePlaceIndex internal constructor(
                     queries
                         .withWordFromIn(box.south, box.north, box.west, box.east, word, word.until(), at.lat, at.lon, limit, placeOfRow)
                         .executeAsList()
+                        .skipIdentity(SKIP_PLACE)
 
                 override fun fromWithin(
                     word: String,
@@ -331,12 +344,13 @@ class SqlOfflinePlaceIndex internal constructor(
                             limit,
                             placeOfRow,
                         ).executeAsList()
+                        .skipIdentity(SKIP_PLACE)
 
                 override fun exact(
                     word: String,
                     at: GeoPoint,
                     limit: Long,
-                ): List<OfflinePlace> = queries.withWord(word, at.lat, at.lon, limit, placeOfRow).executeAsList()
+                ): List<OfflinePlace> = queries.withWord(word, at.lat, at.lon, limit, placeOfRow).executeAsList().skipIdentity(SKIP_PLACE)
 
                 override fun exactIn(
                     word: String,
@@ -344,13 +358,20 @@ class SqlOfflinePlaceIndex internal constructor(
                     at: GeoPoint,
                     limit: Long,
                 ): List<OfflinePlace> =
-                    queries.withWordIn(box.south, box.north, box.west, box.east, word, at.lat, at.lon, limit, placeOfRow).executeAsList()
+                    queries
+                        .withWordIn(box.south, box.north, box.west, box.east, word, at.lat, at.lon, limit, placeOfRow)
+                        .executeAsList()
+                        .skipIdentity(SKIP_PLACE)
 
                 override fun labels(
                     word: String,
                     at: GeoPoint,
                     limit: Long,
-                ): List<OfflinePlace> = queries.labelsWithWord(word, at.lat, at.lon, limit, placeOfRow).executeAsList()
+                ): List<OfflinePlace> =
+                    queries
+                        .labelsWithWord(word, at.lat, at.lon, limit, placeOfRow)
+                        .executeAsList()
+                        .skipIdentity(SKIP_PLACE)
 
                 override fun countIn(box: GeoBox): Long = queries.countIn(box.south, box.north, box.west, box.east).executeAsOne()
             },
@@ -411,8 +432,24 @@ private class PlacePoints {
     }
 }
 
-/** A place as the index stores it ([OfflinePlacesDatabase]'s `place` row, without its id and area). */
-private val placeOfRow = {
+private val SKIP_PLACE = OfflinePlace("", null, "", "", null, GeoPoint(0.0, 0.0))
+
+internal fun <T : Any> List<T>.skipIdentity(sentinel: T): List<T> = if (none { it === sentinel }) this else filterNot { it === sentinel }
+
+/** A place as the index stores it ([OfflinePlacesDatabase]'s `place` row), or [SKIP_PLACE] if its coordinates are invalid. */
+private val placeOfRow: (
+    Long,
+    String,
+    String,
+    String?,
+    Long?,
+    String,
+    String,
+    String?,
+    Double,
+    Double,
+    String?,
+) -> OfflinePlace = {
     _: Long,
     _: String,
     name: String,
@@ -425,7 +462,9 @@ private val placeOfRow = {
     lon: Double,
     locality: String?,
     ->
-    OfflinePlace(name, osmOf(osmType, osmId), key, value, category, GeoPoint(lat, lon), locality)
+    geoPointOrNull(lat, lon)?.let { point ->
+        OfflinePlace(name, osmOf(osmType, osmId), key, value, category, point, locality)
+    } ?: SKIP_PLACE
 }
 
 /** The box [around] a point, in degrees. */
@@ -461,7 +500,8 @@ private fun osmOf(
     id: Long?,
 ): OsmId? {
     val osmType = OsmType.entries.firstOrNull { it.name == type } ?: return null
-    return OsmId(osmType, id ?: return null)
+    val validId = id?.takeIf { it > 0L } ?: return null
+    return OsmId(osmType, validId)
 }
 
 /** Pieces of one street (or other place without an OSM element) closer than this are one result. */

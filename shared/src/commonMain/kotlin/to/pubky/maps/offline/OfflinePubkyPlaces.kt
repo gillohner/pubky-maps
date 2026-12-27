@@ -32,6 +32,7 @@ import to.pubky.maps.place.areaPlaces
 import to.pubky.maps.place.mergeResourceViews
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.geoPointOrNull
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -396,7 +397,12 @@ class SqlOfflinePubkyStore(
                 east = box.east,
                 limit = limit,
             ) { uri, name, lat, lon, type, category, _ ->
-                MapPlace(uri, name, lat, lon, type, category)
+                if (geoPointOrNull(lat, lon) == null) SKIP_MAP_PLACE else MapPlace(uri, name, lat, lon, type, category)
             }.executeAsList()
+            .skipIdentity(SKIP_MAP_PLACE)
+    }
+
+    private companion object {
+        val SKIP_MAP_PLACE = MapPlace("", null, 0.0, 0.0, null, null)
     }
 }

@@ -34,6 +34,7 @@ import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.matchesRequiredFacts
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.concurrent.Volatile
@@ -128,16 +129,18 @@ internal class RegionSearchFile private constructor(
             Localities(emptyList())
         } else {
             Localities(
-                db.query("SELECT name, kind, lat, lon FROM place WHERE kind IN (${naming.keys.sorted().joinToString(",")})") { row ->
-                    OfflinePlace(
-                        name = row.text(0).orEmpty(),
-                        osm = null,
-                        key = "place",
-                        value = naming.getValue(row.long(1) ?: 0).value,
-                        category = null,
-                        point = point(row.long(2) ?: 0, row.long(3) ?: 0),
-                    )
-                },
+                db
+                    .query("SELECT name, kind, lat, lon FROM place WHERE kind IN (${naming.keys.sorted().joinToString(",")})") { row ->
+                        val point = pointOrNull(row.long(2) ?: return@query null, row.long(3) ?: return@query null) ?: return@query null
+                        OfflinePlace(
+                            name = row.text(0).orEmpty(),
+                            osm = null,
+                            key = "place",
+                            value = naming.getValue(row.long(1) ?: 0).value,
+                            category = null,
+                            point = point,
+                        )
+                    }.filterNotNull(),
             )
         }
     }
@@ -594,7 +597,8 @@ internal class RegionSearchFile private constructor(
         val localities = names("locality", rows.mapNotNull { it.locality })
         val streets = names("street", rows.mapNotNull { it.street })
         val areas = names("area", rows.mapNotNull { it.area })
-        return rows.map { row ->
+        return rows.mapNotNull { row ->
+            val point = pointOrNull(row.lat, row.lon) ?: return@mapNotNull null
             val kind = kinds[row.kind]
             val streetName = row.street?.let(streets::get)
             val displayName =
@@ -617,7 +621,7 @@ internal class RegionSearchFile private constructor(
                 key = kind?.key.orEmpty(),
                 value = kind?.value.orEmpty(),
                 category = kind?.category,
-                point = point(row.lat, row.lon),
+                point = point,
                 locality = row.locality?.let(localities::get),
                 otherWords = row.alt,
                 address = row.street?.let { addressLine(streetName, row.number, row.area?.let(areas::get)) },
@@ -694,6 +698,7 @@ internal class RegionSearchFile private constructor(
                 .sortedWith(compareByDescending<Found> { it.asked.numberWords }.thenBy { it.distance })
                 .asSequence()
                 .mapNotNull { hit ->
+                    val housePoint = pointOrNull(hit.house.lat, hit.house.lon) ?: return@mapNotNull null
                     val area = areas[hit.house.area]
                     val locality = localities.at(hit.house.lat / E7, hit.house.lon / E7)
                     if (hit.asked.elsewhere.isNotEmpty()) {
@@ -708,7 +713,7 @@ internal class RegionSearchFile private constructor(
                             key = "building",
                             value = "yes",
                             category = null,
-                            point = point(hit.house.lat, hit.house.lon),
+                            point = housePoint,
                             locality = locality,
                             address = area,
                             house = true,
@@ -767,9 +772,10 @@ internal class RegionSearchFile private constructor(
         street: Street,
         house: House,
     ): OfflinePlace? {
+        val housePoint = pointOrNull(house.lat, house.lon) ?: return null
         val word = street.words.maxByOrNull { it.length } ?: return null
         val named = term(word) ?: return null
-        return inBox(around(house, STREET_METERS), named..named, emptyList(), point(house.lat, house.lon), STREETS_NEAR, labels = false)
+        return inBox(around(house, STREET_METERS), named..named, emptyList(), housePoint, STREETS_NEAR, labels = false)
             .firstOrNull { it.key == "highway" && it.name == street.name }
     }
 
@@ -1069,10 +1075,11 @@ internal class RegionSearchFile private constructor(
                 val osm = osmOf(row.long(0), row.long(1)) ?: return@query null
                 val lat = (row.long(2) ?: return@query null) / E7
                 val lon = (row.long(3) ?: return@query null) / E7
+                val point = geoPointOrNull(lat, lon) ?: return@query null
                 val name = row.text(4)?.trim()?.ifEmpty { null }
                 val kind = kinds[row.long(5)]
                 val facts = row.text(6)
-                build(osm, lat, lon, name, kind, facts)
+                build(osm, point.lat, point.lon, name, kind, facts)
             }.filterNotNull()
     }
 
@@ -1251,10 +1258,10 @@ internal class RegionSearchFile private constructor(
                 if (whole.isEmpty() || part.first().isLetter()) whole + part else "$whole $part"
             }
 
-        private fun point(
+        private fun pointOrNull(
             lat: Long,
             lon: Long,
-        ) = GeoPoint(lat / E7, lon / E7)
+        ): GeoPoint? = geoPointOrNull(lat / E7, lon / E7)
 
         private fun osmOf(
             type: Long?,
@@ -1267,7 +1274,8 @@ internal class RegionSearchFile private constructor(
                     2L -> OsmType.Relation
                     else -> return null
                 }
-            return OsmId(osmType, id ?: return null)
+            val validId = id?.takeIf { it > 0L } ?: return null
+            return OsmId(osmType, validId)
         }
 
         private fun typeNumber(type: OsmType): Long =

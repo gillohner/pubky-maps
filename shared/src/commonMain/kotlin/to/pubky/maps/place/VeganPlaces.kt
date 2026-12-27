@@ -7,13 +7,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
-import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.degrees
 import to.pubky.maps.offline.overpassRecords
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.time.Clock
@@ -34,7 +34,7 @@ data class VeganPlace(
         PlaceRef(
             uri = osm.url,
             name = name ?: vegan.text,
-            point = GeoPoint(lat, lon),
+            point = geoPointOrNull(lat, lon),
             osm = osm,
             source = PlaceSource.Map,
         )

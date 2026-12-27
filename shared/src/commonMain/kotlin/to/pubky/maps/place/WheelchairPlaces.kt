@@ -37,7 +37,7 @@ data class WheelchairPlace(
         PlaceRef(
             uri = osm.url,
             name = name ?: if (toilets) TOILETS_NAME else null,
-            point = GeoPoint(lat, lon),
+            point = geoPointOrNull(lat, lon),
             osm = osm,
             source = PlaceSource.Map,
         )

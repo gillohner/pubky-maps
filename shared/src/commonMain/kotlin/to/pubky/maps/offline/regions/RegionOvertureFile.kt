@@ -9,6 +9,7 @@ import to.pubky.maps.offline.PlaceWords
 import to.pubky.maps.offline.until
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.search.SearchJson
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
@@ -239,8 +240,8 @@ internal class RegionOvertureFile private constructor(
     }
 
     private fun places(rows: List<Row>): List<OfflinePlace> =
-        rows.map { row ->
-            val point = GeoPoint(row.lat / E7, row.lon / E7)
+        rows.mapNotNull { row ->
+            val point = geoPointOrNull(row.lat / E7, row.lon / E7) ?: return@mapNotNull null
             val kind = kinds[row.kind]
             OfflinePlace(
                 name = row.name,

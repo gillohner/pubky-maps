@@ -331,4 +331,9 @@ class VeganPlacesTest {
             return answer
         }
     }
+
+    @Test
+    fun toPlaceRefLeavesPointNullWhenCoordinatesAreInvalid() {
+        assertNull(VeganPlace(OsmId(OsmType.Node, 1), 91.0, 8.5, "Bad", Vegan.Yes).toPlaceRef().point)
+    }
 }

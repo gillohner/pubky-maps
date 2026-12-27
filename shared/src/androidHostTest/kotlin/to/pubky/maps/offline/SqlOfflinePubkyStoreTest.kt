@@ -1,6 +1,7 @@
 package to.pubky.maps.offline
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import to.pubky.maps.map.toPlaceRef
 import to.pubky.maps.offline.pubky.db.OfflinePubkyDatabase
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptSocial
@@ -197,6 +198,21 @@ class SqlOfflinePubkyStoreTest {
         assertNull(store.socialOf(listOf(kunsthaus.uri)))
         store.replaceSocial("zh", fetchedAt = 2_000, social = mapOf(kunsthaus.uri to social("art")))
         assertEquals(KeptSocial(social("art"), 2_000), store.socialOf(listOf(kunsthaus.uri)))
+        driver.close()
+    }
+
+    @Test
+    fun corruptCoordinatesInKeptPubkyPlacesAreSkippedWithoutThrowing() {
+        val (driver, store) = open()
+        store.replace("zh", zurich, fetchedAt = 1_000, places = listOf(schober), links = emptyMap())
+        driver.execute(
+            null,
+            "INSERT INTO area_place VALUES ('zh', 'https://www.openstreetmap.org/node/99', 'Bad Lat', 999.0, 8.5446, 'Cafe', NULL)",
+            0,
+        )
+        val wide = GeoBox(8.0, 47.0, 9.0, 1000.0)
+        assertEquals(listOf(schober), store.placesIn(wide, limit = 10))
+        assertNull(MapPlace("https://www.openstreetmap.org/node/99", "Bad Lat", 999.0, 8.5446, "Cafe", null).toPlaceRef().point)
         driver.close()
     }
 }

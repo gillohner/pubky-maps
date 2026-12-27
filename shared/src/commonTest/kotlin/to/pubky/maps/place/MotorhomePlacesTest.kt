@@ -308,4 +308,27 @@ class MotorhomePlacesTest {
             return answer
         }
     }
+
+    @Test
+    fun corruptCoordinatesAndNonPositiveIdsAreSkippedAcrossParsingAndOfflineHelpers() {
+        assertNull(MotorhomePlace(OsmId(OsmType.Node, 1), 95.0, 8.5, "Bad", MotorhomeKind.CaravanSite).toPlaceRef().point)
+
+        val tabs = "\t".repeat(MOTORHOME_LAYER_FACT_KEYS.size)
+        val outOfEarthCsv =
+            "node\t1\t95.0\t8.5\tNorth Pole+\tcaravan_site\t\t$tabs\n" +
+                "probe\t1\t\t\t1\t\t$tabs\n" +
+                "end\t2\t\t\t\t\t$tabs\n"
+        val parsedOut = parseOverpassMotorhomes(outOfEarthCsv, GeoBox(west = 8.0, south = 94.0, east = 9.0, north = 96.0))
+        assertEquals(emptyList(), parsedOut?.places)
+
+        assertNull(motorhomePlaceFromFacts(OsmId(OsmType.Node, 1), Double.NaN, 8.5, "NaN", "tourism", "caravan_site", null))
+        assertNull(motorhomePlaceFromFacts(OsmId(OsmType.Node, 0), 47.36, 8.54, "Zero", "tourism", "caravan_site", null))
+
+        val nanWater = MotorhomePlace(OsmId(OsmType.Node, 10), Double.NaN, 8.54, null, MotorhomeKind.WaterPoint)
+        assertEquals(emptyList(), filterTimedMotorhomes(listOf(TimedMotorhome(nanWater.osm, nanWater, 1L) to nanWater), cellBox))
+
+        val validWater = MotorhomePlace(OsmId(OsmType.Node, 11), 47.36, 8.54, null, MotorhomeKind.WaterPoint)
+        val badSite = MotorhomePlace(OsmId(OsmType.Node, 12), Double.NaN, 8.54, null, MotorhomeKind.CaravanSite)
+        assertTrue(!isVehicleWaterPoint(validWater, listOf(badSite)))
+    }
 }

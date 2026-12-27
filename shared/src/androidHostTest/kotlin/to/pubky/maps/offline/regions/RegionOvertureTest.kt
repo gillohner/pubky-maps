@@ -525,4 +525,25 @@ class RegionOvertureTest {
         assertEquals(ranked[0], resultOfPin(listOf(pins[0].properties), ranked))
         assertEquals(ranked[1], resultOfPin(listOf(pins[1].properties), ranked))
     }
+
+    @Test
+    fun corruptCoordinatesInOvertureFileAreSkippedWithoutCrashing() {
+        val mixed =
+            fixtures +
+                OvertureFixture(
+                    ovId = "ov-corrupt-bakery",
+                    name = "Bäckerei Muster Corrupt",
+                    category = "bakery",
+                    lat = 95.0,
+                    lon = 8.001,
+                    locality = "8999 Seldwyla",
+                    uri = "https://corrupt.example/bakery",
+                )
+        val dbFile = buildOvertureDb("corrupt.overture.db", mixed)
+        phone.value = RegionsState(loaded = true, installed = listOf(pack("corrupt", dbFile)))
+
+        val found = runBlocking { overture.search("muster", seldwyla) }.orEmpty()
+        assertEquals(listOf("ov-unique-bakery"), found.map { it.overtureId })
+        assertNull(runBlocking { overture.findPlace("https://corrupt.example/bakery") })
+    }
 }

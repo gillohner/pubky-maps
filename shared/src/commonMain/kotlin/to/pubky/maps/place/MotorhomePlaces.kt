@@ -10,7 +10,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
-import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.degrees
@@ -19,6 +18,7 @@ import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.PI
@@ -57,7 +57,7 @@ data class MotorhomePlace(
         PlaceRef(
             uri = osm.url,
             name = name ?: kind.title,
-            point = GeoPoint(lat, lon),
+            point = geoPointOrNull(lat, lon),
             osm = osm,
             source = PlaceSource.Map,
             category = kind.title,
@@ -182,8 +182,7 @@ internal fun parseOverpassMotorhomes(
         if (osm in seen) continue
         val lat = cells[2].toDoubleOrNull() ?: continue
         val lon = cells[3].toDoubleOrNull() ?: continue
-        if (!lat.isFinite() || !lon.isFinite()) continue
-        if (lat < box.south || lat >= box.north || lon < box.west || lon >= box.east) continue
+        val point = overpassPointInBox(lat, lon, box) ?: continue
         val name = cells[4].trim().ifEmpty { null }
         val tourism = cells[5].trim().ifEmpty { null }
         val amenity = cells[6].trim().ifEmpty { null }
@@ -198,7 +197,7 @@ internal fun parseOverpassMotorhomes(
                 }
             }
         seen.add(osm)
-        val place = MotorhomePlace(osm = osm, lat = lat, lon = lon, name = name, kind = kind, facts = facts)
+        val place = MotorhomePlace(osm = osm, lat = point.lat, lon = point.lon, name = name, kind = kind, facts = facts)
         if (kind == MotorhomeKind.WaterPoint && forbidsVehicleWaterPoint(facts)) continue
         places += place
     }
@@ -228,6 +227,8 @@ internal fun motorhomePlaceFromFacts(
     tagValue: String?,
     factsJson: String?,
 ): MotorhomePlace? {
+    if (osm.id <= 0L) return null
+    val point = geoPointOrNull(lat, lon) ?: return null
     val kind =
         when {
             tagKey == "tourism" && tagValue == "caravan_site" -> MotorhomeKind.CaravanSite
@@ -253,7 +254,7 @@ internal fun motorhomePlaceFromFacts(
         } else {
             decoded + (kind.osmKey to kind.osmValue)
         }
-    return MotorhomePlace(osm = osm, lat = lat, lon = lon, name = name, kind = kind, facts = facts)
+    return MotorhomePlace(osm = osm, lat = point.lat, lon = point.lon, name = name, kind = kind, facts = facts)
 }
 
 /** Maximum distance from a campsite/caravan site/dump station centroid for an offline water point. */
@@ -288,9 +289,7 @@ internal fun filterTimedMotorhomes(
 ): List<TimedMotorhome> {
     val sites = candidates.mapNotNull { (_, place) -> place.takeIf { it.kind != MotorhomeKind.WaterPoint } }
     return candidates.mapNotNull { (timed, place) ->
-        if (place.lat < box.south || place.lat >= box.north || place.lon < box.west || place.lon >= box.east) {
-            return@mapNotNull null
-        }
+        if (overpassPointInBox(place.lat, place.lon, box) == null) return@mapNotNull null
         if (isVehicleWaterPoint(place, sites)) timed else TimedMotorhome(timed.osm, null, timed.fetchedAt)
     }
 }
@@ -307,10 +306,11 @@ internal fun isVehicleWaterPoint(
     if (place.kind != MotorhomeKind.WaterPoint) return true
     if (hasVehicleWaterPointTags(place.facts)) return true
     if (forbidsVehicleWaterPoint(place.facts)) return false
-    val pt = GeoPoint(place.lat, place.lon)
+    val pt = geoPointOrNull(place.lat, place.lon) ?: return false
     return sites.any { site ->
-        site.kind != MotorhomeKind.WaterPoint &&
-            distanceMeters(pt, GeoPoint(site.lat, site.lon)) <= OFFLINE_WATER_POINT_SITE_METERS
+        if (site.kind == MotorhomeKind.WaterPoint) return@any false
+        val sitePt = geoPointOrNull(site.lat, site.lon) ?: return@any false
+        distanceMeters(pt, sitePt) <= OFFLINE_WATER_POINT_SITE_METERS
     }
 }
 

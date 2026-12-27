@@ -697,4 +697,59 @@ class RegionSearchFileTest {
             custom.close()
         }
     }
+
+    @Test
+    fun corruptCoordinatesAndNonPositiveOsmIdsAreSkippedAcrossRegionQueries() {
+        val dbPath = File(dir, "corrupt-region.search.db")
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE term (id INTEGER PRIMARY KEY, word TEXT NOT NULL, places INTEGER NOT NULL, streets INTEGER NOT NULL)",
+                    "CREATE TABLE word (term INTEGER NOT NULL, place INTEGER NOT NULL)",
+                    "CREATE TABLE place_word (place INTEGER NOT NULL, term INTEGER NOT NULL)",
+                    "CREATE TABLE details (osm_id INTEGER NOT NULL, osm_type INTEGER NOT NULL, facts TEXT NOT NULL, " +
+                        "PRIMARY KEY (osm_id, osm_type)) WITHOUT ROWID",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','80200000'),('north','950000000')",
+                    "INSERT INTO kind VALUES (1,'amenity','cafe',0,2),(2,'place','city',0,2),(3,'tourism','caravan_site',0,2)",
+                    "INSERT INTO cell VALUES (897862000, 1, 3),(1192763600, 4, 3)",
+                    "INSERT INTO term VALUES (1,'cafe',2,0)",
+                    "INSERT INTO place VALUES " +
+                        "(1,'Valid Cafe',NULL,0,10,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(2,'Seldwyla',NULL,0,12,2,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(3,'Valid Camp',NULL,0,13,3,470015000,80015000,NULL,NULL,NULL,NULL)," +
+                        "(4,'Corrupt Cafe',NULL,0,0,1,950000000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(5,'Corrupt City',NULL,0,11,2,950000000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(6,'Corrupt Camp',NULL,0,0,3,950000000,80015000,NULL,NULL,NULL,NULL)",
+                    "INSERT INTO word VALUES (1,1),(1,4)",
+                    "INSERT INTO place_word VALUES (1,1),(4,1)",
+                    "INSERT INTO details VALUES " +
+                        "(10,0,'{\"wheelchair\":\"yes\",\"diet:vegan\":\"only\",\"currency:XBT\":\"yes\"}')," +
+                        "(0,0,'{\"wheelchair\":\"yes\",\"diet:vegan\":\"only\",\"currency:XBT\":\"yes\"}')," +
+                        "(13,0,'{\"motorhome\":\"yes\"}')",
+                ).forEach(st::execute)
+            }
+        }
+        val custom = RegionSearchFile.open(JdbcSqliteReader(dbPath.toOkioPath()))
+        try {
+            val box = GeoBox(west = 8.0, south = 47.0, east = 8.02, north = 96.0)
+            val area = SearchArea(GeoPoint(47.001, 8.001), zoom = 15.0, halfDiagonalMeters = 1_500.0, view = box)
+            assertEquals(listOf("Valid Cafe"), WordSearch(custom).search("cafe", area).map { it.name })
+            assertEquals(listOf(node(10)), custom.timedWheelchairIn(box, 1_000L).mapNotNull { it.place?.osm })
+            assertEquals(listOf(node(10)), custom.timedBitcoinIn(box, 1_000L).mapNotNull { it.place?.osmId })
+            assertEquals(listOf(node(10)), custom.timedVeganIn(box, 1_000L).mapNotNull { it.place?.osm })
+            assertEquals(listOf(node(13)), custom.timedMotorhomeIn(box, 1_000L).mapNotNull { it.place?.osm })
+            assertEquals("Seldwyla", custom.localityOf(GeoPoint(47.001, 8.001), "Valid Cafe")?.name)
+        } finally {
+            custom.close()
+        }
+    }
 }

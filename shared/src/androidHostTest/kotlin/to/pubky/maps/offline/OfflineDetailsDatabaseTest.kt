@@ -434,4 +434,41 @@ class OfflineDetailsDatabaseTest {
             assertTrue(index.hasFactKeys(setOf("power_supply"), ulmArea)!!)
         }
     }
+
+    @Test
+    fun corruptDatabaseCoordinatesAndNonPositiveOsmIdsAreSkippedWithoutHidingValidRows() {
+        val driver = driver("corrupt-details.db")
+        OfflinePlacesDatabase.Schema.create(driver)
+        driver.execute(null, "INSERT INTO area VALUES ('a1', 1), ('a2', 2)", 0)
+        driver.execute(null, "INSERT INTO details_area VALUES ('a1', 100, 1), ('a2', 200, 1)", 0)
+        // Newer corrupt rows (fetched_at = 200) must not shadow older valid rows (fetched_at = 100) for node(1) or node(2).
+        driver.execute(
+            null,
+            "INSERT INTO place(area, name, osm_type, osm_id, tag_key, tag_value, category, lat, lon) VALUES " +
+                "('a1', 'Valid Cafe', 'Node', 1, 'amenity', 'cafe', 'Café', 47.370, 8.540)," +
+                "('a2', 'Corrupt Cafe', 'Node', 1, 'amenity', 'cafe', 'Café', 999.0, 8.540)," +
+                "('a2', 'Zero Id', 'Node', 0, 'amenity', 'cafe', 'Café', 47.371, 8.541)," +
+                "('a1', 'Valid Camp', 'Node', 2, 'tourism', 'caravan_site', 'Caravan site', 47.372, 8.542)," +
+                "('a2', 'Corrupt Camp', 'Node', 2, 'tourism', 'caravan_site', 'Caravan site', 999.0, 8.542)," +
+                "('a2', 'Zero Camp', 'Node', 0, 'tourism', 'caravan_site', 'Caravan site', 47.373, 8.543)",
+            0,
+        )
+        driver.execute(
+            null,
+            "INSERT INTO details VALUES " +
+                "('a1', 'Node', 1, '{\"wheelchair\":\"yes\",\"diet:vegan\":\"only\",\"currency:XBT\":\"yes\"}')," +
+                "('a2', 'Node', 1, '{\"wheelchair\":\"yes\",\"diet:vegan\":\"only\",\"currency:XBT\":\"yes\"}')," +
+                "('a2', 'Node', 0, '{\"wheelchair\":\"yes\",\"diet:vegan\":\"only\",\"currency:XBT\":\"yes\"}')," +
+                "('a1', 'Node', 2, '{\"motorhome\":\"yes\"}')," +
+                "('a2', 'Node', 2, '{\"motorhome\":\"yes\"}')," +
+                "('a2', 'Node', 0, '{\"motorhome\":\"yes\"}')",
+            0,
+        )
+        val store = SqlOfflineDetails(driver)
+        val wide = GeoBox(west = -180.0, south = -90.0, east = 180.0, north = 1000.0)
+        assertEquals(listOf(node(1)), store.wheelchairIn(wide).map { it.osm })
+        assertEquals(listOf(node(1)), store.bitcoinIn(wide).mapNotNull { it.osmId })
+        assertEquals(listOf(node(1)), store.veganIn(wide).map { it.osm })
+        assertEquals(listOf(node(2)), store.motorhomeIn(wide).map { it.osm })
+    }
 }
