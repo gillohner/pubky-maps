@@ -47,7 +47,7 @@ class BuildFuelPricesTest(unittest.TestCase):
         self.assertAlmostEqual(5.92409, st["lon"], places=5)
         self.assertEqual("diesel", st["prices"][0]["grade"])
         self.assertEqual(1.919, st["prices"][0]["price"])
-        self.assertEqual(3600, st["prices"][0]["at"] - st["prices"][1]["at"])
+        self.assertEqual(st["prices"][0]["at"], st["prices"][1]["at"])
         self.assertEqual(1_798_325_900, out["sourceUpdatedAt"])
 
     def test_es_parses_commas_fecha_and_skips_agricultural_diesel(self):
@@ -138,6 +138,25 @@ class BuildFuelPricesTest(unittest.TestCase):
             MOD.http_get = original
         self.assertEqual(asked, ["https://webservis.mzoe-gor.hr/data.gz"])
         self.assertEqual(out["sourceUpdatedAt"], 1_798_350_028)
+
+    def test_fr_reads_the_mislabelled_offset_as_paris_time(self):
+        row = {"id": 1, "latitude": "4700000", "longitude": "600000", "gazole_prix": "1.9"}
+        expected = {"2026-12-27T06:16:23+00:00": 1_798_348_583, "2026-07-01T12:00:00+00:00": 1_782_900_000}
+        for text, epoch in expected.items():
+            out = MOD.parse_fr_payload([{**row, "gazole_maj": text}], fetched_at=1_798_350_000)
+            self.assertEqual(epoch, out["stations"][0]["prices"][0]["at"])
+
+    def test_hr_drops_prices_still_in_kuna(self):
+        payload = {
+            "vrsta_gorivas": [{"id": 8, "vrsta_goriva": "Eurodizel bez aditiva"}],
+            "gorivos": [{"id": 829, "vrsta_goriva_id": 8}],
+            "postajas": [
+                {"id": n, "naziv": "X", "long": "45.8", "lat": "16.0", "cjenici": [{"gorivo_id": 829, "cijena": price}]}
+                for n, price in ((1, 8.29), (2, 1.64))
+            ],
+        }
+        out = MOD.parse_hr_payload(payload, fetched_at=1_798_350_000)
+        self.assertEqual(["2"], [s["id"] for s in out["stations"]])
 
     def test_hr_swaps_lat_long_drops_gas_bottles_and_keeps_last_modified(self):
         payload = {

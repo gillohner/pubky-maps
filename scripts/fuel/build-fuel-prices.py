@@ -233,9 +233,8 @@ def parse_fr_payload(
             at = None
             if maj_raw:
                 try:
-                    dt = datetime.fromisoformat(maj_raw.replace("Z", "+00:00"))
-                    if dt.tzinfo is None:
-                        dt = dt.replace(tzinfo=ZoneInfo("Europe/Paris"))
+                    # The feed writes Paris time and labels it "+00:00".
+                    dt = datetime.fromisoformat(maj_raw.replace("Z", "+00:00")).replace(tzinfo=ZoneInfo("Europe/Paris"))
                     at = int(dt.timestamp())
                     if at > max_maj:
                         max_maj = at
@@ -697,6 +696,10 @@ def normalize_hr_fuel(vrsta_id: int | None, vrsta_name: str) -> tuple[str, str] 
     return None
 
 
+# Some stations still list prices in kuna from before 2023 (7.53 kuna were 1 euro).
+MAX_HR_EUR_PER_LITRE = 3.0
+
+
 def parse_hr_payload(payload: dict[str, object], fetched_at: int, last_modified: int | None = None) -> dict[str, object]:
     obv = {o["id"]: clean_text(o.get("naziv")) for o in (payload.get("obvezniks") or []) if isinstance(o, dict)}  # type: ignore[union-attr]
     vg = {v["id"]: str(v.get("vrsta_goriva", "")) for v in (payload.get("vrsta_gorivas") or []) if isinstance(v, dict)}  # type: ignore[union-attr]
@@ -731,6 +734,8 @@ def parse_hr_payload(payload: dict[str, object], fetched_at: int, last_modified:
             if price is None:
                 continue
             grade, unit = mapped
+            if unit == "L" and price > MAX_HR_EUR_PER_LITRE:
+                continue
             existing = by_grade.get(grade)
             if existing is None or price < float(existing["price"]):  # type: ignore[arg-type]
                 by_grade[grade] = make_price(grade, price, at=source_updated, unit=unit)
