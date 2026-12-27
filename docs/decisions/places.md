@@ -127,6 +127,7 @@ Format and how to add one: [README](README.md).
 - 2026-12-15 **Street view's stage is dark in both themes, with no bars: Back, the arrows, the minimap and the card float over the photo, the card in the app's theme.** Photos read best on dark, and the walk needs the whole screen. (Replaces: dark stage with bars in the app's theme, 2026-11-28.)
 - 2026-11-28 **A 360° photo is shown flat (unrolled) at the least size covering the stage, using the 2048 px copy; since 2026-12-15 a pinch zooms it up to 4 times.** A sphere renderer is a dependency of its own (Compose common code has no shaders), and full-size 360° photos decode to about 66 MB.
 - 2026-12-26 **Street-level photo credits group shown licences by formatted name and keep the first non-null licence link, while Panoramax thumbnail, photo, `via` origin and licence links validate through `httpLink`.** An earlier photo missing a link otherwise kept the shared credit unclickable, blank licence tags left trailing punctuation, and validating through `httpLink` rejects userinfo, backslashes and control characters while accepting uppercase schemes.
+- 2026-12-27 **A street-level photo loads by itself only over HTTPS from a server with a public name, or from the very server that was asked.** The phone loads what an answer names without a tap, so an answer must not be able to send it to the phone itself or to a device on its network; a server of the user's own in the list still works. A name that resolves to a local address is not caught.
 
 ## Departures
 

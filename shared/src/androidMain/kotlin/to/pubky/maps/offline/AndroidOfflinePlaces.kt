@@ -201,13 +201,11 @@ internal object MapLibreLayout : SqlSchema<QueryResult.Value<Unit>> {
     ): QueryResult.Value<Unit> = throw MapLibreTiles.UnknownLayout("MapLibre's offline database has version $oldVersion")
 }
 
-/** Unpacks zlib data (MapLibre's compressed tiles) or gzip data (a tile as some servers send it). */
-internal fun inflateZlibOrGzip(bytes: ByteArray): ByteArray = inflateZlibOrGzip(bytes, Int.MAX_VALUE)
-
 /**
- * Unpacks zlib or gzip data that may unpack to at most [limit] bytes, and throws an [IOException]
- * as soon as it holds more: a part of a downloaded region pack, whose size nothing vouches for
- * ([to.pubky.maps.offline.regions.PmtilesArchive]).
+ * Unpacks zlib data (MapLibre's compressed tiles) or gzip data (a tile as some servers send it, a
+ * part of a region pack) that may unpack to at most [limit] bytes, and throws an [IOException] as
+ * soon as it holds more: nothing vouches for the size of what a server sent. There is no way to
+ * unpack without a limit on purpose.
  */
 fun inflateZlibOrGzip(
     bytes: ByteArray,

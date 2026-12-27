@@ -190,6 +190,51 @@ class StreetPhotosTest {
     }
 
     @Test
+    fun aPhotoIsLoadedOnlyOverHttpsFromAPublicNameOrFromTheServerAsked() {
+        val id = "00000000-0000-4000-8000-000000000001"
+
+        fun thumbnail(
+            href: String,
+            server: String = "https://api.panoramax.xyz",
+        ): String? = parsePanoramaxSearch("""{"features":[${feature(id, thumb = href)}]}""", server).singleOrNull()?.thumbnailUrl
+
+        assertEquals("https://x.test/t.jpg", thumbnail("https://x.test/t.jpg"))
+        assertEquals("https://x.test:8443/t.jpg", thumbnail("https://x.test:8443/t.jpg"))
+        for (host in listOf(
+            "localhost",
+            "LOCALHOST",
+            "localhost.",
+            "a.localhost",
+            "router",
+            "nas.local",
+            "a.b\u3002localhost",
+            "a.b\uFF0Elocalhost",
+            "a.b\uFF61localhost",
+            "a%2Elocalhost",
+            "127.0.0.1",
+            "127.1",
+            "127.0.0.1.",
+            "2130706433",
+            "0x7f.0x0.0x0.0x1",
+            "10.0.0.1",
+            "192.168.1.1:8443",
+            "[::1]",
+            "[::ffff:127.0.0.1]:8443",
+        )) {
+            assertNull(thumbnail("https://$host/t.jpg"), host)
+        }
+        assertNull(thumbnail("http://x.test/t.jpg"))
+        // The server of the user's own answers for itself, not for another port of the same phone.
+        assertEquals("http://127.0.0.1:18492/t.jpg", thumbnail("http://127.0.0.1:18492/t.jpg", "http://127.0.0.1:18492/"))
+        assertNull(thumbnail("http://127.0.0.1:9050/t.jpg", "http://127.0.0.1:18492/"))
+        // The larger copy is held to the same rule; without it the thumbnail stands in.
+        val sd =
+            """{"features":[{"id":"$id","assets":{"thumb":{"href":"https://x.test/t.jpg"},
+                "sd":{"href":"https://127.0.0.1/s.jpg"}}}]}"""
+        assertEquals("https://x.test/t.jpg", parsePanoramaxSearch(sd, "https://api.panoramax.xyz").single().photoUrl)
+    }
+
+    @Test
     fun atMostARowOfPhotosIsKept() {
         val many =
             (1..10).joinToString(
