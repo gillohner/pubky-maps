@@ -3,8 +3,9 @@
 Typed posts are small facts about a place that others can use: whether Bitcoin worked or was refused,
 that a water tap is dry or a trail is muddy, a half-star rating, place facts, or a species found.
 `payment`, `condition`, `facts` and `found` are stored as `maps` posts under `/pub/maps/v1/posts/`;
-ratings are stored as social `rating` posts under `/pub/social/v1/posts/`. This is an experiment: the
-format may change.
+`route` posts (saved planned routes and opened GPX tracks) are stored privately under
+`/priv/maps/v1/posts/`; ratings are stored as social `rating` posts under `/pub/social/v1/posts/`.
+This is an experiment: the format may change.
 
 ## What you can do
 
@@ -18,7 +19,12 @@ format may change.
 - Signed in, add a typed post on a place's page: **Add** in its **Typed posts** section (all five
   kinds), or tap stars directly at the top of the place composer sheet (**Post** / **Add photo**)
   for a **Rating**, and delete your own.
-- Pick one of five kinds and fill in a few fields:
+- Keep planned routes and opened GPX tracks with a line privately under **You → Routes** on your
+  homeserver (`/priv/maps/v1/posts/`): saved offline through the outbox, simplified to stay within
+  the 200,000-character post limit, renamed on your homeserver, deleted with **Undo**, and
+  reconstructed back to GPX when opened on the map or shared (with an optional 200 m trim at both
+  ends).
+- Pick one of five public place kinds and fill in a few fields:
 
 | Kind | What it says | Fields |
 | --- | --- | --- |
@@ -28,22 +34,25 @@ format may change.
 | Facts | Plain-language facts checked about the place | Tailored yes/no/choice questions by place type (raw OpenStreetMap tags stay hidden), optional place link (`website`, `website:menu`, `website:booking`, `contact:instagram`, `contact:facebook`, `contact:tripadvisor`), optional note |
 | Found | A species you found | Built-in species picker (with Wikidata link) or free name offline, optional Wikidata URL, count, date (`YYYY-MM-DD`), note, where |
 
-With the switch off, typed-post creation, other people's typed posts and `maps` typed posts stay
-hidden everywhere, nothing under `/pub/maps/v1/posts/` or from followed users is read, and the
-sign-in asks for the same permissions as before. Your own social **Rating** posts under
-`/pub/social/v1/posts/` stay listed and deletable on **You** across restarts even with the switch
-off.
+With the switch off, typed-post creation, other people's typed posts, `maps` typed posts and
+private `route` posts stay hidden everywhere (the phone's cached `private-routes.json` is cleared
+while phone-only routes remain), nothing under `/pub/maps/v1/posts/`, `/priv/maps/v1/posts/` or
+from followed users is read, and the sign-in asks for the same permissions as before. Your own
+social **Rating** posts under `/pub/social/v1/posts/` stay listed and deletable on **You** across
+restarts even with the switch off.
 
 ## The switch and the sign-in
 
-`maps` typed posts (`payment`, `condition`, `facts`, `found`) are kept in `/pub/maps/v1/posts/` on
-your homeserver; social `rating` posts live under `/pub/social/v1/posts/`. With the switch on, the
-sign-in also asks Pubky Ring for `/pub/maps/v1/posts/`.
+`maps` typed posts (`payment`, `condition`, `facts`, `found`) are kept in `/pub/maps/v1/posts/` and
+private `route` posts in `/priv/maps/v1/posts/` on your homeserver; social `rating` posts live
+under `/pub/social/v1/posts/`. With the switch on, the sign-in also asks Pubky Ring for
+`/pub/maps/v1/posts/` and `/priv/maps/v1/posts/`.
 
 - Signed in before you switched them on, your sign-in already allows writing social `rating` posts,
-  while `/pub/maps/v1/posts/` does not allow `maps` posts yet. Switching on then asks "Sign in
-  again?", and Experimental shows a **Sign in again** row until you do. Signing in again signs you
-  out and starts a new sign-in at once.
+  while `/pub/maps/v1/posts/` and `/priv/maps/v1/posts/` are not allowed yet (new routes stay on
+  this phone until you sign in again). Switching on then asks "Sign in again?", and Experimental
+  shows a **Sign in again** row until you do. Signing in again signs you out and starts a new
+  sign-in at once.
 - While changes wait on the phone to be sent, the app does not sign you out for this: it says to
   sign in again once they are sent, as a sign-out drops them.
 - When the old sign-in cannot be revoked (no connection), you stay signed out with the note that
@@ -191,17 +200,20 @@ open while typed posts are on.
 
 ## Details
 
-- `payment`, `condition`, `facts` and `found` are `maps` posts built and checked by
+- `payment`, `condition`, `facts`, `found` and private `route` are `maps` posts built and checked by
   `pubky-maps-specs` (`core/maps-specs/`) and `core/src/maps.rs`; `rating` is a `PubkySocialPost`
   (`kind = "rating"`, 1 to 10 half stars) built and checked by `pubky-social-specs` (v1.1 sub-spec
   draft).
-- `kind` is `payment`, `condition`, `facts`, `found` (under `/pub/maps/v1/posts/`) or `rating`
-  (under `/pub/social/v1/posts/`), `content` the kind's document as JSON text, `parent` the place
-  link the app's Tags and Posts use (or the coarse/exact `geo:` point without `;u=` for `found`).
-- The core checks the write grant (`/pub/maps/v1/posts/:rw` for `maps` posts, `/pub/social/v1/posts/:rw`
-  for `rating` posts) before writing, refuses with a message instead of letting the homeserver
-  answer 403, reads the path and body back before writing, and refuses a `found` post at the
-  place's own link unless it is an OpenStreetMap way or relation.
+- `kind` is `payment`, `condition`, `facts`, `found` (under `/pub/maps/v1/posts/`), `route` (under
+  `/priv/maps/v1/posts/`, encoding 2 to 100 waypoints, a 5-decimal Google Encoded Polyline
+  simplified via Douglas-Peucker within 200,000 JSON characters, distance/climb/duration and recorded
+  flag, and reconstructing GPX 1.1 files on open and share), or `rating` (under `/pub/social/v1/posts/`),
+  with `content` carrying the kind's document as JSON text.
+- The core checks the write grant (`/pub/maps/v1/posts/:rw` for public `maps` posts,
+  `/priv/maps/v1/posts/:rw` for private `route` posts, `/pub/social/v1/posts/:rw` for `rating`
+  posts) before writing, refuses with a message instead of letting the homeserver answer 403, reads
+  the path and body back before writing, and refuses a `found` post at the place's own link unless
+  it is an OpenStreetMap way or relation.
 
 ## Code
 
@@ -214,14 +226,17 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start 
   direct followed-homeserver fallback; `typed/TypedConfirmations.kt`: `still-there` / `gone`
   merging and follows-first formatting; `typed/TypedSummary.kt`, `typed/TypedPlace.kt`: grouping,
   the section's state, the map's dots.
+- `routes/PrivateRoutes.kt`, `routes/Polyline5.kt`: draft simplification, 5-decimal polyline codec,
+  GPX reconstruction and `private-routes.json` cache.
 - `map/ConditionDots.kt`: the dots on the map.
 - `shared/src/androidMain/kotlin/to/pubky/maps/typed/AndroidTypedPosts.kt`: the core's reads and the
   kept index.
 - `write/TypedPosts.kt`, `write/TypedPostPage.kt`, `write/PlaceComposer.kt`: the kinds, questions,
   species presets, half-star picker, drafts and pages.
-- `write/WriteController.kt` (`typedPost`), `write/WriteModels.kt` (`WriteOp.TypedPost`,
-  `WriteOp.RetiredTypedPost`), `write/WriteStores.kt` (`decodeOutboxOp`): the outbox and retired
-  draft handling.
+- `write/WriteController.kt` (`typedPost`, `savePrivateRoute`, `renamePrivateRoute`,
+  `deletePrivateRoute`), `write/WriteModels.kt` (`WriteOp.TypedPost`, `WriteOp.RetiredTypedPost`,
+  `WriteOp.SavePrivateRoute`, `WriteOp.RenamePrivateRoute`, `WriteOp.DeletePrivateRoute`),
+  `write/WriteStores.kt` (`decodeOutboxOp`): the outbox and retired draft handling.
 - `place/TypedPostsSection.kt`: the section on the place page.
 - `account/AccountController.kt` (`signInAgain`): signing in again.
 - `core/src/maps.rs`, `core/src/follows.rs`, `core/src/auth.rs`: building, checking, writing,

@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
+import to.pubky.maps.tracks.ShareGpxDialog
+import to.pubky.maps.tracks.canTrimGpxEnds
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.PageBar
@@ -55,6 +57,7 @@ import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.you.KeptAndPendingRow
 
 private val MINI_MAP_LIST_SIZE = 64.dp
 private const val NAME_COUNTER_AT = 80
@@ -69,13 +72,16 @@ fun SavedRoutesScreen(
     onBack: () -> Unit,
     onOpen: (id: String) -> Unit,
     onRename: (id: String, name: String) -> Unit,
-    onShare: ((id: String) -> Unit)? = null,
+    onShare: ((id: String, trimEnds: Boolean) -> Unit)? = null,
     onDelete: (id: String) -> Unit,
     messages: Flow<SavedRouteMessage> = emptyFlow(),
+    showStorageBadges: Boolean = false,
 ) {
     val snackbars = remember { SnackbarHostState() }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sharingId by rememberSaveable { mutableStateOf<String?>(null) }
     val renamingRoute = renamingId?.let { id -> routes.firstOrNull { it.id == id } }
+    val sharingRoute = sharingId?.let { id -> routes.firstOrNull { it.id == id } }
 
     LaunchedEffect(messages) {
         messages.collectLatest { message ->
@@ -127,9 +133,10 @@ fun SavedRoutesScreen(
                     items(routes, key = { it.id }) { route ->
                         SavedRouteRow(
                             route = route,
+                            showStorageBadges = showStorageBadges,
                             onOpen = { onOpen(route.id) },
                             onRename = { renamingId = route.id },
-                            onShare = onShare?.let { share -> { share(route.id) } },
+                            onShare = onShare?.let { { sharingId = route.id } },
                             onDelete = { onDelete(route.id) },
                         )
                     }
@@ -137,11 +144,25 @@ fun SavedRoutesScreen(
             }
         }
     }
+    if (sharingRoute != null && onShare != null) {
+        val canTrim = canTrimGpxEnds(sharingRoute.previewLines)
+        ShareGpxDialog(
+            defaultTrimEnds = sharingRoute.kind == SavedRouteKind.Track,
+            canTrimEnds = canTrim,
+            onConfirm = { trimEnds ->
+                val id = sharingRoute.id
+                sharingId = null
+                onShare(id, trimEnds)
+            },
+            onDismiss = { sharingId = null },
+        )
+    }
 }
 
 @Composable
 private fun SavedRouteRow(
     route: SavedRoute,
+    showStorageBadges: Boolean,
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onShare: (() -> Unit)?,
@@ -155,12 +176,21 @@ private fun SavedRouteRow(
     ListItem(
         headlineContent = { Text(route.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
-            Text(
-                facts,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { contentDescription = spokenFacts },
-            )
+            Column {
+                Text(
+                    facts,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { contentDescription = spokenFacts },
+                )
+                if (showStorageBadges || route.pending) {
+                    KeptAndPendingRow(
+                        facts = null,
+                        kept = if (showStorageBadges) route.kept else null,
+                        pending = route.pending,
+                    )
+                }
+            }
         },
         leadingContent = {
             RouteMiniMap(

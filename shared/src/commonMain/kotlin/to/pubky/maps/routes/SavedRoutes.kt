@@ -22,6 +22,7 @@ import to.pubky.maps.tracks.cutEnd
 import to.pubky.maps.tracks.gpxFileName
 import to.pubky.maps.tracks.showsClimb
 import to.pubky.maps.tracks.spokenDuration
+import to.pubky.maps.write.Kept
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
@@ -59,6 +60,9 @@ data class SavedRoute(
     val savedAt: Long = 0L,
     val gpxHash: String? = null,
     val routeSignature: String? = null,
+    val uri: String? = null,
+    val kept: Kept = Kept.Phone,
+    val pending: Boolean = false,
 )
 
 /** Normalizes a route name by collapsing whitespace/newlines and trimming safely to [MAX_SAVED_ROUTE_NAME]. */

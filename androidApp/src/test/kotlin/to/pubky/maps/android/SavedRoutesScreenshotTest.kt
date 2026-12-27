@@ -17,6 +17,8 @@ import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.SavedRouteKind
 import to.pubky.maps.routes.SavedRoutesScreen
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.tracks.ShareGpxDialog
+import to.pubky.maps.write.Kept
 
 /**
  * Screenshots of Saved routes (phone 412x915 dp, tablet 1280x800 dp, light/dark, empty, and
@@ -118,37 +120,37 @@ class SavedRoutesScreenshotTest {
     @Test
     fun savedRoutesPhoneLight() =
         capture("saved-routes", Device.Phone, dark = false) {
-            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = {}, onDelete = {})
+            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = { _, _ -> }, onDelete = {})
         }
 
     @Test
     fun savedRoutesPhoneDark() =
         capture("saved-routes", Device.Phone, dark = true) {
-            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = {}, onDelete = {})
+            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = { _, _ -> }, onDelete = {})
         }
 
     @Test
     fun savedRoutesTabletLight() =
         capture("saved-routes", Device.Tablet, dark = false) {
-            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = {}, onDelete = {})
+            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = { _, _ -> }, onDelete = {})
         }
 
     @Test
     fun savedRoutesTabletDark() =
         capture("saved-routes", Device.Tablet, dark = true) {
-            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = {}, onDelete = {})
+            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = { _, _ -> }, onDelete = {})
         }
 
     @Test
     fun savedRoutesLargeFontPhoneLight() =
         capture("saved-routes", Device.Phone, dark = false, largeFont = true) {
-            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = {}, onDelete = {})
+            SavedRoutesScreen(routes = routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = { _, _ -> }, onDelete = {})
         }
 
     @Test
     fun savedRoutesEmptyPhoneLight() =
         capture("saved-routes-empty", Device.Phone, dark = false) {
-            SavedRoutesScreen(routes = emptyList(), onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = {}, onDelete = {})
+            SavedRoutesScreen(routes = emptyList(), onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = { _, _ -> }, onDelete = {})
         }
 
     @Test
@@ -177,6 +179,47 @@ class SavedRoutesScreenshotTest {
                 onOpenSettings = {},
                 onOpenRoute = {},
                 onOpenAllRoutes = {},
+            )
+        }
+
+    @Test
+    fun savedRoutesPrivateAndPhoneBadgesPhoneLight() =
+        capture("saved-routes-private", Device.Phone, dark = false) {
+            SavedRoutesScreen(
+                routes =
+                    listOf(
+                        routes[0].copy(kept = Kept.Private, pending = false),
+                        routes[1].copy(kept = Kept.Private, pending = true),
+                        routes[2].copy(kept = Kept.Phone, pending = false),
+                    ),
+                onBack = {},
+                onOpen = {},
+                onRename = { _, _ -> },
+                onShare = { _, _ -> },
+                onDelete = {},
+                showStorageBadges = true,
+            )
+        }
+
+    @Test
+    fun shareGpxDialogPhoneLight() =
+        capture("share-gpx-dialog", Device.Phone, dark = false) {
+            ShareGpxDialog(
+                defaultTrimEnds = true,
+                canTrimEnds = true,
+                onConfirm = {},
+                onDismiss = {},
+            )
+        }
+
+    @Test
+    fun shareGpxDialogPhoneDark() =
+        capture("share-gpx-dialog", Device.Phone, dark = true) {
+            ShareGpxDialog(
+                defaultTrimEnds = true,
+                canTrimEnds = true,
+                onConfirm = {},
+                onDismiss = {},
             )
         }
 }

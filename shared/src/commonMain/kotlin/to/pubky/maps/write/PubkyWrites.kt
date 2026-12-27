@@ -2,6 +2,8 @@ package to.pubky.maps.write
 
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
+import to.pubky.maps.routes.PrivateRouteDraft
+import to.pubky.maps.routes.PrivateRouteRecord
 
 /**
  * The Rust core's writes about places, as the app uses them. Every object is built and validated by
@@ -115,6 +117,30 @@ interface PubkyWrites {
 
     /** Deletes the user's typed post [uri] with every version of it; one that is gone is no error. */
     suspend fun deleteTypedPost(uri: String)
+
+    /** Builds a private `route` post under `/priv/maps/v1/posts/` for [author]. */
+    fun buildPrivateRoute(
+        author: String,
+        draft: PrivateRouteDraft,
+    ): BuiltWrite = throw UnsupportedOperationException("private routes are not supported in this test fake")
+
+    /** Writes a private `route` post built by [buildPrivateRoute] to `/priv/maps/v1/posts/`. */
+    suspend fun putPrivateRoute(
+        path: String,
+        json: String,
+    ) {}
+
+    /** Renames a private `route` post at [uri] by writing a new version on the homeserver. */
+    suspend fun renamePrivateRoute(
+        uri: String,
+        name: String,
+    ): PrivateRouteRecord = throw UnsupportedOperationException("private routes are not supported in this test fake")
+
+    /** Deletes a private `route` post at [uri] with every version of it; one that is gone is no error. */
+    suspend fun deletePrivateRoute(uri: String) {}
+
+    /** Lists the signed-in user's private `route` posts under `/priv/maps/v1/posts/`, newest first. */
+    suspend fun privateRoutes(limit: Int = 500): List<PrivateRouteRecord> = emptyList()
 
     /** Writes a built object to the user's homeserver. */
     suspend fun put(

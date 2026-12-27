@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,7 +95,9 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.formatDistance
+import to.pubky.maps.tracks.ShareGpxDialog
 import to.pubky.maps.tracks.SharedFile
+import to.pubky.maps.tracks.canTrimGpxEnds
 import to.pubky.maps.tracks.rememberShareCooldown
 import to.pubky.maps.ui.ActionTooltip
 import to.pubky.maps.ui.AppDropdownMenu
@@ -1014,8 +1017,10 @@ private fun RouteMore(
     placeName: String,
 ) {
     var open by remember { mutableStateOf(false) }
+    var askShareGpx by rememberSaveable { mutableStateOf(false) }
     val directions = ui.directions
-    val shareCooldown = rememberShareCooldown((directions.status as? RouteStatus.Found)?.route)
+    val foundRoute = (directions.status as? RouteStatus.Found)?.route
+    val shareCooldown = rememberShareCooldown(foundRoute)
     val gpxDispatcher = LocalRouteGpxDispatcher.current
     Box {
         IconButton(onClick = { open = true }) { Icon(AppIcons.MoreVert, contentDescription = "More") }
@@ -1025,11 +1030,7 @@ private fun RouteMore(
                     text = { Text("Share as GPX file") },
                     onClick = {
                         open = false
-                        shareCooldown.launch {
-                            val file = withContext(gpxDispatcher) { routeGpxFile(placeName, directions) } ?: return@launch false
-                            shareGpx(file)
-                            true
-                        }
+                        askShareGpx = true
                     },
                 )
             }
@@ -1061,6 +1062,22 @@ private fun RouteMore(
                 )
             }
         }
+    }
+    if (askShareGpx && shareGpx != null) {
+        val canTrim = foundRoute != null && canTrimGpxEnds(listOf(foundRoute.points))
+        ShareGpxDialog(
+            defaultTrimEnds = false,
+            canTrimEnds = canTrim,
+            onConfirm = { trimEnds ->
+                askShareGpx = false
+                shareCooldown.launch {
+                    val file = withContext(gpxDispatcher) { routeGpxFile(placeName, directions, trimEnds) } ?: return@launch false
+                    shareGpx(file)
+                    true
+                }
+            },
+            onDismiss = { askShareGpx = false },
+        )
     }
 }
 

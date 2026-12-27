@@ -407,7 +407,7 @@ data class MapTrackConfig(
     val track: OpenTrack? = null,
     val opening: Boolean = false,
     val onClose: () -> Unit = {},
-    val onShare: (() -> Unit)? = null,
+    val onShare: ((trimEnds: Boolean) -> Unit)? = null,
     val saved: Boolean = false,
     val onSave: (() -> Unit)? = null,
     val isRouteSaved: (Directions, String) -> Boolean = { _, _ -> false },
@@ -4054,7 +4054,7 @@ private fun rememberMapDirections(
 internal fun rememberOpenTrackUi(
     track: OpenTrack?,
     onCloseTrack: () -> Unit,
-    onShareTrack: (() -> Unit)?,
+    onShareTrack: ((trimEnds: Boolean) -> Unit)?,
     trackSaved: Boolean,
     onSaveTrack: (() -> Unit)?,
     placeOpen: Boolean,
@@ -4102,7 +4102,7 @@ internal fun rememberOpenTrackUi(
 fun rememberOpenTrackSlot(
     track: OpenTrack?,
     onCloseTrack: () -> Unit,
-    onShareTrack: (() -> Unit)?,
+    onShareTrack: ((trimEnds: Boolean) -> Unit)?,
     trackSaved: Boolean,
     onSaveTrack: (() -> Unit)?,
     placeOpen: Boolean,

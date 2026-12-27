@@ -24,8 +24,9 @@ const CALLBACK_SOURCE: &str = "Pubky Maps";
 
 /// The directories the app asks write access for, narrowest first in mind: each write
 /// capability is total inside its directory.
-/// With `typed_posts` (the app's experimental switch) the typed posts' folder
-/// `/pub/maps/v1/posts/` comes last; without it the set is exactly the social one.
+/// With `typed_posts` (the app's experimental switch) the typed posts' folders
+/// `/pub/maps/v1/posts/` and `/priv/maps/v1/posts/` come last; without it the set is exactly the
+/// social one.
 pub(crate) fn capability_scopes(typed_posts: bool) -> Vec<String> {
     let mut scopes = vec![
         social_path(Root::Pub, "tags/"),
@@ -37,6 +38,7 @@ pub(crate) fn capability_scopes(typed_posts: bool) -> Vec<String> {
     ];
     if typed_posts {
         scopes.push(crate::maps::typed_posts_scope());
+        scopes.push(crate::maps::private_routes_scope());
     }
     scopes
 }
@@ -393,23 +395,24 @@ mod tests {
     }
 
     #[test]
-    fn typed_posts_add_only_their_folder() {
+    fn typed_posts_add_only_their_folders() {
         let mut expected = requested_capabilities();
         expected.push("/pub/maps/v1/posts/:rw".to_string());
+        expected.push("/priv/maps/v1/posts/:rw".to_string());
         assert_eq!(requested_capabilities_for(true), expected);
         let caps = capabilities(true).unwrap();
-        assert_eq!(caps.len(), 7);
+        assert_eq!(caps.len(), 8);
         assert!(caps.iter().all(|cap| !cap.is_root()));
-        assert!(crate::maps::grants_typed_posts(
-            caps.iter().map(ToString::to_string).collect()
-        ));
-        assert!(!crate::maps::grants_typed_posts(
-            capabilities(false)
-                .unwrap()
-                .iter()
-                .map(ToString::to_string)
-                .collect()
-        ));
+        let cap_strings: Vec<String> = caps.iter().map(ToString::to_string).collect();
+        assert!(crate::maps::grants_typed_posts(cap_strings.clone()));
+        assert!(crate::maps::grants_private_routes(cap_strings));
+        let off_strings: Vec<String> = capabilities(false)
+            .unwrap()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert!(!crate::maps::grants_typed_posts(off_strings.clone()));
+        assert!(!crate::maps::grants_private_routes(off_strings));
     }
 
     #[test]
@@ -628,6 +631,32 @@ mod tests {
             },
         )
         .unwrap();
+        let private_route = crate::maps::build_private_route(
+            author.into(),
+            crate::maps::PrivateRouteDraft {
+                name: "Old town walk".into(),
+                activity: crate::maps::RouteActivity::Foot,
+                waypoints: vec![
+                    crate::maps::RouteWaypointDraft {
+                        uri: "geo:47.3769,8.5417".into(),
+                        name: Some("Start".into()),
+                    },
+                    crate::maps::RouteWaypointDraft {
+                        uri: "geo:47.3702,8.5484".into(),
+                        name: Some("End".into()),
+                    },
+                ],
+                line: "_p~iF~ps|U_ulLnnqC_mqNvxq`@".into(),
+                distance_m: Some(1200),
+                ascent_m: None,
+                descent_m: None,
+                duration_s: Some(900),
+                recorded: Some(false),
+                note: None,
+            },
+        )
+        .unwrap();
         assert_in_scopes(&typed.path, &capability_scopes(true));
+        assert_in_scopes(&private_route.path, &capability_scopes(true));
     }
 }

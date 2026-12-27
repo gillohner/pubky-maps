@@ -868,7 +868,7 @@ fun AppNavigation(
                         onClose = { tracks?.files?.close() },
                         onShare =
                             tracks?.files?.takeIf { it.canShare }?.let { files ->
-                                links?.shareFile?.let { share -> { files.share(share) } }
+                                links?.shareFile?.let { share -> { trimEnds -> files.share(trimEnds = trimEnds, to = share) } }
                             },
                         saved = savedController?.isTrackSaved(openTrack) == true,
                         onSave =
@@ -1012,7 +1012,11 @@ fun AppNavigation(
                     ?.state
                     ?.collectAsStateWithLifecycle()
                     ?.value ?: SavedRoutesState()
-            LaunchedEffect(savedController) { savedController?.load() }
+            LaunchedEffect(savedController) {
+                savedController?.load()
+                savedController?.refreshPrivate()
+            }
+            val signedInActive = accountState is AccountState.SignedIn && !accountState.signingOut
             SavedRoutesScreen(
                 routes = routesState.routes,
                 onBack = back,
@@ -1020,10 +1024,11 @@ fun AppNavigation(
                 onRename = { id, newName -> savedController?.rename(id, newName) },
                 onShare =
                     links?.shareFile?.let { share ->
-                        savedController?.let { ctrl -> { id -> ctrl.share(id, share) } }
+                        savedController?.let { ctrl -> { id, trimEnds -> ctrl.share(id, trimEnds = trimEnds, to = share) } }
                     },
                 onDelete = { id -> savedController?.delete(id) },
                 messages = savedController?.screenMessages ?: emptyFlow(),
+                showStorageBadges = signedInActive && settings.typedPosts,
             )
         }
         composable<SettingsDestination> {
@@ -1109,7 +1114,7 @@ fun AppNavigation(
                     ?.collectAsStateWithLifecycle()
                     ?.value
                     ?.pending ?: 0
-            val grant = typedPostsGrant(accountState)
+            val grant = experimentalGrant(accountState)
             var dialog by remember { mutableStateOf<SignInAgainDialog?>(null) }
             val signInAgain: () -> Unit = {
                 if (waiting > 0) {
@@ -1141,6 +1146,7 @@ fun AppNavigation(
                 grant = grant,
                 onTypedPostsChange = { on ->
                     update { it.copy(typedPosts = on) }
+                    writes?.controller?.setTypedPostsEnabled(on)
                     if (on && grant == TypedPostsGrant.NotAllowed) {
                         dialog = if (waiting > 0) SignInAgainDialog.AfterWaiting(waiting) else SignInAgainDialog.Offer
                     }
@@ -1587,13 +1593,25 @@ private fun PopInvalidDestination(
     }
 }
 
-/** Whether the signed-in user's sign-in lets the app write typed posts, for the Experimental page and the typed post page. */
+/** Whether the signed-in user's sign-in lets the app write typed posts, for the typed post page. */
 internal fun typedPostsGrant(state: AccountState?): TypedPostsGrant =
     when ((state as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.typedPostsGranted) {
         true -> TypedPostsGrant.Allowed
         false -> TypedPostsGrant.NotAllowed
         null -> TypedPostsGrant.Unknown
     }
+
+/** Whether the signed-in user's sign-in allows both typed posts and private routes, for Settings → Experimental. */
+fun experimentalGrant(state: AccountState?): TypedPostsGrant {
+    val signedIn = (state as? AccountState.SignedIn)?.takeUnless { it.signingOut } ?: return TypedPostsGrant.Unknown
+    val typed = signedIn.typedPostsGranted
+    val routes = signedIn.privateRoutesGranted
+    return when {
+        typed == false || routes == false -> TypedPostsGrant.NotAllowed
+        typed == true && routes == true -> TypedPostsGrant.Allowed
+        else -> TypedPostsGrant.Unknown
+    }
+}
 
 /**
  * Leaves the Account page when [navigateBack] actually pops it, clearing any pending write that

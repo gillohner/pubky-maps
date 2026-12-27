@@ -464,6 +464,8 @@ class SqlPhoneStore(
     }
 }
 
+internal fun encodeOutboxOp(op: WriteOp): String = storeJson.encodeToString(WriteOp.serializer(), op)
+
 /**
  * Decodes one queued [WriteOp] from JSON; an older experimental `"typed_post"` (`paid`, `access`,
  * `review`, old `condition`/`found`) returns [WriteOp.RetiredTypedPost] so the outbox takes it back

@@ -81,7 +81,10 @@ class RealCoreSignInTest {
             "/pub/social/v1/tags/:rw,/pub/social/v1/posts/:rw,/pub/social/v1/files/:rw," +
                 "/priv/social/v1/bookmarks/:rw,/priv/social/v1/posts/:rw,/priv/pubky.maps/:rw"
         assertEquals(social, query(realCore().startSignIn(typedPosts = false).url, "caps"))
-        assertEquals("$social,/pub/maps/v1/posts/:rw", query(realCore().startSignIn(typedPosts = true).url, "caps"))
+        assertEquals(
+            "$social,/pub/maps/v1/posts/:rw,/priv/maps/v1/posts/:rw",
+            query(realCore().startSignIn(typedPosts = true).url, "caps"),
+        )
     }
 
     @Test

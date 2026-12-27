@@ -30,21 +30,35 @@ object GpxWriter {
         line: List<GeoPoint>,
         copyright: GpxCopyright? = null,
         waypoints: List<GpxWaypoint> = emptyList(),
+    ): String = multiSegmentTrack(name, if (line.isEmpty()) emptyList() else listOf(line), copyright, waypoints)
+
+    /**
+     * A GPX file of one track named [name] with multiple segments ([lines]), optional [waypoints],
+     * and the [copyright] of the data it was made from.
+     */
+    fun multiSegmentTrack(
+        name: String,
+        lines: List<List<GeoPoint>>,
+        copyright: GpxCopyright? = null,
+        waypoints: List<GpxWaypoint> = emptyList(),
     ): String =
         buildString {
             head(name, copyright)
             appendWaypoints(waypoints)
             append("  <trk>\n")
             append("    <name>").append(escaped(name)).append("</name>\n")
-            append("    <trkseg>\n")
-            for (point in line) {
-                append("      <trkpt lat=\"")
-                    .append(degrees(point.lat))
-                    .append("\" lon=\"")
-                    .append(degrees(point.lon))
-                    .append("\"/>\n")
+            for (line in lines) {
+                if (line.size < 2) continue
+                append("    <trkseg>\n")
+                for (point in line) {
+                    append("      <trkpt lat=\"")
+                        .append(degrees(point.lat))
+                        .append("\" lon=\"")
+                        .append(degrees(point.lon))
+                        .append("\"/>\n")
+                }
+                append("    </trkseg>\n")
             }
-            append("    </trkseg>\n")
             append("  </trk>\n")
             append("</gpx>\n")
         }

@@ -70,6 +70,7 @@ fun YouRoute(
         account?.controller?.refresh()
         writes?.controller?.refreshLists()
         savedRoutes?.load()
+        savedRoutes?.refreshPrivate()
         typedIndex?.refresh()
     }
     val controller = writes?.controller

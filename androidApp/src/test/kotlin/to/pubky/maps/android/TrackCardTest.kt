@@ -81,12 +81,15 @@ class TrackCardTest {
 
     @Test
     fun shareCallsItsActionAndIsNamedForWhatTheFileHolds() {
-        var taps = 0
+        val trims = mutableListOf<Boolean>()
         var shown by mutableStateOf(hike)
-        compose.setContent { PubkyMapsTheme { TrackPanel(shown, onClose = {}, onShare = { taps++ }) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(shown, onClose = {}, onShare = { trims += it }) } }
         compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithText("Share as GPX file?").assertIsDisplayed()
+        compose.onNodeWithText("Cut first and last 200 m").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
-        assertEquals(1, taps)
+        assertEquals(listOf(true), trims)
         shown = hike.copy(track = Track(null, emptyList(), waypoints = listOf(Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914)))))
         compose.onNodeWithContentDescription("Share waypoints as GPX file").assertExists()
     }
@@ -96,12 +99,15 @@ class TrackCardTest {
         var taps = 0
         compose.setContent { PubkyMapsTheme { TrackPanel(hike, onClose = {}, onShare = { taps++ }) } }
         compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(1, taps)
 
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(2, taps)
     }
@@ -122,12 +128,15 @@ class TrackCardTest {
             }
         }
         compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(1, taps)
 
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(2, taps)
     }

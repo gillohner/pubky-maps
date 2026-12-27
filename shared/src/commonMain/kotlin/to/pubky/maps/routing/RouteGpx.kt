@@ -5,6 +5,7 @@ import to.pubky.maps.tracks.GpxWaypoint
 import to.pubky.maps.tracks.GpxWriter
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.gpxFileName
+import to.pubky.maps.tracks.trimPlannedRouteForShare
 
 /**
  * "To Kunsthaus by car", "From Kunsthaus on foot" (swapped, back to the user), "Hotel Adler to
@@ -47,13 +48,15 @@ fun routeGpxWaypoints(directions: Directions): List<GpxWaypoint> =
 fun routeGpxFile(
     placeName: String,
     directions: Directions,
+    trimEnds: Boolean = false,
 ): SharedFile? {
     if (!directions.hasGpxLine) return null
     val route = (directions.status as RouteStatus.Found).route
     val name = routeGpxName(placeName, directions)
+    val trimmed = trimPlannedRouteForShare(route.points, routeGpxWaypoints(directions), trimEnds) ?: return null
     return SharedFile(
         name = gpxFileName(name),
         mimeType = GPX_MIME_TYPE,
-        text = GpxWriter.track(name, route.points, GpxWriter.OpenStreetMap, routeGpxWaypoints(directions)),
+        text = GpxWriter.track(name, trimmed.points, GpxWriter.OpenStreetMap, trimmed.waypoints),
     )
 }

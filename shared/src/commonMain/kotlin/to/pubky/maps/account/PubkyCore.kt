@@ -124,6 +124,8 @@ data class AccountSession(
     val homeserver: String?,
     /** The sign-in lets the app write typed posts (experimental): it was made with the switch on. */
     val typedPosts: Boolean = false,
+    /** The sign-in lets the app write private `route` posts under `/priv/maps/v1/posts/`. */
+    val privateRoutes: Boolean = false,
 )
 
 data class Page<T>(

@@ -18,6 +18,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -64,7 +68,7 @@ fun TrackSheet(
     onClosed: () -> Unit,
     frame: SheetFrame,
     sheetModifier: Modifier = Modifier,
-    onShare: (() -> Unit)? = null,
+    onShare: ((trimEnds: Boolean) -> Unit)? = null,
     saved: Boolean = false,
     onSave: (() -> Unit)? = null,
     onDirectionsToStart: (() -> Unit)? = null,
@@ -100,7 +104,7 @@ fun TrackPanel(
     track: OpenTrack,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    onShare: (() -> Unit)? = null,
+    onShare: ((trimEnds: Boolean) -> Unit)? = null,
     saved: Boolean = false,
     onSave: (() -> Unit)? = null,
     onDirectionsToStart: (() -> Unit)? = null,
@@ -156,7 +160,7 @@ private fun TrackHeader(
 @Composable
 private fun TrackDetails(
     track: OpenTrack,
-    onShare: (() -> Unit)?,
+    onShare: ((trimEnds: Boolean) -> Unit)?,
     saved: Boolean,
     onSave: (() -> Unit)?,
     onDirectionsToStart: (() -> Unit)?,
@@ -164,6 +168,8 @@ private fun TrackDetails(
     onProfileMark: ((Double) -> Unit)?,
     zone: TimeZone,
 ) {
+    var askShare by rememberSaveable(track.openedAt) { mutableStateOf(false) }
+    val shareCooldown = rememberShareCooldown(track.openedAt)
     // The sheet and the panel end the page with their own margin.
     Column(Modifier.padding(horizontal = Space.lg)) {
         shownProfile(track.track)?.let { profile ->
@@ -211,16 +217,10 @@ private fun TrackDetails(
                     }
                 }
                 if (onShare != null) {
-                    val shareCooldown = rememberShareCooldown(track.openedAt)
                     val label = shareLabel(track.track)
                     ActionTooltip(label) {
                         OutlinedIconButton(
-                            onClick = {
-                                shareCooldown.runNow {
-                                    onShare()
-                                    true
-                                }
-                            },
+                            onClick = { askShare = true },
                             border = ButtonDefaults.outlinedButtonBorder(),
                         ) {
                             Icon(AppIcons.ExportFile, contentDescription = label)
@@ -229,6 +229,22 @@ private fun TrackDetails(
                 }
             }
         }
+    }
+    if (askShare && onShare != null) {
+        val isRecorded = track.track.duration != null || track.track.started != null
+        val canTrim = canTrimGpxEnds(track.track.lines)
+        ShareGpxDialog(
+            defaultTrimEnds = isRecorded,
+            canTrimEnds = canTrim,
+            onConfirm = { trimEnds ->
+                askShare = false
+                shareCooldown.runNow {
+                    onShare(trimEnds)
+                    true
+                }
+            },
+            onDismiss = { askShare = false },
+        )
     }
 }
 

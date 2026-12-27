@@ -44,6 +44,7 @@ import to.pubky.maps.routes.SavedRoutesScreen
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.you.YouScreen
 import to.pubky.maps.you.youUiState
@@ -92,7 +93,7 @@ class SavedRoutesUiTest {
                     onBack = {},
                     onOpen = {},
                     onRename = { _, _ -> },
-                    onShare = {},
+                    onShare = { _, _ -> },
                     onDelete = {},
                 )
             }
@@ -106,7 +107,7 @@ class SavedRoutesUiTest {
         var routes by mutableStateOf(listOf(samplePlanned, sampleTrack))
         val messages = MutableSharedFlow<SavedRouteMessage>(extraBufferCapacity = 1)
         val opened = mutableListOf<String>()
-        val shared = mutableListOf<String>()
+        val shared = mutableListOf<Pair<String, Boolean>>()
 
         compose.setContent {
             PubkyMapsTheme {
@@ -117,7 +118,7 @@ class SavedRoutesUiTest {
                     onRename = { id, newName ->
                         routes = routes.map { if (it.id == id) it.copy(name = newName) else it }
                     },
-                    onShare = { shared += it },
+                    onShare = { id, trimEnds -> shared += id to trimEnds },
                     onDelete = { id ->
                         val removed = routes.first { it.id == id }
                         routes = routes.filterNot { it.id == id }
@@ -144,10 +145,13 @@ class SavedRoutesUiTest {
         row.performClick()
         assertEquals(listOf("r1"), opened)
 
-        // Share GPX.
+        // Share GPX asks first and offers to cut first and last 200 m.
         compose.onNodeWithContentDescription("More actions for To Kunsthaus by bike").performClick()
         compose.onNodeWithText("Share as GPX file").performClick()
-        assertEquals(listOf("r1"), shared)
+        compose.onNodeWithText("Share as GPX file?").assertIsDisplayed()
+        compose.onNodeWithText("Cut first and last 200 m").performClick()
+        compose.onNodeWithText("Share").performClick()
+        assertEquals(listOf("r1" to true), shared)
 
         // Delete shows Undo and restores the row.
         compose.onNodeWithContentDescription("More actions for To Kunsthaus by bike").performClick()
@@ -169,7 +173,7 @@ class SavedRoutesUiTest {
                     onRename = { id, newName ->
                         routes = routes.map { if (it.id == id) it.copy(name = newName) else it }
                     },
-                    onShare = {},
+                    onShare = { _, _ -> },
                     onDelete = {},
                 )
             }
@@ -199,7 +203,7 @@ class SavedRoutesUiTest {
                     onBack = {},
                     onOpen = {},
                     onRename = { _, _ -> },
-                    onShare = {},
+                    onShare = { _, _ -> },
                     onDelete = {},
                 )
             }
@@ -243,5 +247,54 @@ class SavedRoutesUiTest {
 
         messages.tryEmit(SavedRouteMessage("Could not read this route."))
         compose.onNodeWithText("Could not read this route.").assertIsDisplayed()
+    }
+
+    @Test
+    fun shareDialogOffersTrimAndCancelsWithoutSharingAndShowsStorageBadges() {
+        val shortRoute =
+            samplePlanned.copy(
+                id = "r_short",
+                name = "Short walk",
+                meters = 180.0,
+                previewLines = listOf(listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.3710, 8.5400))),
+                kept = Kept.Private,
+                pending = true,
+            )
+        val phoneTrack =
+            sampleTrack.copy(
+                kept = Kept.Phone,
+                previewLines = listOf(listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.3800, 8.5400))),
+                meters = 1100.0,
+            )
+        val shared = mutableListOf<Pair<String, Boolean>>()
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedRoutesScreen(
+                    routes = listOf(shortRoute, phoneTrack),
+                    onBack = {},
+                    onOpen = {},
+                    onRename = { _, _ -> },
+                    onShare = { id, trim -> shared += id to trim },
+                    onDelete = {},
+                    showStorageBadges = true,
+                )
+            }
+        }
+        compose.onNodeWithText("Not sent yet").assertIsDisplayed()
+        compose.onNodeWithText("On this phone").assertIsDisplayed()
+
+        // Short route disables trimming and Cancel sends nothing.
+        compose.onNodeWithContentDescription("More actions for Short walk").performClick()
+        compose.onNodeWithText("Share as GPX file").performClick()
+        compose.onNodeWithText("Too short to cut 200 m from both ends.").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        assertTrue(shared.isEmpty())
+
+        // Long track defaults trimming ON and shares with trimEnds = true.
+        compose.onNodeWithContentDescription("More actions for Uetliberg ridge hike").performClick()
+        compose.onNodeWithText("Share as GPX file").performClick()
+        compose.onNodeWithText("Hides where you started and finished.").assertIsDisplayed()
+        compose.onNodeWithText("Share").performClick()
+        assertEquals(listOf("r2" to true), shared)
     }
 }

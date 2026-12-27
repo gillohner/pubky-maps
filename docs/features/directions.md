@@ -16,11 +16,12 @@ A place page routes you to the place by car, bike, on foot or by public transpor
 - Tap **Start here** on a place page to route from this place to other places.
 - Tap **Start** to be guided along the route, with voice prompts.
 - Tap the bookmark-add icon beside **Start** (TalkBack: "Keep route", or "Kept in Routes") to keep
-  the found route on this phone under [You](you.md) → **Routes** (with its intermediate stops as
-  GPX waypoints), or tap again to remove it with **Undo**.
-- Tap **More** → **Share as GPX file** to send the route (with intermediate stops as GPX waypoints)
-  to a watch, a bike computer, another map app or a message, or **Open in** to hand the route to
-  another map app.
+  the found route under [You](you.md) → **Routes** (privately on your homeserver under
+  `/priv/maps/v1/posts/` when signed in with **Typed posts (experimental)** on, else on this phone,
+  with its intermediate stops as GPX waypoints), or tap again to remove it with **Undo**.
+- Tap **More** → **Share as GPX file** (**Share as GPX file?** asks first and offers **Cut first
+  and last 200 m**) to send the route (with intermediate stops as GPX waypoints) to a watch, a bike
+  computer, another map app or a message, or **Open in** to hand the route to another map app.
 - Your open route and its stops are kept in `no_backup/last-route.json` and restored when the app
   reopens (unless another place link or GPX track opened on start). A restored route from your
   position never opens Android's location dialog by itself: without access it says so, with
@@ -228,7 +229,8 @@ missing.
 
 ### Share as a GPX file
 
-**More** → **Share as GPX file** hands a found route to another app through the phone's share
+**More** → **Share as GPX file** asks first (**Share as GPX file?**, offering **Cut first and last
+200 m** whenever long enough) and hands a found route to another app through the phone's share
 sheet, as OsmAnd shares a route as a track.
 
 - The file is one GPX 1.1 track of the route's line, as the map draws it, from its start to its end,

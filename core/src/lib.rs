@@ -38,10 +38,12 @@ pub use crate::links::{
     map_link_place_uri, parse_map_link, place_from_text,
 };
 pub use crate::maps::{
-    ConditionState, FoundSpot, MAX_FOLLOWS, MAX_TYPED_POSTS, PaymentMethod, SOCIAL_POSTS_DIR,
-    TYPED_POSTS_DIR, TypedPlace, TypedPost, TypedPostContent, TypedPostDraft, TypedPostKind,
-    TypedPostScan, build_typed_post, condition_default_lifetime_ms, found_spot_uri,
-    grants_typed_posts, read_typed_post,
+    ConditionState, FoundSpot, MAX_FOLLOWS, MAX_PRIVATE_ROUTES, MAX_TYPED_POSTS,
+    PRIVATE_ROUTES_DIR, PaymentMethod, PrivateRoute, PrivateRouteDraft, PrivateRouteScan,
+    RouteActivity, RouteWaypointDraft, SOCIAL_POSTS_DIR, TYPED_POSTS_DIR, TypedPlace, TypedPost,
+    TypedPostContent, TypedPostDraft, TypedPostKind, TypedPostScan, build_private_route,
+    build_typed_post, condition_default_lifetime_ms, decode_route_polyline, encode_route_polyline,
+    found_spot_uri, grants_private_routes, grants_typed_posts, read_private_route, read_typed_post,
 };
 pub use crate::objects::{
     BuiltFile, BuiltObject, CollectionEdit, CollectionItem, PhotoAttachment, build_bookmark,

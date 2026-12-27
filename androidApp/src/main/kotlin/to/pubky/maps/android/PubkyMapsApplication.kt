@@ -81,6 +81,7 @@ import to.pubky.maps.place.androidChargerStatusRepository
 import to.pubky.maps.place.androidPlaceServices
 import to.pubky.maps.routes.SavedRoutesController
 import to.pubky.maps.routes.androidSavedRoutesStore
+import to.pubky.maps.routes.writeControllerPrivateRoutesBridge
 import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.androidLastRouteStore
 import to.pubky.maps.search.PinakesCardShapes
@@ -301,11 +302,17 @@ class PubkyMapsApplication : Application() {
         ).also { it.showKept() }
     }
 
-    /** Routes and GPX tracks kept on this phone. */
+    /** Routes and GPX tracks kept on this phone and privately on the user's homeserver. */
     val savedRoutes: SavedRoutesController by lazy {
         SavedRoutesController(
             store = androidSavedRoutesStore(this),
             scope = mainScope,
+            privateRoutes =
+                writeControllerPrivateRoutesBridge(
+                    writes = { writes },
+                    accountState = { account.controller.state.value },
+                    settings = { settingsRepository.settings.value ?: AppSettings() },
+                ),
         ).also { it.load() }
     }
 
@@ -461,6 +468,13 @@ class PubkyMapsApplication : Application() {
                 cards = webPages,
                 pinakesShapes = pinakesShapes,
             )
+        // Re-sync cached and homeserver private routes once DataStore reads or toggles Experimental.
+        scope.launch {
+            settingsRepository.stored
+                .map { it.typedPosts }
+                .distinctUntilChanged()
+                .collect { writes.setTypedPostsEnabled(it) }
+        }
         // With the app closed too: a job Android runs when the phone has a network starts the process.
         followOutbox(this, outboxWaiting, scope)
         // Region downloads that waited (the app was closed, the phone restarted) go on, and a job

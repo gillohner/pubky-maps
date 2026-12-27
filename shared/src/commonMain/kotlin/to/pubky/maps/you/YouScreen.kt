@@ -211,6 +211,7 @@ data class YouUiState(
     val offline: Boolean = false,
     val busy: Boolean = false,
     val routes: List<SavedRoute> = emptyList(),
+    val showRouteStorageBadges: Boolean = false,
     val tags: List<YouTagItem> = emptyList(),
     val tagCloud: List<YouTagGroup> = emptyList(),
     val tagsKnown: Boolean = true,
@@ -421,6 +422,7 @@ fun youUiState(
         offline = !signedOutOrEnding && (own.offline || account.connection == Connection.Offline),
         busy = !signedOutOrEnding && own.busy,
         routes = savedRoutes,
+        showRouteStorageBadges = !signedOutOrEnding && settings?.typedPosts == true,
         tags = tags,
         tagCloud = tagCloud,
         tagsKnown = tagsKnown,
@@ -816,6 +818,7 @@ fun YouScreen(
                     items(state.routes.take(YOU_PREVIEW_ITEMS), key = { "route:${it.id}" }) { route ->
                         RoutePreviewRow(
                             route = route,
+                            showStorageBadges = state.showRouteStorageBadges,
                             onClick = onOpenRoute?.let { open -> { open(route.id) } },
                         )
                     }
@@ -1146,6 +1149,7 @@ internal fun PostRowActions(
 @Composable
 private fun RoutePreviewRow(
     route: SavedRoute,
+    showStorageBadges: Boolean = false,
     onClick: (() -> Unit)?,
 ) {
     val unit = currentDistanceUnit
@@ -1154,12 +1158,21 @@ private fun RoutePreviewRow(
     ListItem(
         headlineContent = { Text(route.name, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
-            Text(
-                facts,
-                maxLines = ROW_LINES,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { contentDescription = spokenFacts },
-            )
+            Column {
+                Text(
+                    facts,
+                    maxLines = ROW_LINES,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { contentDescription = spokenFacts },
+                )
+                if (showStorageBadges || route.pending) {
+                    KeptAndPendingRow(
+                        facts = null,
+                        kept = if (showStorageBadges) route.kept else null,
+                        pending = route.pending,
+                    )
+                }
+            }
         },
         leadingContent = {
             RouteMiniMap(

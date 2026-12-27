@@ -937,3 +937,147 @@ async fn delete_dir_entries_stops_when_a_page_repeats() {
         vec!["/pub/maps/v1/posts/0034/0034.json"]
     );
 }
+
+fn sample_route_draft() -> PrivateRouteDraft {
+    PrivateRouteDraft {
+        name: "  Old town walk  ".into(),
+        activity: RouteActivity::Foot,
+        waypoints: vec![
+            RouteWaypointDraft {
+                uri: "http://osm.org/node/1".into(),
+                name: Some("  Start  ".into()),
+            },
+            RouteWaypointDraft {
+                uri: "geo:47.3702,8.5484".into(),
+                name: Some("End".into()),
+            },
+        ],
+        line: "_p~iF~ps|U_ulLnnqC_mqNvxq`@".into(),
+        distance_m: Some(1200),
+        ascent_m: Some(45),
+        descent_m: Some(20),
+        duration_s: Some(900),
+        recorded: Some(false),
+        note: None,
+    }
+}
+
+#[test]
+fn private_route_builds_under_priv_maps_and_reads_back() {
+    let built = build_private_route(AUTHOR.into(), sample_route_draft()).unwrap();
+    assert!(built.path.starts_with(PRIVATE_ROUTES_DIR), "{}", built.path);
+    assert_eq!(
+        built.uri,
+        format!("pubky://{AUTHOR}{PRIVATE_ROUTES_DIR}{}", built.id)
+    );
+    let version_uri = format!("pubky://{AUTHOR}{}", built.path);
+    let route = read_private_route(version_uri, built.json.clone().into_bytes()).unwrap();
+    assert_eq!(route.uri, built.uri);
+    assert_eq!(route.path, built.path);
+    assert_eq!(route.author, AUTHOR);
+    assert_eq!(route.name, "Old town walk");
+    assert_eq!(route.activity, RouteActivity::Foot);
+    assert_eq!(route.waypoints.len(), 2);
+    assert_eq!(
+        route.waypoints[0].uri,
+        "https://www.openstreetmap.org/node/1"
+    );
+    assert_eq!(route.waypoints[0].name.as_deref(), Some("Start"));
+    assert_eq!(route.distance_m, Some(1200));
+    assert_eq!(route.ascent_m, Some(45));
+    assert_eq!(route.descent_m, Some(20));
+    assert_eq!(route.duration_s, Some(900));
+    assert_eq!(route.recorded, Some(false));
+
+    // Reading the same blob at a /pub/ address is refused.
+    let pub_version = format!(
+        "pubky://{AUTHOR}{TYPED_POSTS_DIR}{}/{}.json",
+        built.id,
+        built.edit_id.as_deref().unwrap()
+    );
+    assert!(read_private_route(pub_version, built.json.into_bytes()).is_err());
+}
+
+#[test]
+fn private_route_refuses_invalid_activity_and_missing_waypoints() {
+    let mut bad = sample_route_draft();
+    bad.waypoints.pop();
+    assert!(build_private_route(AUTHOR.into(), bad).is_err());
+
+    let built = build_private_route(AUTHOR.into(), sample_route_draft()).unwrap();
+    let version_uri = format!("pubky://{AUTHOR}{}", built.path);
+    let unknown_activity = built.json.replace("foot", "paragliding");
+    assert!(read_private_route(version_uri, unknown_activity.into_bytes()).is_err());
+}
+
+#[test]
+fn grants_and_targets_for_private_routes_are_scoped_to_priv_maps() {
+    let yes = |caps: &[&str]| grants_private_routes(caps.iter().map(ToString::to_string).collect());
+    assert!(yes(&["/priv/maps/v1/posts/:rw"]));
+    assert!(yes(&["/priv/maps/v1/posts/:w"]));
+    assert!(yes(&["/priv/maps/:rw"]));
+    assert!(!yes(&["/priv/maps/v1/posts/:r"]));
+    assert!(!yes(&["/pub/maps/v1/posts/:rw"]));
+    assert!(!yes(&["/priv/social/v1/posts/:rw"]));
+
+    let id = "0032SSN7Q4EVG";
+    assert_eq!(
+        own_private_route_target(AUTHOR, &format!("pubky://{AUTHOR}{PRIVATE_ROUTES_DIR}{id}"))
+            .unwrap(),
+        id
+    );
+    assert_eq!(
+        own_private_route_target(AUTHOR, &format!("{PRIVATE_ROUTES_DIR}{id}/{id}.json")).unwrap(),
+        id
+    );
+    assert!(
+        own_private_route_target(AUTHOR, &format!("pubky://{AUTHOR}{TYPED_POSTS_DIR}{id}"))
+            .is_err()
+    );
+    assert!(own_private_route_target(AUTHOR, &format!("{PRIVATE_ROUTES_DIR}../x")).is_err());
+}
+
+#[test]
+fn encode_and_decode_route_polyline_round_trip() {
+    let pts = vec![
+        MapPoint {
+            lat: 47.3769,
+            lon: 8.5417,
+        },
+        MapPoint {
+            lat: 47.3702,
+            lon: 8.5484,
+        },
+    ];
+    let encoded = encode_route_polyline(pts.clone()).unwrap();
+    let decoded = decode_route_polyline(encoded).unwrap();
+    assert_eq!(decoded.len(), 2);
+    assert!((decoded[0].lat - pts[0].lat).abs() < 1e-5);
+    assert!((decoded[0].lon - pts[0].lon).abs() < 1e-5);
+}
+
+#[tokio::test]
+async fn scan_private_routes_reads_newest_versions_and_counts_unreadable() {
+    let older = build_private_route(AUTHOR.into(), sample_route_draft()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let mut newer_draft = sample_route_draft();
+    newer_draft.name = "Morning run".into();
+    newer_draft.activity = RouteActivity::Running;
+    newer_draft.recorded = Some(true);
+    let newer = build_private_route(AUTHOR.into(), newer_draft).unwrap();
+    let bad_id = "0032SSN7Q4EV0";
+    let bad_file = format!("{PRIVATE_ROUTES_DIR}{bad_id}/{bad_id}.json");
+
+    let fake = FakeFolder::default();
+    fake.put(&older);
+    fake.put(&newer);
+    fake.put_raw(bad_file, "{not valid json");
+
+    let scan = scan_private_routes(fake, AUTHOR, 10).await.unwrap();
+    assert_eq!(scan.unreadable, 1);
+    assert_eq!(scan.routes.len(), 2);
+    assert_eq!(scan.routes[0].name, "Morning run");
+    assert_eq!(scan.routes[0].activity, RouteActivity::Running);
+    assert_eq!(scan.routes[0].recorded, Some(true));
+    assert_eq!(scan.routes[1].name, "Old town walk");
+}

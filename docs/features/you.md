@@ -72,10 +72,16 @@ Sections appear in this order:
    kind filter chips (**All**, **Posts**, **Ratings**, **Payments**, **Conditions**, **Facts**,
    **Finds**) whenever two or more kinds are present. A note states that only things about places
    show here (other Pubky posts stay out).
-5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone (newest first, up to
-   3 previews with a small offline map, length, duration and climb); tapping opens the route on the
-   map. **All routes** (or **See all `N` routes** past 3) opens **Routes** to open, rename, share as
-   GPX or delete with **Undo**.
+5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone or privately on your
+   homeserver (newest first, up to 3 previews with a small offline map, length, duration and climb;
+   when Settings → Experimental → **Typed posts (experimental)** is on, badges show **Private**,
+   **Not sent yet**, or **On this phone**); tapping opens the route on the map. **All routes** (or
+   **See all `N` routes** past 3) opens **Routes** to open, rename, share as GPX (asking first and
+   offering to cut the first and last 200 m) or delete with **Undo**. When **Typed posts
+   (experimental)** is switched on and your sign-in grants `/priv/maps/v1/posts/`, newly saved
+   planned routes and tracks with a line save privately on your homeserver through the outbox and
+   cache in `no_backup/private-routes.json` (switching typed posts off hides them and clears that
+   cache while keeping phone-only items).
 6. **Tags (`N`):** your tags as a wrapping cloud, ordered by how many places carry each tag (with
    pending tags highlighted with a clock and higher-count tags emphasised); up to 12 tags show
    before **Show all `N` tags** expands inline. Tapping a tag opens a page of every place carrying
@@ -99,7 +105,8 @@ On screens wider than 720 dp (tablets and phones in landscape), **You** uses the
 - `shared/src/commonMain/kotlin/to/pubky/maps/you/`: `YouScreen.kt`, `YouRoute.kt`, `MyPostsScreen.kt`,
   `EditPostPage.kt`, `TagPlacesPage.kt`
 - `shared/src/commonMain/kotlin/to/pubky/maps/routes/`: `SavedRoutes.kt`, `SavedRoutesStore.kt`,
-  `SavedRoutesController.kt`, `RouteMiniMap.kt`, `SavedRoutesScreen.kt`;
+  `SavedRoutesController.kt`, `PrivateRoutes.kt`, `Polyline5.kt`, `RouteMiniMap.kt`,
+  `SavedRoutesScreen.kt`;
   `shared/src/androidMain/kotlin/to/pubky/maps/routes/AndroidSavedRoutes.kt`
 - `shared/src/commonMain/kotlin/to/pubky/maps/account/`: `AccountAvatar.kt` (`ProfileAvatar`,
   `AvatarStore`), `AccountLoader.kt`, `AndroidAvatarStore.kt`

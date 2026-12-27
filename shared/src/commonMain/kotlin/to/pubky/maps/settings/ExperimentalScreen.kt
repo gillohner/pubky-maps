@@ -97,10 +97,10 @@ fun ExperimentalScreen(
 
 /** The switch's one line: what it does, and that the format may change. */
 internal const val TYPED_POSTS_SUMMARY =
-    "Post facts about places, such as Bitcoin accepted or a dry water tap. Public; the format may change."
+    "Post facts about places (public) and keep routes on your homeserver (private). The format may change."
 
 private const val SIGN_IN_AGAIN_TEXT =
-    "Typed posts are kept in their own folder on your homeserver. Your sign-in does not allow writing there yet: " +
+    "Typed posts and private routes are kept in their own folders on your homeserver. Your sign-in does not allow writing there yet: " +
         "sign in again with Pubky Ring to allow it."
 
 internal fun signInAfterWaitingText(waiting: Int): String {

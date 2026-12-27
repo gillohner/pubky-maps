@@ -19,11 +19,13 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   from Pubky Maps) opens that place's page, with its details, Tags and Posts.
 - Tap **Directions to start** on the track's sheet to get a route to where the track begins.
 - Tap the bookmark-add icon beside **Directions to start** (TalkBack: "Keep track", "Keep
-  waypoints", or "Kept in Routes") to keep the track on this phone under [You](you.md) →
-  **Routes**, or tap again to remove it with **Undo**.
+  waypoints", or "Kept in Routes") to keep the track under [You](you.md) → **Routes** (privately
+  on your homeserver under `/priv/maps/v1/posts/` when signed in with **Typed posts (experimental)**
+  on and the track has a line, else on this phone), or tap again to remove it with **Undo**.
 - Tap the file icon beside **Directions to start** (TalkBack: "Share track as GPX file", "Share
-  waypoints as GPX file") to send the file on: to a friend, or to an app that leads you along it
-  (OsmAnd, Komoot, a watch's app).
+  waypoints as GPX file"): **Share as GPX file?** asks first and offers **Cut first and last
+  200 m** (checked when long enough, disabled when too short) before handing the file to a friend
+  or an app that leads you along it (OsmAnd, Komoot, a watch's app).
 
 ## How a track opens
 
@@ -111,10 +113,14 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 
 ## How a track is shared
 
-- Share hands over the GPX file as it came, all of it: also what the map does not show (times,
-  extensions, waypoints past the first 1,000). It is named after the sheet's title (`Uetliberg.gpx`;
-  characters file systems refuse become "-") and goes through the phone's share sheet, as a route's
-  GPX does.
+- **Share as GPX file?** asks first before sending the file, warning that anyone you share it with
+  can see its path and offering **Cut first and last 200 m** (`GPX_SHARE_TRIM_METERS`, checked by
+  default whenever trimming leaves a line, disabled with "Too short to cut 200 m from both ends."
+  otherwise). With trimming checked, both ends are cut by 200 m along the line and waypoints within
+  200 m of the cut ends are omitted; unchecked, Share hands over the GPX file as it came, all of it
+  (times, extensions, waypoints past the first 1,000). It is named after the sheet's title
+  (`Uetliberg.gpx`; characters file systems refuse become "-") and goes through the phone's share
+  sheet, as a route's GPX does.
 - The file is decoded from its BOM or XML encoding declaration (including Latin-1 / Windows-1252,
   UTF-16 and Japanese exports; a header naming `utf-16` on a plain UTF-8 file is ignored). When
   none is given, or the encoding is unknown, it reads as UTF-8 and falls back to Windows-1252; a
@@ -167,8 +173,10 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 ## Code
 
 - `shared/src/commonMain/kotlin/to/pubky/maps/tracks/`: `Gpx.kt` (the reader), `TrackFiles.kt` (the
-  track shown, its messages), `KeptTrack.kt` (the track kept on the phone), `TrackCard.kt` (its sheet and panel),
-  `ElevationChart.kt` (the sheet's elevation profile), `ProfileMark.kt` (the point a touch on it marks).
+  track shown, its messages), `KeptTrack.kt` (the track kept on the phone), `GpxTrim.kt` and
+  `ShareGpxDialog.kt` (the confirmation dialog and 200 m end cut), `TrackCard.kt` (its sheet and
+  panel), `ElevationChart.kt` (the sheet's elevation profile), `ProfileMark.kt` (the point a touch on
+  it marks).
 - `shared/src/commonMain/kotlin/to/pubky/maps/map/TrackLine.kt`: the line on the map, its fit and the
   profile's mark on it, kept in view;
   `TrackWaypoints.kt`: the waypoints' badges, the page a tap opens and the track's start.

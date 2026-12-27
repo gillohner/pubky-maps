@@ -11,6 +11,7 @@ import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.account.isSupportedImageBytes
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.routes.androidPrivateRouteCache
 import to.pubky.maps.search.PinakesCardShapes
 import to.pubky.maps.write.db.PhoneDataDatabase
 import java.io.File
@@ -60,6 +61,7 @@ fun androidWriteController(
         webPages = webPages,
         cards = cards,
         pinakesServers = pinakesShapes.readableAsChanged(settings.pinakesServers()),
+        privateRouteCache = androidPrivateRouteCache(context),
     )
 }
 

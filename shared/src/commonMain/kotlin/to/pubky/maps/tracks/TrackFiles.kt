@@ -287,7 +287,10 @@ class TrackFiles(
      * [to] writes the file for the share sheet on its own, as for a route's GPX. Keeps ignoring
      * further taps for [SHARE_COOLDOWN_MS] after [to] starts the share sheet.
      */
-    fun share(to: (SharedFile) -> Unit) {
+    fun share(
+        trimEnds: Boolean = false,
+        to: (SharedFile) -> Unit,
+    ) {
         val store = kept ?: return
         val shown = _state.value ?: return
         if (sharing?.isActive == true) return
@@ -303,8 +306,18 @@ class TrackFiles(
                 if (text == null) {
                     _messages.trySend(NOT_SHARED)
                 } else {
-                    to(SharedFile(gpxFileName(shown.title, fallback = "Track"), GPX_MIME_TYPE, text))
-                    delay(SHARE_COOLDOWN_MS)
+                    val outgoing =
+                        if (trimEnds) {
+                            withContext(parsing) { trimGpxForShare(text, shown.title, trimEnds = true) }
+                        } else {
+                            text
+                        }
+                    if (outgoing == null) {
+                        _messages.trySend(TOO_SHORT_TO_TRIM)
+                    } else {
+                        to(SharedFile(gpxFileName(shown.title, fallback = "Track"), GPX_MIME_TYPE, outgoing))
+                        delay(SHARE_COOLDOWN_MS)
+                    }
                 }
             }
     }
@@ -375,6 +388,7 @@ class TrackFiles(
         const val TOO_LARGE = "This file is too large to open (over 10 MB)."
         const val UNREADABLE = "This file could not be read."
         const val NOT_SHARED = "This track could not be shared: the phone could not keep its file."
+        const val TOO_SHORT_TO_TRIM = "Too short to cut 200 m from both ends."
 
         /** The track's own name, else the file's name without its `.gpx`, else "Track", or "Waypoints" for a file of only those. */
         internal fun titleOf(
