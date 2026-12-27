@@ -335,5 +335,7 @@ class OsmNotesTest {
         assertNull(osmIdOfRouteText("Relation"))
         assertNull(osmIdOfRouteText("Area/1"))
         assertNull(osmIdOfRouteText("Node/x"))
+        assertNull(osmIdOfRouteText("Node/0"))
+        assertNull(osmIdOfRouteText("Way/-1"))
     }
 }

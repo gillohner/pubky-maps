@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -108,6 +109,7 @@ import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pinakesServerNotes
 import to.pubky.maps.search.searchHttpClient
@@ -235,6 +237,15 @@ private fun WriteDestination(
     target: WriteTarget,
 ) = WriteDestination(intent.name, target.uri, target.name, target.pointPage)
 
+private fun parseDestinationPoint(
+    lat: String?,
+    lon: String?,
+): GeoPoint? {
+    val la = lat?.toDoubleOrNull() ?: return null
+    val lo = lon?.toDoubleOrNull() ?: return null
+    return geoPointOrNull(la, lo)
+}
+
 /**
  * The note page about a place at [lat], [lon] named [name], the OSM element [osm] (`Node/123`) when it
  * is one. Every argument goes as text, a type every version of the navigation library carries.
@@ -249,7 +260,10 @@ internal data class NoteDestination(
     constructor(target: NoteTarget) :
         this(target.point.lat.toString(), target.point.lon.toString(), target.name, target.osm?.routeText)
 
-    val target: NoteTarget get() = NoteTarget(GeoPoint(lat.toDouble(), lon.toDouble()), name, osm?.let(::osmIdOfRouteText))
+    fun target(): NoteTarget? {
+        val point = parseDestinationPoint(lat, lon) ?: return null
+        return NoteTarget(point, name, osm?.let(::osmIdOfRouteText))
+    }
 }
 
 /**
@@ -276,11 +290,7 @@ internal data class OsmEditDestination(
 
     fun target(): OsmEditTarget? {
         val parsedOsm = osmIdOfRouteText(osm) ?: return null
-        val point =
-            lat?.toDoubleOrNull()?.let { la ->
-                lon?.toDoubleOrNull()?.let { lo -> GeoPoint(la, lo) }
-            }
-        return OsmEditTarget(osm = parsedOsm, name = name, point = point)
+        return OsmEditTarget(osm = parsedOsm, name = name, point = parseDestinationPoint(lat, lon))
     }
 }
 
@@ -293,11 +303,7 @@ internal data class OsmAddPlaceDestination(
     val lon: String,
     val waitingEditId: String? = null,
 ) {
-    fun point(): GeoPoint? {
-        val la = lat.toDoubleOrNull() ?: return null
-        val lo = lon.toDoubleOrNull() ?: return null
-        return GeoPoint(la, lo)
-    }
+    fun point(): GeoPoint? = parseDestinationPoint(lat, lon)
 }
 
 /**
@@ -314,8 +320,8 @@ internal data class StreetViewDestination(
 ) {
     /** Where the walk opens again after the app was closed: the photo it started at, looking where its camera looked. */
     fun start(): StreetViewStart? {
-        photo?.let { return StreetViewStart.AtId(it) }
-        val point = GeoPoint(lat?.toDoubleOrNull() ?: return null, lon?.toDoubleOrNull() ?: return null)
+        if (photo != null) return photo.takeIf { it.isNotBlank() }?.let(StreetViewStart::AtId)
+        val point = parseDestinationPoint(lat, lon) ?: return null
         return StreetViewStart.Near(point, sequence)
     }
 
@@ -721,7 +727,9 @@ fun AppNavigation(
             }
             val opensAt = startView as? StartView.Read ?: return@composable
             LaunchedEffect(opensAt.view) {
-                if (lastMapCenter == null) opensAt.view?.let { lastMapCenter = GeoPoint(it.lat, it.lon) }
+                if (lastMapCenter == null) {
+                    opensAt.view?.let { view -> geoPointOrNull(view.lat, view.lon)?.let { lastMapCenter = it } }
+                }
             }
             val openTrack =
                 tracks
@@ -922,7 +930,7 @@ fun AppNavigation(
                     onMapDrawn = onMapDrawn,
                     startView = opensAt.view,
                     onViewRested = {
-                        lastMapCenter = GeoPoint(it.lat, it.lon)
+                        geoPointOrNull(it.lat, it.lon)?.let { center -> lastMapCenter = center }
                         lastMapView?.save(it)
                     },
                     voiceGuidance = settings.voiceGuidance,
@@ -1215,7 +1223,7 @@ fun AppNavigation(
                     // Switched off meanwhile (a sign-in first that ended after it): no typed post page.
                     WriteIntent.TypedPost, WriteIntent.AddLink -> {
                         if (!settings.typedPosts) {
-                            LaunchedEffect(Unit) { navController.popBackStack() }
+                            PopInvalidDestination(navController, entry)
                         } else {
                             val shown = page?.takeIf { it.place.uri == target.uri }
                             TypedPostRoute(
@@ -1240,7 +1248,9 @@ fun AppNavigation(
                         ListRoute(writes.controller, settings, target, page, signedIn, onClose = back)
                     }
 
-                    WriteIntent.Save, WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo, null -> {}
+                    WriteIntent.Save, WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo, null -> {
+                        PopInvalidDestination(navController, entry)
+                    }
                 }
             }
             composable<SavedDestination> { entry ->
@@ -1380,12 +1390,17 @@ fun AppNavigation(
         }
         places?.notes?.let { notes ->
             composable<NoteDestination> { entry ->
-                NoteRoute(
-                    notes,
-                    entry.toRoute<NoteDestination>().target,
-                    onClose = back,
-                    osmUser = (osmAccountState as? OsmAccountState.SignedIn)?.takeUnless { it.signingOut }?.user,
-                )
+                val target = entry.toRoute<NoteDestination>().target()
+                if (target == null) {
+                    PopInvalidDestination(navController, entry)
+                } else {
+                    NoteRoute(
+                        notes,
+                        target,
+                        onClose = back,
+                        osmUser = (osmAccountState as? OsmAccountState.SignedIn)?.takeUnless { it.signingOut }?.user,
+                    )
+                }
             }
             composable<NotesWaitingDestination> {
                 NotesWaitingRoute(
@@ -1416,7 +1431,7 @@ fun AppNavigation(
                 val route = entry.toRoute<OsmEditDestination>()
                 val target = route.target()
                 if (target == null) {
-                    LaunchedEffect(Unit) { navController.popBackStack() }
+                    PopInvalidDestination(navController, entry)
                 } else {
                     val activeOsm = settings.servers[Service.OsmApi].firstOrNull() ?: osmAccount?.activeServer()
                     OsmEditRoute(
@@ -1435,7 +1450,7 @@ fun AppNavigation(
                 val route = entry.toRoute<OsmAddPlaceDestination>()
                 val point = route.point()
                 if (point == null) {
-                    LaunchedEffect(Unit) { navController.popBackStack() }
+                    PopInvalidDestination(navController, entry)
                 } else {
                     val activeOsm = settings.servers[Service.OsmApi].firstOrNull() ?: osmAccount?.activeServer()
                     OsmAddPlaceRoute(
@@ -1460,13 +1475,19 @@ fun AppNavigation(
         places?.streetWalk?.let { walk ->
             composable<StreetViewDestination> { entry ->
                 val route = entry.toRoute<StreetViewDestination>()
-                LaunchedEffect(walk) { if (walk.state.value == null) route.start()?.let(walk::start) }
-                StreetViewRoute(
-                    walk,
-                    onOpenLink = rememberSafeLinkOpener(),
-                    onBack = back,
-                    minimap = { point, modifier -> StreetMinimap(walk.mapStyle, point, modifier) },
-                )
+                val start = remember(route) { route.start() }
+                val missingStart = remember(entry.id, start) { start == null && walk.state.value == null }
+                if (missingStart) {
+                    PopInvalidDestination(navController, entry)
+                } else {
+                    LaunchedEffect(walk, start) { if (walk.state.value == null && start != null) walk.start(start) }
+                    StreetViewRoute(
+                        walk,
+                        onOpenLink = rememberSafeLinkOpener(),
+                        onBack = back,
+                        minimap = { point, modifier -> StreetMinimap(walk.mapStyle, point, modifier) },
+                    )
+                }
             }
         }
         composable<ServersDestination> {
@@ -1478,7 +1499,9 @@ fun AppNavigation(
         }
         composable<ServerListDestination> { entry ->
             val service = Service.fromKey(entry.toRoute<ServerListDestination>().serviceKey)
-            if (service != null) {
+            if (service == null) {
+                PopInvalidDestination(navController, entry)
+            } else {
                 val shapes = search?.pinakesShapes?.takeIf { service == Service.Pinakes }
                 val otherShapes =
                     shapes
@@ -1498,7 +1521,9 @@ fun AppNavigation(
         }
         composable<AddServerDestination> { entry ->
             val service = Service.fromKey(entry.toRoute<AddServerDestination>().serviceKey)
-            if (service != null) {
+            if (service == null) {
+                PopInvalidDestination(navController, entry)
+            } else {
                 AddServerScreen(
                     service = service,
                     settings = settings,
@@ -1532,6 +1557,16 @@ fun AppNavigation(
         composable<LicencesDestination> {
             LicencesRoute(loadLicences = loadLicences, onBack = back)
         }
+    }
+}
+
+@Composable
+private fun PopInvalidDestination(
+    navController: NavController,
+    entry: NavBackStackEntry,
+) {
+    LaunchedEffect(entry) {
+        if (navController.currentBackStackEntry == entry) navController.popBackStack()
     }
 }
 
