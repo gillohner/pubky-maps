@@ -1,12 +1,18 @@
 package to.pubky.maps.routing
 
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.arrivalText
 import to.pubky.maps.map.guidanceArrival
+import to.pubky.maps.map.guidanceArrivalText
+import to.pubky.maps.map.plannedLegArrivals
+import to.pubky.maps.map.plannedRouteArrival
 import to.pubky.maps.map.visibleRouteStops
+import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.formatDistance
+import to.pubky.maps.search.registerTestSearchAssets
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -187,6 +193,129 @@ class GuidanceTest {
         assertEquals(later.plus(start.progress!!.secondsLeft.seconds), guidanceArrival(start, later))
         assertEquals(null, guidanceArrival(guiding(null), later))
     }
+
+    @Test
+    fun routeAndGuidanceArrivalsUseEachDestinationsLocalTimeZone() =
+        runTest {
+            registerTestSearchAssets()
+            PlaceTimeZones.ensureLoaded()
+            val departure = Instant.parse("2026-12-27T06:24:00Z")
+            val utc = TimeZone.UTC
+            val tokyo = GeoPoint(35.65912, 139.69988)
+            val naples = GeoPoint(40.85256, 14.26734)
+            val mexicoCity = GeoPoint(19.4326, -99.1332)
+            val nairobi = GeoPoint(-1.28542, 36.81907)
+            val tokyoRoute = Route(listOf(GeoPoint(35.6595, 139.7004), tokyo), seconds = 60.0, meters = 112.0)
+            val naplesRoute = Route(listOf(GeoPoint(40.8518, 14.2681), naples), seconds = 120.0, meters = 250.0)
+            val cdmxRoute = Route(listOf(GeoPoint(19.432, -99.134), mexicoCity), seconds = 180.0, meters = 400.0)
+            val nairobiRoute = Route(listOf(GeoPoint(-1.2864, 36.8172), nairobi), seconds = 240.0, meters = 500.0)
+
+            fun planned(
+                uri: String,
+                point: GeoPoint,
+                r: Route,
+            ) = Directions(uri, point, TravelMode.Car, null, RouteStatus.Found(r, "https://v.test"))
+
+            assertEquals("15:25", plannedRouteArrival(planned("geo:35.65912,139.69988", tokyo, tokyoRoute), tokyoRoute, departure, utc))
+            assertEquals("07:26", plannedRouteArrival(planned("geo:40.85256,14.26734", naples, naplesRoute), naplesRoute, departure, utc))
+            assertEquals("00:27", plannedRouteArrival(planned("geo:19.4326,-99.1332", mexicoCity, cdmxRoute), cdmxRoute, departure, utc))
+            assertEquals(
+                "09:28",
+                plannedRouteArrival(planned("geo:-1.28542,36.81907", nairobi, nairobiRoute), nairobiRoute, departure, utc),
+            )
+            assertEquals(emptyList(), plannedLegArrivals(planned("geo:35.65912,139.69988", tokyo, tokyoRoute), tokyoRoute, departure, utc))
+
+            // Multi-stop crossing a time zone border: stop in Zurich (UTC+1), destination in London (UTC+0).
+            val zurich = GeoPoint(47.3769, 8.5417)
+            val london = GeoPoint(51.5074, -0.1278)
+            val newYork = TimeZone.of("America/New_York")
+            val crossRoute =
+                Route(
+                    points = listOf(GeoPoint(47.5596, 7.5886), zurich, london),
+                    seconds = 36_000.0,
+                    meters = 900_000.0,
+                    legs = listOf(RouteLeg(3_600.0, 90_000.0), RouteLeg(32_400.0, 810_000.0)),
+                )
+            val crossDirections =
+                Directions(
+                    placeUri = "geo:51.5074,-0.1278",
+                    place = london,
+                    mode = TravelMode.Car,
+                    position = GeoPoint(47.5596, 7.5886),
+                    status = RouteStatus.Found(crossRoute, "https://v.test"),
+                    stops = listOf(RouteStop("geo:47.3769,8.5417", zurich, "Zürich")),
+                )
+            assertEquals(listOf("08:24", "16:24"), plannedLegArrivals(crossDirections, crossRoute, departure, phoneZone = newYork))
+
+            // Reached stops keep their legs in RouteStatus.Found until replaced, so leg alignment stays intact.
+            val reachedStopDirections = crossDirections.copy(reachedStops = 1)
+            assertEquals(listOf("08:24", "16:24"), plannedLegArrivals(reachedStopDirections, crossRoute, departure, phoneZone = newYork))
+
+            // When legs do not match stops + 1, leg arrivals fall back cleanly to the destination's time zone.
+            val mismatchedStopsDirections = crossDirections.copy(stops = emptyList())
+            assertEquals(
+                listOf("07:24", "16:24"),
+                plannedLegArrivals(mismatchedStopsDirections, crossRoute, departure, phoneZone = newYork),
+            )
+
+            // Intermediate stop over open ocean falls back to phoneZone while the land destination keeps its own zone.
+            val ocean = GeoPoint(0.0, -30.0)
+            val oceanStopDirections = crossDirections.copy(stops = listOf(RouteStop("geo:0,-30", ocean, "Atlantic")))
+            assertEquals(listOf("02:24", "16:24"), plannedLegArrivals(oceanStopDirections, crossRoute, departure, phoneZone = newYork))
+
+            // Swapped (reversed = true) routes resolve destination from `from`, then `position`, then `route.points.last()`.
+            val reversedFrom =
+                crossDirections.copy(
+                    place = tokyo,
+                    from = RouteStart("geo:51.5074,-0.1278", london, "London"),
+                    reversed = true,
+                )
+            val tokyoZone = TimeZone.of("Asia/Tokyo")
+            assertEquals("16:24", plannedRouteArrival(reversedFrom, crossRoute, departure, phoneZone = tokyoZone))
+            assertEquals(listOf("08:24", "16:24"), plannedLegArrivals(reversedFrom, crossRoute, departure, phoneZone = newYork))
+
+            val reversedByPosition = reversedFrom.copy(from = null, position = london)
+            assertEquals("16:24", plannedRouteArrival(reversedByPosition, crossRoute, departure, phoneZone = tokyoZone))
+
+            val reversedByRouteEnd = reversedFrom.copy(from = null, position = null)
+            assertEquals("16:24", plannedRouteArrival(reversedByRouteEnd, crossRoute, departure, phoneZone = tokyoZone))
+
+            // Guidance bar arrival (and arrived time) uses the destination's time zone, and falls back to phoneZone over ocean.
+            val tokyoProgress =
+                RouteProgress(
+                    segment = 0,
+                    along = 0.0,
+                    offBy = 0.0,
+                    offRoute = false,
+                    arrived = false,
+                    nextStep = null,
+                    toNextStep = 112.0,
+                    metersLeft = 112.0,
+                    secondsLeft = 60.0,
+                    ahead = 0.0,
+                )
+            val tokyoGuiding =
+                Directions(
+                    placeUri = "geo:35.65912,139.69988",
+                    place = tokyo,
+                    mode = TravelMode.Car,
+                    position = tokyoRoute.points[0],
+                    status = RouteStatus.Found(tokyoRoute, "https://v.test"),
+                    guiding = true,
+                    progress = tokyoProgress,
+                )
+            assertEquals("15:25", guidanceArrivalText(tokyoGuiding, departure, phoneZone = utc))
+            assertEquals(null, guidanceArrivalText(tokyoGuiding.copy(progress = null), departure, phoneZone = utc))
+            val arrivedTokyo =
+                tokyoGuiding.copy(
+                    progress = tokyoProgress.copy(arrived = true, secondsLeft = 0.0),
+                    arrivedAt = Instant.parse("2026-12-27T06:25:00Z"),
+                )
+            assertEquals("15:25", guidanceArrivalText(arrivedTokyo, departure.plus(120.seconds), phoneZone = utc))
+
+            val oceanGuiding = tokyoGuiding.copy(place = ocean)
+            assertEquals("06:25", guidanceArrivalText(oceanGuiding, departure, phoneZone = utc))
+        }
 
     private fun guiding(progress: RouteProgress?) =
         Directions(

@@ -38,20 +38,27 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.rememberAlongRouteSearchUi
+import to.pubky.maps.map.rememberGuidanceArrival
+import to.pubky.maps.map.rememberPlannedArrivals
 import to.pubky.maps.map.routeCredits
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.GuidedPlaceCardUi
+import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteAnswer
+import to.pubky.maps.routing.RouteLeg
 import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.Routing
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.AlongRouteController
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteSearch
@@ -67,6 +74,7 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
+import kotlin.time.Instant
 
 /** A route guiding the user, over the map: the fixtures the guidance tests share. */
 internal object GuidanceFixtures {
@@ -630,6 +638,70 @@ class GuidanceViewsTest {
         } finally {
             java.util.TimeZone.setDefault(savedDefault)
         }
+    }
+
+    @Test
+    fun routeAndGuidanceArrivalsRecomputeWhenTimeZoneVersionUpdates() {
+        runBlocking { PlaceTimeZones.ensureLoaded(Dispatchers.Unconfined) }
+        val zonesVersion = MutableStateFlow(0)
+        val zurich = GeoPoint(47.3769, 8.5417)
+        val tokyo = GeoPoint(35.65912, 139.69988)
+        val multiRoute =
+            Route(
+                points = listOf(GeoPoint(47.5596, 7.5886), zurich, tokyo),
+                seconds = 3_600.0,
+                meters = 500_000.0,
+                legs = listOf(RouteLeg(1_800.0, 200_000.0), RouteLeg(1_800.0, 300_000.0)),
+            )
+        val found = RouteStatus.Found(multiRoute, "https://v.test")
+        val departure = Instant.parse("2026-12-27T06:00:00Z")
+        val progress =
+            RouteProgress(
+                segment = 0,
+                along = 0.0,
+                offBy = 0.0,
+                offRoute = false,
+                arrived = false,
+                nextStep = null,
+                toNextStep = 100.0,
+                metersLeft = 100.0,
+                secondsLeft = 3_600.0,
+                ahead = 0.0,
+            )
+        var directionsState by
+            mutableStateOf(
+                Directions(
+                    placeUri = "geo:35.65912,139.69988",
+                    place = tokyo,
+                    mode = TravelMode.Car,
+                    position = multiRoute.points.first(),
+                    status = found,
+                    stops = listOf(RouteStop("geo:47.3769,8.5417", zurich, "Zürich")),
+                    guiding = true,
+                    progress = progress,
+                ),
+            )
+        var planned by mutableStateOf<Pair<String?, List<String>>>(null to emptyList())
+        var guidedArrival by mutableStateOf<String?>(null)
+        var recompositions = 0
+        compose.setContent {
+            recompositions++
+            planned = rememberPlannedArrivals(directionsState, found, departure, zonesVersion = zonesVersion, phoneZone = TimeZone.UTC)
+            guidedArrival = rememberGuidanceArrival(directionsState, departure, zonesVersion = zonesVersion, phoneZone = TimeZone.UTC)
+        }
+        compose.waitForIdle()
+        assertEquals("16:00" to listOf("07:30", "16:00"), planned)
+        assertEquals("16:00", guidedArrival)
+        val beforeVersionBump = recompositions
+
+        zonesVersion.value = 1
+        compose.waitForIdle()
+        assertTrue(recompositions > beforeVersionBump)
+
+        directionsState = directionsState.copy(place = zurich, stops = emptyList())
+        compose.waitForIdle()
+        assertEquals("08:00" to listOf("07:30", "08:00"), planned)
+        assertEquals("08:00", guidedArrival)
     }
 }
 

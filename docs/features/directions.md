@@ -102,7 +102,10 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   With the sheet raised to the steps (or in the side panel), grey rows hold the place of the last
   route's steps meanwhile, so the sheet stays at its stop when you pick another mode or swap; a
   route that cannot come lowers the sheet to its lowest stop.
-  A new route's time is read out; the arrival, which moves on with the clock, is not.
+  A new route's time is read out; the arrival, which moves on with the clock, is not. Car, bike and
+  walk arrival times (for the route, each intermediate stop and guidance) use each stop or
+  destination's own local time zone from the bundled boundaries (`PlaceTimeZones`), falling back to
+  the phone's zone where none applies.
 - At a large font **Start** and **More** go under the route's time when they do not fit beside it.
 - On a wide screen the route is in the side panel under the route panel: its time, **Start** and
   **More** at the top, the steps under them.

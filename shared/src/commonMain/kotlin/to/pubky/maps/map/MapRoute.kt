@@ -3618,23 +3618,7 @@ private fun rememberMapDirections(
         } else {
             null
         }
-    val routeArrival =
-        if (foundRoute != null && clockInstant != null) {
-            arrivalText(clockInstant.plus(foundRoute.route.seconds.seconds), TimeZone.currentSystemDefault())
-        } else {
-            null
-        }
-    val legArrivals =
-        if (foundRoute != null && clockInstant != null && foundRoute.route.legs.size > 1) {
-            val zone = TimeZone.currentSystemDefault()
-            var elapsed = 0.0
-            foundRoute.route.legs.map { leg ->
-                elapsed += leg.seconds
-                arrivalText(clockInstant.plus(elapsed.seconds), zone)
-            }
-        } else {
-            emptyList()
-        }
+    val (routeArrival, legArrivals) = rememberPlannedArrivals(directionsState, foundRoute, clockInstant)
     // Offline mode turned off while a route waits for a connection: the route is asked for again by
     // itself, once the app's clients take requests again. Saved, so the switch on Offline maps or in
     // Settings counts too, when the map comes back.
