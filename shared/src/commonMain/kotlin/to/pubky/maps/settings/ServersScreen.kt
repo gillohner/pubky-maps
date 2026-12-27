@@ -24,6 +24,7 @@ internal val serviceGroups =
                 Service.Mangrove,
                 Service.Overpass,
                 Service.Panoramax,
+                Service.FuelPrices,
             ),
         "Directions" to listOf(Service.Valhalla, Service.PublicTransport, Service.Departures),
         "OpenStreetMap" to listOf(Service.OsmApi),

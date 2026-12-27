@@ -87,6 +87,7 @@ Every service has an ordered list of servers:
 - Panoramax
 - Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)
 - Bitcoin layer (BTC Map)
+- Fuel prices (`fuel-manifest.json` and per-country gzipped bundles built by CI for `fr`, `es`, `it`, `at`, `pt`, `si`, `hr`)
 - Foraging forecast (Open-Meteo)
 - Departures (Transport API and Transitous / MOTIS)
 - Pkarr relays
@@ -95,7 +96,7 @@ Every service has an ordered list of servers:
 
 Server lists shows them in groups: Map, Map layers (the five lists of the Layers panel's tiles,
 the Bitcoin layer's and the Foraging forecast's),
-Search and places, Directions, OpenStreetMap and Pubky. You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
+Search and places (including Fuel prices), Directions, OpenStreetMap and Pubky. You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
 asked for its `/v1/info` first, with the search timeouts (5 s to connect, 8 s in all), while the
 button says "Checking…":
 

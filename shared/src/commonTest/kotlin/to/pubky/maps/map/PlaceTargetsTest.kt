@@ -140,6 +140,10 @@ class PlaceTargetsTest {
         val overture = PlaceRef("https://baeckerei.ch", "Bäckerei", schober, node, PlaceSource.Overture, overtureId = "ov-1")
         assertNull(PlacePageState(overture).osmEditTarget)
 
+        val fuelStation = PlaceRef("fuel:it:1", "Eni", schober, node, PlaceSource.FuelPrice)
+        assertNull(PlacePageState(fuelStation).osmEditTarget)
+        assertNull(PlacePageState(fuelStation).noteTarget)
+
         val noOsm = PlaceRef("https://example.org", "Place", schober, null, PlaceSource.LinkText)
         assertNull(PlacePageState(noOsm).osmEditTarget)
 

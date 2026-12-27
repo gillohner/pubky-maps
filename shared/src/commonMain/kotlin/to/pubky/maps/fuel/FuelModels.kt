@@ -1,0 +1,420 @@
+package to.pubky.maps.fuel
+
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import kotlin.math.roundToLong
+import kotlin.time.Instant
+
+/** Supported keyless European countries whose fuel-price feeds are built into per-country files. */
+val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr")
+
+/** Minimum plausible fuel price in EUR/unit (drops 0.001 placeholders such as goriva.si). */
+internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
+
+/** Maximum plausible fuel price in EUR/unit. */
+internal const val MAX_PLAUSIBLE_FUEL_PRICE = 10.0
+
+/** Canonical fuel grade across the seven national fuel-price feeds. */
+enum class FuelGrade(
+    val key: String,
+    val label: String,
+    val osmKeys: List<String>,
+    val defaultUnit: String = "L",
+) {
+    Diesel("diesel", "Diesel", listOf("fuel:diesel", "fuel:HGV_diesel")),
+    DieselPlus("diesel_plus", "Diesel+", listOf("fuel:diesel")),
+    Petrol95("petrol95", "Petrol 95", listOf("fuel:octane_95", "fuel:e5")),
+    E10("e10", "E10", listOf("fuel:e10")),
+    Petrol98("petrol98", "Petrol 98", listOf("fuel:octane_98")),
+    Petrol100("petrol100", "Petrol 100", listOf("fuel:octane_100")),
+    Lpg("lpg", "LPG", listOf("fuel:lpg")),
+    Cng("cng", "CNG", listOf("fuel:cng"), defaultUnit = "kg"),
+    CngM3("cng_m3", "CNG (m³)", listOf("fuel:cng"), defaultUnit = "m³"),
+    Lng("lng", "LNG", listOf("fuel:lng"), defaultUnit = "kg"),
+    E85("e85", "E85", listOf("fuel:e85")),
+    Hvo("hvo", "HVO", listOf("fuel:hvo", "fuel:diesel")),
+    AdBlue("adblue", "AdBlue", listOf("fuel:adblue")),
+    Biodiesel("biodiesel", "Biodiesel", listOf("fuel:biodiesel")),
+    H2("h2", "Hydrogen", listOf("fuel:hydrogen"), defaultUnit = "kg"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): FuelGrade? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** One price entry for a fuel grade at a station. */
+data class FuelPriceEntry(
+    val grade: FuelGrade,
+    val price: Double,
+    val updatedAtEpochSec: Long? = null,
+    val selfServe: Boolean? = null,
+    val unit: String = grade.defaultUnit,
+) {
+    /** True when the feed or this individual price is older than [meta]'s reporting rhythm. */
+    fun isOld(
+        meta: FuelCountryMeta,
+        nowEpochSec: Long,
+    ): Boolean {
+        val feedAt = meta.sourceUpdatedAt ?: meta.fetchedAt
+        if (feedAt > nowEpochSec + CLOCK_SKEW_GRACE_SEC) return false
+        if (nowEpochSec - feedAt > meta.rhythmHours * 3600L) return true
+        val priceAt = updatedAtEpochSec ?: return false
+        if (priceAt > nowEpochSec + CLOCK_SKEW_GRACE_SEC) return false
+        return nowEpochSec - priceAt > meta.priceRhythmHours * 3600L
+    }
+
+    /** Formats the price for a search row (`€1.649`) or place page (`€1.649/L`). */
+    fun formattedPrice(includeLiterUnit: Boolean = true): String = formatEuroPrice(price, unit, includeLiterUnit)
+
+    /** Label including self-service vs served distinction when the source reports both. */
+    fun gradeLabel(): String =
+        when (selfServe) {
+            true -> "${grade.label} (self)"
+            false -> "${grade.label} (served)"
+            null -> grade.label
+        }
+}
+
+private const val CLOCK_SKEW_GRACE_SEC = 300L
+
+/** One fuel station from a national fuel-price feed. */
+data class FuelStation(
+    val id: String,
+    val country: String,
+    val lat: Double,
+    val lon: Double,
+    val brand: String? = null,
+    val name: String? = null,
+    val address: String? = null,
+    val prices: List<FuelPriceEntry>,
+) {
+    val point: GeoPoint get() = GeoPoint(lat, lon)
+
+    val displayTitle: String
+        get() =
+            when {
+                !name.isNullOrBlank() && !brand.isNullOrBlank() && !name.contains(brand, ignoreCase = true) -> "$brand · $name"
+                !name.isNullOrBlank() -> name
+                !brand.isNullOrBlank() -> brand
+                !address.isNullOrBlank() -> address
+                else -> "Petrol station"
+            }
+
+    /** Lowest valid price for [grade] (preferring self-serve over served at the same station). */
+    fun bestPriceFor(grade: FuelGrade): FuelPriceEntry? {
+        val matches = prices.filter { it.grade == grade && it.price > MIN_PLAUSIBLE_FUEL_PRICE }
+        if (matches.isEmpty()) return null
+        return matches.minWithOrNull(compareBy<FuelPriceEntry> { it.selfServe == false }.thenBy { it.price })
+    }
+
+    /** Builds a standalone [PlaceRef] when no OpenStreetMap fuel station matched this station. */
+    fun toPlaceRef(): PlaceRef {
+        val facts =
+            buildMap {
+                put("amenity", "fuel")
+                brand?.takeIf { it.isNotBlank() }?.let { put("brand", it) }
+                for (entry in prices) {
+                    for (key in entry.grade.osmKeys) {
+                        put(key, "yes")
+                    }
+                }
+            }
+        return PlaceRef(
+            uri = fuelStationUri(country, id),
+            name = displayTitle,
+            point = point,
+            osm = null,
+            source = PlaceSource.FuelPrice,
+            address = address,
+            category = "Petrol station",
+            hasPubkyUri = false,
+            facts = facts,
+        )
+    }
+}
+
+/** Metadata for one country's built fuel-price file in `fuel-manifest.json`. */
+@Serializable
+data class FuelCountryMeta(
+    val country: String,
+    val sourceName: String,
+    val sourceUrl: String,
+    val rhythmHours: Int,
+    val priceRhythmHours: Int,
+    val fetchedAt: Long,
+    val sourceUpdatedAt: Long? = null,
+    val stationCount: Int = 0,
+    val file: String,
+    val sha256: String = "",
+    val sizeBytes: Long = 0L,
+)
+
+/** Top-level index `fuel-manifest.json`. */
+@Serializable
+data class FuelManifest(
+    val version: Int = 1,
+    val builtAt: Long = 0L,
+    val countries: List<FuelCountryMeta> = emptyList(),
+)
+
+/** Loaded stations for one country together with its source metadata. */
+data class LoadedFuelCountry(
+    val meta: FuelCountryMeta,
+    val stations: List<FuelStation>,
+)
+
+/** Fuel prices attached to a single matched or standalone station, with source and age metadata. */
+data class FuelStationPrices(
+    val station: FuelStation,
+    val meta: FuelCountryMeta,
+) {
+    fun bestPriceFor(grade: FuelGrade): FuelPriceEntry? = station.bestPriceFor(grade)
+
+    /** Most recent timestamp among [station]'s prices (falling back to the feed timestamp). */
+    fun latestTimestampEpochSec(): Long? =
+        station.prices.mapNotNull { it.updatedAtEpochSec }.maxOrNull() ?: meta.sourceUpdatedAt ?: meta.fetchedAt
+
+    /** True when the feed itself or all displayed prices are older than [meta]'s rhythm. */
+    fun isAnyOld(nowEpochSec: Long): Boolean = station.prices.any { it.isOld(meta, nowEpochSec) }
+
+    /** True when all prices of [station] are older than [meta]'s rhythm. */
+    fun isAllOld(nowEpochSec: Long): Boolean = station.prices.isNotEmpty() && station.prices.all { it.isOld(meta, nowEpochSec) }
+
+    /** Orders prices cleanly for display: primary grades first, self-serve before served. */
+    fun orderedPrices(): List<FuelPriceEntry> =
+        station.prices.sortedWith(
+            compareBy<FuelPriceEntry> { it.grade.ordinal }.thenBy { it.selfServe == false }.thenBy { it.price },
+        )
+}
+
+@Serializable
+private data class WireFuelCountry(
+    val country: String,
+    val fetchedAt: Long = 0L,
+    val sourceUpdatedAt: Long? = null,
+    val stations: List<WireFuelStation> = emptyList(),
+)
+
+@Serializable
+private data class WireFuelStation(
+    val id: String,
+    val lat: Double,
+    val lon: Double,
+    val brand: String? = null,
+    val name: String? = null,
+    val address: String? = null,
+    val prices: List<WireFuelPrice> = emptyList(),
+)
+
+@Serializable
+private data class WireFuelPrice(
+    val grade: String,
+    val price: Double,
+    val at: Long? = null,
+    @SerialName("self")
+    val selfServe: Boolean? = null,
+    val unit: String = "L",
+)
+
+private val FuelJson = Json { ignoreUnknownKeys = true }
+
+private const val FUEL_URI_PREFIX = "fuel:"
+
+/** Stable local URI for an unmatched official fuel-price station. */
+fun fuelStationUri(
+    country: String,
+    id: String,
+): String = "$FUEL_URI_PREFIX${country.lowercase()}:$id"
+
+/** Extracts `(country, id)` from [fuelStationUri], or null for any other URI. */
+fun parseFuelStationUri(uri: String): Pair<String, String>? {
+    if (!uri.startsWith(FUEL_URI_PREFIX)) return null
+    val rest = uri.removePrefix(FUEL_URI_PREFIX)
+    val sep = rest.indexOf(':')
+    if (sep <= 0 || sep >= rest.lastIndex) return null
+    val country = rest.substring(0, sep).lowercase()
+    val id = rest.substring(sep + 1)
+    if (country !in SUPPORTED_FUEL_COUNTRIES || id.isBlank()) return null
+    return country to id
+}
+
+/** Parses `fuel-manifest.json`. */
+fun parseFuelManifest(json: String): FuelManifest = FuelJson.decodeFromString<FuelManifest>(json)
+
+/** Parses one country's unpacked `<cc>.json` payload, dropping any invalid coordinates or implausible prices. */
+fun parseFuelCountryJson(
+    json: String,
+    expectedCountry: String? = null,
+): List<FuelStation> {
+    val payload = FuelJson.decodeFromString<WireFuelCountry>(json)
+    val country = payload.country.lowercase()
+    if (expectedCountry != null && country != expectedCountry.lowercase()) return emptyList()
+    return payload.stations.mapNotNull { st ->
+        if (st.lat !in -90.0..90.0 || st.lon !in -180.0..180.0) return@mapNotNull null
+        val prices =
+            st.prices.mapNotNull { p ->
+                val grade = FuelGrade.fromKey(p.grade) ?: return@mapNotNull null
+                if (p.price !in MIN_PLAUSIBLE_FUEL_PRICE..MAX_PLAUSIBLE_FUEL_PRICE) return@mapNotNull null
+                FuelPriceEntry(
+                    grade = grade,
+                    price = p.price,
+                    updatedAtEpochSec = p.at,
+                    selfServe = p.selfServe,
+                    unit = p.unit.ifBlank { grade.defaultUnit },
+                )
+            }
+        if (prices.isEmpty()) return@mapNotNull null
+        FuelStation(
+            id = st.id,
+            country = country,
+            lat = st.lat,
+            lon = st.lon,
+            brand = st.brand?.trim()?.takeIf { it.isNotEmpty() },
+            name = st.name?.trim()?.takeIf { it.isNotEmpty() },
+            address = st.address?.trim()?.takeIf { it.isNotEmpty() },
+            prices = prices,
+        )
+    }
+}
+
+/** Formats a fuel price in euros with 3 decimal places without JVM-only formatters. */
+fun formatEuroPrice(
+    price: Double,
+    unit: String = "L",
+    includeLiterUnit: Boolean = true,
+): String {
+    val millis = (price * 1000.0).roundToLong().coerceAtLeast(0L)
+    val whole = millis / 1000L
+    val frac = (millis % 1000L).toString().padStart(3, '0')
+    val suffix = if (unit == "L" && !includeLiterUnit) "" else "/$unit"
+    return "€$whole.$frac$suffix"
+}
+
+/** Formats a price timestamp in the station's local time zone (`"Today 08:00"`, `"Yesterday 19:30"`, or `"22 Oct, 09:08"`). */
+fun formatFuelTimestamp(
+    epochSec: Long,
+    nowEpochSec: Long,
+    timeZone: TimeZone,
+): String {
+    val dt = Instant.fromEpochSeconds(epochSec).toLocalDateTime(timeZone)
+    val nowDt = Instant.fromEpochSeconds(nowEpochSec).toLocalDateTime(timeZone)
+    val hh = dt.hour.toString().padStart(2, '0')
+    val mm = dt.minute.toString().padStart(2, '0')
+    val timePart = "$hh:$mm"
+    return when (dt.date) {
+        nowDt.date -> {
+            "Today $timePart"
+        }
+
+        nowDt.date.minus(1, DateTimeUnit.DAY) -> {
+            "Yesterday $timePart"
+        }
+
+        else -> {
+            val month = MONTH_SHORT[dt.month.ordinal]
+            if (dt.year != nowDt.year) "${dt.day} $month ${dt.year}" else "${dt.day} $month, $timePart"
+        }
+    }
+}
+
+private val MONTH_SHORT =
+    listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/**
+ * Concise single-line fuel price summary for search and along-route rows, putting [preferredGrade]
+ * first when available and marking stale prices with `Old`.
+ */
+fun fuelSummaryText(
+    prices: FuelStationPrices,
+    preferredGrade: FuelGrade?,
+    nowEpochSec: Long,
+): String? {
+    val shown = ArrayList<FuelPriceEntry>(2)
+    val preferred = preferredGrade?.let { prices.bestPriceFor(it) }
+    if (preferred != null) shown += preferred
+    val fallbackGrades = listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol98, FuelGrade.Lpg, FuelGrade.Cng)
+    for (grade in fallbackGrades) {
+        if (shown.size >= 2) break
+        if (shown.any { it.grade == grade }) continue
+        prices.bestPriceFor(grade)?.let { shown += it }
+    }
+    if (shown.isEmpty()) {
+        prices.orderedPrices().firstOrNull()?.let { shown += it }
+    }
+    if (shown.isEmpty()) return null
+    val parts =
+        shown.map { entry ->
+            val oldTag = if (entry.isOld(prices.meta, nowEpochSec)) " (Old)" else ""
+            "${entry.grade.label} ${entry.formattedPrice(includeLiterUnit = false)}$oldTag"
+        }
+    return parts.joinToString(" · ")
+}
+
+/** Ordered list of distinct grades available across [pricesList], prioritizing common driver fuels. */
+fun availableFuelGrades(pricesList: List<FuelStationPrices>): List<FuelGrade> {
+    val present = pricesList.flatMapTo(LinkedHashSet()) { sp -> sp.station.prices.map { it.grade } }
+    return FuelGrade.entries.filter { it in present }
+}
+
+/** Picks the best default [FuelGrade] for a fuel query (e.g. LPG for `"lpg"`, Diesel for `"diesel"`, else Diesel/Petrol 95). */
+fun preferredFuelGradeForQuery(
+    query: String,
+    available: List<FuelGrade>,
+    requiredFactKeys: Set<String> = emptySet(),
+): FuelGrade? {
+    if (available.isEmpty()) return null
+    val q = query.trim().lowercase()
+    val candidates =
+        when {
+            "fuel:lpg" in requiredFactKeys ||
+                "fuel:lpg=yes" in requiredFactKeys ||
+                "fuel=lpg" in requiredFactKeys ||
+                q.contains("lpg") ||
+                q.contains("autogas") ||
+                q.contains("gpl") ||
+                q.contains("glp") -> {
+                listOf(FuelGrade.Lpg)
+            }
+
+            "fuel:cng" in requiredFactKeys || q.contains("cng") || q.contains("metano") || q.contains("gnv") -> {
+                listOf(FuelGrade.Cng, FuelGrade.CngM3)
+            }
+
+            "fuel:diesel" in requiredFactKeys || q.contains("diesel") || q.contains("gazole") || q.contains("gasolio") ||
+                q.contains("gasoleo") ||
+                q.contains("dizel") -> {
+                listOf(FuelGrade.Diesel, FuelGrade.DieselPlus)
+            }
+
+            "fuel:octane_98" in requiredFactKeys || q.contains("98") -> {
+                listOf(FuelGrade.Petrol98)
+            }
+
+            "fuel:e10" in requiredFactKeys || q.contains("e10") -> {
+                listOf(FuelGrade.E10, FuelGrade.Petrol95)
+            }
+
+            "fuel:octane_95" in requiredFactKeys ||
+                q.contains("95") ||
+                (
+                    !q.contains("petrol station") &&
+                        (q.contains("petrol") || q.contains("benzin") || q.contains("benzina") || q.contains("gasolina"))
+                ) -> {
+                listOf(FuelGrade.Petrol95, FuelGrade.E10)
+            }
+
+            else -> {
+                listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol98, FuelGrade.Lpg, FuelGrade.Cng)
+            }
+        }
+    return candidates.firstOrNull { it in available } ?: available.firstOrNull()
+}

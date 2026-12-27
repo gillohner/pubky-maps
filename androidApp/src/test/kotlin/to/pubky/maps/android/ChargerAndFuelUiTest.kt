@@ -9,11 +9,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +27,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.fuel.FuelCountriesAnswer
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelPriceLookup
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -617,5 +627,387 @@ class ChargerAndFuelUiTest {
         compose.onNodeWithText("Vegetarian options").assertIsDisplayed()
         compose.onNodeWithText("Paid").assertIsDisplayed()
         compose.onNodeWithText("Accepts Cash").assertIsDisplayed()
+    }
+
+    @Test
+    fun fuelPageDisplaysMatchedLivePricesWithOldBadgeAndSourceLink() {
+        val openedUrls = mutableListOf<String>()
+        val frMeta =
+            FuelCountryMeta(
+                country = "fr",
+                sourceName = "Prix des carburants (data.economie.gouv.fr)",
+                sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                rhythmHours = 6,
+                priceRhythmHours = 24,
+                fetchedAt = 1_796_996_400L, // 1h before fixedPlaceContext().nowMillis
+                file = "fr.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "75001001",
+                country = "fr",
+                lat = 48.8566,
+                lon = 2.3522,
+                brand = "TotalEnergies",
+                name = "Relais Rivoli",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 1.649, updatedAtEpochSec = 1_796_996_000L),
+                        FuelPriceEntry(FuelGrade.E10, 1.739, updatedAtEpochSec = 1_796_800_000L), // older than 24h -> Old
+                    ),
+            )
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/801",
+                        name = "TotalEnergies",
+                        point = GeoPoint(48.8566, 2.3522),
+                        osm = OsmId(OsmType.Node, 801),
+                        source = PlaceSource.Map,
+                        address = "Rue de Rivoli 12, Paris",
+                        category = "Petrol station",
+                    ),
+                loading = emptySet(),
+                fuelPrices = FuelStationPrices(station, frMeta),
+            )
+        val actions = signedOutActions.copy(onOpenLink = { openedUrls += it })
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(page, fixedPlaceContext(), actions = actions, stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Fuel prices").assertIsDisplayed()
+        compose.onNodeWithText("€1.649/L").assertIsDisplayed()
+        compose.onNodeWithText("€1.739/L").assertIsDisplayed()
+        compose.onNodeWithText("Old").assertIsDisplayed()
+        compose.onNodeWithText("Source: Prix des carburants (data.economie.gouv.fr)").performClick()
+        assertEquals(listOf("https://www.prix-carburants.gouv.fr/"), openedUrls)
+    }
+
+    @Test
+    fun standaloneFuelStationShowsPricesAndHidesOsmWriteActions() {
+        val esMeta =
+            FuelCountryMeta(
+                country = "es",
+                sourceName = "Ministerio para la Transición Ecológica",
+                sourceUrl = "https://geoportalgasolineras.es/",
+                rhythmHours = 6,
+                priceRhythmHours = 24,
+                fetchedAt = 1_796_996_400L,
+                file = "es.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "4375",
+                country = "es",
+                lat = 40.4168,
+                lon = -3.7038,
+                brand = "REPSOL",
+                address = "Paseo del Prado 10",
+                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.539, updatedAtEpochSec = 1_796_996_000L)),
+            )
+        val page =
+            PlacePageState(
+                place = station.toPlaceRef(),
+                loading = emptySet(),
+                fuelPrices = FuelStationPrices(station, esMeta),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage =
+                        placeSlot(
+                            page,
+                            fixedPlaceContext(),
+                            actions = signedOutActions.copy(onReportProblem = {}),
+                            stop = SheetStop.Full,
+                        ),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Fuel prices").assertIsDisplayed()
+        compose.onNodeWithText("€1.539/L").assertIsDisplayed()
+        compose.onAllNodesWithText("Report a map problem").assertCountEquals(0)
+        compose.onAllNodesWithText("Correct this place").assertCountEquals(0)
+    }
+
+    @Test
+    fun fuelStationWithoutPriceShowsNoFuelPriceSection() {
+        val noPricePage =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/802",
+                        name = "ENEOS Tokyo",
+                        point = GeoPoint(35.6762, 139.6503),
+                        osm = OsmId(OsmType.Node, 802),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel"),
+                    ),
+                loading = emptySet(),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(noPricePage, fixedPlaceContext(), stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("ENEOS Tokyo").assertIsDisplayed()
+        compose.onAllNodesWithText("Fuel prices").assertCountEquals(0)
+    }
+
+    @Test
+    fun fuelSearchOffersCheapestToggleGradeFilterAndDeadSourceLine() {
+        val paris = GeoPoint(48.8566, 2.3522)
+        val area = SearchArea(paris, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(2.32, 48.84, 2.38, 48.87))
+        val s1 =
+            OfflinePlace(
+                osm = OsmId(OsmType.Node, 901),
+                name = "Pricier Station",
+                point = paris,
+                category = "Petrol station",
+                key = "amenity",
+                value = "fuel",
+                facts = mapOf("amenity" to "fuel"),
+            )
+        val s2 =
+            OfflinePlace(
+                osm = OsmId(OsmType.Node, 902),
+                name = "Budget Fuel",
+                point = GeoPoint(48.862, 2.3522),
+                category = "Petrol station",
+                key = "amenity",
+                value = "fuel",
+                facts = mapOf("amenity" to "fuel"),
+            )
+        val frMeta =
+            FuelCountryMeta(
+                country = "fr",
+                sourceName = "Prix des carburants (data.economie.gouv.fr)",
+                sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                rhythmHours = 6,
+                priceRhythmHours = 24,
+                fetchedAt = 1_796_996_400L,
+                file = "fr.json.gz",
+            )
+        var fuelFail = false
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "https://pinakes.example")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ) = SourceAnswer.Answered(listOf(s1, s2), "https://ovp.example")
+            }
+        val fuelLookup =
+            object : FuelPriceLookup {
+                override suspend fun countriesForArea(area: SearchArea) = listOf("fr")
+
+                override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("fr")
+
+                override suspend fun loadCountries(countries: List<String>) =
+                    if (fuelFail) {
+                        FuelCountriesAnswer(failed = true)
+                    } else {
+                        FuelCountriesAnswer(
+                            mapOf(
+                                "fr" to
+                                    LoadedFuelCountry(
+                                        frMeta,
+                                        listOf(
+                                            FuelStation(
+                                                "f1",
+                                                "fr",
+                                                s1.point.lat,
+                                                s1.point.lon,
+                                                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.949)),
+                                            ),
+                                            FuelStation(
+                                                "f2",
+                                                "fr",
+                                                s2.point.lat,
+                                                s2.point.lon,
+                                                prices =
+                                                    listOf(
+                                                        FuelPriceEntry(FuelGrade.Diesel, 1.599),
+                                                        FuelPriceEntry(FuelGrade.E10, 1.689),
+                                                    ),
+                                            ),
+                                        ),
+                                    ),
+                            ),
+                        )
+                    }
+
+                override suspend fun lookupForPlace(place: PlaceRef) = null
+            }
+        lateinit var searchController: SearchController
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller =
+                remember {
+                    SearchController(
+                        search,
+                        InMemoryRecentSearchStore(),
+                        scope,
+                        fuelPrices = fuelLookup,
+                        io = Dispatchers.Unconfined,
+                    ).apply {
+                        searchKind(
+                            to.pubky.maps.search
+                                .SearchGridKind("Petrol stations"),
+                            area,
+                        )
+                    }
+                }.also { searchController = it }
+            val state by controller.state.collectAsState()
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        MapSearch(
+                            state,
+                            recents = emptyList(),
+                            userLocation = paris,
+                            actions =
+                                SearchActions(
+                                    onToggleCheapestFuel = controller::toggleCheapestFuel,
+                                    onFuelGradeChange = controller::setFuelGrade,
+                                    onSearchThisArea = { controller.searchThisArea(area) },
+                                ),
+                        ),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Cheapest").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Budget Fuel").assertIsDisplayed()
+        compose.onNodeWithText("Diesel €1.599", substring = true).assertIsDisplayed()
+
+        compose.onNodeWithText("Diesel").performClick()
+        compose.onNode(hasText("E10") and hasAnyAncestor(isPopup())).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("E10 €1.689", substring = true).assertIsDisplayed()
+
+        fuelFail = true
+        compose.runOnUiThread {
+            searchController.mapMovedByUser()
+            searchController.searchThisArea(area)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Fuel prices are not answering").assertIsDisplayed()
+    }
+
+    @Test
+    fun fuelPageRejectsUnsafeSourceUrlScheme() {
+        val openedUrls = mutableListOf<String>()
+        val unsafeMeta =
+            FuelCountryMeta(
+                country = "hr",
+                sourceName = "Untrusted Feed",
+                sourceUrl = "intent://scan/#Intent;scheme=zxing;end",
+                rhythmHours = 48,
+                priceRhythmHours = 168,
+                fetchedAt = 1_796_996_400L,
+                file = "hr.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "1",
+                country = "hr",
+                lat = 45.8150,
+                lon = 15.9819,
+                brand = "INA",
+                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.499, updatedAtEpochSec = 1_796_996_000L)),
+            )
+        val page =
+            PlacePageState(
+                place = station.toPlaceRef(),
+                loading = emptySet(),
+                fuelPrices = FuelStationPrices(station, unsafeMeta),
+            )
+        val actions = signedOutActions.copy(onOpenLink = { openedUrls += it })
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(page, fixedPlaceContext(), actions = actions, stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Source: Untrusted Feed").assertIsDisplayed().performClick()
+        assertEquals(emptyList<String>(), openedUrls)
     }
 }

@@ -122,6 +122,9 @@ import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.account.shortPubkyId
 import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.formatFuelTimestamp
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.routing.DirectionsUi
@@ -713,6 +716,9 @@ fun PlaceSections(
                 ?.ownTags,
             actions.onOpenLink,
         )
+        page.fuelPrices?.let { fuel ->
+            FuelPricesSection(fuel, page.place.point ?: card?.point, context, actions.onOpenLink)
+        }
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
         PhotoStrip(
             cardImage = card?.image,
@@ -850,7 +856,7 @@ fun PlaceSections(
         if (actions.streetPhotos.isNotEmpty()) StreetPhotosSection(actions.streetPhotos, actions.onOpenStreetPhoto, actions.onOpenLink)
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
         if (!page.cardLoading) {
-            if (page.place.source != PlaceSource.Overture) {
+            if (page.place.source != PlaceSource.Overture && page.place.source != PlaceSource.FuelPrice) {
                 if (actions.onEditPlace != null || actions.onAddPlace != null || actions.onReportProblem != null) {
                     Column(Modifier.padding(top = Space.lg)) {
                         actions.onEditPlace?.let { EditPlaceRow(it) }
@@ -858,7 +864,7 @@ fun PlaceSections(
                         actions.onReportProblem?.let { ReportProblemRow(it) }
                     }
                 }
-            } else {
+            } else if (page.place.source == PlaceSource.Overture) {
                 actions.onNotHere?.let {
                     Column(Modifier.padding(top = Space.lg)) { NotHereRow(it) }
                 }
@@ -1399,6 +1405,94 @@ private fun DetailsSection(
             )
         }
         coordinates?.let { CoordinatesRow(it) }
+    }
+}
+
+/**
+ * Live or cached fuel prices for a petrol station: each grade with its price, age indicator when
+ * older than the source's reporting rhythm, timestamp, and clickable source link.
+ */
+@Composable
+private fun FuelPricesSection(
+    prices: FuelStationPrices,
+    placePoint: GeoPoint?,
+    context: PlacePageContext,
+    onOpenLink: (String) -> Unit,
+) {
+    val nowEpochSec = context.nowMillis / 1000L
+    val zone = remember(placePoint, context.timeZone, context.zonesVersion) { placePoint?.let(::placeTimeZone) ?: context.timeZone }
+    val ordered = remember(prices) { prices.orderedPrices() }
+    if (ordered.isEmpty()) return
+    Column {
+        SectionTitle("Fuel prices")
+        for (entry in ordered) {
+            val isOld = entry.isOld(prices.meta, nowEpochSec)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.lg, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(Space.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    entry.gradeLabel(),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isOld) {
+                    Text(
+                        "Old",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Text(
+                    entry.formattedPrice(includeLiterUnit = true),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isOld) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        val ts = prices.latestTimestampEpochSec()
+        val anyOld = prices.isAnyOld(nowEpochSec)
+        val timeText =
+            ts?.let {
+                val formatted = formatFuelTimestamp(it, nowEpochSec, zone)
+                if (anyOld) "Old · $formatted" else "Updated $formatted"
+            }
+        if (timeText != null) {
+            Text(
+                timeText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (anyOld) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Space.lg, vertical = 2.dp),
+            )
+        }
+        val sourceUrl = remember(prices.meta.sourceUrl) { httpLink(prices.meta.sourceUrl) }
+        val sourceModifier =
+            if (sourceUrl != null) {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = TouchTarget)
+                    .clickable(onClickLabel = "Open fuel price source", role = Role.Button) {
+                        onOpenLink(sourceUrl)
+                    }.padding(horizontal = Space.lg, vertical = Space.xs)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.lg, vertical = Space.xs)
+            }
+        Row(
+            sourceModifier,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Source: ${prices.meta.sourceName}",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (sourceUrl != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -2720,10 +2814,10 @@ private fun DataCredits(
             else -> "Tags and posts: Pubky (Nexus)"
         }
     val mapLines =
-        if (page.place.source == PlaceSource.Overture) {
-            ServerDefaults.overtureAttribution.map { it.label }
-        } else {
-            listOfNotNull(page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" })
+        when (page.place.source) {
+            PlaceSource.Overture -> ServerDefaults.overtureAttribution.map { it.label }
+            PlaceSource.FuelPrice -> listOfNotNull(page.fuelPrices?.meta?.let { "Fuel prices: ${it.sourceName}" })
+            else -> listOfNotNull(page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" })
         }
     val pinakesLine =
         when {

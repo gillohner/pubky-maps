@@ -31,6 +31,9 @@ enum class PlaceSource {
 
     /** An offline place from a region's Overture Maps places file (`<region>.overture.db`). */
     Overture,
+
+    /** An official fuel-price station that did not match an OpenStreetMap fuel station. */
+    FuelPrice,
 }
 
 /**

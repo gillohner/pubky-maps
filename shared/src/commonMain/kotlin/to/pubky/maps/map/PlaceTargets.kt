@@ -47,12 +47,12 @@ internal val PlacePageState.departureStop: TransitStop?
  * (including a newly created OpenStreetMap place or resolved `"Street <number>"` address) and its
  * OpenStreetMap element (once known or sent). A point of its own without a newly created place
  * (typed coordinates, a dropped pin, one saved from its page) goes without a name: that is the
- * user's own label, not the map's, and the note is public. Overture places never write back to
- * OpenStreetMap, so they have no note target.
+ * user's own label, not the map's, and the note is public. Overture places and stations known only
+ * from the fuel price files never write back to OpenStreetMap, so they have no note target.
  */
 internal val PlacePageState.noteTarget: NoteTarget?
     get() {
-        if (place.source == PlaceSource.Overture) return null
+        if (place.source == PlaceSource.Overture || place.source == PlaceSource.FuelPrice) return null
         val osm = place.osm ?: localCreatedOsmPlace?.takeIf { it.sent }?.osm
         return placePoint?.let { point ->
             NoteTarget(point, resolvedPublicPlaceName(), osm)
@@ -62,11 +62,11 @@ internal val PlacePageState.noteTarget: NoteTarget?
 /**
  * The OpenStreetMap element and public display context opened by "Correct this place": present for
  * known OpenStreetMap places and sent local place creations unless the place is only a map view or
- * comes from Overture.
+ * comes from Overture or the fuel price files.
  */
 internal val PlacePageState.osmEditTarget: OsmEditTarget?
     get() {
-        if (place.pointIsView || place.source == PlaceSource.Overture) return null
+        if (place.pointIsView || place.source == PlaceSource.Overture || place.source == PlaceSource.FuelPrice) return null
         val osm = place.osm ?: localCreatedOsmPlace?.takeIf { it.sent }?.osm ?: return null
         return OsmEditTarget(
             osm = osm,

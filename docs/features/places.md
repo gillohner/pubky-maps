@@ -167,7 +167,12 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    DKV, UTA, Bitcoin/Lightning), EV charging sockets with plug counts and output power in kW
    (showing **"Plug not known"** on a charging station when socket tags are missing and the active
    source queried plug tags), fuel types
-   (diesel, petrol grades, LPG, CNG, AdBlue, E85), motorhome facts (`caravans`/`motorhome` and
+   (diesel, petrol grades, LPG, CNG, AdBlue, E85), live or cached fuel prices (`Fuel prices` with
+   price per unit, fuel grade, update time, **`Old`** badge when the feed or station price is older
+   than that source's own rhythm, and a tappable `Source: …` link) in supported European countries
+   (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`) when the station matches a feed entry by distance and
+   brand or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report
+   actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
    station and grey water / chemical toilet support, max length and seasonal opening), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
@@ -348,6 +353,7 @@ by `scripts/place/record-fixtures.py`).
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`, `place/WebsitePreview.kt`: loading, website preview resolution/filtering and layout.
+- `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`: per-country official fuel prices, station matching, and freshness checks.
 - `place/FollowedPlaces.kt`: bounded direct homeserver fallback for followed users' public Tags and Posts.
 - `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).
 - `place/MangroveReviews.kt`: read-only open reviews from Mangrove (`mangrove.reviews`).

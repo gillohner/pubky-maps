@@ -278,7 +278,10 @@ planning fades out under them; when it ends they slide out again and route plann
   (0–3 km, 3–10 km and 10–30 km) so dense cities return nearby stops first. Results are grouped by
   detour distance (places within 300 m rank equally, then nearest ahead) and show how far ahead
   (`1.2 km ahead`) and off route they sit immediately, before the routing server adds extra minutes
-  (`+4 min`, ordered by minutes then distance ahead) within its 1 request per second limit.
+  (`+4 min`, ordered by minutes then distance ahead) within its 1 request per second limit. For
+  **Fuel** in supported European countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`), official
+  prices attach inline with a **Cheapest** chip and grade dropdown that re-rank corridor stations
+  locally (including unmatched feed stations inside the corridor).
 - While the along-route search is open, the guidance bar hides any open place card and upcoming-stop
   row so it never overlaps the search panel on landscape phones.
 - Tapping any result—or tapping **Add stop** on a place tapped on the map—inserts it as the next
@@ -344,6 +347,8 @@ and formats warning distances in the active [Distance](settings-and-servers.md#m
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `routing/DirectionsController.kt`: directions, steps, start here.
+- `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`,
+  `search/AlongRouteSearch.kt`: along-route fuel prices and **Cheapest** / grade sorting.
 - `routing/DirectionsViews.kt`, `routing/RouteTexts.kt`: the route panel, the route sheet's header
   and steps, and their texts.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.

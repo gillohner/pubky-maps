@@ -79,6 +79,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.filterNotNull
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.fuelSummaryText
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.ChargerPlug
 import to.pubky.maps.place.OpeningLine
@@ -141,6 +143,10 @@ data class SearchActions(
     val onMinPowerKwChange: (Int?) -> Unit = {},
     /** The user tapped the line to show stations omitted for lacking plug or kW data. */
     val onShowUnknownChargers: () -> Unit = {},
+    /** The user toggled sorting fuel stations by cheapest price. */
+    val onToggleCheapestFuel: () -> Unit = {},
+    /** The user picked a fuel grade for cheapest sorting and row pricing. */
+    val onFuelGradeChange: (FuelGrade?) -> Unit = {},
     /** The user tapped a Pubky tag filter chip over the results. */
     val onToggleTagFilter: (String) -> Unit = {},
     /** Opens the user's bookmarks and collections; null where there are none. */
@@ -333,6 +339,7 @@ fun SearchList(
                             result.place.askedPlugs ||
                                 result.place.facts.keys
                                     .any { it == "amenity" || it.startsWith("socket:") },
+                        preferredFuelGrade = state.activeFuelGrade,
                         modifier = Modifier.rowMotion(this),
                     ) { actions.onSelect(result) }
                 }
@@ -447,6 +454,8 @@ internal const val PLUG_FILTER = "Plug"
 internal const val ANY_PLUG = "Any plug"
 internal const val MIN_POWER_FILTER = "Min kW"
 internal const val ANY_POWER = "Any power"
+internal const val CHEAPEST_FILTER = "Cheapest"
+internal const val FUEL_GRADE_FILTER = "Fuel"
 
 /**
  * The filter chips over the results, in one horizontal row: scope ("This area", "Everywhere"),
@@ -462,6 +471,7 @@ private fun FilterChips(
     val tags = state.offeredTags
     var plugMenuOpen by remember { mutableStateOf(false) }
     var powerMenuOpen by remember { mutableStateOf(false) }
+    var fuelMenuOpen by remember { mutableStateOf(false) }
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = Space.lg),
@@ -558,6 +568,44 @@ private fun FilterChips(
                                     actions.onMinPowerKwChange(if (selected) null else kw)
                                 },
                             )
+                        }
+                    }
+                }
+            }
+        }
+        if (state.offersFuelFilter) {
+            item(key = "fuel:cheapest") {
+                val picked = state.filters.cheapestFuel
+                FilterChip(
+                    selected = picked,
+                    onClick = actions.onToggleCheapestFuel,
+                    label = { Text(CHEAPEST_FILTER) },
+                    leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
+                )
+            }
+            if (state.availableFuelGrades.size > 1 || state.filters.fuelGrade != null) {
+                item(key = "fuel:grade") {
+                    val active = state.activeFuelGrade
+                    Box {
+                        FilterChip(
+                            selected = state.filters.fuelGrade != null,
+                            onClick = { fuelMenuOpen = true },
+                            label = { Text(active?.label ?: FUEL_GRADE_FILTER) },
+                            leadingIcon = if (state.filters.fuelGrade != null) ({ LabelIcon(AppIcons.Check) }) else null,
+                            trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                        )
+                        AppDropdownMenu(expanded = fuelMenuOpen, onDismissRequest = { fuelMenuOpen = false }) {
+                            for (grade in state.availableFuelGrades) {
+                                val selected = grade == active
+                                DropdownMenuItem(
+                                    text = { Text(grade.label) },
+                                    leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
+                                    onClick = {
+                                        fuelMenuOpen = false
+                                        actions.onFuelGradeChange(if (grade == state.filters.fuelGrade) null else grade)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -730,6 +778,10 @@ internal fun statusLine(
 
         state.pinakes == SourceState.Unreachable -> {
             "Pubky places are not answering"
+        }
+
+        state.fuelPricesFailed && state.availableFuelGrades.isEmpty() && reach == SearchReach.Online -> {
+            "Fuel prices are not answering"
         }
 
         !state.searching &&
@@ -995,6 +1047,7 @@ private fun ResultRow(
     selected: Boolean,
     grows: Boolean,
     includeMissingPlug: Boolean = true,
+    preferredFuelGrade: FuelGrade? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -1009,6 +1062,11 @@ private fun ResultRow(
             result.event?.let { event -> now?.let { eventTimeText(event, it.now, event.zoneOf(place.point, it.phoneZone)) } }
         }
     val facts = resultFacts(result, distanceText(userLocation, place.point, currentDistanceUnit), eventLine)
+    val nowEpochSec = now?.now?.epochSeconds ?: result.fuelPrices?.meta?.fetchedAt ?: 0L
+    val fuelSummary =
+        remember(result.fuelPrices, preferredFuelGrade, nowEpochSec) {
+            result.fuelPrices?.let { fuelSummaryText(it, preferredFuelGrade, nowEpochSec) }
+        }
     val detailSummary =
         remember(
             place.title,
@@ -1035,6 +1093,7 @@ private fun ResultRow(
         end = if (result.onPubky) ({ PubkyMark() }) else null,
     ) {
         if (facts.isNotEmpty() || opening != null) FactsLine(facts, opening)
+        fuelSummary?.let { RowLine(it) }
         detailSummary?.let { RowLine(it) }
         resultAddress(result)?.let { RowLine(it) }
     }
@@ -1264,7 +1323,7 @@ private fun RecentRow(
  * Whether [rows] need the clock: a row with opening hours says open or closed by it, an event's says
  * when it is ([eventTimeText]). The routes tick it once a minute only then.
  */
-fun rowsTellTime(rows: List<SearchResult>): Boolean = rows.any { it.openingHours != null || it.event != null }
+fun rowsTellTime(rows: List<SearchResult>): Boolean = rows.any { it.openingHours != null || it.event != null || it.fuelPrices != null }
 
 /**
  * "Museum · 1.2 km": a result's kind and how far it is ([distance], null when the user's place is

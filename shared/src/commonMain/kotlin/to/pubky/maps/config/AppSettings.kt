@@ -310,6 +310,10 @@ data class AppSettings(
                     listOf(AttributionLink(shownName, parsed.origin, chipLabel = shownName))
                 }
 
+                service == Service.FuelPrices -> {
+                    listOf(AttributionLink(shownName, parsed.origin))
+                }
+
                 service == Service.Departures -> {
                     when (api) {
                         DeparturesApi.TransportApi -> {

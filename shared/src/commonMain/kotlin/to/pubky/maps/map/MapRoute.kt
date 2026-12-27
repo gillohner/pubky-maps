@@ -1569,6 +1569,8 @@ private fun rememberMapSearch(
                 onChargerPlugChange = controller::setChargerPlug,
                 onMinPowerKwChange = controller::setMinPowerKw,
                 onShowUnknownChargers = controller::showUnknownChargers,
+                onToggleCheapestFuel = controller::toggleCheapestFuel,
+                onFuelGradeChange = controller::setFuelGrade,
                 onToggleTagFilter = controller::toggleTagFilter,
                 onKind = { controller.searchKind(it, mapState.searchArea()) },
                 onEvents = { controller.searchEvents(mapState.searchArea()) },

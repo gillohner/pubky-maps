@@ -13,6 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceLookup
+import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
@@ -137,6 +142,12 @@ data class SearchState(
     val showUnknownChargers: Boolean = false,
     /** Number of stations omitted by the active charger filter solely for lacking plug or kW data. */
     val unknownChargerCount: Int = 0,
+    /** Distinct fuel grades available across the current results' matched/standalone fuel stations. */
+    val availableFuelGrades: List<FuelGrade> = emptyList(),
+    /** Active fuel grade used for sorting by cheapest and headline row pricing. */
+    val activeFuelGrade: FuelGrade? = null,
+    /** True when the area lies in a supported fuel-price country and the fuel-price source could not be reached. */
+    val fuelPricesFailed: Boolean = false,
     /** Tag facets Pinakes returned for the current results ([PinakesAnswer.tagFacets]). */
     val tagFacets: List<PinakesTagFacet> = emptyList(),
     /** How many Pinakes items were returned before [SearchRanking.MAX_RESULTS] capped the list. */
@@ -296,8 +307,12 @@ data class SearchState(
             return listed.any { it.isChargingStation && it.osmDetails?.sockets?.isNotEmpty() == true }
         }
 
-    /** True when any chip row (scope, type, EV charger or tag filter) is shown over the results. */
-    val offersChips: Boolean get() = offersScope || offersTypeFilter || offersChargerFilter || offeredTags.isNotEmpty()
+    /** True when the fuel-price sort or grade picker chips should show over the current results. */
+    val offersFuelFilter: Boolean
+        get() = filters.hasFuelFilter || (resultsAreCurrent && availableFuelGrades.isNotEmpty())
+
+    /** True when any chip row (scope, type, EV charger, fuel or tag filter) is shown over the results. */
+    val offersChips: Boolean get() = offersScope || offersTypeFilter || offersChargerFilter || offersFuelFilter || offeredTags.isNotEmpty()
 
     /** Neither source could be reached: search is offline. */
     val offline: Boolean
@@ -351,6 +366,7 @@ class SearchController(
     private val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesForIfLoaded(area.centre, "en") },
     private val defaultChargerPlug: () -> String? = { null },
     private val preferredFuel: () -> String? = { null },
+    private val fuelPrices: FuelPriceLookup? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _state = MutableStateFlow(SearchState())
@@ -415,6 +431,7 @@ class SearchController(
                 filters = SearchFilters(),
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                fuelPricesFailed = false,
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
             )
@@ -491,6 +508,7 @@ class SearchController(
                 filters = SearchFilters(),
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                fuelPricesFailed = false,
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
             )
@@ -694,7 +712,15 @@ class SearchController(
         val text = s.resultsQuery.trim()
         val searchText = (parseGeoInput(text, area.centre) as? GeoInput.Query)?.text ?: text
         cancelSearch()
-        _state.update { it.copy(mapMovedSinceAsked = false, fittedQuery = text, showUnknownChargers = false, unknownChargerCount = 0) }
+        _state.update {
+            it.copy(
+                mapMovedSinceAsked = false,
+                fittedQuery = text,
+                showUnknownChargers = false,
+                unknownChargerCount = 0,
+                fuelPricesFailed = false,
+            )
+        }
         startSearch(searchText, area, wait = false)
     }
 
@@ -737,6 +763,21 @@ class SearchController(
         updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = false)
     }
 
+    /** Toggles sorting fuel results by cheapest price for the active fuel grade without re-asking servers. */
+    fun toggleCheapestFuel() {
+        val current = state.value
+        val next = current.filters.copy(cheapestFuel = !current.filters.cheapestFuel)
+        updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = current.showUnknownChargers)
+    }
+
+    /** Picks the fuel grade for cheapest sorting and headline pricing without re-asking servers. */
+    fun setFuelGrade(grade: FuelGrade?) {
+        val current = state.value
+        val next = current.filters.copy(fuelGrade = grade)
+        if (next == current.filters) return
+        updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = current.showUnknownChargers)
+    }
+
     /** Reveals charging stations omitted by the active charger filter for lacking plug or kW data. */
     fun showUnknownChargers() {
         val current = state.value
@@ -760,7 +801,7 @@ class SearchController(
                 val ranked =
                     if (pickedScope) {
                         val r = ranked(from.text, from.area, from.answers, nextScope, nextFilters, from.category, nextShowUnknown)
-                        RankedFor(r.results, false, r.farLeftOut, r.unknownChargerCount)
+                        RankedFor(r.results, false, r.farLeftOut, r.unknownChargerCount, r.availableFuelGrades, r.activeFuelGrade)
                     } else {
                         rankedFor(candidate, s.resultsQuery, from.text, from.area, from.answers, s.marked, from.category)
                     }
@@ -779,6 +820,8 @@ class SearchController(
                         elsewhereLeftOut = ranked.elsewhereLeftOut,
                         farLeftOut = ranked.farLeftOut,
                         unknownChargerCount = ranked.unknownChargerCount,
+                        availableFuelGrades = ranked.availableFuelGrades,
+                        activeFuelGrade = ranked.activeFuelGrade,
                         // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
                         fittedQuery = text?.takeIf { s.mode == SearchMode.Results && settledOrHasPoint } ?: s.fittedQuery,
                         // Also for a tap while typing: these answers list the scope tapped, not This area by default.
@@ -859,6 +902,7 @@ class SearchController(
                     filters = SearchFilters(),
                     showUnknownChargers = false,
                     unknownChargerCount = 0,
+                    fuelPricesFailed = false,
                     tagFacets = emptyList(),
                     pinakesItemCount = 0,
                 )
@@ -1135,6 +1179,9 @@ class SearchController(
             elsewhereLeftOut = false,
             fittedElsewhere = false,
             unknownChargerCount = 0,
+            availableFuelGrades = emptyList(),
+            activeFuelGrade = null,
+            fuelPricesFailed = false,
             tagFacets = emptyList(),
             pinakesItemCount = 0,
         )
@@ -1168,6 +1215,9 @@ class SearchController(
         elsewhereLeftOut = false,
         fittedElsewhere = false,
         unknownChargerCount = 0,
+        availableFuelGrades = emptyList(),
+        activeFuelGrade = null,
+        fuelPricesFailed = false,
         tagFacets = emptyList(),
         pinakesItemCount = 0,
     )
@@ -1197,6 +1247,7 @@ class SearchController(
             keptAskedPlugs = a.askedPlugs,
             showUnknownChargers = showUnknownChargers,
             preferredFuel = preferredFuel(),
+            fuelCountries = a.fuelCountries,
         )
 
     private class RankedFor(
@@ -1204,6 +1255,8 @@ class SearchController(
         val elsewhereLeftOut: Boolean,
         val farLeftOut: Boolean,
         val unknownChargerCount: Int,
+        val availableFuelGrades: List<FuelGrade> = emptyList(),
+        val activeFuelGrade: FuelGrade? = null,
     )
 
     /**
@@ -1226,20 +1279,22 @@ class SearchController(
                 listsAreaByDefault(query, area.view != null, s.scopePickedFor, category)
         if (!byDefault) {
             val res = ranked(text, area, a, s.scope, s.filters, category, s.showUnknownChargers)
-            return RankedFor(res.results, false, res.farLeftOut, res.unknownChargerCount)
+            return RankedFor(res.results, false, res.farLeftOut, res.unknownChargerCount, res.availableFuelGrades, res.activeFuelGrade)
         }
         val both = ranked(text, area, a, SearchScope.AreaFirst, s.filters, category, s.showUnknownChargers)
         val inArea = ranked(text, area, a, SearchScope.ThisArea, s.filters, category, s.showUnknownChargers)
         // The rows "Search this area" keeps of the area before are no place in this one; ignore
         // untagged tile badges once an EV plug/power filter is active.
         if (inArea.matchingCount == 0 && (s.filters.hasChargerFilter || marked.none { it.liesIn(area) })) {
-            return RankedFor(both.results, false, both.farLeftOut, both.unknownChargerCount)
+            return RankedFor(both.results, false, both.farLeftOut, both.unknownChargerCount, both.availableFuelGrades, both.activeFuelGrade)
         }
         return RankedFor(
             inArea.results,
             both.results.any { it.inView == false },
             inArea.farLeftOut || both.farLeftOut,
             inArea.unknownChargerCount,
+            inArea.availableFuelGrades,
+            inArea.activeFuelGrade,
         )
     }
 
@@ -1323,6 +1378,9 @@ class SearchController(
                         elsewhereLeftOut = ranked.elsewhereLeftOut,
                         farLeftOut = ranked.farLeftOut,
                         unknownChargerCount = ranked.unknownChargerCount,
+                        availableFuelGrades = ranked.availableFuelGrades,
+                        activeFuelGrade = ranked.activeFuelGrade,
+                        fuelPricesFailed = a.fuelFailed,
                         resultsCategory = category,
                         resultsCategoryQuery = query,
                         resultsQuery = query,
@@ -1444,7 +1502,36 @@ class SearchController(
         askPhoton: Boolean,
     ) {
         val view = area.viewToAsk
+        val isFuelSearch = category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
+        val fuelLoadMutex = Mutex()
+        val requestedFuelCountries = mutableSetOf<String>()
+
+        suspend fun loadFuelCountries(countries: List<String>) {
+            if (fuelPrices == null || countries.isEmpty()) return
+            val fresh =
+                fuelLoadMutex.withLock {
+                    countries.filter { requestedFuelCountries.add(it) }
+                }
+            if (fresh.isEmpty()) return
+            val loaded = fuelPrices.loadCountries(fresh)
+            publish(
+                answers.updateAndGet {
+                    it.copy(
+                        fuelCountries = it.fuelCountries + loaded.countries,
+                        fuelFailed = it.fuelFailed || loaded.failed,
+                    )
+                },
+            )
+        }
         coroutineScope {
+            if (fuelPrices != null && askPhoton && isFuelSearch) {
+                launch {
+                    val countries = fuelPrices.countriesForArea(area)
+                    if (countries.isNotEmpty()) {
+                        loadFuelCountries(countries)
+                    }
+                }
+            }
             val offlineCategoryJob =
                 if (category != null && offline != null) {
                     launch {
@@ -1506,6 +1593,20 @@ class SearchController(
                             )
                         },
                     )
+                    if (fuelPrices != null && !isFuelSearch) {
+                        val fuelPoints =
+                            answer
+                                .valueOrEmpty()
+                                .filter { it.osmKey == "amenity" && it.osmValue == "fuel" }
+                                .map { it.point } +
+                                places
+                                    .orEmpty()
+                                    .filter { it.key == "amenity" && it.value == "fuel" }
+                                    .map { it.point }
+                        if (fuelPoints.isNotEmpty()) {
+                            loadFuelCountries(fuelPrices.countriesForPoints(fuelPoints))
+                        }
+                    }
                 }
             }
             if (category != null) {
@@ -1559,6 +1660,16 @@ class SearchController(
                             )
                         },
                     )
+                    if (fuelPrices != null && !isFuelSearch) {
+                        val fuelPoints =
+                            answer
+                                .valueOrEmpty()
+                                .filter { it.osmKey == "amenity" && it.osmValue == "fuel" }
+                                .map { it.point }
+                        if (fuelPoints.isNotEmpty()) {
+                            loadFuelCountries(fuelPrices.countriesForPoints(fuelPoints))
+                        }
+                    }
                 }
             }
             launch {
@@ -1652,6 +1763,9 @@ class SearchController(
         val facts: Map<OsmId, Map<String, String>> = emptyMap(),
         /** The elements whose kept tags came from an area saved with plug columns. */
         val askedPlugs: Set<OsmId> = emptySet(),
+        /** Loaded fuel-price country datasets for matching fuel stations in this search. */
+        val fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
+        val fuelFailed: Boolean = false,
     )
 
     private fun activeFacets(

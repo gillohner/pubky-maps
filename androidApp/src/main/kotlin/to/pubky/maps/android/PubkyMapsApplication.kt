@@ -37,6 +37,8 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.androidSettingsRepository
 import to.pubky.maps.config.registerBundledAssets
+import to.pubky.maps.fuel.FuelPriceRepository
+import to.pubky.maps.fuel.androidFuelPriceRepository
 import to.pubky.maps.links.CoreMapLinks
 import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.MapLinks
@@ -155,6 +157,15 @@ class PubkyMapsApplication : Application() {
             hasNetwork = { PhoneConnection.connected(this).value },
         )
 
+    /** Official European fuel-price repository shared across search, along-route search, and place pages. */
+    private val fuelPrices: FuelPriceRepository by lazy {
+        androidFuelPriceRepository(
+            context = this,
+            appVersion = BuildConfig.VERSION_NAME,
+            settings = settingsRepository.settings,
+        )
+    }
+
     /**
      * Search and the recent searches, kept while the process lives (rotation keeps the results).
      * Pinakes ranks what the signed-in user's follows referenced higher.
@@ -171,6 +182,7 @@ class PubkyMapsApplication : Application() {
             hours = offlineSources.openingHours(),
             pinakesShapes = pinakesShapes,
             overpassFallback = overpassFallback,
+            fuelPrices = fuelPrices,
         )
     }
 
@@ -210,6 +222,7 @@ class PubkyMapsApplication : Application() {
             osmAuth = { osmAccount.controller.currentAuth() },
             onOsmUnauthorized = { token -> osmAccount.controller.onTokenRejected(token) },
             overpassFallback = overpassFallback,
+            fuelPrices = fuelPrices,
         )
     }
 
