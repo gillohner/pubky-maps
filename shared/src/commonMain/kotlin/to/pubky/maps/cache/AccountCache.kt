@@ -32,6 +32,7 @@ data class CachedAccount(
     val tags: List<CachedTag>,
     val bookmarks: List<CachedBookmark>,
     val otherTags: Map<String, String> = emptyMap(),
+    val postTags: List<CachedTag> = emptyList(),
 )
 
 /**
@@ -73,6 +74,7 @@ class SqlAccountCache(
             tags = queries.tags { path, place, label, createdAt -> CachedTag(path, place, label, createdAt) }.executeAsList(),
             bookmarks = queries.bookmarks { path, place, savedAt -> CachedBookmark(path, place, savedAt) }.executeAsList(),
             otherTags = queries.otherTags().executeAsList().associate { it.path to it.place },
+            postTags = queries.postTags { path, postUri, label, createdAt -> CachedTag(path, postUri, label, createdAt) }.executeAsList(),
         )
     }
 
@@ -93,9 +95,11 @@ class SqlAccountCache(
         queries.transaction {
             queries.deleteAccounts()
             queries.deleteTags()
+            queries.deletePostTags()
             queries.deleteBookmarks()
             queries.putAccount(account.publicKey, account.name, account.refreshedAt)
             account.tags.forEach { queries.putTag(it.path, it.place, it.label, it.createdAt) }
+            account.postTags.forEach { queries.putPostTag(it.path, it.place, it.label, it.createdAt) }
             account.bookmarks.forEach { queries.putBookmark(it.path, it.place, it.savedAt) }
             if (otherTagsChanged) {
                 queries.deleteOtherTags()
@@ -116,6 +120,7 @@ class SqlAccountCache(
     private fun deleteAll() {
         queries.deleteAccounts()
         queries.deleteTags()
+        queries.deletePostTags()
         queries.deleteOtherTags()
         queries.deleteBookmarks()
         queries.deleteNotPlacePages()

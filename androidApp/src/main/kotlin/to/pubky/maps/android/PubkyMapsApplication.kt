@@ -1,6 +1,7 @@
 package to.pubky.maps.android
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.net.ConnectivityManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,9 +71,11 @@ import to.pubky.maps.osm.OsmAccountState
 import to.pubky.maps.osm.OsmAccountUi
 import to.pubky.maps.osm.OsmEditController
 import to.pubky.maps.osm.osmAuthClient
+import to.pubky.maps.place.ChargerStatusRepository
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.TypedPostsInputs
+import to.pubky.maps.place.androidChargerStatusRepository
 import to.pubky.maps.place.androidPlaceServices
 import to.pubky.maps.routes.SavedRoutesController
 import to.pubky.maps.routes.androidSavedRoutesStore
@@ -168,6 +171,21 @@ class PubkyMapsApplication : Application() {
         )
     }
 
+    /** Shared live EV charger availability repository (NDW Netherlands), cached in noBackupFilesDir. */
+    private val chargerStatusLazy =
+        lazy {
+            androidChargerStatusRepository(
+                context = this,
+                appVersion = BuildConfig.VERSION_NAME,
+                scope = scope,
+                settings = settingsRepository.settings,
+                offline = offlineSources,
+                overpassFallback = overpassFallback,
+                hasNetwork = { PhoneConnection.connected(this).value },
+            )
+        }
+    private val chargerStatusRepository: ChargerStatusRepository by chargerStatusLazy
+
     /**
      * Search and the recent searches, kept while the process lives (rotation keeps the results).
      * Pinakes ranks what the signed-in user's follows referenced higher.
@@ -185,6 +203,7 @@ class PubkyMapsApplication : Application() {
             pinakesShapes = pinakesShapes,
             overpassFallback = overpassFallback,
             fuelPrices = fuelPrices,
+            chargerStatus = chargerStatusRepository,
         )
     }
 
@@ -225,6 +244,7 @@ class PubkyMapsApplication : Application() {
             onOsmUnauthorized = { token -> osmAccount.controller.onTokenRejected(token) },
             overpassFallback = overpassFallback,
             fuelPrices = fuelPrices,
+            chargerStatus = chargerStatusRepository,
         )
     }
 
@@ -350,6 +370,13 @@ class PubkyMapsApplication : Application() {
 
     /** Asks the account, the outbox, the notes, and pending OSM edits to try now. */
     fun sendWaitingNow() = sendWaitingNow(account.controller, writes, places.notes, places.osmEdits)
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && chargerStatusLazy.isInitialized()) {
+            chargerStatusLazy.value.trimMemory()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()

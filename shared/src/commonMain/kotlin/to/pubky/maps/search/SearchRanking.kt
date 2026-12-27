@@ -10,13 +10,17 @@ import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.ChargerStatusIndex
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.LiveChargerStatus
+import to.pubky.maps.place.OsmChargerCandidate
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.isAddressOrBuildingPlace
 import to.pubky.maps.place.isBareHouseNumber
+import to.pubky.maps.place.matchChargers
 import to.pubky.maps.place.resolveAddressPlaceName
 import to.pubky.maps.place.stopCategoryLabel
 import kotlin.math.min
@@ -88,6 +92,10 @@ data class SearchResult(
     val osmDetails: OsmDetails? = null,
     /** Live or cached official fuel prices matched to this fuel station (or standalone feed pin). */
     val fuelPrices: FuelStationPrices? = null,
+    /** Live EV charger availability matched from a national feed (e.g. NDW Netherlands). */
+    val chargerStatus: LiveChargerStatus? = null,
+    /** True once a loaded live charger feed was evaluated 1-to-1 against this row in search. */
+    val chargerStatusResolved: Boolean = false,
 ) {
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
@@ -179,6 +187,7 @@ object SearchRanking {
         val results: List<SearchResult>,
         val farLeftOut: Boolean = false,
         val unknownChargerCount: Int = 0,
+        val unknownHasMissingPlugPower: Boolean = false,
         val matchingCount: Int = results.size,
         val availableFuelGrades: List<FuelGrade> = emptyList(),
         val activeFuelGrade: FuelGrade? = null,
@@ -200,6 +209,7 @@ object SearchRanking {
         showUnknownChargers: Boolean = false,
         preferredFuel: String? = null,
         fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
+        chargerIndex: ChargerStatusIndex? = null,
     ): List<SearchResult> =
         rankWithMeta(
             query,
@@ -217,6 +227,7 @@ object SearchRanking {
             showUnknownChargers,
             preferredFuel,
             fuelCountries,
+            chargerIndex = chargerIndex,
         ).results
 
     internal fun rankWithMeta(
@@ -236,6 +247,8 @@ object SearchRanking {
         preferredFuel: String? = null,
         fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
         precomputedFuel: PrecomputedFuelMatches? = null,
+        chargerIndex: ChargerStatusIndex? = null,
+        precomputedCharger: PrecomputedChargerMatches? = null,
     ): RankedResults {
         val tagSearch = parseTagSearch(query)
         val isCategorySearch =
@@ -330,7 +343,9 @@ object SearchRanking {
                             .toSet()
 
                     fun isMatch(r: SearchResult): Boolean {
-                        if (r.onPubky || r.place.source == PlaceSource.FuelPrice) return true
+                        if (r.onPubky || r.place.source == PlaceSource.FuelPrice || r.place.source == PlaceSource.ChargerStatus) {
+                            return true
+                        }
                         val osm = r.place.osm
                         if (osm != null && (osm in photonCategoryOsm || osm in offlineCategoryOsm)) return true
                         val pt = r.place.point
@@ -344,6 +359,7 @@ object SearchRanking {
                         return osm == null && pt != null && pt in exactSettlementPoints
                     }
                     val isFuelCategory = categoryTagPairs.any { it.first == "amenity" && it.second == "fuel" }
+                    val isChargingCategory = categoryTagPairs.any { it.first == "amenity" && it.second == "charging_station" }
                     val mergedWithFuel =
                         attachFuelPrices(
                             merge(photon, byType, combinedOffline).map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) },
@@ -351,7 +367,15 @@ object SearchRanking {
                             area,
                             category,
                             precomputedFuel,
-                        )
+                        ).let {
+                            attachChargerStatus(
+                                rows = it,
+                                index = chargerIndex,
+                                viewBox = area.view,
+                                appendUnmatched = isChargingCategory && requiredFacts.isEmpty(),
+                                precomputed = precomputedCharger,
+                            )
+                        }
                     val availableGrades = availableFuelGrades(mergedWithFuel.mapNotNull { it.fuelPrices })
                     val activeGrade =
                         filters.fuelGrade?.takeIf { it in availableGrades }
@@ -371,6 +395,7 @@ object SearchRanking {
                                 .thenBy { it.first.place.title }
                         } else {
                             compareBy<Pair<SearchResult, Boolean>> { it.first.place.source == PlaceSource.Overture }
+                                .thenBy { it.first.place.source == PlaceSource.ChargerStatus }
                                 .thenByDescending { it.second }
                                 .thenByDescending { it.first.score }
                                 .thenBy { it.first.place.title }
@@ -460,11 +485,14 @@ object SearchRanking {
                                     }
                                 }
                             val shownUnknown = selectByScope(keptUnknown, view, scope, MAX_UNKNOWN_CHARGERS)
+                            val unknownMissingPlugPower =
+                                hasMissingPlugPower(shownUnknown, filters)
                             return if (showUnknownChargers) {
                                 RankedResults(
                                     results = shownMatching + shownUnknown,
                                     farLeftOut = farLeftOut,
                                     unknownChargerCount = 0,
+                                    unknownHasMissingPlugPower = false,
                                     matchingCount = shownMatching.size,
                                     availableFuelGrades = availableGrades,
                                     activeFuelGrade = activeGrade,
@@ -474,6 +502,7 @@ object SearchRanking {
                                     results = shownMatching,
                                     farLeftOut = farLeftOut,
                                     unknownChargerCount = shownUnknown.size,
+                                    unknownHasMissingPlugPower = unknownMissingPlugPower,
                                     matchingCount = shownMatching.size,
                                     availableFuelGrades = availableGrades,
                                     activeFuelGrade = activeGrade,
@@ -492,7 +521,15 @@ object SearchRanking {
                             area,
                             category = null,
                             precomputed = precomputedFuel,
-                        )
+                        ).let {
+                            attachChargerStatus(
+                                it,
+                                chargerIndex,
+                                area.view,
+                                appendUnmatched = false,
+                                precomputed = precomputedCharger,
+                            )
+                        }
                     val availableGrades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
                     val activeGrade =
                         filters.fuelGrade?.takeIf { it in availableGrades }
@@ -505,6 +542,7 @@ object SearchRanking {
                                 .thenBy { it.place.title }
                         } else {
                             compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
+                                .thenBy { it.place.source == PlaceSource.ChargerStatus }
                                 .thenByDescending { it.score }
                                 .thenBy { it.place.title }
                         }
@@ -553,10 +591,12 @@ object SearchRanking {
         val unknown = marked.filter { it.isMissingChargerData(filters) }
         val shownMatching = selectByScope(matching, view, scope, MAX_RESULTS)
         val shownUnknown = selectByScope(unknown, view, scope, MAX_UNKNOWN_CHARGERS)
+        val unknownMissingPlugPower = hasMissingPlugPower(shownUnknown, filters)
         return if (showUnknownChargers) {
             RankedResults(
                 results = shownMatching + shownUnknown,
                 unknownChargerCount = 0,
+                unknownHasMissingPlugPower = false,
                 matchingCount = shownMatching.size,
                 availableFuelGrades = availableFuelGrades,
                 activeFuelGrade = activeFuelGrade,
@@ -565,11 +605,62 @@ object SearchRanking {
             RankedResults(
                 results = shownMatching,
                 unknownChargerCount = shownUnknown.size,
+                unknownHasMissingPlugPower = unknownMissingPlugPower,
                 matchingCount = shownMatching.size,
                 availableFuelGrades = availableFuelGrades,
                 activeFuelGrade = activeFuelGrade,
             )
         }
+    }
+
+    /** Pre-matched live charger statuses computed once off the main thread for a search snapshot. */
+    class PrecomputedChargerMatches internal constructor(
+        internal val matchedByOsmKey: Map<String, LiveChargerStatus>,
+        internal val unmatchedChargerRows: List<SearchResult>,
+        val stationsExamined: Int = 0,
+    ) {
+        companion object {
+            internal val EMPTY = PrecomputedChargerMatches(emptyMap(), emptyList(), stationsExamined = 0)
+        }
+    }
+
+    /** Runs 1-to-1 charger matching once for [rows] in [area] so chip toggles reuse the result. */
+    fun precomputeChargerMatches(
+        rows: List<SearchResult>,
+        chargerIndex: ChargerStatusIndex?,
+        viewBox: GeoBox?,
+        appendUnmatched: Boolean,
+    ): PrecomputedChargerMatches? {
+        if (chargerIndex == null || chargerIndex.size == 0) return null
+        val candidates =
+            rows.mapNotNull { row ->
+                val point = row.place.point ?: return@mapNotNull null
+                if (!row.isChargingStation && row.place.source != PlaceSource.ChargerStatus) return@mapNotNull null
+                OsmChargerCandidate(
+                    key = row.place.uri,
+                    point = point,
+                    name = row.place.name,
+                    operator = row.place.facts["operator"] ?: row.osmDetails?.operator,
+                    brand = row.place.facts["brand"],
+                )
+            }
+        if (candidates.isEmpty() && !appendUnmatched) return PrecomputedChargerMatches.EMPTY
+        val matched = matchChargers(candidates, chargerIndex, box = if (appendUnmatched) viewBox else null)
+        val unmatchedRows =
+            if (!appendUnmatched || matched.unmatchedStations.isEmpty()) {
+                emptyList()
+            } else {
+                matched.unmatchedStations.map { station ->
+                    SearchResult(
+                        place = station.toStandalonePlaceRef(),
+                        kind = PlaceKind.Fuel,
+                        chargerStatus = station,
+                        chargerStatusResolved = true,
+                        inView = viewBox?.contains(station.point),
+                    )
+                }
+            }
+        return PrecomputedChargerMatches(matched.matchedByOsmKey, unmatchedRows, matched.stationsExamined)
     }
 
     /** Pre-matched fuel prices computed once off the main thread for a search snapshot. */
@@ -1392,16 +1483,110 @@ internal fun SearchResult.withFacts(
     }
 }
 
-private fun SearchResult.isMissingChargerData(filters: SearchFilters): Boolean =
-    filters.hasChargerFilter &&
-        (isChargingStation || !osmDetails?.sockets.isNullOrEmpty()) &&
-        (osmDetails?.isMissingChargerFilterData(filters.chargerPlug, filters.minPowerKw) ?: true)
+internal fun attachChargerStatus(
+    rows: List<SearchResult>,
+    index: ChargerStatusIndex?,
+    viewBox: GeoBox?,
+    appendUnmatched: Boolean,
+    precomputed: SearchRanking.PrecomputedChargerMatches? = null,
+): List<SearchResult> {
+    if (precomputed == null && (index == null || index.size == 0)) return rows
+    val matched =
+        precomputed
+            ?: SearchRanking.precomputeChargerMatches(rows, index, viewBox, appendUnmatched)
+            ?: return rows
+    val enriched =
+        rows.map { row ->
+            if (!row.isChargingStation && row.place.source != PlaceSource.ChargerStatus) {
+                row
+            } else {
+                val status = matched.matchedByOsmKey[row.place.uri]
+                if (row.chargerStatus == status && row.chargerStatusResolved) {
+                    row
+                } else {
+                    row.copy(chargerStatus = status, chargerStatusResolved = true)
+                }
+            }
+        }
+    if (!appendUnmatched || matched.unmatchedChargerRows.isEmpty()) return enriched
+    return enriched + matched.unmatchedChargerRows
+}
+
+internal fun SearchResult.matchesChargerFilter(filters: SearchFilters): Boolean {
+    if (!filters.hasChargerFilter) return true
+    val status = chargerStatus
+    if (filters.availableOnly) {
+        return status?.matchesFilter(filters.chargerPlug, filters.minPowerKw, availableOnly = true) == true
+    }
+    return osmDetails?.matchesChargerFilter(filters.chargerPlug, filters.minPowerKw) == true ||
+        status?.matchesFilter(filters.chargerPlug, filters.minPowerKw, availableOnly = false) == true
+}
+
+/**
+ * Row summary for charging, fuel, or motorhome results, enriching missing OSM sockets/operator
+ * from matched live charger data when available.
+ */
+internal fun SearchResult.rowDetailsSummary(
+    includeMissingPlug: Boolean,
+    includeFuels: Boolean = true,
+): String? {
+    val status = chargerStatus
+    val baseOsm = osmDetails
+    val effectiveOsm =
+        if (status != null && (baseOsm == null || baseOsm.sockets.isEmpty())) {
+            val sockets = status.toOsmSockets()
+            baseOsm?.copy(
+                operator = baseOsm.operator ?: status.operator,
+                sockets = sockets,
+            ) ?: buildMap {
+                status.operator?.let { put("operator", it) }
+                sockets.firstOrNull()?.let { put("socket:${it.key}", (it.count ?: 1).toString()) }
+            }.let(OsmDetails::from)?.copy(sockets = sockets)
+        } else {
+            baseOsm
+        }
+    return to.pubky.maps.place.placeDetailsSummaryText(
+        place.title,
+        isChargingStation,
+        isFuelStation,
+        isMotorhomePlace,
+        effectiveOsm,
+        includeMissingPlug && status == null,
+        includeFuels = includeFuels,
+    )
+}
+
+private fun SearchResult.isMissingChargerData(filters: SearchFilters): Boolean {
+    if (!filters.hasChargerFilter) return false
+    if (!isChargingStation && osmDetails?.sockets.isNullOrEmpty() && chargerStatus == null) return false
+    return if (filters.availableOnly) {
+        val osmAllowsPlugPower =
+            (filters.chargerPlug == null && filters.minPowerKw == null) ||
+                osmDetails == null ||
+                osmDetails.matchesChargerFilter(filters.chargerPlug, filters.minPowerKw) ||
+                osmDetails.isMissingChargerFilterData(filters.chargerPlug, filters.minPowerKw)
+        chargerStatus == null && osmAllowsPlugPower
+    } else {
+        chargerStatus == null && (osmDetails?.isMissingChargerFilterData(filters.chargerPlug, filters.minPowerKw) ?: true)
+    }
+}
+
+private fun hasMissingPlugPower(
+    unknownRows: List<SearchResult>,
+    filters: SearchFilters,
+): Boolean {
+    if (filters.chargerPlug == null && filters.minPowerKw == null) return false
+    return unknownRows.any { row ->
+        row.chargerStatus == null &&
+            (row.osmDetails?.isMissingChargerFilterData(filters.chargerPlug, filters.minPowerKw) ?: true)
+    }
+}
 
 private fun List<SearchResult>.applyChargerFilter(filters: SearchFilters): List<SearchResult> =
     if (!filters.hasChargerFilter) {
         this
     } else {
-        filter { it.osmDetails?.matchesChargerFilter(filters.chargerPlug, filters.minPowerKw) == true }
+        filter { it.matchesChargerFilter(filters) }
     }
 
 internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean =

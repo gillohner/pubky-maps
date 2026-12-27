@@ -8,10 +8,21 @@ import to.pubky.maps.place.PlaceTag
 import to.pubky.maps.place.nexusImage
 import to.pubky.maps.search.GeoInput
 import to.pubky.maps.search.parseGeoInput
+import to.pubky.maps.typed.canonicalConfirmPostUri
+import to.pubky.maps.typed.isConfirmTagLabel
+import to.pubky.maps.typed.isMapsTypedPostUri
 
 /** One of the user's tags. [place] is spelled as the core stores places. */
 data class OwnTag(
     val place: String,
+    val label: String,
+    /** Not on the homeserver yet. */
+    val pending: Boolean = false,
+)
+
+/** One of the user's `still-there` / `gone` confirmation tags on a typed post. */
+data class OwnPostTag(
+    val postUri: String,
     val label: String,
     /** Not on the homeserver yet. */
     val pending: Boolean = false,
@@ -101,6 +112,10 @@ data class OwnData(
     /** True once the user's tags and saved places were read (from the homeserver or the cache). */
     val known: Boolean = false,
     val tags: List<OwnTag> = emptyList(),
+    /** The user's `still-there` and `gone` confirmation tags on typed posts (kept separate from place [tags]). */
+    val postTags: List<OwnPostTag> = emptyList(),
+    /** `(postUri, label)` confirmations removed in this run (also effective while `!known`). */
+    val removedPostTags: Set<Pair<String, String>> = emptySet(),
     val saved: List<SavedEntry> = emptyList(),
     val lists: List<OwnList> = emptyList(),
     /** True once the user's lists were read from the homeserver in this run of the app. */
@@ -242,6 +257,8 @@ internal fun ownData(
 ): OwnData {
     val signedIn = viewer != null && cached?.publicKey == viewer
     val tags = LinkedHashMap<Pair<String, String>, OwnTag>()
+    val postTags = LinkedHashMap<Pair<String, String>, OwnPostTag>()
+    val removedPostTags = LinkedHashSet<Pair<String, String>>()
     val saved = LinkedHashMap<String, SavedEntry>()
     val ownLists = LinkedHashMap<String, OwnList>()
     val postsByUri = LinkedHashMap<String, OwnPost>()
@@ -279,6 +296,12 @@ internal fun ownData(
         cached.tags.forEach { tag ->
             val place = normalize(tag.place)
             tags[place to tag.label] = OwnTag(place, tag.label)
+        }
+        cached.postTags.forEach { tag ->
+            if (isMapsTypedPostUri(tag.place) && isConfirmTagLabel(tag.label)) {
+                val postUri = canonicalConfirmPostUri(tag.place)
+                postTags[postUri to tag.label] = OwnPostTag(postUri, tag.label)
+            }
         }
         cached.bookmarks.forEach { bookmark ->
             val place = normalize(bookmark.place)
@@ -402,7 +425,7 @@ internal fun ownData(
                 op is WriteOp.CreateList || op is WriteOp.EditList || op is WriteOp.EditListMany || op is WriteOp.ReviseList -> {}
 
                 !reflected -> {
-                    apply(op, pending = false, tags, saved, ownLists, named, points, summaries, normalize)
+                    apply(op, pending = false, tags, postTags, removedPostTags, saved, ownLists, named, points, summaries, normalize)
                 }
             }
         }
@@ -449,7 +472,7 @@ internal fun ownData(
                 is WriteOp.RetiredTypedPost -> {}
 
                 else -> {
-                    apply(op, pending = true, tags, saved, ownLists, named, points, summaries, normalize)
+                    apply(op, pending = true, tags, postTags, removedPostTags, saved, ownLists, named, points, summaries, normalize)
                 }
             }
         }
@@ -459,6 +482,8 @@ internal fun ownData(
         viewer = viewer.takeIf { signedIn },
         known = signedIn && cached.refreshedAt != null,
         tags = tags.values.toList(),
+        postTags = postTags.values.toList(),
+        removedPostTags = removedPostTags.toSet(),
         saved =
             saved.values
                 .map { if (it.place in pointPlaces) it.copy(pointPage = true) else it }
@@ -493,6 +518,8 @@ private fun apply(
     op: WriteOp,
     pending: Boolean,
     tags: MutableMap<Pair<String, String>, OwnTag>,
+    postTags: MutableMap<Pair<String, String>, OwnPostTag>,
+    removedPostTags: MutableSet<Pair<String, String>>,
     saved: MutableMap<String, SavedEntry>,
     lists: MutableMap<String, OwnList>,
     /** Names by place as the core spells it. */
@@ -509,6 +536,17 @@ private fun apply(
 
         is WriteOp.Untag -> {
             tags.remove(place to op.label)
+        }
+
+        is WriteOp.PostTag -> {
+            val postUri = canonicalConfirmPostUri(op.postUri)
+            if (op.remove) {
+                postTags.remove(postUri to op.label)
+                removedPostTags.add(postUri to op.label)
+            } else {
+                postTags[postUri to op.label] = OwnPostTag(postUri, op.label, pending)
+                removedPostTags.remove(postUri to op.label)
+            }
         }
 
         is WriteOp.Save -> {

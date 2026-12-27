@@ -99,12 +99,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -144,6 +148,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.successColor
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.inlineTagDone
@@ -719,6 +724,9 @@ fun PlaceSections(
         page.fuelPrices?.let { fuel ->
             FuelPricesSection(fuel, page.place.point ?: card?.point, context, actions.onOpenLink)
         }
+        page.chargerStatus?.let { status ->
+            LiveAvailabilitySection(status, page.place.point ?: card?.point, context)
+        }
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
         PhotoStrip(
             cardImage = card?.image,
@@ -748,6 +756,7 @@ fun PlaceSections(
                 val osm = page.osm
                 val showMissingPlug =
                     !page.cardLoading &&
+                        page.chargerStatus == null &&
                         page.askedPlugs &&
                         page.osmFacts != null &&
                         isChargingStation(page.place.category, card?.category, page.osmFacts) &&
@@ -856,7 +865,11 @@ fun PlaceSections(
         if (actions.streetPhotos.isNotEmpty()) StreetPhotosSection(actions.streetPhotos, actions.onOpenStreetPhoto, actions.onOpenLink)
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
         if (!page.cardLoading) {
-            if (page.place.source != PlaceSource.Overture && page.place.source != PlaceSource.FuelPrice) {
+            if (
+                page.place.source != PlaceSource.Overture &&
+                page.place.source != PlaceSource.FuelPrice &&
+                page.place.source != PlaceSource.ChargerStatus
+            ) {
                 if (actions.onEditPlace != null || actions.onAddPlace != null || actions.onReportProblem != null) {
                     Column(Modifier.padding(top = Space.lg)) {
                         actions.onEditPlace?.let { EditPlaceRow(it) }
@@ -1031,10 +1044,10 @@ private val SectionTitleStart = 16.dp
 val SectionActionInset = ButtonDefaults.TextButtonContentPadding.calculateStartPadding(LayoutDirection.Ltr)
 
 /** Where a tag pill's or `+ Tag`'s leading icon starts: Material's chip with a leading icon. */
-private val ChipIconStart = 8.dp
+internal val ChipIconStart = 8.dp
 
 /** The gap between a tag pill's or `+ Tag`'s leading icon and its words, as Material's chips. */
-private val ChipIconGap = 8.dp
+internal val ChipIconGap = 8.dp
 
 /** A section's add button beside its title ("Add", "Add to collection"). */
 @Composable
@@ -1493,6 +1506,90 @@ private fun FuelPricesSection(
                 color = if (sourceUrl != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/**
+ * Live EV charger availability per plug group with freshness timestamp and source link.
+ */
+@Composable
+private fun LiveAvailabilitySection(
+    status: LiveChargerStatus,
+    placePoint: GeoPoint?,
+    context: PlacePageContext,
+) {
+    val nowMillis = context.nowMillis
+    val isOld = status.isOld(nowMillis)
+    val zone = remember(placePoint, context.timeZone, context.zonesVersion) { placePoint?.let(::placeTimeZone) ?: context.timeZone }
+    val checkedAt = Instant.fromEpochMilliseconds(status.fetchedAtMs).toLocalDateTime(zone)
+    val nowDate = Instant.fromEpochMilliseconds(nowMillis).toLocalDateTime(zone).date
+    val timeText =
+        if (checkedAt.date == nowDate) {
+            clock(checkedAt.hour * 60 + checkedAt.minute)
+        } else {
+            savedText(checkedAt)
+        }
+    val openLink = rememberSafeLinkOpener()
+    val safeSourceUrl = httpLink(status.sourceUrl)
+    val linkStyle =
+        TextLinkStyles(
+            style = SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline),
+        )
+    Column {
+        SectionTitle("Live availability")
+        for (connector in status.connectors) {
+            val countColor = if (connector.available > 0) successColor else MaterialTheme.colorScheme.error
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = TouchTarget)
+                    .padding(horizontal = Space.lg, vertical = Space.xs)
+                    .semantics(mergeDescendants = true) {},
+                horizontalArrangement = Arrangement.spacedBy(Space.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    AppIcons.Bolt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    connector.plugText(),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    connector.availabilityText(),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = countColor,
+                )
+            }
+        }
+        val footer =
+            buildAnnotatedString {
+                if (isOld) {
+                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)) {
+                        append("Old")
+                    }
+                    append(" · ")
+                }
+                append("Checked $timeText · ")
+                if (safeSourceUrl != null) {
+                    withLink(LinkAnnotation.Url(safeSourceUrl, linkStyle) { openLink(safeSourceUrl) }) {
+                        append(status.sourceName)
+                    }
+                } else {
+                    append(status.sourceName)
+                }
+            }
+        Text(
+            text = footer,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+        )
     }
 }
 
@@ -2217,7 +2314,7 @@ private fun TagChip(
 }
 
 @Composable
-private fun TaggerRow(
+internal fun TaggerRow(
     person: PlacePerson?,
     name: String,
 ) {
@@ -2817,6 +2914,7 @@ private fun DataCredits(
         when (page.place.source) {
             PlaceSource.Overture -> ServerDefaults.overtureAttribution.map { it.label }
             PlaceSource.FuelPrice -> listOfNotNull(page.fuelPrices?.meta?.let { "Fuel prices: ${it.sourceName}" })
+            PlaceSource.ChargerStatus -> emptyList()
             else -> listOfNotNull(page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" })
         }
     val pinakesLine =
@@ -2825,10 +2923,12 @@ private fun DataCredits(
             hasWebsitePreview -> "Website preview: Pinakes"
             else -> null
         }
+    val chargerLine = page.chargerStatus?.let { "Live charger status: ${it.sourceName}" }
     val lines =
         listOfNotNull(pinakesLine) +
             mapLines +
             listOfNotNull(
+                chargerLine,
                 pubkyCredit,
                 if (page.mangroveReviews.isNotEmpty()) "Reviews: Mangrove" else null,
             )

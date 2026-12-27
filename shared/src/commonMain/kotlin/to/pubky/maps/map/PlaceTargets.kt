@@ -52,7 +52,13 @@ internal val PlacePageState.departureStop: TransitStop?
  */
 internal val PlacePageState.noteTarget: NoteTarget?
     get() {
-        if (place.source == PlaceSource.Overture || place.source == PlaceSource.FuelPrice) return null
+        if (
+            place.source == PlaceSource.Overture ||
+            place.source == PlaceSource.FuelPrice ||
+            place.source == PlaceSource.ChargerStatus
+        ) {
+            return null
+        }
         val osm = place.osm ?: localCreatedOsmPlace?.takeIf { it.sent }?.osm
         return placePoint?.let { point ->
             NoteTarget(point, resolvedPublicPlaceName(), osm)
@@ -62,11 +68,18 @@ internal val PlacePageState.noteTarget: NoteTarget?
 /**
  * The OpenStreetMap element and public display context opened by "Correct this place": present for
  * known OpenStreetMap places and sent local place creations unless the place is only a map view or
- * comes from Overture or the fuel price files.
+ * comes from Overture, fuel price files, or live charger status.
  */
 internal val PlacePageState.osmEditTarget: OsmEditTarget?
     get() {
-        if (place.pointIsView || place.source == PlaceSource.Overture || place.source == PlaceSource.FuelPrice) return null
+        if (
+            place.pointIsView ||
+            place.source == PlaceSource.Overture ||
+            place.source == PlaceSource.FuelPrice ||
+            place.source == PlaceSource.ChargerStatus
+        ) {
+            return null
+        }
         val osm = place.osm ?: localCreatedOsmPlace?.takeIf { it.sent }?.osm ?: return null
         return OsmEditTarget(
             osm = osm,

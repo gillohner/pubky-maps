@@ -1,9 +1,19 @@
 package to.pubky.maps.typed
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.place.FollowedConfirmations
+import to.pubky.maps.place.PlacePerson
+import to.pubky.maps.place.ResourceView
+import to.pubky.maps.place.ViewTag
+import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.TypedKind
 import kotlin.test.Test
@@ -145,4 +155,201 @@ class PlaceTypedPostsTest {
             parseNexusTypedCounts("""{"namespace":"maps","counts":{"condition":1,"payment":3,"tip":2},"latest":{}}"""),
         )
     }
+
+    @Test
+    fun conditionConfirmationsFallBackToFollowsWhenNexusRouteIsNotKnownOrUnreachable() =
+        runTest {
+            val cond = post(OTHER, "0034GTJ9NFM00", TypedContent.Condition("amenity=bench", ConditionIs.Broken, null, 99_000))
+            nexus.posts[NODE] = listOf(listed(cond))
+            reader.versions[listed(cond).versionUri] = cond
+            var directCalls = 0
+
+            fun makePlace() =
+                PlaceTypedPosts(
+                    nexus,
+                    reader = { reader },
+                    enabled = { true },
+                    scope = backgroundScope,
+                    followedConfirmations = { _, uris ->
+                        directCalls++
+                        assertEquals(setOf(cond.uri), uris)
+                        SourceAnswer.Answered(
+                            FollowedConfirmations(
+                                byPost = mapOf(cond.uri to listOf(ViewTag("still-there", listOf(FRIEND), 1, null))),
+                                people = mapOf(FRIEND to PlacePerson(FRIEND, "Anna", avatarUrl = null, followed = true)),
+                            ),
+                            "homeservers",
+                        )
+                    },
+                    peopleLoader = { ids, _ ->
+                        SourceAnswer.Answered(ids.map { PlacePerson(it, "Loaded-$it", avatarUrl = null, followed = false) }, "nexus")
+                    },
+                )
+
+            // 404/405 "not known" falls back to direct homeserver scan.
+            nexus.postTagsNotKnown = true
+            val notKnownPlace = makePlace()
+            notKnownPlace.open(listOf(NODE), known = emptySet(), viewer = ME)
+            runCurrent()
+            assertEquals(1, directCalls)
+            assertEquals(listOf(ViewTag("still-there", listOf(FRIEND), 1, null)), notKnownPlace.state.value!!.followedTags[cond.uri])
+            assertEquals(
+                "Anna",
+                notKnownPlace.state.value!!
+                    .people[FRIEND]
+                    ?.name,
+            )
+
+            // Unreachable (5xx / network failure) also falls back to direct homeserver scan.
+            nexus.postTagsNotKnown = false
+            nexus.postTagsDown = true
+            val downPlace = makePlace()
+            downPlace.open(listOf(NODE), known = emptySet(), viewer = ME)
+            runCurrent()
+            assertEquals(2, directCalls)
+            assertEquals(listOf(ViewTag("still-there", listOf(FRIEND), 1, null)), downPlace.state.value!!.followedTags[cond.uri])
+        }
+
+    @Test
+    fun empty200PostTagsFromNexusDoesNotTriggerFollowedHomeserverScan() =
+        runTest {
+            val cond = post(OTHER, "0034GTJ9NFM00", TypedContent.Condition("amenity=bench", ConditionIs.Broken, null, 99_000))
+            nexus.posts[NODE] = listOf(listed(cond))
+            reader.versions[listed(cond).versionUri] = cond
+            var directCalls = 0
+            val place =
+                PlaceTypedPosts(
+                    nexus,
+                    reader = { reader },
+                    enabled = { true },
+                    scope = backgroundScope,
+                    followedConfirmations = { _, _ ->
+                        directCalls++
+                        SourceAnswer.Answered(FollowedConfirmations(emptyMap(), emptyMap()), "homeservers")
+                    },
+                )
+
+            place.open(listOf(NODE), known = emptySet(), viewer = ME)
+            runCurrent()
+
+            assertEquals(0, directCalls, "200 empty answer from Nexus means nobody confirmed yet, not missing route")
+            assertEquals(emptyMap(), place.state.value!!.followedTags)
+        }
+
+    @Test
+    fun addingConfirmUrisKeepsLoadedPostsAndAsksNamespacedOnce() =
+        runTest {
+            val nexusCond = post(OTHER, "0034GTJ9NFM00", TypedContent.Condition("amenity=bench", ConditionIs.Broken, null, 99_000))
+            val newConfirmUri = "pubky://$ME/pub/maps/v1/posts/0034GTJ9NFM99"
+            nexus.posts[NODE] = listOf(listed(nexusCond))
+            nexus.counts[NODE] = mapOf(TypedKind.Condition to 1)
+            reader.versions[listed(nexusCond).versionUri] = nexusCond
+            nexus.postTags[newConfirmUri] =
+                ResourceView(
+                    id = "r1",
+                    uri = newConfirmUri,
+                    tags = listOf(ViewTag("still-there", listOf(FRIEND), 1, null)),
+                    replies = 0,
+                    embeds = 0,
+                )
+            val place = place()
+
+            place.open(listOf(NODE), known = emptySet(), viewer = ME)
+            runCurrent()
+            val before = place.state.value!!
+            assertEquals(listOf(nexusCond), before.posts)
+
+            val observed = mutableListOf<NexusTypedState?>()
+            val collector =
+                backgroundScope.launch {
+                    place.state.collect { observed += it }
+                }
+            runCurrent()
+
+            place.open(listOf(NODE), known = setOf(newConfirmUri), confirmUris = setOf(newConfirmUri), viewer = ME)
+            runCurrent()
+            collector.cancel()
+
+            assertTrue(observed.all { it?.posts == listOf(nexusCond) }, "posts must never leave state when confirmUris grows")
+            assertEquals(1, nexus.asked.count { it == "posts($NODE)" }, "namespaced must be asked only once")
+            assertEquals(listOf(ViewTag("still-there", listOf(FRIEND), 1, null)), place.state.value!!.postTags[newConfirmUri])
+        }
+
+    @Test
+    fun httpTypedNexusPostTagsDistinguishesNotKnownEmpty200AndUnreachable() =
+        runTest {
+            val condUri = "pubky://$FRIEND/pub/maps/v1/posts/0034GTJ9NFM00"
+            val missingRoute =
+                HttpClient(MockEngine) {
+                    engine { addHandler { respond("not found", HttpStatusCode.NotFound) } }
+                }
+            val missing = HttpTypedNexus(missingRoute) { listOf("https://nexus.example") }
+            assertEquals(PostTagsAnswer.NotKnown, missing.postTags(listOf(condUri), ME))
+
+            val methodNotAllowed =
+                HttpClient(MockEngine) {
+                    engine { addHandler { respond("method not allowed", HttpStatusCode.MethodNotAllowed) } }
+                }
+            assertEquals(
+                PostTagsAnswer.NotKnown,
+                HttpTypedNexus(methodNotAllowed) { listOf("https://nexus.example") }.postTags(listOf(condUri), ME),
+            )
+
+            val serverError =
+                HttpClient(MockEngine) {
+                    engine { addHandler { respond("boom", HttpStatusCode.InternalServerError) } }
+                }
+            assertEquals(
+                PostTagsAnswer.Unreachable,
+                HttpTypedNexus(serverError) { listOf("https://nexus.example") }.postTags(listOf(condUri), ME),
+            )
+
+            // 404 on first server falls back to second server that answers 200 [].
+            val fallbackClient =
+                HttpClient(MockEngine) {
+                    engine {
+                        addHandler { request ->
+                            if (request.url.host == "old.example") {
+                                respond("not found", HttpStatusCode.NotFound)
+                            } else {
+                                respond("[]", HttpStatusCode.OK)
+                            }
+                        }
+                    }
+                }
+            val fallbackResult =
+                HttpTypedNexus(
+                    fallbackClient,
+                ) { listOf("https://old.example", "https://new.example") }.postTags(listOf(condUri), ME)
+            assertEquals(PostTagsAnswer.Answered(emptyList()), fallbackResult)
+
+            val validJson =
+                """
+                [{"details":{"id":"r1","uri":"$condUri","author":"$FRIEND","indexed_at":1,"kind":"post","content":"{}"},
+                  "counts":{"tags":1,"unique_tags":1,"replies":0,"reposts":0},
+                  "tags":[{"label":"still-there","taggers":["$FRIEND"],"taggers_count":2,"relationship":{"tagged":false}}]}]
+                """.trimIndent()
+            val okClient =
+                HttpClient(MockEngine) {
+                    engine { addHandler { respond(validJson, HttpStatusCode.OK) } }
+                }
+            val ok = HttpTypedNexus(okClient) { listOf("https://nexus.example") }
+            val parsed = ok.postTags(listOf(condUri), ME) as PostTagsAnswer.Answered
+            assertEquals(
+                2,
+                parsed.views
+                    .single()
+                    .tags
+                    .single()
+                    .count,
+            )
+            assertEquals(
+                "still-there",
+                parsed.views
+                    .single()
+                    .tags
+                    .single()
+                    .label,
+            )
+        }
 }

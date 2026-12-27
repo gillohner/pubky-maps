@@ -21,6 +21,7 @@ internal val Service.title: String
             Service.Mangrove -> "Mangrove reviews"
             Service.Nexus -> "Tags and posts"
             Service.Overpass -> "Place details and map layers"
+            Service.ChargerStatus -> "Live charger status"
             Service.Valhalla -> "Routes"
             Service.PublicTransport -> "Transit routes"
             Service.OsmApi -> "Map notes"
@@ -88,6 +89,12 @@ internal val Service.description: String
                 "Overpass servers: opening hours, phone numbers and websites of the places in your offline maps, " +
                     "and the wheelchair access, vegan places and trail conditions in view while those layers are on. " +
                     "They learn which areas you keep, and which part of the map you look at while a layer is on."
+            }
+
+            Service.ChargerStatus -> {
+                "NDW open-data servers: live EV charger availability in the Netherlands. Downloads the whole national " +
+                    "file (~4.3 MB) at most every few minutes so the server never learns which part of the map you look at. " +
+                    "Off in Offline mode."
             }
 
             Service.Valhalla -> {

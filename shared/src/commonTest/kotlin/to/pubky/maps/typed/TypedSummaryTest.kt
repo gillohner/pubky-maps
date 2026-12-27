@@ -1,6 +1,9 @@
 package to.pubky.maps.typed
 
+import to.pubky.maps.place.PlacePerson
+import to.pubky.maps.place.ViewTag
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.OwnPostTag
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedKind
 import kotlin.test.Test
@@ -120,5 +123,123 @@ class TypedSummaryTest {
         val summary = summarize(emptyList(), now)
         assertTrue(summary.isEmpty)
         assertNull(summary.paid)
+    }
+
+    @Test
+    fun conditionConfirmationsMergeNexusFollowsAndOwnPuttingFollowsFirst() {
+        val cond = post(OTHER, "0034GTJ9NFM00", TypedContent.Condition("amenity=drinking_water", ConditionIs.Dry, null, 20_000), at = 5_000)
+        val stranger = "aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeeeff"
+        val summary =
+            summarize(
+                posts = listOf(cond),
+                now = now,
+                confirmationsByPost =
+                    mapOf(
+                        cond.uri to
+                            listOf(
+                                ViewTag("still-there", listOf(stranger, FRIEND), count = 4, tagUri = null),
+                                ViewTag("gone", listOf(stranger), count = 1, tagUri = null),
+                            ),
+                    ),
+                ownPostTags = listOf(OwnPostTag(cond.uri, "still-there", pending = true)),
+                ownKnown = true,
+                follows = setOf(FRIEND),
+                viewer = ME,
+            )
+        val line = summary.conditions.single()
+        assertEquals(cond.uri, line.postUri)
+        assertEquals(5, line.confirmations.stillThereCount, "viewer added optimistically on top of Nexus count")
+        assertTrue(line.confirmations.mineStillThere)
+        assertTrue(line.confirmations.pending)
+        assertEquals(listOf(ME, FRIEND, stranger), line.confirmations.stillThereTaggers, "viewer then followed then strangers")
+        assertEquals(1, line.confirmations.goneCount)
+        assertFalse(line.confirmations.mineGone)
+
+        val people =
+            mapOf(
+                FRIEND to PlacePerson(FRIEND, "Anna", avatarUrl = null, followed = true),
+                stranger to PlacePerson(stranger, "Bob", avatarUrl = null, followed = false),
+            )
+        assertEquals(
+            "Still there: You, Anna (you follow) and 3 others",
+            formatConfirmationsPeopleLine(
+                "Still there",
+                line.confirmations.stillThereCount,
+                line.confirmations.stillThereTaggers,
+                line.confirmations.mineStillThere,
+                people,
+                setOf(FRIEND),
+                ME,
+            ) { id, p -> p?.name ?: id },
+        )
+    }
+
+    @Test
+    fun conditionConfirmationsRemoveViewerWhenUnconfirmedLocallyBeforeNexusCatchesUp() {
+        val cond = post(OTHER, "0034GTJ9NFM00", TypedContent.Condition("amenity=bench", ConditionIs.Broken, null, 20_000), at = 5_000)
+        val summary =
+            summarize(
+                posts = listOf(cond),
+                now = now,
+                confirmationsByPost =
+                    mapOf(
+                        cond.uri to
+                            listOf(
+                                ViewTag("still-there", listOf(ME, FRIEND), count = 2, tagUri = "pubky://$ME/pub/social/v1/tags/x.json"),
+                            ),
+                    ),
+                ownPostTags = emptyList(),
+                ownKnown = true,
+                follows = setOf(FRIEND),
+                viewer = ME,
+            )
+        val conf = summary.conditions.single().confirmations
+        assertFalse(conf.mineStillThere)
+        assertEquals(1, conf.stillThereCount)
+        assertEquals(listOf(FRIEND), conf.stillThereTaggers)
+    }
+
+    @Test
+    fun viewerInFollowedTaggersWithoutNexusDoesNotDoubleCount() {
+        val cond = post(OTHER, "0034GTJ9NFM00", TypedContent.Condition("amenity=bench", ConditionIs.Broken, null, 20_000), at = 5_000)
+        val summary =
+            summarize(
+                posts = listOf(cond),
+                now = now,
+                followedByPost = mapOf(cond.uri to listOf(ViewTag("still-there", listOf(ME), count = 1, tagUri = null))),
+                ownPostTags = listOf(OwnPostTag(cond.uri, "still-there", pending = false)),
+                ownKnown = true,
+                follows = setOf(ME),
+                viewer = ME,
+            )
+        val conf = summary.conditions.single().confirmations
+        assertEquals(1, conf.stillThereCount)
+        assertEquals(listOf(ME), conf.stillThereTaggers)
+    }
+
+    @Test
+    fun removedPostTagsUnhighlightNexusConfirmationEvenBeforeAccountKnown() {
+        val cond = post(OTHER, "0034GTJ9NFM00", TypedContent.Condition("amenity=bench", ConditionIs.Broken, null, 20_000), at = 5_000)
+        val summary =
+            summarize(
+                posts = listOf(cond),
+                now = now,
+                confirmationsByPost =
+                    mapOf(
+                        cond.uri to
+                            listOf(
+                                ViewTag("still-there", listOf(ME, FRIEND), count = 2, tagUri = "pubky://$ME/pub/social/v1/tags/x.json"),
+                            ),
+                    ),
+                ownPostTags = null,
+                ownKnown = false,
+                removedPostTags = setOf(cond.uri to "still-there"),
+                follows = setOf(FRIEND),
+                viewer = ME,
+            )
+        val conf = summary.conditions.single().confirmations
+        assertFalse(conf.mineStillThere)
+        assertEquals(1, conf.stillThereCount)
+        assertEquals(listOf(FRIEND), conf.stillThereTaggers)
     }
 }

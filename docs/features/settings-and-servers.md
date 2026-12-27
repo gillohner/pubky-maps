@@ -81,6 +81,7 @@ Every service has an ordered list of servers:
 - Mangrove reviews
 - Nexus
 - Place details and map layers (Overpass)
+- Live charger status (NDW Netherlands)
 - Valhalla
 - Transit routes (Transitous / MOTIS)
 - OpenStreetMap API

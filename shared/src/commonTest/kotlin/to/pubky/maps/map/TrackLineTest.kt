@@ -9,6 +9,9 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -408,5 +411,23 @@ class TrackLineTest {
         assertFalse(showsTrackCard(placeOpen = true, searchOpen = false, mapTaken = false))
         assertFalse(showsTrackCard(placeOpen = false, searchOpen = true, mapTaken = false))
         assertFalse(showsTrackCard(placeOpen = false, searchOpen = false, mapTaken = true))
+    }
+
+    @Test
+    fun trackMarkAtSaverAndWaypointOfRejectCorruptValues() {
+        val valid = TrackMarkAt(openedAt = 42L, fraction = 0.5)
+        val saved = with(TrackMarkAtSaver) { SaverScope { true }.save(valid) }!!
+        assertEquals(valid, TrackMarkAtSaver.restore(saved))
+
+        assertNull(TrackMarkAtSaver.restore(doubleArrayOf(42.0)))
+        assertNull(TrackMarkAtSaver.restore(doubleArrayOf(Double.NaN, 0.5)))
+        assertNull(TrackMarkAtSaver.restore(doubleArrayOf(42.0, Double.NaN)))
+        assertNull(TrackMarkAtSaver.restore(doubleArrayOf(42.0, -0.1)))
+        assertNull(TrackMarkAtSaver.restore(doubleArrayOf(42.0, 1.1)))
+
+        val waypoints = listOf(Waypoint("Uto Kulm", GeoPoint(47.35, 8.49)))
+        assertNull(waypointOf(JsonObject(mapOf("i" to JsonObject(emptyMap()))), waypoints))
+        assertNull(waypointOf(JsonObject(mapOf("i" to JsonNull)), waypoints))
+        assertNull(waypointOf(JsonObject(mapOf("i" to JsonPrimitive("0"))), waypoints))
     }
 }

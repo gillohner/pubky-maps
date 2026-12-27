@@ -83,16 +83,13 @@ import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.fuelSummaryText
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.ChargerPlug
+import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.OpeningLine
 import to.pubky.maps.place.OpeningSchedule
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.chargerPlugLabel
-import to.pubky.maps.place.isChargingStation
-import to.pubky.maps.place.isFuelStation
-import to.pubky.maps.place.isMotorhomePlace
 import to.pubky.maps.place.openingLine
-import to.pubky.maps.place.placeDetailsSummaryText
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
@@ -141,6 +138,8 @@ data class SearchActions(
     val onChargerPlugChange: (String?) -> Unit = {},
     /** The user picked or cleared an EV charger minimum kW filter. */
     val onMinPowerKwChange: (Int?) -> Unit = {},
+    /** The user toggled the "Available now" EV charger filter chip. */
+    val onAvailableOnlyChange: (Boolean) -> Unit = {},
     /** The user tapped the line to show stations omitted for lacking plug or kW data. */
     val onShowUnknownChargers: () -> Unit = {},
     /** The user toggled sorting fuel stations by cheapest price. */
@@ -344,18 +343,31 @@ fun SearchList(
                     ) { actions.onSelect(result) }
                 }
             }
-            if (state.listed.isNotEmpty() && state.unknownChargerCount > 0) {
+            val showUnknownLine = showsUnknownChargersLine(state)
+            if (state.listed.isNotEmpty() && showUnknownLine) {
                 item(key = UNKNOWN_CHARGERS_KEY) {
-                    UnknownChargersLine(state.unknownChargerCount, actions.onShowUnknownChargers, Modifier.rowMotion(this))
+                    UnknownChargersLine(
+                        count = state.unknownChargerCount,
+                        availableOnly = state.filters.availableOnly,
+                        missingPlugPower = state.unknownHasMissingPlugPower,
+                        onClick = actions.onShowUnknownChargers,
+                        modifier = Modifier.rowMotion(this),
+                    )
                 }
             }
             // After the results: what is missing is said once, under what was found.
             statusLine(state, reach)?.let { line ->
                 item(key = STATUS_KEY) { StatusLine(line, offline = state.linesOffline, Modifier.rowMotion(this)) }
             }
-            if (state.listed.isEmpty() && state.unknownChargerCount > 0) {
+            if (state.listed.isEmpty() && showUnknownLine) {
                 item(key = UNKNOWN_CHARGERS_KEY) {
-                    UnknownChargersLine(state.unknownChargerCount, actions.onShowUnknownChargers, Modifier.rowMotion(this))
+                    UnknownChargersLine(
+                        count = state.unknownChargerCount,
+                        availableOnly = state.filters.availableOnly,
+                        missingPlugPower = state.unknownHasMissingPlugPower,
+                        onClick = actions.onShowUnknownChargers,
+                        modifier = Modifier.rowMotion(this),
+                    )
                 }
             }
             // The list may cover the map and its credits: the results' sources are named under them.
@@ -369,6 +381,9 @@ private fun Modifier.rowMotion(scope: LazyItemScope): Modifier =
     with(scope) {
         this@rowMotion.animateItem(fadeInSpec = Motion.effects(), placementSpec = Motion.spatialFast(), fadeOutSpec = Motion.effects())
     }
+
+private fun showsUnknownChargersLine(state: SearchState): Boolean =
+    state.unknownChargerCount > 0 && !(state.filters.availableOnly && state.chargerStatusFailed)
 
 /** Grey rows hold the results' place while a search runs with nothing listed yet. */
 internal fun showsSkeleton(state: SearchState): Boolean = state.searching && state.listed.isEmpty()
@@ -401,7 +416,7 @@ internal fun firstRowKey(
             "skeleton:0"
         }
 
-        state.unknownChargerCount > 0 -> {
+        showsUnknownChargersLine(state) -> {
             UNKNOWN_CHARGERS_KEY
         }
 
@@ -456,6 +471,7 @@ internal const val MIN_POWER_FILTER = "Min kW"
 internal const val ANY_POWER = "Any power"
 internal const val CHEAPEST_FILTER = "Cheapest"
 internal const val FUEL_GRADE_FILTER = "Fuel"
+internal const val AVAILABLE_NOW_FILTER = "Available now"
 
 /**
  * The filter chips over the results, in one horizontal row: scope ("This area", "Everywhere"),
@@ -501,6 +517,17 @@ private fun FilterChips(
                         leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
                     )
                 }
+            }
+        }
+        if (state.offersAvailableChargerFilter) {
+            item(key = "charger:available") {
+                val picked = state.filters.availableOnly
+                FilterChip(
+                    selected = picked,
+                    onClick = { actions.onAvailableOnlyChange(!picked) },
+                    label = { Text(AVAILABLE_NOW_FILTER) },
+                    leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
+                )
             }
         }
         if (state.offersChargerFilter) {
@@ -732,14 +759,11 @@ internal fun statusLine(
             !state.searching &&
             state.resultsAreCurrent &&
             state.listed.isEmpty() &&
+            !(state.filters.availableOnly && state.chargerStatusFailed) &&
             (state.overpass == SourceState.Answered || state.offlineMaps == SourceState.Answered)
     return when {
         emptyChargerFilter -> {
-            if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
-                "No matching charging stations in this area"
-            } else {
-                "No charging stations match your plug or power filter"
-            }
+            emptyChargerFilterMessage(state)
         }
 
         state.offline && state.offlineMaps == SourceState.Answered -> {
@@ -784,17 +808,17 @@ internal fun statusLine(
             "Fuel prices are not answering"
         }
 
+        state.chargerStatusFailed -> {
+            "Live charger status is not answering"
+        }
+
         !state.searching &&
             state.resultsAreCurrent &&
             state.listed.isEmpty() &&
             (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered || state.overpass == SourceState.Answered) -> {
             // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
             if (state.filters.hasChargerFilter) {
-                if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
-                    "No matching charging stations in this area"
-                } else {
-                    "No charging stations match your plug or power filter"
-                }
+                emptyChargerFilterMessage(state)
             } else if (state.categoryOnMap != null) {
                 "Nothing to list for “$text”: the map marks any in view"
             } else if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
@@ -807,6 +831,17 @@ internal fun statusLine(
         else -> {
             null
         }
+    }
+}
+
+private fun emptyChargerFilterMessage(state: SearchState): String {
+    val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown
+    return if (state.filters.availableOnly) {
+        if (inArea) "No available charging stations in this area" else "No available charging stations match your filter"
+    } else if (inArea) {
+        "No matching charging stations in this area"
+    } else {
+        "No charging stations match your plug or power filter"
     }
 }
 
@@ -916,9 +951,17 @@ private fun StatusLine(
 @Composable
 private fun UnknownChargersLine(
     count: Int,
+    availableOnly: Boolean,
+    missingPlugPower: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val label =
+        when {
+            !availableOnly -> "$count more without plug or power data"
+            missingPlugPower -> "$count more without live status or plug data"
+            else -> "$count more without live status"
+        }
     Box(
         modifier =
             modifier
@@ -929,7 +972,7 @@ private fun UnknownChargersLine(
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
-            text = "$count more without plug or power data",
+            text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -1074,18 +1117,11 @@ private fun ResultRow(
             result.isFuelStation,
             result.isMotorhomePlace,
             result.osmDetails,
+            result.chargerStatus,
             includeMissingPlug,
             fuelSummary == null,
         ) {
-            placeDetailsSummaryText(
-                place.title,
-                result.isChargingStation,
-                result.isFuelStation,
-                result.isMotorhomePlace,
-                result.osmDetails,
-                includeMissingPlug,
-                includeFuels = fuelSummary == null,
-            )
+            result.rowDetailsSummary(includeMissingPlug, includeFuels = fuelSummary == null)
         }
     ListRow(
         icon = result.kind.icon,
@@ -1094,26 +1130,57 @@ private fun ResultRow(
         container = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         end = if (result.onPubky) ({ PubkyMark() }) else null,
     ) {
-        if (facts.isNotEmpty() || opening != null) FactsLine(facts, opening)
+        if (facts.isNotEmpty() || opening != null || result.chargerStatus != null) {
+            FactsLine(
+                facts = facts,
+                opening = opening,
+                chargerStatus = result.chargerStatus,
+                point = place.point,
+                now = now,
+            )
+        }
         fuelSummary?.let { RowLine(it) }
         detailSummary?.let { RowLine(it) }
         resultAddress(result)?.let { RowLine(it) }
     }
 }
 
-/** "Café · 790 m · Open · Closes 18:00": the facts, then the hours in green when open and red when closed. */
+/** "Café · 790 m · Open · Closes 18:00": the facts, then the hours and/or live charger status in green/red. */
 @Composable
 private fun FactsLine(
     facts: String,
     opening: OpeningLine?,
+    chargerStatus: LiveChargerStatus? = null,
+    point: GeoPoint? = null,
+    now: PlaceClock? = null,
 ) {
     val hoursColor = if (opening?.open == true) successColor else MaterialTheme.colorScheme.error
+    val statusColor = if (chargerStatus?.hasAvailable == true) successColor else MaterialTheme.colorScheme.error
+    val nowMillis = now?.now?.toEpochMilliseconds()
+    val isOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
+    val checkTime =
+        if (chargerStatus != null && now != null) {
+            chargerStatus.rowCheckTimeText(point, nowMillis, now.phoneZone)
+        } else {
+            null
+        }
     val text =
         buildAnnotatedString {
             append(facts)
             if (opening != null) {
                 if (facts.isNotEmpty()) append(" · ")
                 withStyle(SpanStyle(color = hoursColor)) { append(opening.text) }
+            }
+            if (chargerStatus != null) {
+                if (facts.isNotEmpty() || opening != null) append(" · ")
+                withStyle(SpanStyle(color = statusColor)) { append(chargerStatus.availabilitySummaryText()) }
+                if (isOld) {
+                    append(" · ")
+                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
+                } else if (checkTime != null) {
+                    append(" · ")
+                    append(checkTime)
+                }
             }
         }
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1325,7 +1392,8 @@ private fun RecentRow(
  * Whether [rows] need the clock: a row with opening hours says open or closed by it, an event's says
  * when it is ([eventTimeText]). The routes tick it once a minute only then.
  */
-fun rowsTellTime(rows: List<SearchResult>): Boolean = rows.any { it.openingHours != null || it.event != null || it.fuelPrices != null }
+fun rowsTellTime(rows: List<SearchResult>): Boolean =
+    rows.any { it.openingHours != null || it.event != null || it.fuelPrices != null || it.chargerStatus != null }
 
 /**
  * "Museum · 1.2 km": a result's kind and how far it is ([distance], null when the user's place is

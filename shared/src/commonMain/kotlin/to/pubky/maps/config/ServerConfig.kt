@@ -155,6 +155,12 @@ enum class Service(
     Mangrove("mangrove"),
     Nexus("nexus"),
     Overpass("overpass"),
+
+    /**
+     * Live EV charger availability feeds (Netherlands NDW GeoJSON first): fetched as a whole
+     * country file and matched locally so no phone position leaves the device.
+     */
+    ChargerStatus("charger_status"),
     Valhalla("valhalla"),
 
     /** Public transport routing servers (MOTIS 2 / Transitous), worldwide. */
@@ -255,6 +261,9 @@ data class ServerLists(
 
     /** The credits of the search servers (Photon's data is OpenStreetMap's), each once. */
     fun searchAttribution(): List<AttributionLink> = get(Service.Photon).flatMap { it.attribution }.distinct()
+
+    /** The credits of the live EV charger status feeds, each once. */
+    fun chargerStatusAttribution(): List<AttributionLink> = get(Service.ChargerStatus).flatMap { it.attribution }.distinct()
 }
 
 /** Update feed addresses per channel, in the order the updater tries them. */

@@ -182,6 +182,16 @@ sealed interface WriteOp {
         val label: String,
     ) : WriteOp
 
+    /** Adds or removes a `still-there` / `gone` social tag on a typed condition post [postUri]. */
+    @Serializable
+    @SerialName("post_tag")
+    data class PostTag(
+        override val place: String,
+        val postUri: String,
+        val label: String,
+        val remove: Boolean = false,
+    ) : WriteOp
+
     /** A post built when the user wrote it ([path], [uri], [json] from the core's builder). */
     @Serializable
     @SerialName("post")
@@ -418,7 +428,7 @@ data class BookmarkActionTarget(
 )
 
 /** What the user wanted to do when the app asked them to sign in first. */
-enum class WriteIntent { Save, Tag, Post, Photo, AddToList, TypedPost, AddLink }
+enum class WriteIntent { Save, Tag, ConfirmCondition, Post, Photo, AddToList, TypedPost, AddLink }
 
 /** A write that waits for the user to sign in. */
 data class SignInFirst(
@@ -426,6 +436,9 @@ data class SignInFirst(
     val intent: WriteIntent,
     /** Set when the user tapped an existing tag chip while signed out, so it is applied right after sign-in. */
     val tagLabel: String? = null,
+    /** Set when the user tapped Still there / Gone on a condition while signed out. */
+    val confirmPostUri: String? = null,
+    val confirmLabel: String? = null,
 )
 
 /** A photo ready to post: re-encoded on the phone, so it carries no metadata except, when [keptLocation], its GPS spot. */

@@ -771,4 +771,113 @@ class FollowedPlacesTest {
             )
             assertTrue(afterEnded.value.posts.isEmpty())
         }
+
+    @Test
+    fun confirmationsOfAggregatesPostTagsFromFollowedUsers() =
+        runTest {
+            val condUri = "pubky://w36y3s9xx5s37y6xn3hkam6pz66wui8cwek6swg3x13c6bc1nu8y/pub/maps/v1/posts/0034GTJ9NFM00"
+            val reader =
+                FakeReader(
+                    followsList = listOf("alice", "bob"),
+                    users =
+                        mutableMapOf(
+                            "alice" to
+                                FollowedUserScan(
+                                    user = "alice",
+                                    name = "Alice",
+                                    tags = emptyList(),
+                                    posts = emptyList(),
+                                    postTags = listOf(FollowedTagItem(condUri, "still-there", 1_000L)),
+                                ),
+                            "bob" to
+                                FollowedUserScan(
+                                    user = "bob",
+                                    name = "Bob",
+                                    tags = emptyList(),
+                                    posts = emptyList(),
+                                    postTags = listOf(FollowedTagItem(condUri, "gone", 2_000L)),
+                                ),
+                        ),
+                )
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    offlineMode = { false },
+                )
+            val answer = assertIs<SourceAnswer.Answered<FollowedConfirmations>>(index.confirmationsOf(setOf(condUri), "me"))
+            val viewTags = answer.value.byPost[condUri].orEmpty()
+            assertEquals(setOf("still-there", "gone"), viewTags.map { it.label }.toSet())
+            assertEquals("Alice", answer.value.people["alice"]?.name)
+            assertEquals("Bob", answer.value.people["bob"]?.name)
+        }
+
+    @Test
+    fun confirmationsOfPreservesPostTagsAcrossPagedScans() =
+        runTest {
+            val condA = "pubky://w36y3s9xx5s37y6xn3hkam6pz66wui8cwek6swg3x13c6bc1nu8y/pub/maps/v1/posts/0034GTJ9NFM01"
+            val condB = "pubky://w36y3s9xx5s37y6xn3hkam6pz66wui8cwek6swg3x13c6bc1nu8y/pub/maps/v1/posts/0034GTJ9NFM02"
+            val clock = TestClock()
+            var page = 1
+            val reader =
+                object : FollowedPlaceReader {
+                    override suspend fun follows() = listOf("alice")
+
+                    override suspend fun scanUser(
+                        user: String,
+                        maxTags: Int,
+                        tagsCursor: String?,
+                        maxPosts: Int,
+                        budgetMs: Int,
+                    ) = if (page == 1) {
+                        FollowedUserScan(
+                            user = user,
+                            name = "Alice",
+                            tags = emptyList(),
+                            posts = emptyList(),
+                            tagsNextCursor = "c1",
+                            tagsComplete = false,
+                            postTags = listOf(FollowedTagItem(condA, "still-there", 1_000L)),
+                        )
+                    } else {
+                        FollowedUserScan(
+                            user = user,
+                            name = "Alice",
+                            tags = emptyList(),
+                            posts = emptyList(),
+                            tagsNextCursor = "c2",
+                            tagsComplete = false,
+                            postTags = listOf(FollowedTagItem(condB, "gone", 2_000L)),
+                        )
+                    }
+
+                    override fun normalizeUri(uri: String) = uri
+                }
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    clock = clock,
+                    io = StandardTestDispatcher(testScheduler),
+                    limits = FollowedScanLimits(staleAfter = 10.minutes),
+                    offlineMode = { false },
+                )
+            index.confirmationsOf(setOf(condA), "me")
+            page = 2
+            clock.ms += 11.minutes.inWholeMilliseconds
+            val merged = assertIs<SourceAnswer.Answered<FollowedConfirmations>>(index.confirmationsOf(setOf(condA, condB), "me"))
+            assertEquals(
+                "still-there",
+                merged.value.byPost[condA]
+                    ?.singleOrNull()
+                    ?.label,
+            )
+            assertEquals(
+                "gone",
+                merged.value.byPost[condB]
+                    ?.singleOrNull()
+                    ?.label,
+            )
+        }
 }

@@ -80,10 +80,13 @@ class MemoryTypedIndexStore : TypedIndexStore {
     }
 }
 
-/** A [TypedNexus] that answers from [posts] by parent and [counts] by link, or not at all ([down]). */
+/** A [TypedNexus] that answers from [posts] by parent, [counts] by link, and [postTags] by URI, or not at all ([down]). */
 class FakeTypedNexus : TypedNexus {
     val posts = mutableMapOf<String, List<NexusTypedPost>>()
     val counts = mutableMapOf<String, TypedCounts>()
+    val postTags = mutableMapOf<String, to.pubky.maps.place.ResourceView>()
+    var postTagsDown = false
+    var postTagsNotKnown = false
     var down = false
     val asked = mutableListOf<String>()
 
@@ -98,6 +101,18 @@ class FakeTypedNexus : TypedNexus {
     override suspend fun counts(uri: String): SourceAnswer<TypedCounts> {
         asked += "counts($uri)"
         return if (down) SourceAnswer.Unreachable else SourceAnswer.Answered(counts[uri].orEmpty(), "nexus")
+    }
+
+    override suspend fun postTags(
+        uris: List<String>,
+        viewer: String?,
+    ): PostTagsAnswer {
+        asked += "postTags(${uris.joinToString(",")})"
+        return when {
+            down || postTagsDown -> PostTagsAnswer.Unreachable
+            postTagsNotKnown -> PostTagsAnswer.NotKnown
+            else -> PostTagsAnswer.Answered(uris.mapNotNull { postTags[it] })
+        }
     }
 }
 

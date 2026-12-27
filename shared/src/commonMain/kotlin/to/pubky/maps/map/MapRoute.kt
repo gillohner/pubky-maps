@@ -141,6 +141,7 @@ import to.pubky.maps.place.ForagingForestLayerState
 import to.pubky.maps.place.ForagingLayerState
 import to.pubky.maps.place.ForestSummary
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.MotorhomeLayerState
 import to.pubky.maps.place.MotorhomePlace
 import to.pubky.maps.place.OpenInApps
@@ -265,11 +266,25 @@ internal fun searchCredits(
 ): List<AttributionLink> {
     val hasOverture = state.listed.any { it.place.source == PlaceSource.Overture }
     val hasOfflineOnly = state.offlineMaps == SourceState.Answered && state.photon != SourceState.Answered
-    if (!hasOfflineOnly && !hasOverture) return servers.searchAttribution()
+    val chargerStatuses = state.listed.mapNotNull { it.chargerStatus }
+    val chargerCredits =
+        if (chargerStatuses.isNotEmpty()) {
+            servers
+                .chargerStatusAttribution()
+                .ifEmpty {
+                    chargerStatuses
+                        .map { AttributionLink(label = it.sourceName, url = it.sourceUrl, chipLabel = it.sourceName) }
+                        .distinct()
+                }
+        } else {
+            emptyList()
+        }
+    if (!hasOfflineOnly && !hasOverture && chargerCredits.isEmpty()) return servers.searchAttribution()
     return buildList {
         if (state.photon == SourceState.Answered) addAll(servers.searchAttribution())
         if (hasOfflineOnly) addAll(servers.mapAttribution())
         if (hasOverture) addAll(ServerDefaults.overtureAttribution)
+        addAll(chargerCredits)
     }.distinct()
 }
 
@@ -975,6 +990,8 @@ private fun MapRouteSessionAndOverlays(
                             tapped = routeHostPlace
                         }
                     },
+                    initialChargerStatus = selected.chargerStatus,
+                    chargerStatusResolved = selected.chargerStatusResolved,
                 )
             }
 
@@ -1568,6 +1585,7 @@ private fun rememberMapSearch(
                 onTypeFilterChange = controller::setTypeFilter,
                 onChargerPlugChange = controller::setChargerPlug,
                 onMinPowerKwChange = controller::setMinPowerKw,
+                onAvailableOnlyChange = controller::setAvailableOnly,
                 onShowUnknownChargers = controller::showUnknownChargers,
                 onToggleCheapestFuel = controller::toggleCheapestFuel,
                 onFuelGradeChange = controller::setFuelGrade,
@@ -1660,6 +1678,8 @@ class ShownPlace(
     val initialStop: SheetStop,
     val onClose: () -> Unit,
     val provider: LinkProvider? = null,
+    val initialChargerStatus: LiveChargerStatus? = null,
+    val chargerStatusResolved: Boolean = false,
 )
 
 /**
@@ -1781,9 +1801,17 @@ fun rememberPlacePage(
             if (composer.pickingPlaceUri != currentPlaceUri) return@rememberLaunchers
             composer.onPhotoResult(result)
         }
-    LaunchedEffect(shown?.place) {
-        val place = shown?.place
-        if (place != null) places.pages.open(place) else places.pages.close()
+    LaunchedEffect(shown?.place, shown?.initialChargerStatus, shown?.chargerStatusResolved) {
+        val currentShown = shown
+        if (currentShown != null) {
+            places.pages.open(
+                place = currentShown.place,
+                initialChargerStatus = currentShown.initialChargerStatus,
+                chargerStatusResolved = currentShown.chargerStatusResolved,
+            )
+        } else {
+            places.pages.close()
+        }
     }
     val pageState by places.pages.state.collectAsStateWithLifecycle()
     val photoPoint = pageState?.takeIf { shown != null && it.place.uri == shown.place.uri }?.streetPhotoPoint
@@ -2160,20 +2188,61 @@ private fun rememberTypedPlace(
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
-    // Closed with the page or the switch; asked again only when the links asked change, not when the
-    // card adds links Nexus is not asked about.
-    DisposableEffect(typed) { onDispose { typed?.place?.close() } }
-    LaunchedEffect(typed, asked) {
-        typed?.index?.refresh()
-        typed?.place?.open(asked, known = index?.posts.orEmpty().mapTo(HashSet()) { it.uri })
-    }
-    if (typed == null) return null
     val viewer = own?.viewer
     val target = page.writeTarget(departures)
     val links = remember(linkList) { linkList.toSet() }
     val ownHere = own?.forPlace(links)?.typedPosts.orEmpty()
     val deleted = own?.deletedTypedPosts.orEmpty()
-    return remember(links, index?.posts, ownHere, deleted, nexus, viewer, nowMillis, target, grant) {
+    val conditionUris =
+        remember(index?.posts, ownHere, links, deleted) {
+            (
+                index
+                    ?.posts
+                    .orEmpty()
+                    .filter { it.content is to.pubky.maps.typed.TypedContent.Condition && normalize(it.parent) in links }
+                    .map { it.uri } +
+                    ownHere
+                        .filter { it.draft is to.pubky.maps.write.TypedDraft.Condition }
+                        .mapNotNull { it.uri }
+            ).filterNot { it in deleted }.toSet()
+        }
+    // Closed with the page or the switch; asked again only when the links, viewer, or condition URIs change.
+    DisposableEffect(typed) { onDispose { typed?.place?.close() } }
+    LaunchedEffect(typed, asked, conditionUris, viewer) {
+        typed?.index?.refresh()
+        typed?.place?.open(
+            asked,
+            known = index?.posts.orEmpty().mapTo(HashSet()) { it.uri },
+            confirmUris = conditionUris,
+            viewer = viewer,
+        )
+    }
+    if (typed == null) return null
+    val ownPostTags =
+        when {
+            own == null || viewer == null -> null
+            own.known || own.postTags.isNotEmpty() -> own.postTags
+            else -> null
+        }
+    val ownKnown = own?.known == true
+    val removedPostTags = own?.removedPostTags.orEmpty()
+    val follows = index?.follows.orEmpty()
+    return remember(
+        links,
+        index?.posts,
+        follows,
+        ownHere,
+        ownPostTags,
+        ownKnown,
+        removedPostTags,
+        deleted,
+        nexus,
+        viewer,
+        nowMillis,
+        target,
+        grant,
+        writes,
+    ) {
         typedPlaceUi(
             links = links,
             normalize = normalize,
@@ -2185,6 +2254,27 @@ private fun rememberTypedPlace(
             now = nowMillis,
             // Hidden at once through the outbox's deletes; the kept index forgets it once it is deleted.
             canDelete = grant != TypedPostsGrant.NotAllowed,
+            follows = follows,
+            ownPostTags = ownPostTags,
+            ownKnown = ownKnown,
+            removedPostTags = removedPostTags,
+            onConfirmCondition =
+                if (writes != null) {
+                    { postUri, label, currentMine ->
+                        if (writes.needsSignIn(WriteIntent.ConfirmCondition)) {
+                            writes.signInFirst(
+                                target,
+                                WriteIntent.ConfirmCondition,
+                                confirmPostUri = postUri,
+                                confirmLabel = label,
+                            )
+                        } else {
+                            writes.toggleConditionConfirmation(target, postUri, label, fallbackMine = currentMine)
+                        }
+                    }
+                } else {
+                    null
+                },
             onDelete = { uri -> writes?.deleteTypedPost(target, uri) },
         )
     }

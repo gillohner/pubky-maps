@@ -13,6 +13,7 @@ import to.pubky.maps.config.ServerChecker
 import to.pubky.maps.config.Service
 import to.pubky.maps.fuel.FuelPriceLookup
 import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.place.ChargerStatusLookup
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.geoUri
@@ -42,6 +43,7 @@ fun androidSearchServices(
     pinakesShapes: PinakesCardShapes,
     overpassFallback: ServerFallback = ServerFallback(backOffOnFailure = true),
     fuelPrices: FuelPriceLookup? = null,
+    chargerStatus: ChargerStatusLookup? = null,
 ): SearchServices {
     val recents =
         DataStoreRecentSearchStore(
@@ -93,6 +95,7 @@ fun androidSearchServices(
             defaultChargerPlug = { (settings.value ?: AppSettings()).vehicle.plugKey() },
             preferredFuel = { (settings.value ?: AppSettings()).vehicle.fuelKey() },
             fuelPrices = fuelPrices,
+            chargerStatus = chargerStatus,
         )
     // The start search's page covers the map and says itself when search is offline; closing it would
     // also mark search recovered in [health] while the map's own search still fails.
@@ -102,7 +105,16 @@ fun androidSearchServices(
         start = controller(health = null),
         checkPinakes = ServerChecker("Pinakes") { url -> checkPinakesServer(client, url) },
         pinakesShapes = pinakesShapes,
-        alongRoute = AlongRouteSearch(search, offline, hours, viewer, phoneLanguages, fuelPrices = fuelPrices),
+        alongRoute =
+            AlongRouteSearch(
+                search,
+                offline,
+                hours,
+                viewer,
+                phoneLanguages,
+                fuelPrices = fuelPrices,
+                chargerStatus = chargerStatus,
+            ),
         geocodeStop = { query, area ->
             val top = (search.photon(query, area) as? SourceAnswer.Answered)?.value?.firstOrNull()
             top?.let {

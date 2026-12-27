@@ -73,9 +73,15 @@ data class NewCollectionDraft(
 
     companion object {
         val Saver: Saver<NewCollectionDraft, Any> =
-            listSaver(
+            listSaver<NewCollectionDraft, Any?>(
                 save = { listOf(it.open, it.name, it.description) },
-                restore = { NewCollectionDraft(it[0] as Boolean, it[1] as String, it[2] as String) },
+                restore = {
+                    if (it.size != 3) return@listSaver null
+                    val open = it[0] as? Boolean ?: return@listSaver null
+                    val name = it[1] as? String ?: return@listSaver null
+                    val description = it[2] as? String ?: return@listSaver null
+                    NewCollectionDraft(open, name, description)
+                },
             )
     }
 }

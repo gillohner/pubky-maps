@@ -119,6 +119,8 @@ data class PlacePageState(
     val localCreatedOsmPlace: LocalCreatedOsmPlace? = null,
     /** Live or cached official fuel prices matched to this fuel station (FR, ES, IT, AT, PT, SI, HR). */
     val fuelPrices: FuelStationPrices? = null,
+    /** Live EV charger availability matched from a national feed (e.g. NDW Netherlands). */
+    val chargerStatus: LiveChargerStatus? = null,
 ) {
     /** Some part could not be loaded: the page shows saved data, or less. */
     val offline: Boolean get() = failed.isNotEmpty()
@@ -252,6 +254,7 @@ class PlacePageController(
     private val onLocalOsmEditCheck: ((OsmId, Map<String, String>?, KeptDetails?) -> Unit)? = null,
     private val localCreatedOsmPlaces: StateFlow<List<LocalCreatedOsmPlace>>? = null,
     private val fuelPrices: FuelPriceLookup? = null,
+    private val chargerStatus: ChargerStatusLookup? = null,
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
 
@@ -266,6 +269,7 @@ class PlacePageController(
     private var localCreatedJob: Job? = null
     private var fuelJob: Job? = null
     private var fuelLookupKey: String? = null
+    private var chargerResolvedForOpen: Boolean = false
 
     /** Per Nexus resource and stream (replies vs embeds): how many items it has and how many were loaded. */
     private val postPages = mutableMapOf<PostStream, PageProgress>()
@@ -296,12 +300,20 @@ class PlacePageController(
 
     /**
      * Opens the page of [place]; the same place again keeps what is loaded, its district and town
-     * too (a search result's, when the same place is then tapped on the map).
+     * too (a search result's, when the same place is then tapped on the map). When [chargerStatusResolved]
+     * or [initialChargerStatus] carries a 1-to-1 resolved search result, preserves it so unmatched
+     * neighbors never steal a nearby NDW station.
      */
-    fun open(place: PlaceRef) {
+    fun open(
+        place: PlaceRef,
+        initialChargerStatus: LiveChargerStatus? = null,
+        chargerStatusResolved: Boolean = false,
+    ) {
+        val resolvedStatus = initialChargerStatus != null || chargerStatusResolved
         val current = _state.value
         if (current != null && current.place.uri == place.uri) {
-            if (current.place != place) {
+            if (resolvedStatus) chargerResolvedForOpen = true
+            if (current.place != place || (resolvedStatus && current.chargerStatus != initialChargerStatus)) {
                 val locality = current.locality ?: current.place.locality
                 val lookUp = locality == null && localityJob?.isActive != true && needsLocality(place)
                 val matchCreated = localCreatedOsmPlaces?.value?.let { findMatchingCreatedPlace(place, it) }
@@ -315,6 +327,7 @@ class PlacePageController(
                         localityLoading = current.localityLoading || lookUp,
                         localCreatedOsmPlace = matchCreated,
                         localOsmEdit = matchEdit,
+                        chargerStatus = if (resolvedStatus) initialChargerStatus else current.chargerStatus,
                     )
                 if (lookUp) localityJob = scope.launch { loadLocality(place) }
             }
@@ -333,6 +346,7 @@ class PlacePageController(
         localCreatedJob = null
         fuelJob = null
         fuelLookupKey = null
+        chargerResolvedForOpen = resolvedStatus
         postPages.clear()
         beforeFollowed = null
         val initialCreated = localCreatedOsmPlaces?.value?.let { findMatchingCreatedPlace(place, it) }
@@ -343,6 +357,7 @@ class PlacePageController(
                 viewer = viewer(),
                 localOsmEdit = initialEditOsm?.let { localOsmEdits?.value?.get(it) },
                 localCreatedOsmPlace = initialCreated,
+                chargerStatus = initialChargerStatus,
             )
         if (localOsmEdits != null && (place.osm != null || localCreatedOsmPlaces != null)) {
             localEditsJob =
@@ -510,6 +525,9 @@ class PlacePageController(
             val kept = if (place.source == PlaceSource.Overture) keptDetailsOf(place) else null
             // Marked at once, so a dropped pin's page does not offer "Dropped pin" alone as its summary to a save.
             update(place) { it.copy(keptDetails = kept, loading = emptySet(), localityLoading = needsLocality(place)) }
+            if (place.source == PlaceSource.ChargerStatus) {
+                loadChargerStatus(place, card = null, keptFacts = null)
+            }
             loadLocality(place)
             return
         }
@@ -602,6 +620,7 @@ class PlacePageController(
                 launch { loadResolved(place, resolveLink, activeKept) }
             } else {
                 launch { loadGuides(place, card, keptFacts, checkedKept, clearIfEmpty = answer is SourceAnswer.Answered) }
+                launch { loadChargerStatus(place, card, keptFacts) }
             }
             launch { loadSocial(place, card, viewer) }
         }
@@ -641,7 +660,29 @@ class PlacePageController(
             onLocalOsmEditCheck?.invoke(osm, freshCardFacts, keptDetails.takeIf { !resolvedHasOsm })
         }
         maybeLoadFuelPrices(place)
-        loadGuides(place, card, keptFacts, checkedKept = true, clearIfEmpty = resolved is SourceAnswer.Answered)
+        coroutineScope {
+            launch { loadGuides(place, card, keptFacts, checkedKept = true, clearIfEmpty = resolved is SourceAnswer.Answered) }
+            launch { loadChargerStatus(place, card, keptFacts) }
+        }
+    }
+
+    private suspend fun loadChargerStatus(
+        place: PlaceRef,
+        card: PlaceCardInfo?,
+        keptFacts: Map<String, String>?,
+    ) {
+        if (chargerResolvedForOpen) return
+        val lookup = chargerStatus ?: return
+        val point = place.point ?: card?.point ?: return
+        val facts = card?.facts ?: keptFacts ?: place.facts
+        val isCharger =
+            place.source == PlaceSource.ChargerStatus ||
+                isChargingStation(category = place.category, osmCategory = card?.category, facts = facts)
+        if (!isCharger) return
+        val status = lookup.lookupForPlace(place.copy(point = point), facts) ?: return
+        if (!chargerResolvedForOpen) {
+            update(place) { it.copy(chargerStatus = status) }
+        }
     }
 
     private fun maybeLoadFuelPrices(place: PlaceRef) {
@@ -1065,7 +1106,7 @@ private fun mergeFollowedSocial(
     return base.copy(tags = byLabel.values.toList())
 }
 
-private fun mergePeople(
+internal fun mergePeople(
     existing: Map<String, PlacePerson>,
     incoming: Map<String, PlacePerson>,
 ): Map<String, PlacePerson> {

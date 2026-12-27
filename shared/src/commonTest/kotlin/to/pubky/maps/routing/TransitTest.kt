@@ -20,6 +20,7 @@ import to.pubky.maps.ui.MapColors
 import kotlin.math.pow
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -1241,5 +1242,139 @@ class TransitTest {
         val midnightArr = Instant.parse("2026-12-26T23:15:00Z") // 00:15 CET (Sun)
         assertEquals("Sun 00:15", formatTransitClock(midnightArr, zurich, reference = lateDep))
         assertEquals("23:40 → Sun 00:15", formatTransitHeaderTimes(lateDep, midnightArr, zurich, lateNow))
+    }
+
+    @Test
+    fun parseMotisAndSwissIgnoreMalformedNestedFieldsAndSkipBadItineraries() {
+        val planJson =
+            """
+            {
+              "itineraries": [
+                {"startTime": "2026-12-26T10:00:00Z", "endTime": "2026-12-26T10:20:00Z", "legs": null},
+                {"startTime": "2026-12-26T10:00:00Z", "endTime": "2026-12-26T10:20:00Z", "legs": {"bad": 1}},
+                {
+                  "startTime": "2026-12-26T11:00:00Z",
+                  "endTime": "2026-12-26T11:15:00Z",
+                  "legs": [
+                    {
+                      "mode": "TRAM",
+                      "routeShortName": "4",
+                      "from": {"name": "Bellevue", "lat": 47.367, "lon": 8.545},
+                      "to": {"name": "Stadelhofen", "lat": 47.366, "lon": 8.548},
+                      "duration": 900,
+                      "intermediateStops": null
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val plan = parseMotisPlan(planJson, "https://motis.test")
+        assertEquals(1, plan.itineraries.size)
+        assertEquals(
+            "4",
+            plan.itineraries
+                .single()
+                .legs
+                .single()
+                .badgeLabel,
+        )
+
+        assertEquals(emptyList(), parseSwissConnections("""{"connections":null}"""))
+        assertFailsWith<IllegalArgumentException> { parseSwissConnections("""{"connections":{"error":"bad"}}""") }
+        assertFailsWith<IllegalArgumentException> { parseMotisTrip("""{"legs":null}""", "t1", "https://motis.test") }
+        assertFailsWith<IllegalArgumentException> { parseMotisTrip("""{"legs":{"bad":1}}""", "t1", "https://motis.test") }
+        val swissJson =
+            """
+            {
+              "connections": [
+                {"from": {"departureTimestamp": 1700000000}, "to": {"arrivalTimestamp": 1700000600}, "sections": null},
+                {
+                  "from": {"departureTimestamp": 1700001000},
+                  "to": {"arrivalTimestamp": 1700001600},
+                  "sections": [
+                    {
+                      "journey": {"category": "S", "number": "2"},
+                      "departure": {"departureTimestamp": 1700001000},
+                      "arrival": {"arrivalTimestamp": 1700001600}
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val connections = parseSwissConnections(swissJson)
+        assertEquals(2, connections.size)
+        assertEquals(emptyList(), connections[0].sections)
+        assertEquals("S2", connections[1].sections.single().line)
+    }
+
+    @Test
+    fun fromStopToEndBoundsAcrossAntimeridianTakesShorterPacificArc() {
+        val westSide = GeoPoint(-17.80, 179.95)
+        val eastSide = GeoPoint(-17.75, -179.95)
+        val stops =
+            listOf(
+                TransitStopPoint("Origin", GeoPoint(-17.85, 179.90)),
+                TransitStopPoint("Mid", westSide),
+                TransitStopPoint("End", eastSide),
+            )
+        val shapeLeg =
+            TransitLeg(
+                mode = TransitLegMode.Ferry,
+                routeShortName = "F1",
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = "Suva",
+                agencyName = null,
+                from = stops[0],
+                to = stops[2],
+                durationSeconds = 3600L,
+                distanceMeters = null,
+                points = stops.mapNotNull { it.point },
+                intermediateStops = listOf(stops[1]),
+                realTime = false,
+                cancelled = false,
+            )
+        val shapeBounds = assertNotNull(fromStopToEndBounds(shapeLeg, stops, boardStopIndex = 1))
+        assertTrue(
+            shapeBounds.east - shapeBounds.west < 1.0,
+            "Expected Pacific arc < 1 deg wide, got west=${shapeBounds.west} east=${shapeBounds.east}",
+        )
+
+        val noShapeLeg = shapeLeg.copy(points = emptyList())
+        val noShapeBounds = assertNotNull(fromStopToEndBounds(noShapeLeg, stops, boardStopIndex = 1))
+        assertTrue(
+            noShapeBounds.east - noShapeBounds.west < 1.0,
+            "Expected stop-only Pacific arc < 1 deg wide, got west=${noShapeBounds.west} east=${noShapeBounds.east}",
+        )
+
+        // Denser polyline crossing ±180° where Mid sits slightly west of its closest polyline vertex.
+        val denseMid = GeoPoint(-17.80, 179.99)
+        val denseStops =
+            listOf(
+                stops[0],
+                TransitStopPoint("Mid", denseMid),
+                stops[2],
+            )
+        val denseLeg =
+            shapeLeg.copy(
+                intermediateStops = listOf(denseStops[1]),
+                points =
+                    listOf(
+                        GeoPoint(-17.85, 179.90),
+                        GeoPoint(-17.82, 179.95),
+                        GeoPoint(-17.80, -179.99),
+                        GeoPoint(-17.77, -179.97),
+                        GeoPoint(-17.75, -179.95),
+                    ),
+            )
+        val denseBounds = assertNotNull(fromStopToEndBounds(denseLeg, denseStops, boardStopIndex = 1))
+        assertTrue(
+            denseBounds.east - denseBounds.west < 1.0,
+            "Expected dense Pacific arc < 1 deg wide, got west=${denseBounds.west} east=${denseBounds.east}",
+        )
+        assertTrue(denseBounds.south >= -17.81, "Expected split at -17.80 vertex across ±180°, got south=${denseBounds.south}")
     }
 }

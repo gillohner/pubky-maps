@@ -175,7 +175,11 @@ internal fun keptTrackMark(
 internal val TrackMarkAtSaver =
     Saver<TrackMarkAt?, DoubleArray>(
         save = { mark -> mark?.let { doubleArrayOf(it.openedAt.toDouble(), it.fraction) } },
-        restore = { TrackMarkAt(it[0].toLong(), it[1]) },
+        restore = { saved ->
+            saved
+                .takeIf { it.size >= 2 && it[0].isFinite() && it[1].isFinite() && it[1] in 0.0..1.0 }
+                ?.let { TrackMarkAt(it[0].toLong(), it[1]) }
+        },
     )
 
 /**

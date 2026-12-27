@@ -1,8 +1,13 @@
 package to.pubky.maps.place
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,31 +15,49 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.typed.ConditionLine
 import to.pubky.maps.typed.FactLinkLine
+import to.pubky.maps.typed.GONE_TAG
+import to.pubky.maps.typed.STILL_THERE_TAG
 import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPlaceUi
 import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.typed.TypedSummary
+import to.pubky.maps.typed.formatConfirmationsPeopleLine
 import to.pubky.maps.typed.toDraftSummary
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
@@ -64,6 +87,7 @@ internal fun TypedPostsSection(
 ) {
     val onAdd = writes?.onTypedPost
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    val allPeople = remember(people, typed?.people) { mergePeople(people, typed?.people.orEmpty()) }
     SectionTitle(
         "Typed posts",
         action = onAdd?.let { add -> { SectionAction(AppIcons.Add, "Add", add) } },
@@ -79,7 +103,7 @@ internal fun TypedPostsSection(
             .filter { it.uri == null }
     val mine = typed?.mine.orEmpty()
     when {
-        !summary.isEmpty -> SummaryBlocks(summary, context, people, viewer, onOpenLink)
+        !summary.isEmpty -> SummaryBlocks(summary, typed, writes, allPeople, context, viewer, onOpenLink)
         typed?.loading == true -> Line("Reading typed posts…")
         waiting.isEmpty() && mine.isEmpty() -> Line(EMPTY)
     }
@@ -128,14 +152,26 @@ private const val EMPTY =
 @Composable
 private fun SummaryBlocks(
     summary: TypedSummary,
-    context: PlacePageContext,
+    typed: TypedPlaceUi?,
+    writes: PlaceWriteActions?,
     people: Map<String, PlacePerson>,
+    context: PlacePageContext,
     viewer: String?,
     onOpenLink: (String) -> Unit,
 ) {
     if (summary.conditions.isNotEmpty()) {
         Group("Conditions")
-        summary.conditions.forEach { ConditionRow(it, context) }
+        summary.conditions.forEach {
+            ConditionRow(
+                line = it,
+                context = context,
+                people = people,
+                follows = typed?.follows.orEmpty(),
+                viewer = viewer,
+                writes = writes,
+                onConfirm = typed?.onConfirmCondition,
+            )
+        }
     }
     summary.paid?.let { paid ->
         Group("Paid with Bitcoin here")
@@ -199,11 +235,17 @@ private fun SummaryBlocks(
     }
 }
 
-/** A condition: current ones say until when, past ones say so (an expired condition is never shown as current). */
+/** A condition: current ones say until when and offer Still there / Gone, past ones say so. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConditionRow(
     line: ConditionLine,
     context: PlacePageContext,
+    people: Map<String, PlacePerson>,
+    follows: Set<String>,
+    viewer: String?,
+    writes: PlaceWriteActions?,
+    onConfirm: ((postUri: String, label: String, currentMine: Set<String>) -> Unit)?,
 ) {
     val state = if (line.state == ConditionIs.Ok) "OK" else line.state.title.lowercase()
     val time =
@@ -211,6 +253,39 @@ private fun ConditionRow(
             "Now · ${ageText(context.nowMillis, line.at, localDate(line.at, context))} · until ${dateOf(line.expiresAt, context)}"
         } else {
             "Past · ${ageText(context.nowMillis, line.at, localDate(line.at, context))}"
+        }
+    val confirmations = line.confirmations
+    val stillPeople =
+        remember(confirmations, people, follows, viewer) {
+            formatConfirmationsPeopleLine(
+                label = "Still there",
+                count = confirmations.stillThereCount,
+                taggers = confirmations.stillThereTaggers,
+                mine = confirmations.mineStillThere,
+                people = people,
+                follows = follows,
+                viewer = viewer,
+                displayName = ::personName,
+            )
+        }
+    val gonePeople =
+        remember(confirmations, people, follows, viewer) {
+            formatConfirmationsPeopleLine(
+                label = "Gone",
+                count = confirmations.goneCount,
+                taggers = confirmations.goneTaggers,
+                mine = confirmations.mineGone,
+                people = people,
+                follows = follows,
+                viewer = viewer,
+                displayName = ::personName,
+            )
+        }
+    val peopleSummary = listOfNotNull(stillPeople, gonePeople).joinToString(" · ")
+    val currentMine =
+        buildSet {
+            if (confirmations.mineStillThere) add(STILL_THERE_TAG)
+            if (confirmations.mineGone) add(GONE_TAG)
         }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Text(
@@ -223,6 +298,195 @@ private fun ConditionRow(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (peopleSummary.isNotEmpty()) {
+            Text(
+                peopleSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        if (line.current && line.postUri.isNotEmpty() && (onConfirm != null || confirmations.hasAny)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+                modifier = Modifier.padding(top = Space.xs),
+            ) {
+                ConditionConfirmChip(
+                    title = "Still there",
+                    actionLabel = "Confirm still there",
+                    count = confirmations.stillThereCount,
+                    mine = confirmations.mineStillThere,
+                    pending = confirmations.pending && confirmations.mineStillThere,
+                    taggers = confirmations.stillThereTaggers,
+                    people = people,
+                    follows = follows,
+                    viewer = viewer,
+                    writes = writes,
+                    onClick = onConfirm?.let { cb -> { cb(line.postUri, STILL_THERE_TAG, currentMine) } },
+                )
+                ConditionConfirmChip(
+                    title = "Gone",
+                    actionLabel = "Report gone",
+                    count = confirmations.goneCount,
+                    mine = confirmations.mineGone,
+                    pending = confirmations.pending && confirmations.mineGone,
+                    taggers = confirmations.goneTaggers,
+                    people = people,
+                    follows = follows,
+                    viewer = viewer,
+                    writes = writes,
+                    onClick = onConfirm?.let { cb -> { cb(line.postUri, GONE_TAG, currentMine) } },
+                )
+            }
+        }
+    }
+}
+
+private const val SEE_WHO_CONFIRMED = "See who confirmed"
+
+@Composable
+private fun ConditionConfirmChip(
+    title: String,
+    actionLabel: String,
+    count: Int,
+    mine: Boolean,
+    pending: Boolean,
+    taggers: List<String>,
+    people: Map<String, PlacePerson>,
+    follows: Set<String>,
+    viewer: String?,
+    writes: PlaceWriteActions?,
+    onClick: (() -> Unit)?,
+) {
+    val others =
+        remember(taggers, people, follows, viewer) {
+            taggers
+                .asSequence()
+                .distinct()
+                .filter { it != viewer }
+                .sortedByDescending { it in follows || people[it]?.followed == true }
+                .toList()
+        }
+    val listedCount = others.size + if (mine) 1 else 0
+    val unlisted = (count - listedCount).coerceAtLeast(0)
+    val canSeePeople = listedCount > 0
+    var menuOpen by remember { mutableStateOf(false) }
+    val openPeople: (() -> Unit)? = if (canSeePeople) ({ menuOpen = true }) else null
+    val haptics = LocalHapticFeedback.current
+    val gestureModifier =
+        when {
+            onClick != null -> {
+                Modifier
+                    .combinedClickable(
+                        onClickLabel = if (mine) "Remove your confirmation" else actionLabel,
+                        role = Role.Button,
+                        onLongClickLabel = openPeople?.let { SEE_WHO_CONFIRMED },
+                        onLongClick = openPeople,
+                        onClick = onClick,
+                    ).semantics {
+                        if (mine) stateDescription = "Confirmed by you"
+                        if (openPeople != null) {
+                            customActions =
+                                listOf(
+                                    CustomAccessibilityAction(SEE_WHO_CONFIRMED) {
+                                        openPeople()
+                                        true
+                                    },
+                                )
+                        }
+                    }
+            }
+
+            openPeople != null -> {
+                Modifier
+                    .pointerInput(title, others, mine) {
+                        detectTapGestures(
+                            onLongPress = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                openPeople()
+                            },
+                        )
+                    }.semantics(mergeDescendants = true) {
+                        if (mine) stateDescription = "Confirmed by you"
+                        onLongClick(SEE_WHO_CONFIRMED) {
+                            openPeople()
+                            true
+                        }
+                        customActions =
+                            listOf(
+                                CustomAccessibilityAction(SEE_WHO_CONFIRMED) {
+                                    openPeople()
+                                    true
+                                },
+                            )
+                    }
+            }
+
+            else -> {
+                Modifier.semantics(mergeDescendants = true) {
+                    if (mine) stateDescription = "Confirmed by you"
+                }
+            }
+        }
+    Box(
+        Modifier
+            .widthIn(min = TouchTarget)
+            .heightIn(min = TouchTarget)
+            .then(gestureModifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = if (mine) colors.primaryContainer else colors.surfaceContainerHigh,
+            contentColor = if (mine) colors.onPrimaryContainer else colors.onSurface,
+        ) {
+            Row(
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .padding(start = if (pending) ChipIconStart else 12.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (pending) {
+                    LabelIcon(
+                        AppIcons.Schedule,
+                        contentDescription = pendingText(writes?.waiting == true, writes?.busy == true),
+                    )
+                    Spacer(Modifier.width(ChipIconGap))
+                }
+                Text(title, style = MaterialTheme.typography.labelLarge)
+                if (count > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(count.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        if (canSeePeople) {
+            AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                Column(
+                    Modifier.padding(horizontal = Space.md, vertical = Space.xs),
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                ) {
+                    if (mine) {
+                        TaggerRow(viewer?.let { people[it] }, "You")
+                    }
+                    others.forEach { id ->
+                        val label =
+                            if (id in follows || people[id]?.followed == true) {
+                                "${personName(id, people[id])} (you follow)"
+                            } else {
+                                personName(id, people[id])
+                            }
+                        TaggerRow(people[id], label)
+                    }
+                    if (unlisted > 0) {
+                        val word = if (unlisted == 1) "other" else "others"
+                        SmallText("and $unlisted $word")
+                    }
+                }
+            }
+        }
     }
 }
 

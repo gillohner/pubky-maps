@@ -350,7 +350,7 @@ class PlaceComposerState(
 
     companion object {
         val Saver: Saver<PlaceComposerState, Any> =
-            listSaver(
+            listSaver<PlaceComposerState, Any?>(
                 save = { state ->
                     listOf(
                         state.placeUri,
@@ -362,13 +362,38 @@ class PlaceComposerState(
                     )
                 },
                 restore = { saved ->
+                    if (saved.size != 6) return@listSaver null
+                    val placeUri =
+                        when (val raw = saved[0]) {
+                            null -> null
+                            is String -> raw
+                            else -> return@listSaver null
+                        }
+                    val open = saved[1] as? Boolean ?: return@listSaver null
+                    val text = saved[2] as? String ?: return@listSaver null
+                    val rating =
+                        (saved[3] as? Int)?.takeIf {
+                            it == 0 || it in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS
+                        } ?: return@listSaver null
+                    val pickingPlaceUri =
+                        when (val raw = saved[4]) {
+                            null -> null
+                            is String -> raw
+                            else -> return@listSaver null
+                        }
+                    val maxPhotos =
+                        when (val raw = saved[5]) {
+                            null -> null
+                            is Int -> raw.takeIf { it >= 0 } ?: return@listSaver null
+                            else -> return@listSaver null
+                        }
                     PlaceComposerState(
-                        placeUri = saved[0] as String?,
-                        open = saved[1] as Boolean,
-                        text = saved[2] as String,
-                        rating = saved[3] as Int,
-                        pickingPlaceUri = saved[4] as String?,
-                        maxPhotos = saved[5] as Int?,
+                        placeUri = placeUri,
+                        open = open,
+                        text = text,
+                        rating = rating,
+                        pickingPlaceUri = pickingPlaceUri,
+                        maxPhotos = maxPhotos,
                     )
                 },
             )

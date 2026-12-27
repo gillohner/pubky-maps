@@ -396,6 +396,25 @@ class AccountLoaderTest {
             assertEquals(500L, byPath.getValue(firstPath).savedAt)
             assertEquals(2_500L, byPath.getValue(secondPath).savedAt)
         }
+
+    @Test
+    fun otherLabelTagOnMapsTypedPostStaysInOtherTagsWithoutRereading() =
+        runTest {
+            val postUri = "pubky://$OTHER_USER/pub/maps/v1/posts/0034GTJ9NFM00"
+            tag("u", postUri, "useful", 40)
+            tag("c", postUri, "still-there", 50)
+            core.tagPaths = listOf(path("u"), path("c"))
+
+            val first = AccountLoader(core) { 100L }.load(USER)
+            assertEquals(mapOf(path("u") to postUri), first.otherTags)
+            assertEquals(listOf(CachedTag(path("c"), postUri, "still-there", 50)), first.postTags)
+
+            core.gets.clear()
+            val second = AccountLoader(core) { 200L }.load(USER, known = first)
+            assertEquals(emptyList(), core.gets, "known non-confirmation tag on a maps post must not be re-read on every refresh")
+            assertEquals(first.otherTags, second.otherTags)
+            assertEquals(first.postTags, second.postTags)
+        }
 }
 
 private class MemoryAvatarStore : AvatarStore {

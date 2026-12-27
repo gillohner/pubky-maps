@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import org.maplibre.compose.expressions.dsl.asString
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.feature
@@ -133,9 +132,8 @@ internal fun waypointOf(
     properties: JsonObject?,
     waypoints: List<Waypoint>,
 ): Waypoint? =
-    properties
-        ?.get(INDEX)
-        ?.jsonPrimitive
+    (properties?.get(INDEX) as? JsonPrimitive)
+        ?.takeIf { !it.isString }
         ?.intOrNull
         ?.let(waypoints::getOrNull)
 

@@ -476,9 +476,17 @@ class ForagingForestsTest {
         assertEquals("Mixed forest", unnamedRef.name)
 
         val scope = SaverScope { true }
-        val savedNamed = with(ForagingForestSaver) { scope.save(named) }!!
+        val savedNamed = with(ForagingForestSaver) { scope.save(named) }!! as List<*>
         assertEquals(named, ForagingForestSaver.restore(savedNamed))
         val savedUnnamed = with(ForagingForestSaver) { scope.save(unnamed) }!!
         assertEquals(unnamed, ForagingForestSaver.restore(savedUnnamed))
+
+        assertNull(ForagingForestSaver.restore(savedNamed.take(3)))
+        assertNull(ForagingForestSaver.restore(savedNamed.toMutableList().also { it[0] = 99 }))
+        assertNull(ForagingForestSaver.restore(savedNamed.toMutableList().also { it[1] = 0L }))
+        assertNull(ForagingForestSaver.restore(savedNamed.toMutableList().also { it[2] = Double.NaN }))
+        assertNull(ForagingForestSaver.restore(savedNamed.toMutableList().also { it[3] = 185.0 }))
+        assertNull(ForagingForestSaver.restore(savedNamed.toMutableList().also { it[4] = 123 }))
+        assertNull(ForagingForestSaver.restore(savedNamed.toMutableList().also { it[5] = -1 }))
     }
 }

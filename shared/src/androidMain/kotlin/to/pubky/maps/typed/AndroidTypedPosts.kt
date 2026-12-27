@@ -185,6 +185,8 @@ fun androidTypedServices(
     deleted: kotlinx.coroutines.flow.Flow<Set<String>>,
     settings: to.pubky.maps.config.SettingsRepository,
     client: io.ktor.client.HttpClient,
+    followed: to.pubky.maps.place.FollowedPlaceSource? = null,
+    people: (suspend (List<String>, String?) -> to.pubky.maps.search.SourceAnswer<List<to.pubky.maps.place.PlacePerson>>)? = null,
 ): TypedServices {
     val reader: suspend () -> TypedPostReader = { mapped { UniffiTypedPostReader(core()) } }
     val enabled = settings.settings.map { it?.typedPosts == true }.distinctUntilChanged()
@@ -208,6 +210,14 @@ fun androidTypedServices(
                 ?.map { it.url }
                 .orEmpty()
         }
-    val place = PlaceTypedPosts(nexus, reader, enabled = { settings.settings.value?.typedPosts == true }, scope = main)
+    val place =
+        PlaceTypedPosts(
+            nexus = nexus,
+            reader = reader,
+            enabled = { settings.settings.value?.typedPosts == true },
+            scope = main,
+            followedConfirmations = followed?.let { source -> { viewer, postUris -> source.confirmationsOf(postUris, viewer) } },
+            peopleLoader = people,
+        )
     return TypedServices(index, place)
 }

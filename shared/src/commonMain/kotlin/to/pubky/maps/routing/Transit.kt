@@ -8,6 +8,8 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -23,6 +25,7 @@ import to.pubky.maps.map.fitBoundingBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.ui.MapColors
 import kotlin.math.abs
 import kotlin.math.pow
@@ -513,6 +516,8 @@ fun parseMotisTrip(
     server: String,
 ): TransitTripRun? {
     val root = TransitJson.parseToJsonElement(json).jsonObject
+    // A missing or non-array "legs" field is an invalid endpoint payload; fail over via ServerFallback.
+    root["legs"]?.jsonArray ?: throw IllegalArgumentException("Missing legs")
     val itinerary = parseMotisItinerary(root, fallbackToEndpoints = false) ?: return null
     return TransitTripRun(tripId = tripId, itinerary = itinerary, server = server)
 }
@@ -569,11 +574,10 @@ private fun parseMotisItinerary(
 ): TransitItinerary? {
     val startTime = obj.str("startTime")?.let(::parseInstantOrNull) ?: return null
     val endTime = obj.str("endTime")?.let(::parseInstantOrNull) ?: return null
-    val duration = obj.long("duration") ?: (endTime - startTime).inWholeSeconds.coerceAtLeast(0L)
+    val duration = (obj.long("duration") ?: (endTime - startTime).inWholeSeconds).coerceAtLeast(0L)
     val transfers = obj.int("transfers") ?: 0
     val legs =
-        obj["legs"]
-            ?.jsonArray
+        (obj["legs"] as? JsonArray)
             ?.mapNotNull { (it as? JsonObject)?.let { legObj -> parseMotisLeg(legObj, fallbackToEndpoints) } }
             .orEmpty()
     if (legs.isEmpty()) return null
@@ -595,7 +599,7 @@ private fun parseMotisLeg(
     val mode = parseMotisLegMode(obj.str("mode"))
     val from = (obj["from"] as? JsonObject)?.let(::parseMotisPlace) ?: return null
     val to = (obj["to"] as? JsonObject)?.let(::parseMotisPlace) ?: return null
-    val duration = obj.long("duration") ?: 0L
+    val duration = (obj.long("duration") ?: 0L).coerceAtLeast(0L)
     val distance = obj.double("distance")
     val geomObj = obj["legGeometry"] as? JsonObject
     val geomPoints = geomObj?.str("points")?.takeIf { it.isNotEmpty() }
@@ -608,8 +612,7 @@ private fun parseMotisLeg(
             else -> emptyList()
         }
     val stops =
-        obj["intermediateStops"]
-            ?.jsonArray
+        (obj["intermediateStops"] as? JsonArray)
             ?.mapNotNull { (it as? JsonObject)?.let(::parseMotisPlace) }
             .orEmpty()
     return TransitLeg(
@@ -638,12 +641,7 @@ private fun parseMotisPlace(obj: JsonObject): TransitStopPoint? {
     val name = obj.str("name") ?: return null
     val lat = obj.double("lat")
     val lon = obj.double("lon")
-    val point =
-        if (lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) {
-            GeoPoint(lat, lon)
-        } else {
-            null
-        }
+    val point = if (lat != null && lon != null) geoPointOrNull(lat, lon) else null
     val arrival = obj.str("arrival")?.let(::parseInstantOrNull)
     val scheduledArrival = obj.str("scheduledArrival")?.let(::parseInstantOrNull)
     val time = obj.str("departure")?.let(::parseInstantOrNull) ?: arrival
@@ -705,7 +703,9 @@ data class SwissSection(
 /** Parses Opendata.ch `/v1/connections` JSON for occupancy, delay and platform enrichment. */
 fun parseSwissConnections(json: String): List<SwissConnection> {
     val root = TransitJson.parseToJsonElement(json).jsonObject
-    val connections = root["connections"]?.jsonArray ?: return emptyList()
+    val connectionsEl = root["connections"]
+    if (connectionsEl == null || connectionsEl is JsonNull) return emptyList()
+    val connections = connectionsEl.jsonArray
     return connections.mapNotNull { el ->
         val obj = el as? JsonObject ?: return@mapNotNull null
         val fromObj = obj["from"] as? JsonObject ?: return@mapNotNull null
@@ -713,8 +713,7 @@ fun parseSwissConnections(json: String): List<SwissConnection> {
         val depEpoch = fromObj.long("departureTimestamp") ?: return@mapNotNull null
         val arrEpoch = toObj.long("arrivalTimestamp") ?: return@mapNotNull null
         val sections =
-            obj["sections"]
-                ?.jsonArray
+            (obj["sections"] as? JsonArray)
                 ?.mapNotNull { sEl ->
                     val sObj = sEl as? JsonObject ?: return@mapNotNull null
                     val journey = sObj["journey"] as? JsonObject ?: return@mapNotNull null
@@ -846,23 +845,11 @@ fun fromStopToEndBounds(
     }
     val remainingStopPoints = stops.subList(boardStopIndex, stops.size).mapNotNull { it.point }
     if (leg.points.isEmpty()) {
-        if (remainingStopPoints.isEmpty()) return null
-        return BoundingBox(
-            west = remainingStopPoints.minOf { it.lon },
-            south = remainingStopPoints.minOf { it.lat },
-            east = remainingStopPoints.maxOf { it.lon },
-            north = remainingStopPoints.maxOf { it.lat },
-        )
+        return fitBoundingBox(remainingStopPoints)
     }
     val splitIdx = findPolylineSplitIndex(leg.points, stops, boardStopIndex)
     val pts = leg.points.subList(splitIdx, leg.points.size) + remainingStopPoints
-    if (pts.isEmpty()) return null
-    return BoundingBox(
-        west = pts.minOf { it.lon },
-        south = pts.minOf { it.lat },
-        east = pts.maxOf { it.lon },
-        north = pts.maxOf { it.lat },
-    )
+    return fitBoundingBox(pts)
 }
 
 private fun findPolylineSplitIndex(
@@ -904,7 +891,8 @@ private fun approxSquaredDeg(
     b: GeoPoint,
 ): Double {
     val dLat = a.lat - b.lat
-    val dLon = (a.lon - b.lon) * 0.65
+    val rawDLon = abs(a.lon - b.lon)
+    val dLon = (if (rawDLon > 180.0) 360.0 - rawDLon else rawDLon) * 0.65
     return dLat * dLat + dLon * dLon
 }
 

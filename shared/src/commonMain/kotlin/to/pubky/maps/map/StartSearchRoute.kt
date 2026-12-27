@@ -68,12 +68,33 @@ internal val RouteEndChoiceSaver: Saver<RouteEndChoice?, String> =
         },
         restore = { raw ->
             when {
-                raw.isEmpty() -> null
-                raw == "other" -> RouteEndChoice.Other
-                raw == "place" -> RouteEndChoice.Place
-                raw == "add" -> RouteEndChoice.AddStop
-                raw.startsWith("stop:") -> raw.removePrefix("stop:").toIntOrNull()?.let { RouteEndChoice.ReplaceStop(it) }
-                else -> null
+                raw.isEmpty() -> {
+                    null
+                }
+
+                raw == "other" -> {
+                    RouteEndChoice.Other
+                }
+
+                raw == "place" -> {
+                    RouteEndChoice.Place
+                }
+
+                raw == "add" -> {
+                    RouteEndChoice.AddStop
+                }
+
+                raw.startsWith("stop:") -> {
+                    raw
+                        .removePrefix("stop:")
+                        .toIntOrNull()
+                        ?.takeIf { it >= 0 }
+                        ?.let { RouteEndChoice.ReplaceStop(it) }
+                }
+
+                else -> {
+                    null
+                }
             }
         },
     )
@@ -217,6 +238,7 @@ internal fun rememberStartSearch(
                 onTypeFilterChange = controller::setTypeFilter,
                 onChargerPlugChange = controller::setChargerPlug,
                 onMinPowerKwChange = controller::setMinPowerKw,
+                onAvailableOnlyChange = controller::setAvailableOnly,
                 onShowUnknownChargers = controller::showUnknownChargers,
                 onToggleTagFilter = controller::toggleTagFilter,
                 onOpenSaved = onOpenBookmarks?.let { openBookmarks -> { openBookmarks(choosing) } },

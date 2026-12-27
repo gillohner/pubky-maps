@@ -46,6 +46,15 @@ class SqlAccountCacheTest {
                     "/pub/social/v1/tags/d.json" to
                         "pubky://8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo/pub/pubky.app/profile.json",
                 ),
+            postTags =
+                listOf(
+                    CachedTag(
+                        "/pub/social/v1/tags/p1.json",
+                        "pubky://8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo/pub/maps/v1/posts/0034GTJ9NFM00",
+                        "still-there",
+                        40,
+                    ),
+                ),
         )
 
     @Test
@@ -177,9 +186,10 @@ class SqlAccountCacheTest {
         driver.execute(null, "DROP TABLE own_post", 0)
         driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "DROP TABLE pending_cover_delete", 0)
+        driver.execute(null, "DROP TABLE post_tag", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO tag VALUES ('/pub/social/v1/tags/a.json', 'geo:47.1,8.5', 'bench', 10)", 0)
-        assertEquals(12L, CacheDatabase.Schema.version)
+        assertEquals(13L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 4, CacheDatabase.Schema.version)
 
@@ -203,6 +213,7 @@ class SqlAccountCacheTest {
         driver.execute(null, "DROP TABLE own_post", 0)
         driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "DROP TABLE pending_cover_delete", 0)
+        driver.execute(null, "DROP TABLE post_tag", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO bookmark(path, place) VALUES ('/priv/social/v1/bookmarks/x.json', 'geo:1,2')", 0)
 
@@ -226,6 +237,7 @@ class SqlAccountCacheTest {
         driver.execute(null, "DROP TABLE own_post", 0)
         driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "DROP TABLE pending_cover_delete", 0)
+        driver.execute(null, "DROP TABLE post_tag", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO not_place_page VALUES ('https://news.example.org/a-story', 5)", 0)
 
@@ -248,6 +260,7 @@ class SqlAccountCacheTest {
         driver.execute(null, "DROP TABLE own_post", 0)
         driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "DROP TABLE pending_cover_delete", 0)
+        driver.execute(null, "DROP TABLE post_tag", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO bookmark VALUES ('/priv/social/v1/bookmarks/x.json', 'geo:1,2')", 0)
 

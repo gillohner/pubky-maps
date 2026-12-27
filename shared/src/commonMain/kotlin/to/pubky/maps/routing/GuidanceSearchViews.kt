@@ -55,11 +55,11 @@ import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.fuelSummaryText
 import to.pubky.maps.place.OpeningSchedule
 import to.pubky.maps.place.openingLine
-import to.pubky.maps.place.placeDetailsSummaryText
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.search.icon
+import to.pubky.maps.search.rowDetailsSummary
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
@@ -336,20 +336,22 @@ private fun AlongRouteResultRow(
         remember(rowFuelPrices, preferredFuelGrade, nowEpochSec) {
             rowFuelPrices?.let { fuelSummaryText(it, preferredFuelGrade, nowEpochSec) }
         }
+    val includeMissingPlug = place.askedPlugs || place.facts.keys.any { it == "amenity" || it.startsWith("socket:") }
     val detailText =
         listOfNotNull(
             place.category?.takeIf { it.isNotBlank() && it != place.title },
-            placeDetailsSummaryText(
-                place.title,
-                item.result.isChargingStation,
-                item.result.isFuelStation,
-                item.result.isMotorhomePlace,
-                item.result.osmDetails,
-                includeMissingPlug = place.askedPlugs || place.facts.keys.any { it == "amenity" || it.startsWith("socket:") },
-                includeFuels = fuelSummary == null,
-            ),
+            item.result.rowDetailsSummary(includeMissingPlug, includeFuels = fuelSummary == null),
             place.address?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
+    val chargerStatus = item.result.chargerStatus
+    val nowMillis = now?.now?.toEpochMilliseconds()
+    val statusOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
+    val statusTime =
+        if (chargerStatus != null && now != null) {
+            chargerStatus.rowCheckTimeText(place.point, nowMillis, now.phoneZone)
+        } else {
+            null
+        }
     Row(
         Modifier
             .fillMaxWidth()
@@ -382,7 +384,7 @@ private fun AlongRouteResultRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (detailText.isNotEmpty() || opening != null) {
+            if (detailText.isNotEmpty() || opening != null || chargerStatus != null) {
                 val line =
                     buildAnnotatedString {
                         append(detailText)
@@ -390,6 +392,18 @@ private fun AlongRouteResultRow(
                             if (detailText.isNotEmpty()) append(" · ")
                             val color = if (opening.open) successColor else MaterialTheme.colorScheme.error
                             withStyle(SpanStyle(color = color)) { append(opening.text) }
+                        }
+                        if (chargerStatus != null) {
+                            if (detailText.isNotEmpty() || opening != null) append(" · ")
+                            val color = if (chargerStatus.hasAvailable) successColor else MaterialTheme.colorScheme.error
+                            withStyle(SpanStyle(color = color)) { append(chargerStatus.availabilitySummaryText()) }
+                            if (statusOld) {
+                                append(" · ")
+                                withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
+                            } else if (statusTime != null) {
+                                append(" · ")
+                                append(statusTime)
+                            }
                         }
                     }
                 Text(

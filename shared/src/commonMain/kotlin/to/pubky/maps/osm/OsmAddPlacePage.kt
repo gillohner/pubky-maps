@@ -467,8 +467,8 @@ private fun NearbyDuplicateReviewCard(
     }
 }
 
-private val OsmAddPlaceFormSaver: Saver<OsmAddPlaceFormState, Any> =
-    listSaver(
+internal val OsmAddPlaceFormSaver: Saver<OsmAddPlaceFormState, Any> =
+    listSaver<OsmAddPlaceFormState, Any?>(
         save = { form ->
             listOf(
                 form.category?.tag?.key,
@@ -483,26 +483,39 @@ private val OsmAddPlaceFormSaver: Saver<OsmAddPlaceFormState, Any> =
                 form.details.vegan?.name,
                 form.details.vegetarian?.name,
                 form.details.surveyed,
-                form.details.payments.entries
-                    .mapNotNull { (k, v) -> v?.let { "${k.name}=$it" } }
-                    .joinToString(","),
+                encodeOsmPayments(form.details.payments),
             )
         },
         restore = { saved ->
-            val key = saved[0] as? String
-            val value = saved[1] as? String
+            if (saved.size != 13) return@listSaver null
+            val key =
+                when (val raw = saved[0]) {
+                    null -> null
+                    is String -> raw
+                    else -> return@listSaver null
+                }
+            val value =
+                when (val raw = saved[1]) {
+                    null -> null
+                    is String -> raw
+                    else -> return@listSaver null
+                }
+            if ((key == null) != (value == null)) return@listSaver null
             val category =
                 if (key != null && value != null) {
                     osmPlaceCategories().firstOrNull { it.tag.key == key && it.tag.value == value }
+                        ?: return@listSaver null
                 } else {
                     null
                 }
+            val name = saved[2] as? String ?: return@listSaver null
+            val nearbyConfirmed = saved[3] as? Boolean ?: return@listSaver null
+            val confirmedRaw = saved[4] as? String ?: return@listSaver null
             val confirmedIds =
-                (saved[4] as? String)
-                    ?.split(',')
-                    ?.filter { it.isNotEmpty() }
-                    ?.toSet()
-                    .orEmpty()
+                confirmedRaw
+                    .split(',')
+                    .filter { it.isNotEmpty() }
+                    .toSet()
             val detailsSaved =
                 listOf(
                     saved[5],
@@ -515,12 +528,13 @@ private val OsmAddPlaceFormSaver: Saver<OsmAddPlaceFormState, Any> =
                     saved[11],
                     saved[12],
                 )
+            val details = OsmPlaceFormSaver.restore(detailsSaved) ?: return@listSaver null
             OsmAddPlaceFormState(
                 category = category,
-                name = saved[2] as? String ?: "",
-                nearbyConfirmed = saved[3] as? Boolean ?: false,
+                name = name,
+                nearbyConfirmed = nearbyConfirmed,
                 confirmedOsmIds = confirmedIds,
-                details = OsmPlaceFormSaver.restore(detailsSaved) ?: OsmPlaceFormState(),
+                details = details,
             )
         },
     )

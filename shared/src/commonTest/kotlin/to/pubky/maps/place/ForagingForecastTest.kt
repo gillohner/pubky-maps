@@ -393,9 +393,22 @@ class ForagingForecastTest {
                 fetchedAt = 1_700_000_000_000L,
             )
         val scope = SaverScope { true }
-        val saved = with(ForagingForecastSaver) { scope.save(forecast) }!!
+        val saved = with(ForagingForecastSaver) { scope.save(forecast) }!! as List<*>
         assertEquals(forecast, ForagingForecastSaver.restore(saved))
         assertNull(with(ForagingForecastSaver) { scope.save(null) })
+
+        // Truncated, wrong-typed, out-of-range cell/score, negative/non-finite weather, invalid enum, and overflowing count return null.
+        assertNull(ForagingForecastSaver.restore(saved.take(5)))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[0] = 950 }))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[1] = -1801 }))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[2] = 101 }))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[3] = 99 }))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[4] = Double.NaN }))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[5] = -1.0 }))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[9] = Int.MAX_VALUE }))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[9] = -1 }))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[10] = 999 }))
+        assertNull(ForagingForecastSaver.restore(saved.toMutableList().also { it[11] = -5 }))
     }
 
     private class FakeWeatherSource : ForagingWeatherSource {

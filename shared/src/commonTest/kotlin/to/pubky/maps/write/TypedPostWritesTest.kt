@@ -574,4 +574,91 @@ class TypedPostWritesTest {
             runCurrent()
             assertFalse(refusedResult!!)
         }
+
+    @Test
+    fun togglingConditionConfirmationSwitchesSidesRemovesWithUndoAndKeepsPlaceTagsClean() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val condUri = "pubky://$ME/pub/maps/v1/posts/0034GTJ9NFM00"
+
+            // Confirm Still there: written as social tag on condUri, never listed under place tags.
+            writer.toggleConditionConfirmation(target, condUri, "still-there")
+            runCurrent()
+            assertTrue(
+                writer.own.value.tags
+                    .isEmpty(),
+                "condition confirmations never pollute place tags",
+            )
+            assertEquals(listOf(OwnPostTag(condUri, "still-there")), writer.own.value.postTags)
+            assertEquals(listOf("tag($condUri, still-there)"), sent)
+
+            // Switch to Gone: removes still-there and adds gone.
+            writer.toggleConditionConfirmation(target, condUri, "gone")
+            runCurrent()
+            assertEquals(listOf(OwnPostTag(condUri, "gone")), writer.own.value.postTags)
+            assertEquals(
+                listOf("tag($condUri, still-there)", "untag($condUri, still-there)", "tag($condUri, gone)"),
+                sent,
+            )
+
+            // Tapping Gone again removes it with Undo.
+            val msgs = mutableListOf<WriteMessage>()
+            val collector = launch { writer.messages.collect { msgs += it } }
+            runCurrent()
+            writer.toggleConditionConfirmation(target, condUri, "gone")
+            runCurrent()
+            assertTrue(
+                writer.own.value.postTags
+                    .isEmpty(),
+            )
+            assertEquals("untag($condUri, gone)", sent.last())
+
+            msgs.last().action?.invoke()
+            runCurrent()
+            assertEquals(listOf(OwnPostTag(condUri, "gone")), writer.own.value.postTags)
+            assertEquals("tag($condUri, gone)", sent.last())
+            collector.cancel()
+        }
+
+    @Test
+    fun oneWayConfirmationOnResumeDoesNotToggleOffAndRemovalWhenNotKnownTracksRemovedPostTags() =
+        runTest {
+            val condUri = "pubky://$ME/pub/maps/v1/posts/0034GTJ9NFM00"
+            // Account already had still-there from another device when sign-in finishes.
+            account.value =
+                AccountState.SignedIn(
+                    AccountUser(ME, "Ada"),
+                    CachedAccount(
+                        ME,
+                        "Ada",
+                        500,
+                        emptyList(),
+                        emptyList(),
+                        postTags =
+                            listOf(
+                                to.pubky.maps.cache
+                                    .CachedTag("/t/1", condUri, "still-there", 10L),
+                            ),
+                    ),
+                    Connection.Online,
+                )
+            val writer = controller()
+            writer.toggleConditionConfirmation(target, condUri, "still-there", toggle = false)
+            runCurrent()
+            assertEquals(listOf(OwnPostTag(condUri, "still-there")), writer.own.value.postTags)
+
+            // Before AccountLoader finishes (refreshedAt == null -> known == false), removing from Nexus fallback records removedPostTags.
+            account.value =
+                AccountState.SignedIn(
+                    AccountUser(ME, "Ada"),
+                    CachedAccount(ME, "Ada", null, emptyList(), emptyList()),
+                    Connection.Online,
+                )
+            runCurrent()
+            assertFalse(writer.own.value.known)
+            writer.toggleConditionConfirmation(target, condUri, "still-there", fallbackMine = setOf("still-there"))
+            runCurrent()
+            assertTrue((condUri to "still-there") in writer.own.value.removedPostTags)
+        }
 }

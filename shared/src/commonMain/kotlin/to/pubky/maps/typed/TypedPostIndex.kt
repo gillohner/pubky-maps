@@ -34,6 +34,7 @@ data class StoredTypedIndex(
     /** Epoch ms of the read. */
     val readAt: Long,
     val posts: List<TypedPostView>,
+    val follows: Set<String> = emptySet(),
 )
 
 /** Where the app index is kept on the phone (`typed-posts.json` in the no-backup folder on Android). */
@@ -63,6 +64,7 @@ data class TypedIndexState(
     val viewer: String? = null,
     val posts: List<TypedPostView> = emptyList(),
     val readAt: Long? = null,
+    val follows: Set<String> = emptySet(),
 )
 
 /**
@@ -135,7 +137,7 @@ class TypedPostIndex(
         val posts = current.posts.filterNot { it.uri == uri }
         mutableState.value = current.copy(posts = posts)
         val readAt = current.readAt ?: return
-        scope.launch { keep(StoredTypedIndex(viewer, readAt, posts)) }
+        scope.launch { keep(StoredTypedIndex(viewer, readAt, posts, current.follows)) }
     }
 
     private suspend fun changed(
@@ -168,7 +170,12 @@ class TypedPostIndex(
         val kept = storeTurn.withLock { withContext(io) { runCatching { store.read() }.getOrNull() } }
         if (state.value.viewer != viewer || !on) return
         if (kept != null && kept.viewer == viewer) {
-            mutableState.value = state.value.copy(posts = kept.posts.filterNot { it.uri in forgotten }, readAt = kept.readAt)
+            mutableState.value =
+                state.value.copy(
+                    posts = kept.posts.filterNot { it.uri in forgotten },
+                    readAt = kept.readAt,
+                    follows = kept.follows,
+                )
         } else if (kept != null) {
             storeTurn.withLock { withContext(io) { runCatching { store.clear() } } }
         }
@@ -195,30 +202,27 @@ class TypedPostIndex(
         // The homeserver could not be reached, or not within the budget: what was kept stays.
         if (read == null) return
         val posts =
-            read
+            read.posts
                 .filterNot { it.uri in forgotten }
                 .sortedByDescending { it.createdAt }
                 .distinctBy { it.uri }
                 .take(limits.total)
-        val index = StoredTypedIndex(viewer, now(), posts)
-        mutableState.value = state.value.copy(posts = posts, readAt = index.readAt)
+        val index = StoredTypedIndex(viewer, now(), posts, read.follows)
+        mutableState.value = state.value.copy(posts = posts, readAt = index.readAt, follows = read.follows)
         keep(index)
     }
 
-    /**
-     * Within [TypedIndexLimits.budget]: the user's own posts, then those of up to
-     * [TypedIndexLimits.followed] people they follow, [TypedIndexLimits.parallel] at a time, until
-     * [TypedIndexLimits.total] posts. What is read when the budget ends is kept, and the people not
-     * reached keep what the last read found; the next read starts after the last person asked. A
-     * person whose homeserver cannot be reached is left out of this read. Null when the user's own
-     * posts could not be read within the budget; throws when their homeserver cannot be reached. When
-     * the follows cannot be read, every other person keeps what the last read found.
-     */
-    private suspend fun readAll(viewer: String): List<TypedPostView>? {
+    private class ReadAllResult(
+        val posts: List<TypedPostView>,
+        val follows: Set<String>,
+    )
+
+    private suspend fun readAll(viewer: String): ReadAllResult? {
         val core = reader()
         val found = mutableListOf<TypedPostView>()
         val reached = mutableSetOf<String>()
         val previous = state.value.posts.filter { it.author != viewer }
+        val previousFollows = state.value.follows
         var ownRead = false
         var follows: List<String>? = null
         var start = 0
@@ -265,9 +269,12 @@ class TypedPostIndex(
             }
         }
         if (!ownRead) return null
-        val read = follows ?: return found + previous
+        val read = follows ?: return ReadAllResult(found + previous, previousFollows)
         rotation = if (read.isEmpty()) 0 else (start + asked) % read.size
-        return found + previous.filter { it.author in read && it.author !in reached }
+        return ReadAllResult(
+            posts = found + previous.filter { it.author in read && it.author !in reached },
+            follows = read.toSet(),
+        )
     }
 
     private fun viewerOf(account: AccountState): String? =

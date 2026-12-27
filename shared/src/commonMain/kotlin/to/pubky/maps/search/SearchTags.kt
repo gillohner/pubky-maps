@@ -40,14 +40,16 @@ data class SearchFilters(
     val cheapestFuel: Boolean = false,
     /** Selected fuel grade used for sorting by cheapest and highlighting prices on rows. */
     val fuelGrade: FuelGrade? = null,
+    /** When true, keeps only EV charging stations with at least one connector currently available. */
+    val availableOnly: Boolean = false,
 ) {
     val active: Boolean get() = type != null || tags.isNotEmpty() || hasChargerFilter || hasFuelFilter
 
     /** True when the filter narrows to Pubky tags or events, so Photon and unmarked OSM tile badges are omitted. */
     val pinakesOnly: Boolean get() = tags.isNotEmpty() || type == SearchTypeFilter.Events
 
-    /** True when an EV charging plug or minimum power filter is active. */
-    val hasChargerFilter: Boolean get() = chargerPlug != null || minPowerKw != null
+    /** True when an EV charging plug, minimum power, or availability filter is active. */
+    val hasChargerFilter: Boolean get() = chargerPlug != null || minPowerKw != null || availableOnly
 
     /** True when a fuel-price sort or fuel grade chip is active. */
     val hasFuelFilter: Boolean get() = cheapestFuel || fuelGrade != null

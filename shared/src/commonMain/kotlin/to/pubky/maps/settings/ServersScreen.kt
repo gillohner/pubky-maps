@@ -23,6 +23,7 @@ internal val serviceGroups =
                 Service.Wikivoyage,
                 Service.Mangrove,
                 Service.Overpass,
+                Service.ChargerStatus,
                 Service.Panoramax,
                 Service.FuelPrices,
             ),

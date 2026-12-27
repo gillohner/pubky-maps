@@ -125,7 +125,7 @@ Nexus and the kept index.
 
 | Group | What it shows |
 | --- | --- |
-| Conditions | The newest condition about each subject, current ones first: "Drinking water: dry", "Now · 2 h ago · until 9 Dec". One past its expiry says "Past" and is never shown as current. |
+| Conditions | The newest condition about each subject, current ones first: "Drinking water: dry", "Now · 2 h ago · until 9 Dec". Current conditions show **Still there** and **Gone** buttons with counts and people you follow first. One past its expiry says "Past" and is never shown as current. |
 | Paid with Bitcoin here | The newest payment's date, whether it worked or was refused, and how ("Last on 3 Dec 2026 · Worked · Lightning"), plus how many typed posts say so |
 | Rating | The average of each person's newest rating ("★ 4.5", "2 ratings"): one person counts once |
 | Facts | The newest value per checked tag across users (plain-language labels; a later post adds to the same person's earlier ones), tappable rows for validated place links naming who posted them (your own also fill missing quick-action and **Look it up on** buttons on the place page), and the newest notes (up to three) |
@@ -153,6 +153,17 @@ copy of what a post says is never used. They come from two sources, merged by th
     last read is 15 minutes old and your homeserver can be reached.
   - Kept on the phone (`typed-posts.json`, no-backup folder), so it shows offline; deleted at
     sign-out and when you switch typed posts off.
+- **Condition confirmations (`Still there` / `Gone`)**: current conditions can be confirmed with
+  `still-there` or `gone` social tags (`/pub/social/v1/tags/{hash}.json` targeting the condition
+  post's versionless URI). Tapping **Still there** or **Gone** toggles your confirmation (removing
+  the opposite side automatically when switching, with **Undo**), shows counts on the chips, lists
+  people you follow before others (long-press or TalkBack **See who confirmed** opens the full list),
+  and works with any sign-in without requiring `/pub/maps/v1/posts/` permission. Confirmations are
+  read from Experimental Nexus `by_ids`, falling back to direct homeserver scans of people you
+  follow only when Nexus does not answer or does not know the route (`404` / `405`) — an empty
+  `200` answer from Nexus means nobody confirmed yet and does not scan followed homeservers —
+  merged with your own cached and pending tags (`account-cache.db` `post_tag`, kept separate from
+  place **Tags** on **You**).
 - **The Experimental Nexus**: for the open place, the newest `maps` typed posts about each of its
   links (at most 3 links, 50 posts each) and how many of each kind there are, asked once per place
   and not again while its page stays open. Nexus keeps no content: the app reads each post it does
@@ -175,7 +186,7 @@ place. An expired condition has no dot.
 Settings → **Experimental** → **Experimental Nexus** is a server list like the others (add, remove,
 reorder, reset; the next server when one fails). Its default is `Nexus (typed posts, experimental)`,
 a Nexus build that indexes typed posts: their kind, author and place, never what they say. It is not
-listed under Server lists, and Server lists still counts its 12 lists. It learns the places you
+listed or counted under Server lists. It learns the places you
 open while typed posts are on.
 
 ## Details
@@ -197,9 +208,12 @@ open while typed posts are on.
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with `core/`.
 
 - `settings/ExperimentalScreen.kt`: the switch, the sign-in note and the server list row.
-- `typed/TypedPostIndex.kt`: the app index; `typed/TypedNexus.kt`: the Experimental Nexus reads;
-  `typed/PlaceTypedPosts.kt`: the open place's posts from Nexus and the merge;
-  `typed/TypedSummary.kt`, `typed/TypedPlace.kt`: grouping, the section's state, the map's dots.
+- `typed/TypedPostIndex.kt`: the app index (plus the user's followed pubkys);
+  `typed/TypedNexus.kt`: the Experimental Nexus reads (`namespaced`, `counts`, and `by_ids`
+  confirmations); `typed/PlaceTypedPosts.kt`: the open place's posts and confirmations from Nexus and
+  direct followed-homeserver fallback; `typed/TypedConfirmations.kt`: `still-there` / `gone`
+  merging and follows-first formatting; `typed/TypedSummary.kt`, `typed/TypedPlace.kt`: grouping,
+  the section's state, the map's dots.
 - `map/ConditionDots.kt`: the dots on the map.
 - `shared/src/androidMain/kotlin/to/pubky/maps/typed/AndroidTypedPosts.kt`: the core's reads and the
   kept index.
@@ -210,8 +224,9 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start 
   draft handling.
 - `place/TypedPostsSection.kt`: the section on the place page.
 - `account/AccountController.kt` (`signInAgain`): signing in again.
-- `core/src/maps.rs`, `core/src/auth.rs`: building, checking, writing, reading (yours, another
-  user's, one version at an address), the Follows, and the permission.
+- `core/src/maps.rs`, `core/src/follows.rs`, `core/src/auth.rs`: building, checking, writing,
+  reading (yours, another user's, one version at an address, followed users' `still-there` / `gone`
+  confirmations), the Follows, and the permission.
 
 ## Decisions
 

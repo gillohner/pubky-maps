@@ -113,6 +113,8 @@ fun androidPlaceServices(
     overpassFallback: ServerFallback = ServerFallback(backOffOnFailure = true),
     /** Shared European fuel-price repository across place pages and search. */
     fuelPrices: FuelPriceLookup? = null,
+    /** Shared live EV charger availability lookup (NDW Netherlands). */
+    chargerStatus: ChargerStatusLookup? = null,
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     scope.launch { CountryLanguages.ensureLoaded() }
@@ -285,6 +287,7 @@ fun androidPlaceServices(
                 onLocalOsmEditCheck = osmEdits::reconcileWithCard,
                 localCreatedOsmPlaces = osmEdits.localCreatedPlaces,
                 fuelPrices = fuelPrices,
+                chargerStatus = chargerStatus,
             ),
         layer = MapPlacesLayer(data, main, health = health, offline = offline, followed = followed, viewer = viewer),
         data = data,
@@ -341,7 +344,20 @@ fun androidPlaceServices(
         foraging = foraging,
         foragingForests = foragingForests,
         foragingFinds = foragingFinds,
-        typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
+        typed =
+            typed?.let {
+                androidTypedServices(
+                    context = context,
+                    main = main,
+                    core = it.core,
+                    account = it.account,
+                    deleted = it.deleted,
+                    settings = settings,
+                    client = client,
+                    followed = followed,
+                    people = data::people,
+                )
+            },
         findOverturePlace = findOverturePlace,
     )
 }

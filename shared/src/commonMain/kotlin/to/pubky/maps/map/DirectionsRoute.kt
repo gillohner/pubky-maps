@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.maplibre.compose.location.LocationPermission
@@ -26,6 +27,7 @@ import org.maplibre.compose.location.LocationState
 import org.maplibre.compose.location.LocationTrackingStatus
 import org.maplibre.compose.util.DpPadding
 import org.maplibre.spatialk.geojson.BoundingBox
+import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerLists
@@ -51,7 +53,11 @@ import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.ui.Space
+
+/** Converts a MapLibre [Position] to a [GeoPoint], or null if non-finite or outside WGS84 bounds. */
+internal fun Position.toGeoPointOrNull(): GeoPoint? = geoPointOrNull(latitude, longitude)
 
 /**
  * What Directions on a place page does: directions to the place from the user's position (from the
@@ -69,8 +75,8 @@ internal fun rememberStartDirections(
     fun waiting() = directions.directions.value?.status == RouteStatus.Locating
     LaunchedEffect(directions, locationState) {
         snapshotFlow { locationState.lastLocation?.position }
-            .filterNotNull()
-            .collect { directions.located(GeoPoint(it.latitude, it.longitude)) }
+            .mapNotNull { it?.toGeoPointOrNull() }
+            .collect { directions.located(it) }
     }
     // Only changes count: the permission is not granted yet while its dialog shows (also when the
     // activity is recreated under the dialog). A dialog dismissed without an answer changes nothing:
@@ -96,7 +102,7 @@ internal fun rememberStartDirections(
     return remember(directions, locationState) {
         StartDirections { uri, to, osm, reversed, stops, mode, mayAsk ->
             val chosenMode = mode ?: directions.directions.value?.mode
-            val fix = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
+            val fix = locationState.lastLocation?.position?.toGeoPointOrNull()
             val step =
                 directionsLocationStep(
                     fromChosenStart = directions.startFor(uri, to, osm) != null,

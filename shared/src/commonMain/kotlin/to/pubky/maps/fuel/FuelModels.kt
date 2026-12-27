@@ -8,15 +8,15 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.DEFAULT_SPATIAL_GRID_STEP_DEG
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.spatialCellCoord
+import to.pubky.maps.place.spatialCellKey
+import to.pubky.maps.place.spatialCellRangeForBox
 import to.pubky.maps.search.distanceMeters
-import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.roundToLong
 import kotlin.time.Instant
 
@@ -173,10 +173,6 @@ data class FuelManifest(
     val countries: List<FuelCountryMeta> = emptyList(),
 )
 
-private const val FUEL_GRID_STEP_DEG = 0.02
-private const val EARTH_RADIUS_METERS = 6_371_008.8
-private const val METERS_PER_DEG_LAT = EARTH_RADIUS_METERS * PI / 180.0
-
 /**
  * Spatial index bucketing a country's fuel stations into 0.02° (~2.2 km) cells once on decode so
  * viewport, corridor, and place lookups inspect only nearby stations instead of walking all ~21k.
@@ -253,17 +249,10 @@ class FuelStationGrid private constructor(
         seenKeys: HashSet<Long>?,
         out: MutableList<FuelStation>,
     ) {
-        val dLat = marginMeters / METERS_PER_DEG_LAT
-        val maxLatAbs = (maxOf(abs(box.south), abs(box.north)) + dLat).coerceAtMost(85.0)
-        val cosLat = cos(maxLatAbs * PI / 180.0).coerceAtLeast(0.1)
-        val dLon = marginMeters / (METERS_PER_DEG_LAT * cosLat)
-        val minLatCell = cellCoord((box.south - dLat).coerceAtLeast(-90.0))
-        val maxLatCell = cellCoord((box.north + dLat).coerceAtMost(90.0))
-        val minLonCell = cellCoord((box.west - dLon).coerceAtLeast(-180.0))
-        val maxLonCell = cellCoord((box.east + dLon).coerceAtMost(180.0))
-        for (latC in minLatCell..maxLatCell) {
-            for (lonC in minLonCell..maxLonCell) {
-                val key = cellKey(latC, lonC)
+        val range = spatialCellRangeForBox(box, marginMeters, DEFAULT_SPATIAL_GRID_STEP_DEG)
+        for (latC in range.minLatCell..range.maxLatCell) {
+            for (lonC in range.minLonCell..range.maxLonCell) {
+                val key = spatialCellKey(latC, lonC)
                 if (seenKeys == null || seenKeys.add(key)) {
                     cells[key]?.let { out.addAll(it) }
                 }
@@ -276,18 +265,11 @@ class FuelStationGrid private constructor(
             if (stations.isEmpty()) return FuelStationGrid(emptyMap())
             val map = HashMap<Long, MutableList<FuelStation>>()
             for (st in stations) {
-                val key = cellKey(cellCoord(st.lat), cellCoord(st.lon))
+                val key = spatialCellKey(spatialCellCoord(st.lat), spatialCellCoord(st.lon))
                 map.getOrPut(key) { ArrayList(2) }.add(st)
             }
             return FuelStationGrid(map)
         }
-
-        private fun cellCoord(deg: Double): Int = floor(deg / FUEL_GRID_STEP_DEG).toInt()
-
-        private fun cellKey(
-            latCell: Int,
-            lonCell: Int,
-        ): Long = (latCell.toLong() shl 32) or (lonCell.toLong() and 0xffffffffL)
     }
 }
 

@@ -394,7 +394,7 @@ data class OsmDetails(
             }
             return out.sortedWith(
                 compareByDescending<ChargerSocket> { it.powerKw ?: -1.0 }
-                    .thenBy { plugOrder(it.key) }
+                    .thenBy { chargerPlugOrder(it.key) }
                     .thenBy { it.label },
             )
         }
@@ -714,7 +714,7 @@ private fun isFreeChargeValue(raw: String): Boolean =
 internal fun chargerPlugLabel(key: String): String =
     PLUG_BY_KEY[key]?.label ?: key.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
 
-private fun plugOrder(key: String): Int = PLUG_ORDER_BY_KEY[key] ?: Int.MAX_VALUE
+internal fun chargerPlugOrder(key: String): Int = PLUG_ORDER_BY_KEY[key] ?: Int.MAX_VALUE
 
 private fun parseSocketCount(raw: String): Int? {
     val parts = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }

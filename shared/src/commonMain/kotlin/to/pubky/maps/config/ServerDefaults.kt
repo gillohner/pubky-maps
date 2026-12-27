@@ -290,6 +290,8 @@ object ServerDefaults {
             AttributionLink("goriva.si", "https://goriva.si/"),
             AttributionLink("Min2Go (mzoe-gor.hr)", "https://mzoe-gor.hr/"),
         )
+    val ndwChargers =
+        AttributionLink("NDW Open Data (CC0 1.0)", "https://opendata.ndw.nu", chipLabel = "NDW Open Data")
 
     /** Public source repository URL (also sent in Transitous' contact User-Agent). */
     const val APP_SOURCE_URL = "https://github.com/gillohner/pubky-maps"
@@ -537,6 +539,17 @@ object ServerDefaults {
                         ServerEntry("Overpass (dresel.systems)", DRESEL_EUROPE_OVERPASS_URL),
                         ServerEntry("Overpass (FOSSGIS)", "https://overpass-api.de/api/interpreter"),
                         ServerEntry("Overpass (private.coffee)", "https://overpass.private.coffee/api/interpreter"),
+                    ),
+                // Live EV charger availability: NDW Netherlands whole-country GeoJSON (CC0 1.0, keyless,
+                // ~4.3 MB gzipped, updated every minute). Downloaded whole and cached so no phone
+                // coordinates leave the device.
+                Service.ChargerStatus to
+                    listOf(
+                        ServerEntry(
+                            name = "NDW Netherlands",
+                            url = "https://opendata.ndw.nu/charging_point_locations.geojson.gz",
+                            attribution = listOf(ndwChargers),
+                        ),
                     ),
                 // FOSSGIS' public Valhalla, the one keyless routing server for apps: at most one request
                 // a second, an app User-Agent, OSM credits with a link to report map errors, and not
