@@ -131,6 +131,13 @@ data class CachedOwnPost(
     val text: String,
     val at: Long,
     val attachments: List<String> = emptyList(),
+    val attachmentAlts: List<String?> = emptyList(),
+)
+
+/** One existing attachment kept (possibly with updated [alt]) when editing an image post. */
+data class EditPostAttachment(
+    val fileUri: String,
+    val alt: String? = null,
 )
 
 /**
@@ -212,6 +219,7 @@ sealed interface WriteOp {
         val uri: String,
         val json: String,
         val files: List<PhotoUpload> = emptyList(),
+        val attachmentAlts: List<String?> = emptyList(),
     ) : WriteOp {
         /** Single-photo constructor kept compatible with existing callers and tests. */
         constructor(
@@ -343,6 +351,29 @@ sealed interface WriteOp {
         override val place: String = "",
         val list: String,
         val name: String,
+    ) : WriteOp
+
+    /** Edits one of the user's public `note` or `image` place posts by writing a new version on the homeserver. */
+    @Serializable
+    @SerialName("post_edit")
+    data class EditPost(
+        override val place: String,
+        val postUri: String,
+        val text: String,
+        val at: Long = 0L,
+        val keepAttachments: List<String>? = null,
+        val keepAttachmentAlts: List<String?> = emptyList(),
+        val addUploads: List<PhotoUpload> = emptyList(),
+        val addAttachmentAlts: List<String?> = emptyList(),
+        val baseAttachments: List<String>? = null,
+    ) : WriteOp
+
+    /** Deletes one of the user's public `note` or `image` place posts (every version in its folder). */
+    @Serializable
+    @SerialName("post_delete")
+    data class DeletePost(
+        override val place: String,
+        val uri: String,
     ) : WriteOp
 
     /** Revises [list]'s title, description, cover image, place order and/or per-place notes. */

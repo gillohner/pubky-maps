@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use pubky_maps_core::{
     CollectionEdit, CollectionItem, ConditionState, CoreError, FoundSpot, ListOptions,
-    PaymentMethod, PubkyMapsCore, SignInEvent, SignedIn, TypedPostContent, TypedPostDraft,
-    build_typed_post, default_core_config, grants_typed_posts, requested_capabilities,
-    requested_capabilities_for,
+    PaymentMethod, PhotoAttachment, PubkyMapsCore, SignInEvent, SignedIn, TypedPostContent,
+    TypedPostDraft, build_typed_post, default_core_config, grants_typed_posts,
+    requested_capabilities, requested_capabilities_for,
 };
 use pubky_testnet::EphemeralTestnet;
 use pubky_testnet::pubky::{Keypair, PubkySigner};
@@ -757,6 +757,106 @@ async fn own_lists_public_and_private() {
         .unwrap();
     assert_eq!(edited.items.len(), 1);
     assert_eq!(edited.other_items, 1);
+
+    // Editing a place note mints a new version read back by list_collections; deleting removes all versions.
+    let edited_review = core
+        .edit_post(
+            review.uri.clone(),
+            "Even better coffee.".into(),
+            None,
+            vec![],
+            None,
+        )
+        .await
+        .unwrap();
+    assert_ne!(edited_review.edit_id, review.id);
+    assert_eq!(edited_review.content, "Even better coffee.");
+    let scan = core.list_collections(false, vec![]).await.unwrap();
+    let found_review = scan.posts.iter().find(|p| p.id == review.id).unwrap();
+    assert_eq!(found_review.content, "Even better coffee.");
+    assert_eq!(found_review.edit_id, edited_review.edit_id);
+
+    // A photo post's alt text and caption can be edited and deleted while its shared file stays.
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    jpeg.extend_from_slice(b"JFIF testnet edit/delete photo");
+    let posted_photo = core
+        .post_photo(
+            place.into(),
+            jpeg,
+            "image/jpeg".into(),
+            Some("Old alt".into()),
+            Some("Old caption".into()),
+        )
+        .await
+        .unwrap();
+    let edited_photo = core
+        .edit_post(
+            posted_photo.post.uri.clone(),
+            "New caption".into(),
+            Some(vec![PhotoAttachment {
+                file_uri: posted_photo.file.uri.clone(),
+                alt: Some("New alt".into()),
+            }]),
+            vec![],
+            Some(vec![posted_photo.file.uri.clone()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited_photo.content, "New caption");
+    assert_eq!(edited_photo.attachment_alts, vec![Some("New alt".into())]);
+
+    // Another app writes a newer version adding a second photo before our stale edit runs: our new
+    // caption and alt win, and the photo the other app added is not dropped.
+    let mut other_jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    other_jpeg.extend_from_slice(b"JFIF other app photo");
+    let concurrent = core
+        .edit_post(
+            posted_photo.post.uri.clone(),
+            "Other app caption".into(),
+            None,
+            vec![pubky_maps_core::NewPhoto {
+                image: other_jpeg,
+                mime_type: "image/jpeg".into(),
+                alt: Some("Other app alt".into()),
+            }],
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(concurrent.attachments.len(), 2);
+    let other_file_uri = concurrent.attachments[1].clone();
+    let merged_edit = core
+        .edit_post(
+            posted_photo.post.uri.clone(),
+            "Final caption".into(),
+            Some(vec![PhotoAttachment {
+                file_uri: posted_photo.file.uri.clone(),
+                alt: Some("Updated alt".into()),
+            }]),
+            vec![],
+            Some(vec![posted_photo.file.uri.clone()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(merged_edit.content, "Final caption");
+    assert_eq!(
+        merged_edit.attachments,
+        vec![posted_photo.file.uri.clone(), other_file_uri]
+    );
+    assert_eq!(
+        merged_edit.attachment_alts,
+        vec![Some("Updated alt".into()), Some("Other app alt".into())]
+    );
+
+    assert!(core.delete_post(public.uri.clone()).await.is_err());
+    core.delete_post(review.uri.clone()).await.unwrap();
+    core.delete_post(posted_photo.post.uri.clone())
+        .await
+        .unwrap();
+    core.delete_post(review.uri.clone()).await.unwrap();
+    let after_delete = core.list_collections(false, vec![]).await.unwrap();
+    assert!(after_delete.posts.is_empty());
+    assert!(core.public_get(posted_photo.file.uri).await.is_ok());
 }
 
 /// A sign-in with typed posts switched on: Ring approves the link, the core gets the session.

@@ -158,11 +158,7 @@ data class SearchState(
                     resultsQuery,
                     resultsViewKnown,
                     scopePickedFor,
-                    if (resultsCategoryQuery.isNotEmpty() && resultsCategoryQuery.trim() == resultsQuery.trim()) {
-                        resultsCategory
-                    } else {
-                        searchCategoryOf(resultsQuery)
-                    },
+                    effectiveResultsCategory(),
                 ) &&
                 (
                     results.any {
@@ -352,7 +348,7 @@ class SearchController(
     private val debounce: Duration = DEBOUNCE,
     private val offline: OfflinePlaceSearch? = null,
     private val hours: KeptOpeningHours? = null,
-    private val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesFor(area.centre, "en") },
+    private val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesForIfLoaded(area.centre, "en") },
     private val defaultChargerPlug: () -> String? = { null },
     private val preferredFuel: () -> String? = { null },
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -604,7 +600,7 @@ class SearchController(
             val elsewhere =
                 it.scope == SearchScope.AreaFirst && it.listedScope == SearchScope.AreaFirst &&
                     it.resultsQuery.trim() == query.trim() &&
-                    listsAreaByDefault(query, it.resultsViewKnown, it.scopePickedFor, it.resultsCategory)
+                    listsAreaByDefault(query, it.resultsViewKnown, it.scopePickedFor, it.effectiveResultsCategory())
             it.copy(fittedQuery = query.trim(), fittedElsewhere = it.fittedElsewhere || elsewhere)
         }
 
@@ -893,9 +889,11 @@ class SearchController(
                 scope.launch {
                     val found = keptDetails(listOf(osm))
                     if (found.hours.isEmpty() && found.facts.isEmpty()) return@launch
+                    var updatedPlace: PlaceRef? = null
                     _state.update { s ->
                         if (s.mode != SearchMode.Idle && s.results.size == 1 && s.results.single().place == place) {
                             val updated = s.results.single().withFacts(found.facts, found.hours, found.askedPlugs)
+                            if (updated.place != place) updatedPlace = updated.place
                             s.copy(
                                 results = listOf(updated),
                                 selected = s.selected?.takeIf { it.place == place }?.withFacts(found.facts, found.hours, found.askedPlugs),
@@ -904,6 +902,7 @@ class SearchController(
                             s
                         }
                     }
+                    updatedPlace?.let { recents.add(RecentSearch(entry.query, it)) }
                 }
         }
     }
@@ -1259,7 +1258,7 @@ class SearchController(
         val filters = current.filters
         // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone.
         val pinakesOnly = current.asksPinakesOnly(text)
-        val category = if (pinakesOnly) null else searchCategoryOf(text, languagesFor(area))
+        val category = if (pinakesOnly) null else searchCategoryIfLoaded(text, languagesFor(area))
         val isChargingCategory = category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
         val nextFilters =
             when {
@@ -1861,7 +1860,7 @@ internal fun listsAreaByDefault(
     query: String,
     viewKnown: Boolean,
     scopePickedFor: String?,
-    category: SearchCategory? = searchCategoryOf(query),
+    category: SearchCategory? = searchCategoryIfLoaded(query),
 ): Boolean = viewKnown && scopePickedFor != query.trim() && category != null
 
 /** True when the place lies in the view of [area], or [area] is not known (a mark listed before the map moved). */

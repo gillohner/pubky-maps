@@ -160,6 +160,23 @@ interface PubkyWrites {
     /** Deletes the collection post at [listUri] with every version of it; one that is gone is no error. */
     suspend fun deleteList(listUri: String)
 
+    /**
+     * Edits the user's public `note` or `image` post at [postUri] by uploading [addPhotos] and
+     * writing a new version on the homeserver; returns the updated post. When [baseAttachments] is
+     * provided alongside [keepAttachments], any attachment added concurrently on the homeserver
+     * since that snapshot is preserved.
+     */
+    suspend fun editPost(
+        postUri: String,
+        text: String,
+        keepAttachments: List<EditPostAttachment>?,
+        addPhotos: List<PhotoAttachmentInput>,
+        baseAttachments: List<String>? = null,
+    ): CachedOwnPost = throw UnsupportedOperationException("editPost not supported")
+
+    /** Deletes the user's public `note` or `image` post at [uri] with every version of it; one that is gone is no error. */
+    suspend fun deletePost(uri: String) {}
+
     /** The user's lists in `/pub` (or [private]: `/priv`), reading no post in [skip]. */
     suspend fun lists(
         private: Boolean,

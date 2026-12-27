@@ -250,6 +250,8 @@ data class PlaceWriteActions(
     val busy: Boolean = false,
     /** Opens the typed post page (experimental); null while Settings > Experimental's switch is off. */
     val onTypedPost: (() -> Unit)? = null,
+    /** Social posts deleted locally in this run (so stale Nexus results stay hidden). */
+    val ownPostsDeleted: Set<String> = emptySet(),
 )
 
 /** The place page's clock and language, passed in so screenshots and tests are fixed. */
@@ -646,11 +648,21 @@ fun PlaceSections(
                 .filter { it.pending }
                 .map { it.label }
                 .toSet()
+        val hiddenNexusPosts =
+            if (writes != null) {
+                writes.ownPostsDeleted +
+                    (writes.own.posts + writes.own.photos)
+                        .filter { it.edited || it.pending }
+                        .mapNotNull { it.uri }
+            } else {
+                emptySet()
+            }
+        val visibleNexusPosts = page.posts.filterNot { it.uri in hiddenNexusPosts }
         val ownRows =
             if (writes != null &&
                 viewer != null
             ) {
-                ownPostRows(writes.own.posts + writes.own.photos, page.posts, viewer, actions.nexusServers)
+                ownPostRows(writes.own.posts + writes.own.photos, visibleNexusPosts, viewer, actions.nexusServers)
             } else {
                 emptyList()
             }
@@ -749,7 +761,7 @@ fun PlaceSections(
                 }
             }
         }
-        val posts = (ownRows + page.posts).sortedByDescending { it.indexedAt }
+        val posts = (ownRows + visibleNexusPosts).sortedByDescending { it.indexedAt }
         val postsLoading = PlacePart.Posts in page.loading && posts.isEmpty()
         val postsSay = postsLoading && !loadingSaid
         if (writes != null) {

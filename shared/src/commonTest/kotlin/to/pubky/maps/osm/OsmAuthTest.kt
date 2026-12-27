@@ -199,4 +199,53 @@ class OsmAuthTest {
             assertEquals(OsmUserResult.Unreachable, authClient.fetchUser(ServerDefaults.OSM_DEV_SERVER_URL, "tok"))
             assertEquals(OsmTokenResult.Unreachable, authClient.exchangeCode(ServerDefaults.OSM_DEV_SERVER_URL, "cid", "c", "v"))
         }
+
+    @Test
+    fun fetchUserReturnsFailedOnMalformedUserFieldsInsteadOfUnreachable() =
+        runTest {
+            val badDisplayNameClient =
+                HttpOsmAuthClient(
+                    HttpClient(
+                        MockEngine {
+                            respond(
+                                """{"version":"0.6","user":{"id":{},"display_name":{}}}""",
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        },
+                    ),
+                )
+            assertEquals(OsmUserResult.Failed, badDisplayNameClient.fetchUser(ServerDefaults.OSM_DEV_SERVER_URL, "tok"))
+
+            val badUserArrayClient =
+                HttpOsmAuthClient(
+                    HttpClient(
+                        MockEngine {
+                            respond(
+                                """{"version":"0.6","user":[]}""",
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        },
+                    ),
+                )
+            assertEquals(OsmUserResult.Failed, badUserArrayClient.fetchUser(ServerDefaults.OSM_DEV_SERVER_URL, "tok"))
+
+            val badIdWithNameClient =
+                HttpOsmAuthClient(
+                    HttpClient(
+                        MockEngine {
+                            respond(
+                                """{"version":"0.6","user":{"id":{},"display_name":"AdaMapper"}}""",
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        },
+                    ),
+                )
+            assertEquals(
+                OsmUserResult.User(OsmUser(id = null, displayName = "AdaMapper")),
+                badIdWithNameClient.fetchUser(ServerDefaults.OSM_DEV_SERVER_URL, "tok"),
+            )
+        }
 }

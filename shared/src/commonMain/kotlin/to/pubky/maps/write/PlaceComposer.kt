@@ -595,23 +595,13 @@ private fun PlaceComposerBody(
                 ?: draft.photos.indexOfFirst { altLength(it.alt) > ALT_MAX }.takeIf { it >= 0 }
         if (altIndex != null) {
             val item = draft.photos[altIndex]
-            val altLen = altLength(item.alt)
-            val showAltCount = altLen >= ALT_MAX - ALT_COUNT_FROM
-            OutlinedTextField(
-                value = item.alt,
-                onValueChange = { if (editable) onAltChange(item.id, it) },
+            PostAltField(
+                photoNumber = altIndex + 1,
+                alt = item.alt,
                 enabled = editable,
-                label = { Text("Alt text for photo ${altIndex + 1} (optional)") },
-                placeholder = { Text("For people who cannot see this photo") },
-                supportingText = if (showAltCount) ({ Text(countText(altLen, ALT_MAX)) }) else null,
-                isError = altLen > ALT_MAX,
-                trailingIcon = {
-                    IconButton(onClick = { onEditingAltChange(null) }, enabled = editable) {
-                        Icon(AppIcons.Check, contentDescription = "Done")
-                    }
-                },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.fillMaxWidth().focusRequester(altFocus).bringIntoViewRequester(altBringIntoView),
+                onAltChange = { onAltChange(item.id, it) },
+                onDone = { onEditingAltChange(null) },
+                modifier = Modifier.focusRequester(altFocus).bringIntoViewRequester(altBringIntoView),
             )
         }
         draft.error?.let { error ->
@@ -640,6 +630,35 @@ private fun PlaceComposerBody(
             }
         }
     }
+}
+
+@Composable
+internal fun PostAltField(
+    photoNumber: Int,
+    alt: String,
+    enabled: Boolean,
+    onAltChange: (String) -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val altLen = altLength(alt)
+    val showAltCount = altLen >= ALT_MAX - ALT_COUNT_FROM
+    OutlinedTextField(
+        value = alt,
+        onValueChange = { if (enabled) onAltChange(it) },
+        enabled = enabled,
+        label = { Text("Alt text for photo $photoNumber (optional)") },
+        placeholder = { Text("For people who cannot see this photo") },
+        supportingText = if (showAltCount) ({ Text(countText(altLen, ALT_MAX)) }) else null,
+        isError = altLen > ALT_MAX,
+        trailingIcon = {
+            IconButton(onClick = onDone, enabled = enabled) {
+                Icon(AppIcons.Check, contentDescription = "Done")
+            }
+        },
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        modifier = modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -707,9 +726,6 @@ private fun PhotoThumbnail(
     onToggleAlt: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val hasAlt = photoAlt(item.alt) != null
-    val altError = altLength(item.alt) > ALT_MAX
-    val colors = MaterialTheme.colorScheme
     Box(
         Modifier
             .size(ThumbnailSize)
@@ -722,63 +738,98 @@ private fun PhotoThumbnail(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .size(TouchTarget)
-                .semantics { contentDescription = "Remove photo ${index + 1}" }
-                .clickable(enabled = editable, role = Role.Button, onClick = onRemove)
-                .padding(Space.xs),
-            contentAlignment = Alignment.TopEnd,
+        ThumbnailRemoveBadge(
+            index = index,
+            enabled = editable,
+            onRemove = onRemove,
+            modifier = Modifier.align(Alignment.TopEnd),
+        )
+        ThumbnailAltBadge(
+            index = index,
+            alt = item.alt,
+            enabled = editable,
+            altEditing = altEditing,
+            onToggleAlt = onToggleAlt,
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
+    }
+}
+
+@Composable
+internal fun ThumbnailRemoveBadge(
+    index: Int,
+    enabled: Boolean,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .size(TouchTarget)
+            .semantics { contentDescription = "Remove photo ${index + 1}" }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onRemove)
+            .padding(Space.xs),
+        contentAlignment = Alignment.TopEnd,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.65f),
+            contentColor = Color.White,
+            modifier = Modifier.size(ThumbnailRemoveBadgeSize),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.65f),
-                contentColor = Color.White,
-                modifier = Modifier.size(ThumbnailRemoveBadgeSize),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(AppIcons.Close, contentDescription = null, modifier = Modifier.size(ThumbnailRemoveIconSize))
-                }
+            Box(contentAlignment = Alignment.Center) {
+                Icon(AppIcons.Close, contentDescription = null, modifier = Modifier.size(ThumbnailRemoveIconSize))
             }
         }
-        Box(
-            Modifier
-                .align(Alignment.BottomStart)
-                .heightIn(min = TouchTarget)
-                .widthIn(min = TouchTarget)
-                .clickable(
-                    enabled = editable,
-                    role = Role.Button,
-                    onClickLabel = if (hasAlt) "Edit alt text for photo ${index + 1}" else "Add alt text for photo ${index + 1}",
-                    onClick = onToggleAlt,
-                ).padding(start = Space.xs, bottom = Space.xs),
-            contentAlignment = Alignment.BottomStart,
+    }
+}
+
+@Composable
+internal fun ThumbnailAltBadge(
+    index: Int,
+    alt: String,
+    enabled: Boolean,
+    altEditing: Boolean,
+    onToggleAlt: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val hasAlt = photoAlt(alt) != null
+    val altError = altLength(alt) > ALT_MAX
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .heightIn(min = TouchTarget)
+            .widthIn(min = TouchTarget)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = if (hasAlt) "Edit alt text for photo ${index + 1}" else "Add alt text for photo ${index + 1}",
+                onClick = onToggleAlt,
+            ).padding(start = Space.xs, bottom = Space.xs),
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color =
+                when {
+                    altError -> colors.errorContainer
+                    hasAlt || altEditing -> colors.primaryContainer
+                    else -> Color.Black.copy(alpha = 0.65f)
+                },
+            contentColor =
+                when {
+                    altError -> colors.onErrorContainer
+                    hasAlt || altEditing -> colors.onPrimaryContainer
+                    else -> Color.White
+                },
         ) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color =
-                    when {
-                        altError -> colors.errorContainer
-                        hasAlt || altEditing -> colors.primaryContainer
-                        else -> Color.Black.copy(alpha = 0.65f)
-                    },
-                contentColor =
-                    when {
-                        altError -> colors.onErrorContainer
-                        hasAlt || altEditing -> colors.onPrimaryContainer
-                        else -> Color.White
-                    },
+            Row(
+                Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
-                Row(
-                    Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
-                ) {
-                    Text("Alt", style = MaterialTheme.typography.labelMedium)
-                    if (hasAlt && !altError) {
-                        Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(AltCheckIconSize))
-                    }
+                Text("Alt", style = MaterialTheme.typography.labelMedium)
+                if (hasAlt && !altError) {
+                    Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(AltCheckIconSize))
                 }
             }
         }
@@ -786,7 +837,7 @@ private fun PhotoThumbnail(
 }
 
 @Composable
-private fun AddPhotosButton(
+internal fun AddPhotosButton(
     enabled: Boolean,
     onChoose: () -> Unit,
     onTake: (() -> Unit)?,

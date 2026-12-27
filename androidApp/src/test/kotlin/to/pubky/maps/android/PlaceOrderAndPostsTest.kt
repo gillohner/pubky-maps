@@ -426,4 +426,54 @@ class PlaceOrderAndPostsTest {
         compose.onAllNodesWithContentDescription("Photo")[0].performClick()
         assertEquals(listOf("https://nexus-2.example.org/v1/static/files/$me/0035B1.jpg/main"), openedLinks)
     }
+
+    @Test
+    fun deletedAndPendingEditedOwnPostsSupersedeStaleNexusPostsOnPlacePage() {
+        val deletedUri = "pubky://$me/pub/social/v1/posts/D1"
+        val editedUri = "pubky://$me/pub/social/v1/posts/E1"
+        val staleDeleted = PlacePost(deletedUri, me, "note", "Should disappear", 1_795_560_000_000, emptyList())
+        val staleEdited = PlacePost(editedUri, me, "note", "Old server text", 1_795_560_100_000, emptyList())
+        val editedOwn =
+            OwnPlace(
+                tags = emptyList(),
+                saved = emptyList(),
+                lists = emptyList(),
+                posts =
+                    listOf(
+                        OwnPost(
+                            osm,
+                            "Freshly edited note",
+                            1_795_560_200_000,
+                            uri = editedUri,
+                            pending = true,
+                            edited = true,
+                        ),
+                    ),
+                photos = emptyList(),
+                allLists = emptySet(),
+            )
+        val noHeroPage =
+            page.copy(
+                card = card.copy(image = null),
+                posts = listOf(staleDeleted, staleEdited),
+                photos = emptyList(),
+            )
+        val ownActions =
+            actions(waiting = true).let { act ->
+                act.copy(writes = act.writes?.copy(own = editedOwn, ownPostsDeleted = setOf(deletedUri)))
+            }
+        compose.setContent {
+            CompositionLocalProvider(LocalRemoteImage provides images) {
+                PubkyMapsTheme {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        PlaceSections(noHeroPage, context, ownActions)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Should disappear").assertCountEquals(0)
+        compose.onAllNodesWithText("Old server text").assertCountEquals(0)
+        compose.onNodeWithText("Freshly edited note").assertExists()
+    }
 }

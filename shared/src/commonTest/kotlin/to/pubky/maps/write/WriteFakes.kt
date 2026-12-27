@@ -252,6 +252,90 @@ class FakePubkyWrites : PubkyWrites {
         scans = scans.mapValues { (_, scan) -> scan.copy(lists = scan.lists.filterNot { it.uri == listUri }) }
     }
 
+    override suspend fun editPost(
+        postUri: String,
+        text: String,
+        keepAttachments: List<EditPostAttachment>?,
+        addPhotos: List<PhotoAttachmentInput>,
+        baseAttachments: List<String>?,
+    ): CachedOwnPost {
+        call("editPost($postUri, text=$text, keep=${keepAttachments?.size}, add=${addPhotos.size})")
+        val existing = scans[false]?.posts?.firstOrNull { it.uri == postUri }
+        val author =
+            postUri
+                .removePrefix("pubky://")
+                .substringBefore('/', "")
+                .ifEmpty { "author" }
+        val addedUris =
+            addPhotos.mapIndexed { index, item ->
+                "pubky://$author/pub/social/v1/files/F${item.image.size}-$index.jpg"
+            }
+        val existingAttachments = existing?.attachments.orEmpty()
+        val existingAlts = existing?.attachmentAlts.orEmpty()
+        val concurrentExtras =
+            if (keepAttachments != null && baseAttachments != null) {
+                val baseSet = baseAttachments.toSet()
+                val keepSet = keepAttachments.map { it.fileUri }.toSet()
+                val addedSet = addedUris.toSet()
+                existingAttachments.mapIndexedNotNull { index, uri ->
+                    if (uri !in baseSet && uri !in keepSet && uri !in addedSet) {
+                        uri to existingAlts.getOrNull(index)
+                    } else {
+                        null
+                    }
+                }
+            } else {
+                emptyList()
+            }
+        val nextAttachments =
+            when {
+                keepAttachments != null -> keepAttachments.map { it.fileUri } + concurrentExtras.map { it.first } + addedUris
+                else -> existingAttachments + addedUris.filterNot { it in existingAttachments }
+            }
+        val nextAlts =
+            when {
+                keepAttachments != null -> {
+                    keepAttachments.map { it.alt } + concurrentExtras.map { it.second } + addPhotos.map { it.alt }
+                }
+
+                else -> {
+                    val newIndices = addedUris.indices.filter { index -> addedUris[index] !in existingAttachments }
+                    existingAlts + newIndices.map { addPhotos[it].alt }
+                }
+            }
+        val updated =
+            CachedOwnPost(
+                uri = postUri,
+                place = existing?.place ?: "",
+                kind = existing?.kind ?: if (nextAttachments.isNotEmpty()) "image" else "note",
+                text = frozenTrim(text),
+                at = existing?.at ?: 0L,
+                attachments = nextAttachments,
+                attachmentAlts = nextAlts,
+            )
+        scans =
+            scans.mapValues { (isPrivate, scan) ->
+                if (isPrivate) {
+                    scan
+                } else {
+                    scan.copy(posts = scan.posts.map { if (it.uri == postUri) updated else it })
+                }
+            }
+        return updated
+    }
+
+    override suspend fun deletePost(uri: String) {
+        call("deletePost($uri)")
+        scans =
+            scans.mapValues { (isPrivate, scan) ->
+                if (isPrivate) {
+                    scan
+                } else {
+                    scan.copy(posts = scan.posts.filterNot { it.uri == uri })
+                }
+            }
+    }
+
     override suspend fun lists(
         private: Boolean,
         skip: List<String>,
@@ -319,6 +403,10 @@ open class MemoryWriteStore : WriteStore {
 
     override fun putPost(post: CachedOwnPost) {
         storedPosts = listOf(post) + storedPosts.filterNot { it.uri == post.uri }
+    }
+
+    override fun deletePost(uri: String) {
+        storedPosts = storedPosts.filterNot { it.uri == uri }
     }
 
     override fun otherPosts(private: Boolean): List<String> = others[private].orEmpty().toList()

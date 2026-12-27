@@ -25,6 +25,7 @@ import kotlinx.io.IOException
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.net.SignallingReadChannel
 import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.filterOsmPlaceCategories
@@ -975,6 +976,7 @@ class OsmEditsTest {
     fun cancellingDuringRefusedErrorBodyReadPropagatesCancellationInsteadOfRefused() =
         runTest {
             val bodyStarted = CompletableDeferred<Unit>()
+            val readFirstChunkDrained = CompletableDeferred<Unit>()
             val engine =
                 MockEngine { request ->
                     when {
@@ -983,15 +985,16 @@ class OsmEditsTest {
                         }
 
                         request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            val stream =
+                                backgroundScope
+                                    .writer {
+                                        channel.writeFully("partial ".encodeToByteArray())
+                                        channel.flush()
+                                        bodyStarted.complete(Unit)
+                                        awaitCancellation()
+                                    }.channel
                             respond(
-                                content =
-                                    backgroundScope
-                                        .writer {
-                                            channel.writeFully("partial ".encodeToByteArray())
-                                            channel.flush()
-                                            bodyStarted.complete(Unit)
-                                            awaitCancellation()
-                                        }.channel,
+                                content = SignallingReadChannel(stream, readFirstChunkDrained),
                                 status = HttpStatusCode.BadRequest,
                             )
                         }
@@ -1010,13 +1013,10 @@ class OsmEditsTest {
                     auth = { OsmNoteAuth("https://api.osm.test", "tok") },
                 )
             var readThrewCancellation = false
-            // The body starts before the caller has the response: only this says that the read is under way.
-            val reading = CompletableDeferred<Unit>()
             val readJob =
                 launch {
                     client.preparePut("https://api.osm.test/api/0.6/changeset/create").execute { response ->
                         try {
-                            reading.complete(Unit)
                             edits.readOsmError(response)
                         } catch (e: CancellationException) {
                             readThrewCancellation = true
@@ -1025,12 +1025,14 @@ class OsmEditsTest {
                     }
                 }
             bodyStarted.await()
-            reading.await()
+            readFirstChunkDrained.await()
             readJob.cancel()
             readJob.join()
+            assertTrue(readFirstChunkDrained.isCompleted, "readOsmError did not start draining error body before cancel")
             assertTrue(readThrewCancellation, "readOsmError swallowed CancellationException")
 
             val bodyStartedSubmit = CompletableDeferred<Unit>()
+            val submitFirstChunkDrained = CompletableDeferred<Unit>()
             val submitEngine =
                 MockEngine { request ->
                     when {
@@ -1039,15 +1041,16 @@ class OsmEditsTest {
                         }
 
                         request.url.encodedPath == "/api/0.6/changeset/create" -> {
+                            val stream =
+                                backgroundScope
+                                    .writer {
+                                        channel.writeFully("partial ".encodeToByteArray())
+                                        channel.flush()
+                                        bodyStartedSubmit.complete(Unit)
+                                        awaitCancellation()
+                                    }.channel
                             respond(
-                                content =
-                                    backgroundScope
-                                        .writer {
-                                            channel.writeFully("partial ".encodeToByteArray())
-                                            channel.flush()
-                                            bodyStartedSubmit.complete(Unit)
-                                            awaitCancellation()
-                                        }.channel,
+                                content = SignallingReadChannel(stream, submitFirstChunkDrained),
                                 status = HttpStatusCode.BadRequest,
                             )
                         }
@@ -1076,9 +1079,11 @@ class OsmEditsTest {
                     }
                 }
             bodyStartedSubmit.await()
+            submitFirstChunkDrained.await()
             job.cancel()
             job.join()
 
+            assertTrue(submitFirstChunkDrained.isCompleted, "submit did not start draining error body before cancel")
             assertTrue(caughtCancellation, "expected CancellationException, got answer=$returnedAnswer")
             assertNull(returnedAnswer)
         }
@@ -1474,4 +1479,46 @@ class OsmEditsTest {
                 )
             assertEquals(OsmEditAnswer.Failed, cs500Edits.submitCreate(target, tags, "Add Café Luna", surveyed = false))
         }
+
+    @Test
+    fun parseOsmNearbyMapJsonSkipsMalformedElementsAndOutOfRangeCoordinates() {
+        val origin = GeoPoint(47.3722, 8.5446)
+        assertNull(parseOsmNearbyMapJson("""{"elements":null}""", origin))
+        assertNull(parseOsmNearbyMapJson("""{"elements":{}}""", origin))
+
+        val mixed =
+            """
+            {
+              "version": "0.6",
+              "elements": [
+                {"type":"node","id":1,"lat":999.0,"lon":8.5446,"tags":{"name":"Bad Lat","amenity":"cafe"}},
+                {"type":"node","id":{"bad":1},"lat":47.3722,"lon":8.5446,"tags":{"name":"Bad Id","amenity":"cafe"}},
+                {"type":"node","id":2,"lat":"not-a-num","lon":8.5446,"tags":{"name":"NaN Lat","amenity":"cafe"}},
+                {"type":"node","id":3,"lat":47.3722,"lon":8.5446,"visible":"not-bool","tags":{"name":"Café Luna","amenity":"cafe"}}
+              ]
+            }
+            """.trimIndent()
+        val parsed = parseOsmNearbyMapJson(mixed, origin)!!
+        assertEquals(listOf(OsmId(OsmType.Node, 3)), parsed.map { it.osm })
+    }
+
+    @Test
+    fun parseOsmElementJsonRejectsMalformedTypesAndOutOfRangeNodeCoordinates() {
+        val nodeId = OsmId(OsmType.Node, 42)
+        assertNull(parseOsmElementJson(nodeId, """{"elements":null}"""))
+        assertNull(parseOsmElementJson(nodeId, """{"elements":["bad"]}"""))
+        assertNull(parseOsmElementJson(nodeId, """{"elements":[{"version":{},"visible":true}]}"""))
+        assertNull(
+            parseOsmElementJson(
+                nodeId,
+                """{"elements":[{"type":"node","id":42,"version":2,"lat":999.0,"lon":8.5446,"visible":true}]}""",
+            ),
+        )
+        assertNull(
+            parseOsmElementJson(
+                nodeId,
+                """{"elements":[{"type":"node","id":42,"version":2,"lat":"NaN","lon":"8.5446","visible":true}]}""",
+            ),
+        )
+    }
 }

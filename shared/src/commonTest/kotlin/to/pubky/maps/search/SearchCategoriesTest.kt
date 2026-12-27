@@ -1,10 +1,16 @@
 package to.pubky.maps.search
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import okio.FileSystem
+import okio.Path.Companion.toPath
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -194,4 +200,104 @@ class SearchCategoriesTest {
         assertEquals("Nothing to list for “cafe”: the map marks any in view", statusLine(state))
         assertEquals("No results for “cafe odeon”", statusLine(state.copy(query = "cafe odeon", resultsQuery = "cafe odeon")))
     }
+
+    @Test
+    fun resolvedCategoryAndListedScopeNeverReadPresetAssetsWhenUnloaded() {
+        val reads = mutableListOf<String>()
+        CategoryPresets.clearLoadedForTest()
+        registerSearchAssets { path ->
+            reads += path
+            null
+        }
+        try {
+            val state =
+                SearchState(
+                    mode = SearchMode.Results,
+                    query = "kunsthaus",
+                    resultsQuery = "kunsthaus",
+                    resultsViewKnown = true,
+                    photon = SourceState.Answered,
+                    pinakes = SourceState.Answered,
+                )
+            assertNull(state.resolvedCategory())
+            assertNull(state.categoryOnMap)
+            assertEquals(SearchScope.AreaFirst, state.listedScope)
+            assertEquals(emptyList(), reads, "Main-thread category getters must not read bundled preset assets synchronously")
+        } finally {
+            registerTestSearchAssets()
+        }
+    }
+
+    @Test
+    fun ifLoadedHelpersReturnNothingSynchronouslyUntilEnsureLoadedCompletesAndIncrementVersion() =
+        runTest {
+            val reads = mutableListOf<String>()
+            CategoryPresets.clearLoadedForTest()
+            CountryLanguages.clearLoadedForTest()
+            val berlin = GeoPoint(52.5200, 13.4050)
+            registerSearchAssets { path ->
+                reads += path
+                val file =
+                    listOf(
+                        "../androidApp/src/main/assets/$path".toPath(),
+                        "androidApp/src/main/assets/$path".toPath(),
+                        "src/main/assets/$path".toPath(),
+                    ).firstOrNull { FileSystem.SYSTEM.exists(it) } ?: return@registerSearchAssets null
+                FileSystem.SYSTEM.read(file) { readByteArray() }
+            }
+            try {
+                assertFalse(CategoryPresets.isLoaded())
+                assertFalse(CountryLanguages.isLoaded())
+                assertNull(CategoryPresets.lookupIfLoaded("apotheke", listOf("de")))
+                assertNull(searchCategoryIfLoaded("apotheke", listOf("de")))
+                assertEquals(listOf("en"), CountryLanguages.languagesForIfLoaded(berlin, "en"))
+                val unloadedCategories = filterOsmPlaceCategories("apotheke", languages = listOf("de", "en"), onlyIfLoaded = true)
+                assertFalse(unloadedCategories.any { it.tag == OsmTag("amenity", "pharmacy") })
+                assertEquals(emptyList(), reads, "ifLoaded helpers must not read bundled assets before ensureLoaded")
+
+                val presetsVersionBefore = CategoryPresets.version.value
+                val countriesVersionBefore = CountryLanguages.version.value
+                CategoryPresets.ensureLoaded(Dispatchers.Default)
+                CountryLanguages.ensureLoaded(Dispatchers.Default)
+
+                assertTrue(CategoryPresets.isLoaded())
+                assertTrue(CountryLanguages.isLoaded())
+                assertTrue(CategoryPresets.version.value > presetsVersionBefore)
+                assertTrue(CountryLanguages.version.value > countriesVersionBefore)
+                assertEquals(listOf(OsmTag("amenity", "pharmacy")), CategoryPresets.lookupIfLoaded("apotheke", listOf("de")))
+                assertEquals(listOf(OsmTag("amenity", "pharmacy")), searchCategoryIfLoaded("apotheke", listOf("de"))?.tags)
+                assertEquals(listOf("en", "de"), CountryLanguages.languagesForIfLoaded(berlin, "en"))
+                val loadedCategories = filterOsmPlaceCategories("apotheke", languages = listOf("de", "en"), onlyIfLoaded = true)
+                assertTrue(loadedCategories.any { it.tag == OsmTag("amenity", "pharmacy") })
+            } finally {
+                registerTestSearchAssets()
+            }
+        }
+
+    @Test
+    fun failedBackgroundAssetLoadNeverFallsBackToSynchronousReadsInIfLoadedSearch() =
+        runTest {
+            val reads = mutableListOf<String>()
+            CategoryPresets.clearLoadedForTest()
+            CountryLanguages.clearLoadedForTest()
+            registerSearchAssets { path ->
+                reads += path
+                null
+            }
+            try {
+                CategoryPresets.ensureLoaded(Dispatchers.Default)
+                CountryLanguages.ensureLoaded(Dispatchers.Default)
+                assertFalse(CategoryPresets.isLoaded())
+                assertFalse(CountryLanguages.isLoaded())
+                val readsDuringEnsure = reads.size
+                assertTrue(readsDuringEnsure > 0)
+
+                val berlin = GeoPoint(52.5200, 13.4050)
+                val langs = CountryLanguages.languagesForIfLoaded(berlin, "en")
+                assertNull(searchCategoryIfLoaded("apotheke", langs))
+                assertEquals(readsDuringEnsure, reads.size, "ifLoaded helpers must not re-read failed assets")
+            } finally {
+                registerTestSearchAssets()
+            }
+        }
 }

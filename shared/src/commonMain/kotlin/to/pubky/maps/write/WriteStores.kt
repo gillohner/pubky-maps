@@ -2,6 +2,7 @@ package to.pubky.maps.write
 
 import app.cash.sqldelight.db.SqlDriver
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.cache.db.CacheDatabase
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.isRefinedStopSummary
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.write.db.PhoneDataDatabase
 
@@ -67,6 +69,9 @@ interface WriteStore {
 
     /** Inserts or updates one cached own place post. */
     fun putPost(post: CachedOwnPost) {}
+
+    /** Removes a deleted cached own place post by [uri]. */
+    fun deletePost(uri: String) {}
 
     fun otherPosts(private: Boolean): List<String>
 
@@ -155,7 +160,13 @@ data class KeptSummary(
 internal fun KeptSummary?.replacedBy(
     summary: String?,
     partial: Boolean,
-): Boolean = summary != null && (this == null || (this.partial && !partial))
+): Boolean =
+    summary != null &&
+        (
+            this == null ||
+                (this.partial && !partial) ||
+                (!partial && isRefinedStopSummary(this.text, summary))
+        )
 
 /** [WriteStore] in the account cache's SQLite database ([to.pubky.maps.cache.SqlAccountCache] clears it). */
 class SqlWriteStore(
@@ -212,6 +223,13 @@ class SqlWriteStore(
                             row.attachments,
                         )
                     }.getOrDefault(emptyList())
+                val attachmentAlts =
+                    runCatching {
+                        storeJson.decodeFromString(
+                            ListSerializer(String.serializer().nullable),
+                            row.attachment_alts,
+                        )
+                    }.getOrDefault(emptyList())
                 CachedOwnPost(
                     uri = row.uri,
                     place = row.place,
@@ -219,6 +237,7 @@ class SqlWriteStore(
                     text = row.text,
                     at = row.at,
                     attachments = attachments,
+                    attachmentAlts = attachmentAlts,
                 )
             }
 
@@ -236,7 +255,16 @@ class SqlWriteStore(
             text = post.text,
             at = post.at,
             attachments = storeJson.encodeToString(ListSerializer(String.serializer()), post.attachments),
+            attachment_alts =
+                storeJson.encodeToString(
+                    ListSerializer(String.serializer().nullable),
+                    post.attachmentAlts,
+                ),
         )
+    }
+
+    override fun deletePost(uri: String) {
+        queries.deleteOwnPost(uri)
     }
 
     override fun otherPosts(private: Boolean): List<String> = queries.otherPosts(if (private) 1L else 0L).executeAsList()

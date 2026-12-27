@@ -16,13 +16,15 @@ internal const val WAIT_MS = 15_000L
 /**
  * The latest "map drawn" line already in logcat before a cold start, so [waitForMapDrawn] matches
  * only a newer start without clearing logcat (`logcat -c` would erase an earlier test's ANR or
- * app logs before the end-of-run check reads them).
+ * app logs before the end-of-run check reads them). The app writes "map drawn" and reports itself
+ * fully drawn in one step, so Android's "Fully drawn" line says the same: either counts, because
+ * logcat drops single lines while the emulator's GPS service floods it.
  */
 internal fun MacrobenchmarkScope.lastMapDrawnLine(): String? =
     device
-        .executeShellCommand("logcat -d -s $MAP_LOG_TAG:I")
+        .executeShellCommand("logcat -d -s $MAP_LOG_TAG:I $FULLY_DRAWN_LOG_TAG:I")
         .lineSequence()
-        .lastOrNull { MAP_DRAWN in it }
+        .lastOrNull { MAP_DRAWN in it || FULLY_DRAWN in it }
 
 /** Starts the app cold from the launcher until the map has drawn its first whole view. */
 internal fun MacrobenchmarkScope.startUntilMapDrawn() {
@@ -90,12 +92,16 @@ internal fun MacrobenchmarkScope.waitForMapDrawn(afterLine: String? = null) {
         if (last != null && last != afterLine) return
         Thread.sleep(POLL_MS)
     }
-    error("the map did not draw within ${MAP_DRAWN_WAIT_MS / 1000} s (no \"$MAP_DRAWN\" line from $MAP_LOG_TAG)")
+    error("the map did not draw within ${MAP_DRAWN_WAIT_MS / 1000} s (no \"$MAP_DRAWN\" or \"$FULLY_DRAWN\" line)")
 }
 
 // MapDrawnReport.kt: MAP_LOG_TAG and the start of MAP_DRAWN_LINE.
 private const val MAP_LOG_TAG = "PubkyMapsMap"
 private const val MAP_DRAWN = "map drawn"
+
+// Android's own line for Activity.reportFullyDrawn, which only MapDrawnReport.kt calls.
+private const val FULLY_DRAWN_LOG_TAG = "ActivityTaskManager"
+private const val FULLY_DRAWN = "Fully drawn $PACKAGE/"
 
 // The CI emulator draws with a software GPU and fetches the style and tiles over the network.
 private const val MAP_DRAWN_WAIT_MS = 60_000L

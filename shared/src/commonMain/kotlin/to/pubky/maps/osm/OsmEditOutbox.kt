@@ -10,6 +10,7 @@ import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.osm.db.NoteOutboxDatabase
+import to.pubky.maps.search.geoPointOrNull
 
 /** Lifecycle state of a place correction or creation in `waiting_osm_edit`. */
 @Serializable
@@ -60,13 +61,15 @@ data class StoredOsmNearbyPlace(
 ) {
     fun toNearbyPlace(): OsmNearbyPlace? {
         val parsed = osmIdOfRouteText(osm) ?: return null
+        val point = geoPointOrNull(lat, lon) ?: return null
+        if (!distanceMeters.isFinite() || distanceMeters < 0.0) return null
         return OsmNearbyPlace(
             osm = parsed,
             name = name,
             categoryLabel = categoryLabel,
             primaryKey = primaryKey,
             primaryValue = primaryValue,
-            point = GeoPoint(lat, lon),
+            point = point,
             distanceMeters = distanceMeters,
             tags = tags,
         )
@@ -409,7 +412,12 @@ class SqlOsmEditOutbox(
             .executeAsList()
             .mapNotNull { row ->
                 val patch = decodeOsmEditPatch(row.patch_json) ?: return@mapNotNull null
-                val point = if (row.lat != null && row.lon != null) GeoPoint(row.lat, row.lon) else null
+                val point =
+                    if (row.lat != null && row.lon != null) {
+                        geoPointOrNull(row.lat, row.lon) ?: return@mapNotNull null
+                    } else {
+                        null
+                    }
                 val isCreate = row.action == "create"
                 val editTarget =
                     if (!isCreate) {
@@ -593,11 +601,12 @@ class SqlOsmEditOutbox(
             .localCreatedOsmPlaces()
             .executeAsList()
             .mapNotNull { row ->
+                val point = geoPointOrNull(row.lat, row.lon) ?: return@mapNotNull null
                 val tags = decodeOsmTagsMap(row.tags_json) ?: return@mapNotNull null
                 val osm = row.osm?.let(::osmIdOfRouteText)
                 LocalCreatedOsmPlace(
                     id = row.id,
-                    point = GeoPoint(row.lat, row.lon),
+                    point = point,
                     osm = osm,
                     tags = tags,
                     sent = row.sent != 0L,

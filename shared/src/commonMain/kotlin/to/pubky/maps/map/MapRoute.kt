@@ -129,6 +129,7 @@ import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.CellRegionLookup
+import to.pubky.maps.place.DeparturesState
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingFindArea
 import to.pubky.maps.place.ForagingFindCell
@@ -1920,9 +1921,19 @@ fun rememberPlacePage(
             provider = shown.provider,
             zonesVersion = tzVersion,
         )
+    val pageDepartures = departures?.takeIf { page.departureStop?.let(it.stop::samePlace) == true }
     val canWrite = shown.place.hasPubkyUri
-    if (writes != null && own != null && canWrite) RememberOwnPlace(page, own, writes)
-    val typedUi = rememberTypedPlace(places.typed?.takeIf { typedPosts && canWrite }, page, writes, own, context.nowMillis, typedPostsGrant)
+    if (writes != null && own != null && canWrite) RememberOwnPlace(page, pageDepartures, own, writes)
+    val typedUi =
+        rememberTypedPlace(
+            places.typed?.takeIf { typedPosts && canWrite },
+            page,
+            pageDepartures,
+            writes,
+            own,
+            context.nowMillis,
+            typedPostsGrant,
+        )
     val actions =
         PlacePageActions(
             onClose = shown.onClose,
@@ -1936,7 +1947,7 @@ fun rememberPlacePage(
                     own != null &&
                     canWrite
                 ) {
-                    placeWriteActions(page, own, writes, onWrite, typedPosts) { composer.open() }
+                    placeWriteActions(page, pageDepartures, own, writes, onWrite, typedPosts) { composer.open() }
                 } else {
                     null
                 },
@@ -1984,7 +1995,7 @@ fun rememberPlacePage(
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
             onOpenStreetPhoto = { photo -> onOpenStreetView(StreetViewStart.AtPhoto(photo, streetPhotos?.point)) },
-            departures = departures?.takeIf { page.departureStop?.let(it.stop::samePlace) == true },
+            departures = pageDepartures,
             onSelectDeparture = departureRun?.onSelectDeparture,
             departureRowNotice = departureRun?.rowNotice,
             departureRun = activeDepartureRunUi.takeIf { route == null },
@@ -2059,7 +2070,7 @@ fun rememberPlacePage(
                         onAltChange = composer::updateAlt,
                         onPost = {
                             composer.submit(
-                                target = page.writeTarget,
+                                target = page.writeTarget(pageDepartures),
                                 targetUri = page.place.uri,
                                 typedPosts = typedPosts,
                                 grant = typedPostsGrant,
@@ -2171,15 +2182,17 @@ internal val PlacePageState.noteTarget: NoteTarget?
  * of its own, what and where it is in words.
  */
 internal val PlacePageState.writeTarget: WriteTarget
-    get() =
-        WriteTarget(
-            place.uri,
-            card?.name ?: place.name,
-            placePoint,
-            pointPage = place.source == PlaceSource.Coordinates,
-            summary = summary,
-            summaryPartial = summaryPartial,
-        )
+    get() = writeTarget(departures = null)
+
+internal fun PlacePageState.writeTarget(departures: DeparturesState? = null): WriteTarget =
+    WriteTarget(
+        place.uri,
+        card?.name ?: place.name,
+        placePoint,
+        pointPage = place.source == PlaceSource.Coordinates,
+        summary = summary(departures),
+        summaryPartial = summaryPartial,
+    )
 
 /** Every link of [page]'s place, spelled as the core stores places: the keys of the user's own data about it. */
 private fun ownLinks(
@@ -2196,10 +2209,11 @@ private fun ownLinks(
 @Composable
 private fun RememberOwnPlace(
     page: PlacePageState,
+    departures: DeparturesState?,
     own: OwnData,
     writes: WriteController,
 ) {
-    val target = page.writeTarget
+    val target = page.writeTarget(departures)
     val links = ownLinks(page, writes)
     val mine = own.forPlace(links)
     LaunchedEffect(writes, target, links, mine.saved, mine.tags, mine.lists) { writes.remember(target, links) }
@@ -2214,6 +2228,7 @@ private fun RememberOwnPlace(
 private fun rememberTypedPlace(
     typed: TypedServices?,
     page: PlacePageState,
+    departures: DeparturesState?,
     writes: WriteController?,
     own: OwnData?,
     nowMillis: Long,
@@ -2247,7 +2262,7 @@ private fun rememberTypedPlace(
     }
     if (typed == null) return null
     val viewer = own?.viewer
-    val target = page.writeTarget
+    val target = page.writeTarget(departures)
     val links = remember(linkList) { linkList.toSet() }
     val ownHere = own?.forPlace(links)?.typedPosts.orEmpty()
     val deleted = own?.deletedTypedPosts.orEmpty()
@@ -2274,6 +2289,7 @@ private const val MAX_TYPED_LINKS = 3
 /** The place page's writes: what the user has about [page]'s place (by every link of it) and what they can do. */
 internal fun placeWriteActions(
     page: PlacePageState,
+    departures: DeparturesState? = null,
     own: OwnData,
     writes: WriteController,
     onWrite: (WriteTarget, WriteIntent) -> Unit,
@@ -2282,7 +2298,7 @@ internal fun placeWriteActions(
 ): PlaceWriteActions {
     val links = ownLinks(page, writes)
     val ownPlace = own.forPlace(links)
-    val target = page.writeTarget
+    val target = page.writeTarget(departures)
     val signInToTag = writes.needsSignIn(WriteIntent.Tag)
 
     fun open(intent: WriteIntent) = if (writes.needsSignIn(intent)) writes.signInFirst(target, intent) else onWrite(target, intent)
@@ -2321,6 +2337,7 @@ internal fun placeWriteActions(
         waiting = own.offline,
         busy = own.busy,
         onTypedPost = if (typedPosts) ({ open(WriteIntent.TypedPost) }) else null,
+        ownPostsDeleted = own.deletedPosts,
     )
 }
 

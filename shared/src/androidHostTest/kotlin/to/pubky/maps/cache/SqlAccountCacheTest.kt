@@ -179,7 +179,7 @@ class SqlAccountCacheTest {
         driver.execute(null, "DROP TABLE pending_cover_delete", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO tag VALUES ('/pub/social/v1/tags/a.json', 'geo:47.1,8.5', 'bench', 10)", 0)
-        assertEquals(11L, CacheDatabase.Schema.version)
+        assertEquals(12L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 4, CacheDatabase.Schema.version)
 

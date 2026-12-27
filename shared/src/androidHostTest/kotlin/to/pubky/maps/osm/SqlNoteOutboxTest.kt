@@ -456,4 +456,75 @@ class SqlNoteOutboxTest {
         assertEquals(1, editOutbox.localCreatedPlaces().size)
         upgraded.close()
     }
+
+    @Test
+    fun corruptOutOfRangeCoordinatesInSqliteSkipInvalidRowsWithoutHidingValidItems() {
+        val dbFile = File(dir, "corrupt-note-outbox.db")
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        NoteOutboxDatabase.Schema.create(driver)
+        val noteOutbox = SqlNoteOutbox(driver)
+        val editOutbox = SqlOsmEditOutbox(driver)
+
+        noteOutbox.put(WaitingNote("n-ok", NoteTarget(GeoPoint(47.37, 8.54), "Good Café"), "Bench", 10L))
+        driver.execute(
+            null,
+            "INSERT INTO waiting_note(id, lat, lon, name, osm, body, written_at) VALUES ('n-bad', 999.0, 8.54, 'Bad', NULL, 'Bad', 20);",
+            0,
+        )
+        assertEquals(listOf("n-ok"), noteOutbox.waiting().map { it.id })
+
+        val validTarget = OsmEditTarget(OsmId(OsmType.Node, 42), "Test Café", GeoPoint(47.37, 8.54))
+        editOutbox.put(WaitingOsmEdit("e-ok", validTarget, OsmEditPatch(setTags = mapOf("phone" to "123")), "Fix", true, 10L))
+        driver.execute(
+            null,
+            """
+            INSERT INTO waiting_osm_edit(
+                id, action, osm, name, lat, lon, patch_json, comment, surveyed, written_at, status
+            ) VALUES (
+                'e-bad', 'edit', 'Node/99', 'Bad', 999.0, 8.54, '{"setTags":{"phone":"1"}}', 'Bad', 0, 20, 'waiting'
+            );
+            """.trimIndent(),
+            0,
+        )
+        val dupPin = GeoPoint(47.3722, 8.5446)
+        editOutbox.put(
+            WaitingOsmEdit(
+                id = "c-dup",
+                target = null,
+                patch = OsmEditPatch(setTags = mapOf("amenity" to "cafe")),
+                comment = "Add",
+                surveyed = true,
+                writtenAt = 30L,
+                createTarget = OsmCreateTarget(dupPin, "Café", "Café", "amenity", "cafe"),
+            ),
+        )
+        editOutbox.setOutcome(
+            "c-dup",
+            WaitingOsmEditStatus.DuplicateNearby,
+            "Duplicate",
+            StoredOsmConflict(
+                nearbyPlaces =
+                    listOf(
+                        StoredOsmNearbyPlace("Node/1", "Bad", null, null, null, 999.0, 8.5, 5.0),
+                        StoredOsmNearbyPlace("Node/2", "Bad Dist", null, null, null, 47.37, 8.54, -1.0),
+                        StoredOsmNearbyPlace("Node/3", "Valid Café", "Café", "amenity", "cafe", 47.372, 8.544, 12.0),
+                    ),
+            ),
+        )
+        val edits = editOutbox.waiting()
+        assertEquals(listOf("e-ok", "c-dup"), edits.map { it.id })
+        val dupAnswer = edits.last().toAnswer() as OsmEditAnswer.NearbyDuplicate
+        assertEquals(listOf(OsmId(OsmType.Node, 3)), dupAnswer.matches.map { it.osm })
+
+        editOutbox.putLocalCreatedPlace(
+            LocalCreatedOsmPlace("c-ok", dupPin, OsmId(OsmType.Node, 7), mapOf("amenity" to "cafe"), true, 100L),
+        )
+        driver.execute(
+            null,
+            "INSERT INTO local_created_osm_place(id, lat, lon, osm, tags_json, sent, created_at) VALUES ('c-bad', 47.0, 999.0, NULL, '{\"amenity\":\"cafe\"}', 1, 200);",
+            0,
+        )
+        assertEquals(listOf("c-ok"), editOutbox.localCreatedPlaces().map { it.id })
+        driver.close()
+    }
 }

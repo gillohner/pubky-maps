@@ -146,4 +146,43 @@ class OverpassCellCacheTest {
             assertTrue(File(dir, "overpass-cache.db").isFile)
             driver2.close()
         }
+
+    @Test
+    fun corruptItemsAreSkippedWhileValidSiblingsSurviveAndAllCorruptCellReturnsNull() =
+        runTest {
+            val driver = openDriver()
+            val store = SqlOverpassCellStore(driver)
+            val now = Instant.parse("2026-12-26T04:00:00Z")
+            val queries = OverpassCacheDatabase(driver).overpassCacheQueries
+
+            queries.upsertCell(
+                "trail_conditions",
+                1,
+                1,
+                now.toEpochMilliseconds(),
+                """[{"id":1,"points":[999.0,0.0,47.0,8.0],"sacScale":"MountainHiking"},{"id":2,"points":[47.35,8.49,47.351,8.491],"sacScale":"MountainHiking"}]""",
+            )
+            val trailCell = assertNotNull(store.trailConditions().read(GridCell(1, 1)))
+            assertEquals(listOf(OsmId(OsmType.Way, 2)), trailCell.places.map { it.osm })
+
+            queries.upsertCell(
+                "wheelchair",
+                2,
+                2,
+                now.toEpochMilliseconds(),
+                """[{"type":"Node","id":0,"lat":47.0,"lon":8.0,"access":"Yes"},{"type":"Node","id":1,"lat":999.0,"lon":8.0,"access":"Yes"},{"type":"Node","id":3,"lat":47.37,"lon":8.54,"access":"Yes"}]""",
+            )
+            val wheelchairCell = assertNotNull(store.wheelchair().read(GridCell(2, 2)))
+            assertEquals(listOf(OsmId(OsmType.Node, 3)), wheelchairCell.places.map { it.osm })
+
+            queries.upsertCell(
+                "wheelchair",
+                3,
+                3,
+                now.toEpochMilliseconds(),
+                """[{"type":"Node","id":1,"lat":999.0,"lon":8.0,"access":"Yes"}]""",
+            )
+            assertNull(store.wheelchair().read(GridCell(3, 3)))
+            driver.close()
+        }
 }

@@ -62,6 +62,8 @@ import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.Connection
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlacePhoto
 import to.pubky.maps.place.ageText
@@ -79,9 +81,9 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.PhotoInput
 import to.pubky.maps.write.TypedKind
 import to.pubky.maps.write.WriteMessage
-import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
 import to.pubky.maps.write.rowFactsText
 import to.pubky.maps.write.showWriteMessage
@@ -150,6 +152,7 @@ fun MyPostsRoute(
         typedIndex?.refresh()
     }
     val controller = writes?.controller
+    val maxPhotoAttachments = rememberMaxPhotoAttachments(controller)
     val names = own.names
     val normalize: (String) -> String = remember(controller) { { controller?.normalize(it) ?: it } }
     val placeLabel: (String) -> String = remember(names, normalize) { { place -> accountPlaceLabel(place, names, normalize) } }
@@ -180,13 +183,11 @@ fun MyPostsRoute(
         onOpenPlace = onOpenPlace,
         onRetryWrites = retryWrites,
         onOpenLink = onOpenLink,
-        onDeletePost =
-            controller?.let { c ->
-                { item ->
-                    val uri = item.uri
-                    if (uri != null) c.deleteTypedPost(WriteTarget(item.place, item.placeName), uri)
-                }
-            },
+        onEditPost = postEditHandler(controller),
+        onDeletePost = postDeleteHandler(controller),
+        photos = writes?.photos,
+        maxPhotoAttachments = maxPhotoAttachments,
+        photoLocationsPublic = settings?.storage(DataKind.PhotoLocations) == StorageChoice.Public,
         writeMessages = controller?.messages ?: emptyFlow(),
     )
 }
@@ -202,7 +203,11 @@ fun MyPostsScreen(
     onOpenPlace: ((place: String) -> Unit)? = null,
     onRetryWrites: (() -> Unit)? = null,
     onOpenLink: ((String) -> Unit)? = null,
+    onEditPost: ((EditPostSubmission, (Boolean) -> Unit) -> Unit)? = null,
     onDeletePost: ((YouPostItem) -> Unit)? = null,
+    photos: PhotoInput? = null,
+    maxPhotoAttachments: Int? = null,
+    photoLocationsPublic: Boolean = false,
     writeMessages: Flow<WriteMessage> = emptyFlow(),
     nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
     timeZone: TimeZone = TimeZone.currentSystemDefault(),
@@ -211,12 +216,53 @@ fun MyPostsScreen(
     val signedIn = account as? AccountState.SignedIn
     val isSignedInActive = signedIn != null && !signedIn.signingOut
     val openPlace = onOpenPlace.takeUnless { signedIn?.signingOut == true }
+    val editPost = onEditPost.takeUnless { signedIn?.signingOut == true }
     val deletePost = onDeletePost.takeUnless { signedIn?.signingOut == true }
+    var editingPostUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var savingEdit by remember { mutableStateOf(false) }
     var deletingPostUri by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(isSignedInActive) {
+        if (!isSignedInActive) {
+            editingPostUri = null
+            savingEdit = false
+            deletingPostUri = null
+        }
+    }
     val showSpinner = state.refreshing || signedIn?.refreshing == true || signedIn?.signingOut == true
     val snackbars = remember { SnackbarHostState() }
     LaunchedEffect(writeMessages) {
         writeMessages.collect { message -> launch { snackbars.showWriteMessage(message) } }
+    }
+
+    val editingPost = editingPostUri?.let { uri -> state.posts.firstOrNull { it.uri == uri && it.canEdit } }
+    LaunchedEffect(editingPost) {
+        if (editingPost == null) savingEdit = false
+    }
+    if (editingPost != null && editPost != null) {
+        EditPostPage(
+            item = editingPost,
+            nexusServers = state.nexusServers,
+            onSave = { submission ->
+                if (!savingEdit) {
+                    savingEdit = true
+                    editPost(submission) { queued ->
+                        if (editingPostUri == submission.item.uri) {
+                            savingEdit = false
+                            if (queued) editingPostUri = null
+                        }
+                    }
+                }
+            },
+            onClose = {
+                if (!savingEdit) editingPostUri = null
+            },
+            photos = photos,
+            maxPhotoAttachments = maxPhotoAttachments,
+            saving = savingEdit,
+            snackbars = snackbars,
+            photoLocationsPublic = photoLocationsPublic,
+        )
+        return
     }
 
     val availableFilters =
@@ -237,7 +283,8 @@ fun MyPostsScreen(
 
     val deletingPost = deletingPostUri?.let { uri -> state.posts.firstOrNull { it.uri == uri && it.canDelete } }
     if (deletingPost != null && deletePost != null) {
-        DeleteRatingDialog(
+        DeletePostDialog(
+            isRating = deletingPost.isRating,
             onConfirm = {
                 deletingPostUri = null
                 deletePost(deletingPost)
@@ -348,6 +395,12 @@ fun MyPostsScreen(
                             onOpenPlace = openPlace?.let { open -> { open(item.place) } },
                             onRetryWrites = onRetryWrites,
                             onOpenLink = onOpenLink,
+                            onEdit =
+                                if (item.canEdit && editPost != null && item.uri != null) {
+                                    { editingPostUri = item.uri }
+                                } else {
+                                    null
+                                },
                             onDelete =
                                 if (item.canDelete && deletePost != null && item.uri != null) {
                                     { deletingPostUri = item.uri }
@@ -388,6 +441,7 @@ private fun MyPostRow(
     onOpenPlace: (() -> Unit)?,
     onRetryWrites: (() -> Unit)?,
     onOpenLink: ((String) -> Unit)?,
+    onEdit: (() -> Unit)?,
     onDelete: (() -> Unit)?,
     nowMillis: Long,
     timeZone: TimeZone,
@@ -415,9 +469,7 @@ private fun MyPostRow(
                         ).padding(
                             start = Space.lg,
                             end =
-                                if (onDelete !=
-                                    null
-                                ) {
+                                if (onEdit != null || onDelete != null) {
                                     Space.xs
                                 } else {
                                     Space.lg
@@ -444,13 +496,13 @@ private fun MyPostRow(
                     }
                 }
             }
-            if (onDelete != null) {
-                IconButton(
-                    onClick = onDelete,
+            if (onEdit != null || onDelete != null) {
+                PostRowActions(
+                    onEdit = onEdit,
+                    onDelete = onDelete,
+                    isRating = item.isRating,
                     modifier = Modifier.padding(end = Space.xs),
-                ) {
-                    Icon(AppIcons.Delete, contentDescription = "Delete rating")
-                }
+                )
             }
         }
         Column(
@@ -493,7 +545,18 @@ private fun PostPhotoGrid(
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
         verticalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
-        if (item.photoFiles.isNotEmpty()) {
+        if (item.photoAttachments.isNotEmpty()) {
+            item.photoAttachments.forEach { attachment ->
+                val localPath = item.localFiles[attachment]
+                PostPhotoTile(
+                    localUrl = localPath?.let { "file://$it" },
+                    attachment = if (localPath == null) attachment else null,
+                    nexusServers = if (localPath == null) nexusServers else emptyList(),
+                    size = POST_GRID_PHOTO_SIZE,
+                    onOpenLink = if (localPath == null) onOpenLink else null,
+                )
+            }
+        } else {
             item.photoFiles.forEach { filePath ->
                 PostPhotoTile(
                     localUrl = "file://$filePath",
@@ -501,16 +564,6 @@ private fun PostPhotoGrid(
                     nexusServers = emptyList(),
                     size = POST_GRID_PHOTO_SIZE,
                     onOpenLink = null,
-                )
-            }
-        } else {
-            item.photoAttachments.forEach { attachment ->
-                PostPhotoTile(
-                    localUrl = null,
-                    attachment = attachment,
-                    nexusServers = nexusServers,
-                    size = POST_GRID_PHOTO_SIZE,
-                    onOpenLink = onOpenLink,
                 )
             }
         }

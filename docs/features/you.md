@@ -42,18 +42,31 @@ Sections appear in this order:
 4. **Posts (`N`):** your public posts, photos and place ratings read from `/pub/social/v1/posts/`
    on your homeserver in one scan (newest first, up to 2000 unskipped posts per scan with older
    cached collections, posts and ratings kept until a full scan completes, cached on the phone in
-   `account-cache.db` so they show offline and at start, and merged by post address with waiting
-   and just-sent writes; when Settings → Experimental → **Typed posts** is on, your own payments,
-   conditions, facts and finds from the homeserver index `typed-posts.json` and this session also
-   appear); place ratings stay listed even when typed posts are switched off, each with **Delete**
-   to remove every version. When signed out it reads **Posts (`0`)**; when signed in, the count
-   appears once the homeserver scan runs; each preview row shows the place name, date, text and a
-   photo thumbnail. **All posts** (or **See all `N` posts** past 3) opens **Posts** (re-scanning on
-   open only when the earlier scan is not yet complete), which shows each post in a borderless list
-   with its photo grid, opens its place or remote photos on tap, offers **Retry** when waiting
-   offline or busy, and shows kind filter chips (**All**, **Posts**, **Ratings**, **Payments**,
-   **Conditions**, **Facts**, **Finds**) whenever two or more kinds are present. A note states that
-   only things about places show here (other Pubky posts stay out).
+   `account-cache.db` with per-photo alt text so they show offline and at start, and merged by
+   post address with waiting and just-sent writes; when Settings → Experimental → **Typed posts**
+   is on, your own payments, conditions, facts and finds from the homeserver index
+   `typed-posts.json` and this session also appear); place ratings stay listed even when typed
+   posts are switched off, each with **Delete** to remove every version after confirmation. Sent
+   public place posts and photo posts carry **Post options** (`⋮`) with **Edit** (opening **Edit
+   post** to revise text or captions, edit/add/remove photos and their alt text up to the
+   homeserver limit while keeping the last photo of an image post, and ask before discarding
+   unsaved changes; when saving photos fails on the phone, the editor stays open with your draft and
+   shows why). When another app edited the same post since your last scan, your saved text or
+   caption and kept or removed photos win for those fields, while `parent`, `embed`, `lock`, unknown
+   fields, kept attachment metadata, and photos added concurrently by the other app are preserved
+   from the newest version on the homeserver. **Delete** asks `"Delete this post?"` before removing
+   every version under `/pub/social/v1/posts/<id>/` while leaving shared `/pub/social/v1/files/`
+   media intact. Both edits and deletes queue through the outbox when offline, update **You**,
+   **Posts** and the place page right away with `Not sent yet` until confirmed, and hide stale
+   Nexus copies. When
+   signed out it reads **Posts (`0`)**; when signed in, the count appears once the homeserver scan
+   runs; each preview row shows the place name, date, text and a photo thumbnail. **All posts**
+   (or **See all `N` posts** past 3) opens **Posts** (re-scanning on open only when the earlier
+   scan is not yet complete), which shows each post in a borderless list with its photo grid,
+   opens its place or remote photos on tap, offers **Retry** when waiting offline or busy, and shows
+   kind filter chips (**All**, **Posts**, **Ratings**, **Payments**, **Conditions**, **Facts**,
+   **Finds**) whenever two or more kinds are present. A note states that only things about places
+   show here (other Pubky posts stay out).
 5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone (newest first, up to
    3 previews with a small offline map, length, duration and climb); tapping opens the route on the
    map. **All routes** (or **See all `N` routes** past 3) opens **Routes** to open, rename, share as
@@ -75,7 +88,7 @@ On screens wider than 720 dp (tablets and phones in landscape), **You** uses the
 ## Code
 
 - `shared/src/commonMain/kotlin/to/pubky/maps/you/`: `YouScreen.kt`, `YouRoute.kt`, `MyPostsScreen.kt`,
-  `TagPlacesPage.kt`
+  `EditPostPage.kt`, `TagPlacesPage.kt`
 - `shared/src/commonMain/kotlin/to/pubky/maps/routes/`: `SavedRoutes.kt`, `SavedRoutesStore.kt`,
   `SavedRoutesController.kt`, `RouteMiniMap.kt`, `SavedRoutesScreen.kt`;
   `shared/src/androidMain/kotlin/to/pubky/maps/routes/AndroidSavedRoutes.kt`

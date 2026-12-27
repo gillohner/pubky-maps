@@ -174,17 +174,11 @@ private fun TransitOccupancyIcon(
 }
 
 /**
- * Keeps English/numeric strings reading left-to-right while aligning them to the layout's start
- * (right edge in RTL) so weighted labels stay beside their leading icon.
+ * Keeps `"→ <headsign>"` placing its arrow beside the line badge in RTL rather than on the far left.
  */
 @Composable
-private fun TextStyle.ltrAlignedToLayoutStart(): TextStyle {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    return copy(
-        textDirection = TextDirection.Ltr,
-        textAlign = if (rtl) TextAlign.Right else TextAlign.Left,
-    )
-}
+private fun headsignStyle(base: TextStyle): TextStyle =
+    if (LocalLayoutDirection.current == LayoutDirection.Rtl) base.copy(textDirection = TextDirection.Rtl) else base
 
 /**
  * Header shown in the phone sheet's `Lowest` stop for public transport: a horizontal pager over
@@ -996,14 +990,14 @@ internal fun TransitTripPageHeader(
                 {
                     Text(
                         headerTimes,
-                        style = MaterialTheme.typography.titleMedium.ltrAlignedToLayoutStart(),
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
                 },
                 {
                     Text(
                         summary,
-                        style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
@@ -1107,7 +1101,12 @@ internal fun TransitRunHeader(
             Column(Modifier.weight(1f)) {
                 Text(
                     leg.lineDetailName ?: leg.headsign?.let { "→ $it" } ?: "Full run",
-                    style = MaterialTheme.typography.titleSmall,
+                    style =
+                        if (leg.lineDetailName == null && leg.headsign != null) {
+                            headsignStyle(MaterialTheme.typography.titleSmall)
+                        } else {
+                            MaterialTheme.typography.titleSmall
+                        },
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1115,7 +1114,7 @@ internal fun TransitRunHeader(
                 if (leg.lineDetailName != null && leg.headsign != null) {
                     Text(
                         "→ ${leg.headsign}",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = headsignStyle(MaterialTheme.typography.bodySmall),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1375,7 +1374,7 @@ private fun TransitDisruptionBanner(
                 ) {
                     Text(
                         "Next option · $nextDep",
-                        style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Ltr),
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
             } else if (found.plan.nextCursor != null) {
@@ -1429,7 +1428,7 @@ private fun TransitTimelineWalkRow(
             if (timeText.isNotEmpty()) {
                 Text(
                     timeText,
-                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                    style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1457,7 +1456,7 @@ private fun TransitTimelineWalkRow(
             )
             Text(
                 label,
-                style = MaterialTheme.typography.bodyMedium.ltrAlignedToLayoutStart(),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
@@ -1577,7 +1576,7 @@ private fun TransitTimelineTransferRow(
                 )
                 Text(
                     text,
-                    style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
+                    style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (transfer.missedConnection || transfer.tightConnection) FontWeight.SemiBold else FontWeight.Medium,
                     color = contentColor,
                     modifier = Modifier.weight(1f),
@@ -1591,7 +1590,7 @@ private fun TransitTimelineTransferRow(
                 ) {
                     Text(
                         "Next safer trip · ${saferTripOption.second}",
-                        style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Ltr),
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
             }
@@ -1687,7 +1686,7 @@ private fun TransitLegTimeline(
                         leg.headsign?.let { dir ->
                             Text(
                                 "→ $dir",
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = headsignStyle(MaterialTheme.typography.bodyMedium),
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.align(Alignment.CenterVertically),
@@ -1724,7 +1723,7 @@ private fun TransitLegTimeline(
                     ) {
                         Text(
                             rideText,
-                            style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1748,7 +1747,7 @@ private fun TransitLegTimeline(
                             ) {
                                 Text(
                                     stopsLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1917,16 +1916,14 @@ private fun TransitTimelineStopRow(
             ) {
                 Text(
                     dwellText,
-                    style =
-                        (if (isMajor) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall)
-                            .ltrAlignedToLayoutStart(),
+                    style = if (isMajor) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                     fontWeight = if (isMajor) FontWeight.Bold else FontWeight.Medium,
                     color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 )
                 if (delay != null) {
                     Text(
                         "+$delay",
-                        style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Ltr),
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = errorColor,
                     )
@@ -2129,7 +2126,7 @@ internal fun TransitTripRunView(
                     ).joinToString(" · ")
                 Text(
                     summary,
-                    style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Column(
@@ -2217,7 +2214,12 @@ internal fun DepartureRunHeader(
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style =
+                        if (leg.lineDetailName.isNullOrBlank() && direction != null) {
+                            headsignStyle(MaterialTheme.typography.titleSmall)
+                        } else {
+                            MaterialTheme.typography.titleSmall
+                        },
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -2225,7 +2227,7 @@ internal fun DepartureRunHeader(
                 if (!sub.isNullOrBlank()) {
                     Text(
                         "→ $sub",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = headsignStyle(MaterialTheme.typography.bodySmall),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -2284,7 +2286,7 @@ internal fun DepartureRunBody(
         }
         Text(
             summary,
-            style = MaterialTheme.typography.bodySmall.ltrAlignedToLayoutStart(),
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Column(

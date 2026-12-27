@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -65,12 +67,15 @@ import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.OwnTag
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.PaidHow
+import to.pubky.maps.write.PhotoInput
+import to.pubky.maps.write.PhotoLaunchers
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.explanation
 import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
+import to.pubky.maps.you.EditPostSubmission
 import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
 import to.pubky.maps.you.SIGN_IN_ADDS_LINE
 import to.pubky.maps.you.YouPostItem
@@ -788,5 +793,135 @@ class YouPageTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Tags (1)").assertIsDisplayed()
+    }
+
+    @Test
+    fun recentPostActionsOnYouOpenEditPostAndDeleteConfirmationDialog() {
+        val postUri = "pubky://$pk/pub/social/v1/posts/p1"
+        val edited = mutableListOf<EditPostSubmission>()
+        val deleted = mutableListOf<YouPostItem>()
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                posts = listOf(OwnPost(cafe, "Warm croissant", at = 200L, uri = postUri)),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedIn(user, cached, Connection.Online),
+                            own = own,
+                            placeLabel = { accountPlaceLabel(it, own.names) { s -> s } },
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onEditPost = { submission, onQueued ->
+                        edited += submission
+                        onQueued(true)
+                    },
+                    onDeletePost = { deleted += it },
+                )
+            }
+        }
+
+        scrollTo("Posts (1)")
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Edit").performClick()
+        compose.onNodeWithText("Edit post").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).performTextReplacement("Warm croissant and coffee")
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        assertEquals(1, edited.size)
+        assertEquals("Warm croissant and coffee", edited.single().text)
+
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete this post?").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf(postUri), deleted.map { it.uri })
+    }
+
+    @Test
+    fun editPostOnYouStaysOpenAndBusyUntilQueuedResultAndForwardsPhotoLocation() {
+        val postUri = "pubky://$pk/pub/social/v1/posts/p2"
+        val photoUri = "pubky://$pk/pub/social/v1/files/001.jpg"
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                posts =
+                    listOf(
+                        OwnPost(
+                            cafe,
+                            "Original caption",
+                            at = 200L,
+                            uri = postUri,
+                            attachments = listOf(photoUri),
+                            kind = "image",
+                        ),
+                    ),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        var pendingCallback: ((Boolean) -> Unit)? = null
+        var chooseKeepLocation: Boolean? = null
+        val photos =
+            PhotoInput(
+                rememberLaunchers = { _ ->
+                    PhotoLaunchers(choose = { keepLocation, _ -> chooseKeepLocation = keepLocation }, take = null)
+                },
+            )
+        var saveCount = 0
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedIn(user, cached, Connection.Online),
+                            own = own,
+                            placeLabel = { accountPlaceLabel(it, own.names) { s -> s } },
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onEditPost = { _, onQueued ->
+                        saveCount++
+                        pendingCallback = onQueued
+                    },
+                    onDeletePost = {},
+                    photos = photos,
+                    photoLocationsPublic = true,
+                )
+            }
+        }
+
+        scrollTo("Posts (1)")
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Edit").performClick()
+        compose.onNodeWithText("Edit post").assertIsDisplayed()
+        compose.onNodeWithText("Add photos").performClick()
+        assertEquals(true, chooseKeepLocation)
+
+        compose.onNode(hasSetTextAction()).performTextReplacement("Kept draft")
+        compose.onNodeWithText("Save").performClick()
+        assertEquals(1, saveCount)
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+
+        // Failure keeps EditPostPage open with the draft and restores Save.
+        compose.runOnUiThread { pendingCallback?.invoke(false) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Edit post").assertIsDisplayed()
+        compose.onNodeWithText("Kept draft").assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        assertEquals(2, saveCount)
+
+        // Success closes EditPostPage.
+        compose.runOnUiThread { pendingCallback?.invoke(true) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Edit post").assertCountEquals(0)
     }
 }

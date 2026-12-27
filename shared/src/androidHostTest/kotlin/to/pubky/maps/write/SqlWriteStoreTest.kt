@@ -258,7 +258,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
             "INSERT INTO account VALUES ('$USER', 'Ada', 7)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(11L, CacheDatabase.Schema.version)
+        assertEquals(12L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 1, CacheDatabase.Schema.version)
 
@@ -362,6 +362,21 @@ class SqlWriteStoreTest {
     fun aVersionNineCacheGainsOwnRatingsAndClearsPublicOtherPostsOnce() {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v9-ratings.db").path}", Properties())
         CacheDatabase.Schema.create(driver)
+        driver.execute(null, "DROP TABLE own_post", 0)
+        driver.execute(
+            null,
+            """
+            CREATE TABLE own_post (
+                uri TEXT NOT NULL PRIMARY KEY,
+                place TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                text TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                attachments TEXT NOT NULL
+            )
+            """.trimIndent(),
+            0,
+        )
         driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "DROP TABLE pending_cover_delete", 0)
         driver.execute(null, "INSERT INTO other_post VALUES (0, 'pub-old-rating')", 0)
@@ -601,6 +616,7 @@ class SqlWriteStoreTest {
                 text = "",
                 at = 100L,
                 attachments = listOf("pubky://$USER/pub/social/v1/files/F1.jpg"),
+                attachmentAlts = listOf("Front view"),
             )
         store.replacePosts(listOf(photo, note))
         assertEquals(listOf(note, photo), store.posts())
@@ -608,6 +624,10 @@ class SqlWriteStoreTest {
         val added = note.copy(uri = "pubky://$USER/pub/social/v1/posts/0034C", text = "Added later", at = 300L)
         store.putPost(added)
         assertEquals(listOf(added, note, photo), store.posts())
+
+        store.deletePost(added.uri)
+        assertEquals(listOf(note, photo), store.posts())
+        store.putPost(added)
 
         cache.replace(CachedAccount(USER, "Ada", 1, emptyList(), emptyList()))
         assertEquals(3, store.posts().size, "an account refresh keeps cached posts")
@@ -635,7 +655,7 @@ class SqlWriteStoreTest {
             "INSERT INTO other_post VALUES (0, 'pub-old-post')",
             "INSERT INTO other_post VALUES (1, 'priv-old-post')",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(11L, CacheDatabase.Schema.version)
+        assertEquals(12L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 8, CacheDatabase.Schema.version)
 
@@ -681,14 +701,48 @@ class SqlWriteStoreTest {
             "CREATE TABLE place_summary (place TEXT NOT NULL PRIMARY KEY, summary TEXT NOT NULL, partial INTEGER NOT NULL DEFAULT 0)",
             "INSERT INTO own_rating VALUES ('pubky://$USER/pub/social/v1/posts/0034R', 'geo:1,2', 4, 'Nice', 60)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(11L, CacheDatabase.Schema.version)
+        assertEquals(12L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 10, CacheDatabase.Schema.version)
 
         val store = SqlWriteStore(driver)
-        assertEquals(1, store.ratings().size, "existing ratings survive v10 -> v11 migration")
+        assertEquals(1, store.ratings().size, "existing ratings survive v10 -> v12 migration")
         val cover = "pubky://$USER/priv/pubky.maps/covers/migrated.jpg"
         store.putPendingCoverDelete(cover)
         assertEquals(setOf(cover), store.pendingCoverDeletes())
+    }
+
+    @Test
+    fun aVersionElevenAccountCacheMigratesToOwnPostAttachmentAlts() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v11-account.db").path}", Properties())
+        listOf(
+            "CREATE TABLE account (public_key TEXT NOT NULL PRIMARY KEY, name TEXT, refreshed_at INTEGER)",
+            "CREATE TABLE tag (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL)",
+            "CREATE TABLE other_tag (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
+            "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, saved_at INTEGER NOT NULL DEFAULT 0)",
+            "CREATE TABLE not_place_page (uri TEXT NOT NULL PRIMARY KEY, answered_at INTEGER NOT NULL)",
+            "CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, op TEXT NOT NULL)",
+            "CREATE TABLE own_list (uri TEXT NOT NULL PRIMARY KEY, private INTEGER NOT NULL, list TEXT NOT NULL)",
+            "CREATE TABLE other_post (private INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY (private, id))",
+            "CREATE TABLE own_post (uri TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, attachments TEXT NOT NULL)",
+            "CREATE TABLE own_rating (uri TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL, rating INTEGER NOT NULL, text TEXT, created_at INTEGER NOT NULL)",
+            "CREATE TABLE place_label (place TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL)",
+            "CREATE TABLE nameless_place (place TEXT NOT NULL PRIMARY KEY, answered_at INTEGER NOT NULL)",
+            "CREATE TABLE place_point (place TEXT NOT NULL PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL)",
+            "CREATE TABLE place_summary (place TEXT NOT NULL PRIMARY KEY, summary TEXT NOT NULL, partial INTEGER NOT NULL DEFAULT 0)",
+            "CREATE TABLE pending_cover_delete (uri TEXT NOT NULL PRIMARY KEY)",
+            "INSERT INTO own_post VALUES ('pubky://$USER/pub/social/v1/posts/0034P', 'geo:1,2', 'image', 'Lake', 80, '[\"pubky://$USER/pub/social/v1/files/F1.jpg\"]')",
+        ).forEach { driver.execute(null, it, 0) }
+        assertEquals(12L, CacheDatabase.Schema.version)
+
+        CacheDatabase.Schema.migrate(driver, 11, CacheDatabase.Schema.version)
+
+        val store = SqlWriteStore(driver)
+        val migrated = store.posts().single()
+        assertEquals("Lake", migrated.text)
+        assertEquals(emptyList(), migrated.attachmentAlts)
+        val withAlts = migrated.copy(attachmentAlts = listOf("Sunset on water"))
+        store.putPost(withAlts)
+        assertEquals(listOf("Sunset on water"), store.posts().single().attachmentAlts)
     }
 }

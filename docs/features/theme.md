@@ -112,7 +112,12 @@ Material 3's shapes, always through `MaterialTheme.shapes`.
 ## Type
 
 Material 3's type scale in the system font (Roboto on most phones): no font file in the APK, and
-every script the map shows is covered.
+every script the map shows is covered. In `ui/Theme.kt`, `PubkyMapsTheme` sets `LtrTypography`
+or `RtlTypography` on `MaterialTheme`, giving every role `TextDirection.ContentOrLtr` paired with
+layout-start alignment (`TextAlign.Left` in left-to-right, `TextAlign.Right` in right-to-left).
+Start-aligned text stays at the layout's start in both layouts, whatever script it is in: English
+and number-leading strings keep their left-to-right order without flipping numbers, and
+right-to-left scripts still read right-to-left.
 
 | Role | sp | Use |
 | --- | --- | --- |

@@ -1377,4 +1377,73 @@ class PlaceTextsTest {
             ),
         )
     }
+
+    @Test
+    fun lightRailMonorailFunicularAndAerialwayStationNamePlatformsBeforeDeparturesArrive() {
+        val point = GeoPoint(47.37, 8.54)
+
+        fun platform(facts: Map<String, String>) =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        "https://www.openstreetmap.org/node/88",
+                        "Platform 1",
+                        point,
+                        OsmId(OsmType.Node, 88),
+                        PlaceSource.Map,
+                        category = "Platform",
+                    ),
+                keptDetails = KeptDetails(facts, fetchedAt = 1_000L),
+            )
+        assertEquals("Light rail stop", platform(mapOf("light_rail" to "yes")).categoryText())
+        assertEquals("Monorail stop", platform(mapOf("monorail" to "yes")).categoryText())
+        assertEquals("Funicular stop", platform(mapOf("funicular" to "yes")).categoryText())
+        assertEquals("Cable car stop", platform(mapOf("aerialway" to "station")).categoryText())
+        assertEquals("Cable car stop", platform(mapOf("aerialway" to "yes")).categoryText())
+
+        val now = 1_800_000_000L
+        val cableBoard =
+            DeparturesState(
+                TransitStop("Felsenegg", point),
+                StopBoard("Felsenegg", listOf(Departure("LAF", "Adliswil", now + 60, mode = TransitLegMode.CableCar))),
+                loading = false,
+            )
+        assertEquals("Cable car stop", platform(emptyMap()).categoryText(cableBoard))
+    }
+
+    @Test
+    fun summaryUsesLoadedDeparturesToRefineStopKindAndAllowsRefiningGenericStops() {
+        val damPoint = GeoPoint(52.3735426, 4.8936043)
+        val damBus =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        "https://www.openstreetmap.org/node/6841654483",
+                        "Dam",
+                        damPoint,
+                        OsmId(OsmType.Node, 6841654483),
+                        PlaceSource.Map,
+                        address = "Dam, Amsterdam",
+                        category = "Bus stop",
+                    ),
+                loading = emptySet(),
+            )
+        val tramBoard =
+            DeparturesState(
+                TransitStop("Dam", damPoint, StopKind.Bus),
+                StopBoard("Dam", listOf(Departure("17", "Centraal Station", 1_800_000_060L, mode = TransitLegMode.Tram))),
+                loading = false,
+            )
+        assertEquals("Bus stop · Dam, Amsterdam", damBus.summary)
+        assertEquals("Tram stop · Dam, Amsterdam", damBus.summary(tramBoard))
+
+        assertTrue(isRefinedStopSummary("Bus stop · Dam, Amsterdam", "Tram stop · Dam, Amsterdam"))
+        assertTrue(isRefinedStopSummary("Platform", "Cable car stop · Felsenegg"))
+        assertTrue(isRefinedStopSummary("Tram and bus stop · Dam", "Tram, bus and ferry stop · Dam"))
+        assertTrue(isRefinedStopSummary("Light rail stop · X", "Light rail and bus stop · X"))
+        assertFalse(isRefinedStopSummary("Light rail stop · X", "Train stop · X"))
+        assertFalse(isRefinedStopSummary("Bus stop · Dam, Amsterdam", "Tram stop"))
+        assertFalse(isRefinedStopSummary("Tram stop · Dam, Amsterdam", "Bus stop · Dam, Amsterdam"))
+        assertFalse(isRefinedStopSummary("Café · Limmatquai", "Tram stop · Limmatquai"))
+    }
 }

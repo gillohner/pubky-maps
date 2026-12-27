@@ -62,11 +62,15 @@ class TitleWithBadgeLargeFontTest {
 
     private fun show(
         fontScale: Float,
+        direction: LayoutDirection = LayoutDirection.Ltr,
         screen: @Composable () -> Unit,
     ) {
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale),
+                LocalLayoutDirection provides direction,
+            ) {
                 PubkyMapsTheme(darkTheme = false) { screen() }
             }
         }
@@ -246,11 +250,9 @@ class TitleWithBadgeLargeFontTest {
     /** In RTL, a fitted badge sits to the left of the title and keeps the single-line intrinsic height. */
     @Test
     fun inRtlTheIntrinsicHeightIsBesideTheTitle() {
-        show(fontScale = 1f) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Row(Modifier.width(380.dp).height(IntrinsicSize.Min).testTag("row")) {
-                    TitleWithBadge("Places", "Synonym")
-                }
+        show(fontScale = 1f, direction = LayoutDirection.Rtl) {
+            Row(Modifier.width(380.dp).height(IntrinsicSize.Min).testTag("row")) {
+                TitleWithBadge("Places", "Synonym")
             }
         }
         val title = bounds("Places")

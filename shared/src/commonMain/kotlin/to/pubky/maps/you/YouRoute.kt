@@ -3,18 +3,24 @@ package to.pubky.maps.you
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.emptyFlow
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.routes.SavedRoutesController
 import to.pubky.maps.routes.SavedRoutesState
 import to.pubky.maps.typed.TypedIndexState
 import to.pubky.maps.typed.TypedPostIndex
 import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
 
@@ -67,6 +73,7 @@ fun YouRoute(
         typedIndex?.refresh()
     }
     val controller = writes?.controller
+    val maxPhotoAttachments = rememberMaxPhotoAttachments(controller)
     val names = own.names
     val normalize: (String) -> String = remember(controller) { { controller?.normalize(it) ?: it } }
     val placeLabel: (String) -> String = remember(names, normalize) { { place -> accountPlaceLabel(place, names, normalize) } }
@@ -92,15 +99,64 @@ fun YouRoute(
         onOpenRoute = onOpenRoute,
         onOpenAllRoutes = onOpenAllRoutes,
         onOpenAllPosts = onOpenAllPosts,
-        onDeletePost =
-            controller?.let { c ->
-                { item ->
-                    val uri = item.uri
-                    if (uri != null) c.deleteTypedPost(WriteTarget(item.place, item.placeName), uri)
-                }
-            },
+        onEditPost = postEditHandler(controller),
+        onDeletePost = postDeleteHandler(controller),
+        photos = writes?.photos,
+        maxPhotoAttachments = maxPhotoAttachments,
+        photoLocationsPublic = settings?.storage(DataKind.PhotoLocations) == StorageChoice.Public,
         writeMessages = controller?.messages ?: emptyFlow(),
         routeMessages = savedRoutes?.screenMessages ?: emptyFlow(),
         updateReady = updateReady,
     )
 }
+
+@Composable
+internal fun rememberMaxPhotoAttachments(controller: WriteController?): Int? {
+    var maxPhotoAttachments by remember(controller) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(controller) {
+        maxPhotoAttachments =
+            controller?.let { c ->
+                try {
+                    c.photoLimit()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") _: Throwable,
+                ) {
+                    null
+                }
+            }
+    }
+    return maxPhotoAttachments
+}
+
+internal fun postEditHandler(controller: WriteController?): ((EditPostSubmission, (Boolean) -> Unit) -> Unit)? =
+    controller?.let { c ->
+        { submission, onQueued ->
+            val raw = submission.item.rawPost
+            if (raw != null) {
+                c.editPost(
+                    target = WriteTarget(submission.item.place, submission.item.placeName),
+                    post = raw,
+                    newText = submission.text,
+                    keptAttachments = submission.keptAttachments,
+                    addedPhotos = submission.addedPhotos,
+                    baseAttachments = submission.baseAttachments,
+                    onQueued = onQueued,
+                )
+            } else {
+                onQueued(false)
+            }
+        }
+    }
+
+internal fun postDeleteHandler(controller: WriteController?): ((YouPostItem) -> Unit)? =
+    controller?.let { c ->
+        { item ->
+            val uri = item.uri
+            if (uri != null) {
+                val target = WriteTarget(item.place, item.placeName)
+                if (item.isRating) c.deleteTypedPost(target, uri) else c.deletePost(target, uri)
+            }
+        }
+    }

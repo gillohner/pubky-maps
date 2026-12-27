@@ -37,6 +37,7 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.StopVehicle
 import to.pubky.maps.place.TimedBitcoin
 import to.pubky.maps.place.TimedBitcoinPlaces
 import to.pubky.maps.place.TimedMotorhome
@@ -84,7 +85,7 @@ internal val WIKI_DETAIL_KEYS: List<String> = listOf("wikipedia", "wikidata", "w
  * OpenStreetMap transit vehicle tags fetched alongside [OsmDetails.KEYS] for offline custom areas
  * so street-level stops show the modes they serve ("Tram and bus stop") even without Pinakes.
  */
-internal val TRANSIT_MODE_KEYS: List<String> = listOf("tram", "bus", "trolleybus", "subway", "train", "ferry")
+internal val TRANSIT_MODE_KEYS: List<String> = StopVehicle.entries.map { it.osmKey }
 
 /** Every OpenStreetMap tag [OverpassPlaceDetails] asks Overpass for and keeps per named element. */
 internal val OVERPASS_DETAIL_KEYS: List<String> =

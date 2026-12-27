@@ -8,14 +8,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -23,6 +28,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -79,6 +85,7 @@ import to.pubky.maps.write.BuiltWrite
 import to.pubky.maps.write.CachedOwnPost
 import to.pubky.maps.write.CollectionRevision
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.EditPostAttachment
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptSummary
 import to.pubky.maps.write.ListScan
@@ -92,6 +99,10 @@ import to.pubky.maps.write.PhoneData
 import to.pubky.maps.write.PhoneSaved
 import to.pubky.maps.write.PhoneStore
 import to.pubky.maps.write.PhotoAttachmentInput
+import to.pubky.maps.write.PhotoInput
+import to.pubky.maps.write.PhotoLaunchers
+import to.pubky.maps.write.PhotoResult
+import to.pubky.maps.write.PreparedPhoto
 import to.pubky.maps.write.PubkyWrites
 import to.pubky.maps.write.QueuedOp
 import to.pubky.maps.write.TypedDraft
@@ -100,6 +111,7 @@ import to.pubky.maps.write.WriteOp
 import to.pubky.maps.write.WriteStore
 import to.pubky.maps.write.WriteUi
 import to.pubky.maps.you.EARLIER_POSTS_ON_PLACES_LINE
+import to.pubky.maps.you.EditPostSubmission
 import to.pubky.maps.you.MyPostsRoute
 import to.pubky.maps.you.MyPostsScreen
 import to.pubky.maps.you.PLACE_POSTS_ONLY_LINE
@@ -929,5 +941,484 @@ class MyPostsUiTest {
             runCurrent()
             compose.waitForIdle()
             compose.onAllNodesWithText("Paid here · Paid with Lightning").assertCountEquals(0)
+        }
+
+    @Test
+    fun socialPostRowActionsOpenEditPostPageAndDeleteConfirmationDialog() {
+        val noteUri = "pubky://${user.publicKey}/pub/social/v1/posts/n1"
+        val edited = mutableListOf<EditPostSubmission>()
+        val deleted = mutableListOf<YouPostItem>()
+        val own =
+            OwnData(
+                viewer = user.publicKey,
+                known = true,
+                postsKnown = true,
+                posts = listOf(OwnPost(cafe, "Original note", at = 200L, uri = noteUri)),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(user.publicKey, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        val state =
+            youUiState(
+                account = AccountState.SignedIn(user, cached, Connection.Online),
+                own = own,
+                placeLabel = { own.names[it] ?: it },
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MyPostsScreen(
+                    state = state,
+                    onBack = {},
+                    onEditPost = { submission, onQueued ->
+                        edited += submission
+                        onQueued(true)
+                    },
+                    onDeletePost = { deleted += it },
+                )
+            }
+        }
+
+        // MoreVert opens Edit / Delete menu.
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Edit").performClick()
+        compose.onNodeWithText("Edit post").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).performTextReplacement("Updated note")
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        assertEquals(listOf("Updated note"), edited.map { it.text })
+        assertEquals(listOf(noteUri), edited.map { it.item.uri })
+
+        // Back on MyPostsScreen, open Delete confirmation for social post.
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete this post?").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf(noteUri), deleted.map { it.uri })
+    }
+
+    @Test
+    fun editingWithRealWriteControllerKeepsEditorOpenWithErrorWhenFileStoreThrows() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val pk = user.publicKey
+            val photoUri = "pubky://$pk/pub/social/v1/posts/i1"
+            val oldFile = "pubky://$pk/pub/social/v1/files/old.jpg"
+            val cachedPost = CachedOwnPost(photoUri, cafe, "image", "Original caption", 200L, listOf(oldFile), listOf("Old alt"))
+            val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+            val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x01, 0x02)
+            val secrets =
+                object : SecretStore {
+                    private val map = mutableMapOf("session" to "stored-secret")
+
+                    override suspend fun read(name: String): String? = map[name]
+
+                    override suspend fun write(
+                        name: String,
+                        value: String,
+                    ) {
+                        map[name] = value
+                    }
+
+                    override suspend fun delete(name: String) {
+                        map.remove(name)
+                    }
+                }
+            val accountCache =
+                object : AccountCache {
+                    override fun read(): CachedAccount? = cached
+
+                    override fun begin(publicKey: String) = Unit
+
+                    override fun replace(account: CachedAccount) = Unit
+
+                    override fun clear() = Unit
+                }
+            val noRing =
+                object : PubkyRing {
+                    override fun isInstalled() = false
+
+                    override fun open(link: String) = false
+                }
+            val noWebPages =
+                object : WebPagePlaces {
+                    override fun needsCard(target: String) = false
+
+                    override suspend fun known(uri: String): PageAnswer? = null
+
+                    override suspend fun forget() = Unit
+
+                    override suspend fun askAgain() = Unit
+
+                    override suspend fun isPlace(uri: String): Boolean? = null
+
+                    override suspend fun save() = Unit
+                }
+            val health = ServiceHealth()
+            val fakeCore =
+                object : PubkyCore {
+                    override fun startSignIn(
+                        typedPosts: Boolean,
+                        signer: Signer,
+                    ) = SignInLink("", "", "", signer)
+
+                    override fun resumeSignIn(pendingState: String) = SignInLink("", "", "", Signer.PubkyRing)
+
+                    override suspend fun awaitSignIn(): SignInStep = throw UnsupportedOperationException()
+
+                    override fun cancelSignIn() = Unit
+
+                    override fun ringCallback(
+                        url: String,
+                        nonce: String,
+                    ): RingCallback? = null
+
+                    override suspend fun installedSession(): SignInStep.SignedIn? = null
+
+                    override suspend fun restoreSession(secret: String) = AccountSession(pk, "homeserver.example")
+
+                    override suspend fun signOut(): Boolean = true
+
+                    override fun forgetSession() = Unit
+
+                    override suspend fun publicGet(uri: String): ByteArray = error("unused")
+
+                    override suspend fun get(path: String): ByteArray = error("unused")
+
+                    override suspend fun list(
+                        dir: String,
+                        cursor: String?,
+                    ) = Page<String>(emptyList(), null)
+
+                    override suspend fun listBookmarks(cursor: String?) = Page<SavedPlace>(emptyList(), null)
+
+                    override fun mayBeMapPlace(target: String) = true
+                }
+            val accountController =
+                AccountController(
+                    createCore = { fakeCore },
+                    secrets = secrets,
+                    cache = accountCache,
+                    health = health,
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_000L },
+                    webPages = noWebPages,
+                )
+            accountController.start()
+            runCurrent()
+            val accountUi = AccountUi(accountController, noRing, health)
+
+            var shouldThrow = true
+            var writtenIndex = 0
+            val writtenFiles = mutableMapOf<String, ByteArray>()
+            val controller =
+                WriteController(
+                    account = accountController.state,
+                    writes = {
+                        object : PubkyWrites {
+                            override suspend fun tag(
+                                place: String,
+                                label: String,
+                            ) = CachedTag("", place, label, 1)
+
+                            override suspend fun untag(
+                                place: String,
+                                label: String,
+                            ) = Unit
+
+                            override fun buildPost(
+                                author: String,
+                                place: String,
+                                text: String,
+                            ) = BuiltWrite("", "", "")
+
+                            override val maxPhotoAttachments = 10
+
+                            override fun buildPhotos(
+                                author: String,
+                                place: String,
+                                photos: List<PhotoAttachmentInput>,
+                                caption: String?,
+                            ) = BuiltPhotoSet(
+                                filePaths = photos.indices.map { idx -> "/pub/social/v1/files/new-$idx.jpg" },
+                                post = BuiltWrite("/pub/social/v1/posts/i1/e2.json", photoUri, "{}"),
+                            )
+
+                            override fun buildList(
+                                author: String,
+                                name: String,
+                                description: String?,
+                                places: List<String>,
+                                private: Boolean,
+                            ) = BuiltWrite("", "", "")
+
+                            override fun buildTypedPost(
+                                author: String,
+                                place: String,
+                                draft: to.pubky.maps.write.TypedDraft,
+                            ) = BuiltWrite("", "", "")
+
+                            override suspend fun putTypedPost(
+                                path: String,
+                                json: String,
+                            ) = Unit
+
+                            override suspend fun deleteTypedPost(uri: String) = Unit
+
+                            override suspend fun put(
+                                path: String,
+                                json: String,
+                            ) = Unit
+
+                            override suspend fun putFile(
+                                path: String,
+                                bytes: ByteArray,
+                            ) = Unit
+
+                            override suspend fun editList(
+                                listUri: String,
+                                place: String,
+                                remove: Boolean,
+                            ) = OwnList(listUri, Kept.Private, "", emptyList())
+
+                            override suspend fun editListMany(
+                                listUri: String,
+                                places: List<String>,
+                                remove: Boolean,
+                            ) = OwnList(listUri, Kept.Private, "", emptyList())
+
+                            override suspend fun reviseList(
+                                listUri: String,
+                                revision: CollectionRevision,
+                            ) = OwnList(listUri, Kept.Private, "", emptyList())
+
+                            override suspend fun deleteList(listUri: String) = Unit
+
+                            override suspend fun editPost(
+                                postUri: String,
+                                text: String,
+                                keepAttachments: List<EditPostAttachment>?,
+                                addPhotos: List<PhotoAttachmentInput>,
+                                baseAttachments: List<String>?,
+                            ): CachedOwnPost {
+                                val nextAttachments =
+                                    (keepAttachments?.map { it.fileUri } ?: emptyList()) +
+                                        addPhotos.indices.map { "pubky://${user.publicKey}/pub/social/v1/files/new-$it.jpg" }
+                                val nextAlts =
+                                    (keepAttachments?.map { it.alt } ?: emptyList()) + addPhotos.map { it.alt }
+                                return CachedOwnPost(postUri, cafe, "image", text, 200L, nextAttachments, nextAlts)
+                            }
+
+                            override suspend fun lists(
+                                private: Boolean,
+                                skip: List<String>,
+                            ) = ListScan(
+                                emptyList(),
+                                emptyList(),
+                                posts = if (private) emptyList() else listOf(cachedPost),
+                                complete = true,
+                            )
+
+                            override suspend fun save(place: String) = CachedBookmark("", place)
+
+                            override suspend fun unsave(place: String) = Unit
+
+                            override fun normalize(place: String) = place
+                        }
+                    },
+                    store =
+                        object : WriteStore {
+                            private val ops = mutableListOf<QueuedOp>()
+                            private var seq = 0L
+
+                            override fun queue() = ops.toList()
+
+                            override fun enqueue(op: WriteOp) = QueuedOp(++seq, op).also { ops += it }
+
+                            override fun remove(seq: Long) {
+                                ops.removeAll { it.seq == seq }
+                            }
+
+                            override fun lists() = emptyList<OwnList>()
+
+                            override fun replaceLists(
+                                private: Boolean,
+                                lists: List<OwnList>,
+                            ) = Unit
+
+                            override fun putList(list: OwnList) = Unit
+
+                            override fun deleteList(uri: String) = Unit
+
+                            override fun otherPosts(private: Boolean) = emptyList<String>()
+
+                            override fun addOtherPosts(
+                                private: Boolean,
+                                ids: List<String>,
+                            ) = Unit
+
+                            override fun labels() = mapOf(cafe to "Café Henrici")
+
+                            override fun putLabel(
+                                place: String,
+                                name: String,
+                            ) = Unit
+
+                            override fun points() = emptyMap<String, GeoPoint>()
+
+                            override fun putPoint(
+                                place: String,
+                                point: GeoPoint,
+                            ) = Unit
+
+                            override fun summaries() = emptyMap<String, KeptSummary>()
+
+                            override fun putSummary(
+                                place: String,
+                                summary: KeptSummary,
+                            ) = Unit
+
+                            override fun namelessPlaces(
+                                since: Long,
+                                until: Long,
+                            ) = emptySet<String>()
+
+                            override fun putNamelessPlaces(
+                                places: Set<String>,
+                                answeredAt: Long,
+                            ) = Unit
+
+                            override fun forgetNamelessPlaces() = Unit
+                        },
+                    phone =
+                        object : PhoneStore {
+                            override fun read() = PhoneData()
+
+                            override fun save(saved: PhoneSaved) = Unit
+
+                            override fun unsave(place: String) = Unit
+
+                            override fun putList(list: OwnList) = Unit
+
+                            override fun deleteList(uri: String) = Unit
+
+                            override fun putPointPlace(place: String) = Unit
+
+                            override fun deletePointPlace(place: String) = Unit
+
+                            override fun flag(name: String) = false
+
+                            override fun setFlag(name: String) = Unit
+
+                            override fun putHiddenOverture(ovId: String) = Unit
+
+                            override fun deleteHiddenOverture(ovId: String) = Unit
+                        },
+                    files =
+                        object : OutboxFiles {
+                            override fun write(bytes: ByteArray): String {
+                                if (shouldThrow) throw IllegalStateException("disk full")
+                                val path = "/outbox/${++writtenIndex}.photo"
+                                writtenFiles[path] = bytes
+                                return path
+                            }
+
+                            override fun read(path: String): ByteArray? = writtenFiles[path]
+
+                            override fun delete(path: String) {
+                                writtenFiles.remove(path)
+                            }
+
+                            override fun deleteAllBut(keep: Set<String>) = Unit
+                        },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_000L },
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings() },
+                    webPages =
+                        object : WebPagePlaces {
+                            override fun needsCard(target: String) = false
+
+                            override suspend fun known(uri: String): PageAnswer? = null
+
+                            override suspend fun forget() = Unit
+
+                            override suspend fun askAgain() = Unit
+
+                            override suspend fun isPlace(uri: String): Boolean? = null
+
+                            override suspend fun save() = Unit
+                        },
+                )
+            runCurrent()
+
+            var deliverPhoto: ((PhotoResult) -> Unit)? = null
+            val photos =
+                PhotoInput(
+                    rememberLaunchers = { onResult ->
+                        deliverPhoto = onResult
+                        PhotoLaunchers(choose = { _, _ -> }, take = null)
+                    },
+                )
+            val ui = WriteUi(controller, photos = photos)
+            compose.setContent {
+                CompositionLocalProvider(
+                    LocalRemoteImage provides { _, _, modifier, _, _, _ ->
+                        Canvas(modifier) { drawRect(Color(0xFF4D7C8A)) }
+                    },
+                ) {
+                    PubkyMapsTheme {
+                        MyPostsRoute(account = accountUi, writes = ui, onBack = {})
+                    }
+                }
+            }
+            compose.waitForIdle()
+            runCurrent()
+
+            compose.onNodeWithContentDescription("Post options").performClick()
+            compose.onNodeWithText("Edit").performClick()
+            compose.onNodeWithText("Edit post").assertIsDisplayed()
+
+            compose.onNode(hasSetTextAction()).performTextReplacement("Draft caption that must stay")
+            compose.onNodeWithText("Add photos").performClick()
+            compose.runOnUiThread {
+                deliverPhoto?.invoke(
+                    PhotoResult.Ready(
+                        listOf(PreparedPhoto(jpeg, "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)),
+                    ),
+                )
+            }
+            compose.waitForIdle()
+            compose
+                .onNode(
+                    SemanticsMatcher("add alt 2") {
+                        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Add alt text for photo 2"
+                    },
+                ).performClick()
+            compose
+                .onNode(
+                    hasSetTextAction() and
+                        androidx.compose.ui.test
+                            .hasText(""),
+                ).performTextReplacement("Sunset bench")
+            compose.onNodeWithContentDescription("Done").performClick()
+
+            // First Save fails because OutboxFiles throws: editor stays open with all user edits and shows the reason.
+            compose.onNodeWithText("Save").performClick()
+            compose.onNodeWithText("Save").assertIsNotEnabled()
+            runCurrent()
+            compose.waitForIdle()
+            compose.onNodeWithText("Edit post").assertIsDisplayed()
+            compose.onNodeWithText("Draft caption that must stay").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Remove photo 2").assertExists()
+            compose.onNodeWithText("Couldn't keep the photos on this phone: disk full").assertIsDisplayed()
+
+            // Once disk write succeeds, saving closes the editor and updates the list.
+            shouldThrow = false
+            compose.onNodeWithText("Save").performClick()
+            runCurrent()
+            compose.waitForIdle()
+            compose.onAllNodesWithText("Edit post").assertCountEquals(0)
+            compose.onNodeWithText("Draft caption that must stay").assertIsDisplayed()
         }
 }

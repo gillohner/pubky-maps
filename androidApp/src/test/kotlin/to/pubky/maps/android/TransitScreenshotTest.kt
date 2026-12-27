@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -56,6 +57,7 @@ class TransitScreenshotTest {
         device: Device,
         dark: Boolean,
         largeFont: Boolean = false,
+        rtl: Boolean = false,
         content: @Composable () -> Unit,
     ) {
         val theme = if (dark) "dark" else "light"
@@ -69,7 +71,9 @@ class TransitScreenshotTest {
                     if (largeFont) fontScale(2f)
                 },
         ) {
-            ScreenshotTheme { content() }
+            CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                ScreenshotTheme { content() }
+            }
         }
     }
 
@@ -458,10 +462,8 @@ class TransitScreenshotTest {
 
     @Test
     fun tripDetailRtlPhoneLight() =
-        capture("transit-trip-rtl", Device.Phone, dark = false) {
-            androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full)
-            }
+        capture("transit-trip-rtl", Device.Phone, dark = false, rtl = true) {
+            RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full)
         }
 
     @Test

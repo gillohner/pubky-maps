@@ -4,11 +4,11 @@ import app.cash.sqldelight.db.SqlDriver
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
-import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.db.OverpassCacheDatabase
 import to.pubky.maps.search.SearchJson
+import to.pubky.maps.search.geoPointOrNull
 import kotlin.time.Instant
 
 /** A cached Overpass grid cell read from disk. */
@@ -55,6 +55,8 @@ internal class SqlOverpassCellStore(
                 )
             },
             fromDto = { dto ->
+                if (dto.id <= 0L) return@forLayer null
+                geoPointOrNull(dto.lat, dto.lon) ?: return@forLayer null
                 val type = OsmType.entries.firstOrNull { it.name == dto.type } ?: return@forLayer null
                 val access = Wheelchair.entries.firstOrNull { it.name == dto.access } ?: return@forLayer null
                 WheelchairPlace(OsmId(type, dto.id), dto.lat, dto.lon, dto.name, access, dto.toilets)
@@ -76,6 +78,8 @@ internal class SqlOverpassCellStore(
                 )
             },
             fromDto = { dto ->
+                if (dto.id <= 0L) return@forLayer null
+                geoPointOrNull(dto.lat, dto.lon) ?: return@forLayer null
                 val type = OsmType.entries.firstOrNull { it.name == dto.type } ?: return@forLayer null
                 val vegan = Vegan.entries.firstOrNull { it.name == dto.vegan } ?: return@forLayer null
                 VeganPlace(OsmId(type, dto.id), dto.lat, dto.lon, dto.name, vegan)
@@ -102,13 +106,14 @@ internal class SqlOverpassCellStore(
                 )
             },
             fromDto = { dto ->
+                if (dto.id <= 0L) return@forLayer null
                 val sac = SacScale.entries.firstOrNull { it.name == dto.sacScale } ?: return@forLayer null
                 if (dto.points.size < 4 || dto.points.size % 2 != 0) return@forLayer null
                 val pts =
                     buildList(dto.points.size / 2) {
                         var i = 0
                         while (i + 1 < dto.points.size) {
-                            add(GeoPoint(dto.points[i], dto.points[i + 1]))
+                            add(geoPointOrNull(dto.points[i], dto.points[i + 1]) ?: return@forLayer null)
                             i += 2
                         }
                     }
@@ -131,6 +136,8 @@ internal class SqlOverpassCellStore(
                 )
             },
             fromDto = { dto ->
+                if (dto.id <= 0L) return@forLayer null
+                geoPointOrNull(dto.lat, dto.lon) ?: return@forLayer null
                 val type = OsmType.entries.firstOrNull { it.name == dto.type } ?: return@forLayer null
                 val leaf = ForestType.entries.firstOrNull { it.name == dto.leafType } ?: return@forLayer null
                 ForagingForest(OsmId(type, dto.id), dto.lat, dto.lon, dto.name, leaf)
@@ -153,6 +160,8 @@ internal class SqlOverpassCellStore(
                 )
             },
             fromDto = { dto ->
+                if (dto.id <= 0L) return@forLayer null
+                geoPointOrNull(dto.lat, dto.lon) ?: return@forLayer null
                 val type = OsmType.entries.firstOrNull { it.name == dto.type } ?: return@forLayer null
                 val kind = MotorhomeKind.entries.firstOrNull { it.name == dto.kind } ?: return@forLayer null
                 MotorhomePlace(OsmId(type, dto.id), dto.lat, dto.lon, dto.name, kind, dto.facts)
@@ -168,14 +177,17 @@ internal class SqlOverpassCellStore(
         object : OverpassCellCache<P> {
             override fun read(cell: GridCell): CachedCell<P>? {
                 val row = queries.readCell(layer, cell.x.toLong(), cell.y.toLong()).executeAsOneOrNull() ?: return null
-                val places =
+                val decoded =
                     try {
-                        SearchJson.decodeFromString(serializer, row.payload).mapNotNull(fromDto)
+                        SearchJson.decodeFromString(serializer, row.payload)
                     } catch (_: SerializationException) {
                         return null
                     } catch (_: IllegalArgumentException) {
                         return null
                     }
+                val places = decoded.mapNotNull(fromDto)
+                // A non-empty payload whose every entry failed validation is treated as corrupt so it is re-fetched.
+                if (decoded.isNotEmpty() && places.isEmpty()) return null
                 return CachedCell(
                     places = places,
                     fetchedAt = Instant.fromEpochMilliseconds(row.fetched_at),

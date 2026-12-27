@@ -111,6 +111,18 @@ class MyPostsScreenshotTest {
                                 at = now - 15 * 60_000L,
                                 uri = if (withMapsKinds) "pubky://$pk/pub/social/v1/posts/p3" else null,
                                 photoFiles = listOf("/tmp/sunset.jpg"),
+                                attachments =
+                                    if (withMapsKinds) {
+                                        listOf("pubky://$pk/pub/social/v1/files/0035A0.jpg")
+                                    } else {
+                                        emptyList()
+                                    },
+                                localFiles =
+                                    if (withMapsKinds) {
+                                        mapOf("pubky://$pk/pub/social/v1/files/0035A0.jpg" to "/tmp/sunset.jpg")
+                                    } else {
+                                        emptyMap()
+                                    },
                             ),
                             OwnPost(
                                 place = park,
@@ -171,6 +183,7 @@ class MyPostsScreenshotTest {
                         onOpenPlace = {},
                         onRetryWrites = {},
                         onOpenLink = {},
+                        onEditPost = { _, _ -> },
                         onDeletePost = {},
                         nowMillis = now,
                         timeZone = TimeZone.UTC,

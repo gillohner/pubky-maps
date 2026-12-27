@@ -107,4 +107,12 @@ class PlaceKindTest {
             assertEquals(PlaceKind.Shop, overturePlaceKindOf(shop), shop)
         }
     }
+
+    @Test
+    fun aerialwayStationsAndFunicularsHaveTransitKind() {
+        assertEquals(PlaceKind.Transit, placeKindOf("aerialway", "station", photonType = null))
+        assertEquals(PlaceKind.Transit, placeKindOf("railway", "funicular", photonType = null))
+        assertEquals(PlaceKind.Transit, placeKindOf("railway", "light_rail", photonType = null))
+        assertEquals(PlaceKind.Transit, placeKindOf("railway", "monorail", photonType = null))
+    }
 }

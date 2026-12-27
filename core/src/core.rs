@@ -12,9 +12,9 @@ use crate::auth::{AuthRequest, FlowSpec};
 use crate::config::{CoreConfig, build_client, link_client};
 use crate::error::{CoreError, redact};
 use crate::objects::{
-    self, BuiltFile, BuiltObject, CollectionEdit, CollectionItem, bookmark_filename_of,
-    bookmark_needs_body, bookmark_object, bookmark_target_of, merge_bookmark, merge_tag,
-    post_folder_id, post_version_of, post_versions_dir, root_of, tag_object,
+    self, BuiltFile, BuiltObject, CollectionEdit, CollectionItem, PhotoAttachment,
+    bookmark_filename_of, bookmark_needs_body, bookmark_object, bookmark_target_of, merge_bookmark,
+    merge_tag, post_folder_id, post_version_of, post_versions_dir, root_of, tag_object,
 };
 use crate::place::may_be_map_place;
 use crate::secret::SecretValue;
@@ -161,6 +161,8 @@ pub struct ScannedPost {
     pub at: i64,
     /// Attached file URIs (`pubky://...`), empty for `note` posts.
     pub attachments: Vec<String>,
+    /// Optional alt text per attached file URI, in the same order as `attachments`.
+    pub attachment_alts: Vec<Option<String>>,
 }
 
 /// One of the signed-in user's social `rating` posts about a place, as its newest version holds it.
@@ -849,6 +851,7 @@ fn own_place_post(
         content: parsed.content,
         at: parsed.at,
         attachments: parsed.attachments,
+        attachment_alts: parsed.attachment_alts,
     })
 }
 
@@ -1519,6 +1522,147 @@ impl PubkyMapsCore {
             };
             own_collection(root, &author, post_id, edit_id, private, &json)
                 .ok_or_else(|| CoreError::internal("an edited collection is not a collection"))
+        })
+        .await
+    }
+
+    /// Edits one of the user's public `note` or `image` place posts (`uri` or `/pub/social/v1/posts/<id>`):
+    /// reads the newest version from the homeserver, uploads any `add_photos` files first, writes a
+    /// new version when anything changed, and returns the updated post. When `base_attachments` is
+    /// given alongside `keep_attachments`, any attachment added concurrently on the homeserver since
+    /// that base snapshot is preserved.
+    pub async fn edit_post(
+        &self,
+        uri: String,
+        text: String,
+        keep_attachments: Option<Vec<PhotoAttachment>>,
+        add_photos: Vec<NewPhoto>,
+        base_attachments: Option<Vec<String>>,
+    ) -> Result<ScannedPost, CoreError> {
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let session = inner.session()?;
+            let author = session.public_key().z32();
+            let storage = session.storage();
+            let post_id = objects::own_social_post_id(&author, &uri)?;
+            let (head_edit, head_json) = newest_post_version(&storage, Root::Pub, &post_id)
+                .await?
+                .ok_or_else(|| CoreError::NotFound {
+                    reason: format!("post {post_id}"),
+                })?;
+            let head_kind = objects::post_kind_of(&head_json);
+            if !matches!(
+                head_kind,
+                Some(
+                    pubky_social_specs::PubkySocialPostKind::Note
+                        | pubky_social_specs::PubkySocialPostKind::Image
+                )
+            ) {
+                return Err(CoreError::validation("not a note or image post"));
+            }
+            if own_place_post(Root::Pub, &author, &post_id, head_edit.clone(), &head_json).is_none()
+            {
+                return Err(CoreError::validation("not a place post"));
+            }
+            if matches!(
+                head_kind,
+                Some(pubky_social_specs::PubkySocialPostKind::Note)
+            ) && !add_photos.is_empty()
+            {
+                return Err(CoreError::validation("a note post cannot have photos"));
+            }
+            let mut prepared = Vec::with_capacity(add_photos.len());
+            let mut added_attachments = Vec::with_capacity(add_photos.len());
+            for item in add_photos {
+                let (file, bytes) = objects::photo_file(&author, item.image, &item.mime_type)?;
+                added_attachments.push(PhotoAttachment {
+                    file_uri: file.uri.clone(),
+                    alt: item.alt,
+                });
+                prepared.push((file, bytes));
+            }
+            let next_attachments = objects::merge_post_attachments(
+                objects::post_attachments_of(&head_json),
+                keep_attachments,
+                added_attachments,
+                base_attachments,
+            );
+            let (edit_id, json) = match objects::edit_place_post(
+                author.clone(),
+                post_id.clone(),
+                head_edit.clone(),
+                head_json.clone(),
+                text,
+                next_attachments,
+            )? {
+                Some(built) => {
+                    for (file, bytes) in prepared {
+                        if !storage.exists(file.path.as_str()).await? {
+                            storage.put(file.path.as_str(), bytes).await?;
+                        }
+                    }
+                    storage.put(built.path.as_str(), built.json.clone()).await?;
+                    let edit_id = built
+                        .edit_id
+                        .ok_or_else(|| CoreError::internal("an edited post has no editId"))?;
+                    (edit_id, built.json)
+                }
+                None => (head_edit, head_json),
+            };
+            own_place_post(Root::Pub, &author, &post_id, edit_id, &json)
+                .ok_or_else(|| CoreError::internal("an edited post is not a place post"))
+        })
+        .await
+    }
+
+    /// Deletes one of the user's public `note` or `image` place posts (`pubky://<me>/pub/social/v1/posts/<id>`):
+    /// every version in its folder. Refuses collections and other post kinds; an already-missing post is
+    /// no error. Attached files under `/pub/social/v1/files/` are shared and never deleted.
+    pub async fn delete_post(&self, uri: String) -> Result<(), CoreError> {
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let session = inner.session()?;
+            let author = session.public_key().z32();
+            let storage = session.storage();
+            let id = objects::own_social_post_id(&author, &uri)?;
+            if let Some((head_edit, head_json)) =
+                newest_post_version(&storage, Root::Pub, &id).await?
+                && (!matches!(
+                    objects::post_kind_of(&head_json),
+                    Some(
+                        pubky_social_specs::PubkySocialPostKind::Note
+                            | pubky_social_specs::PubkySocialPostKind::Image
+                    )
+                ) || own_place_post(Root::Pub, &author, &id, head_edit, &head_json).is_none())
+            {
+                return Err(CoreError::validation("not a note or image place post"));
+            }
+            let dir = objects::post_versions_dir(Root::Pub, &id)?;
+            let options = ListOptions {
+                cursor: None,
+                limit: 100,
+                reverse: false,
+                shallow: false,
+            };
+            let mut prev = Vec::new();
+            loop {
+                let page = match list_own(&storage, &dir, &options).await {
+                    Ok(page) => page,
+                    Err(CoreError::NotFound { .. }) => return Ok(()),
+                    Err(other) => return Err(other),
+                };
+                let paths: Vec<String> = page.entries.into_iter().map(|entry| entry.path).collect();
+                if paths.is_empty() {
+                    return Ok(());
+                }
+                if paths == prev {
+                    return Err(CoreError::internal(format!("could not delete post {id}")));
+                }
+                prev = paths.clone();
+                for path in paths {
+                    delete_idempotent(&storage, &path).await?;
+                }
+            }
         })
         .await
     }

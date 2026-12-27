@@ -73,16 +73,23 @@ import kotlin.time.Instant
 /** Broad mode of a transit stop on the map, used to prefer matching MOTIS `modes` when names do not match. */
 enum class StopKind { Rail, Bus, Ferry }
 
+private val DEFAULT_STOP_VALUES = setOf("yes")
+
 /** Vehicle types a street-level transit stop can serve, in display order (`"Tram and bus stop"`). */
 enum class StopVehicle(
     val osmKey: String,
     val label: String,
+    internal val acceptedValues: Set<String> = DEFAULT_STOP_VALUES,
 ) {
     Tram("tram", "tram"),
+    LightRail("light_rail", "light rail"),
     Bus("bus", "bus"),
     Trolleybus("trolleybus", "trolleybus"),
     Subway("subway", "subway"),
     Train("train", "train"),
+    Monorail("monorail", "monorail"),
+    Funicular("funicular", "funicular"),
+    CableCar("aerialway", "cable car", setOf("yes", "station")),
     Ferry("ferry", "ferry"),
     ;
 
@@ -1279,12 +1286,22 @@ fun stopKindOf(
     category: String?,
     facts: Map<String, String>? = null,
 ): StopKind? {
-    // A station stays a rail station whatever else stops there, with or without a card.
-    if (cardCategory == "railway/station" || cardCategory == "railway/halt") return StopKind.Rail
-    if (cardCategory == null && cardTypes.isEmpty() && category in STATION_CATEGORIES) return StopKind.Rail
     val vehicles = stopVehiclesFromFacts(facts)
+    // A station stays a rail station whatever else stops there, unless its only tagged vehicle is an aerialway.
+    if (cardCategory == "railway/station" || cardCategory == "railway/halt") return StopKind.Rail
+    if (cardCategory == null && cardTypes.isEmpty() && category in STATION_CATEGORIES && vehicles != listOf(StopVehicle.CableCar)) {
+        return StopKind.Rail
+    }
     if (vehicles.isNotEmpty()) {
-        val hasRail = vehicles.any { it == StopVehicle.Tram || it == StopVehicle.Subway || it == StopVehicle.Train }
+        val hasRail =
+            vehicles.any {
+                it == StopVehicle.Tram ||
+                    it == StopVehicle.LightRail ||
+                    it == StopVehicle.Subway ||
+                    it == StopVehicle.Train ||
+                    it == StopVehicle.Monorail ||
+                    it == StopVehicle.Funicular
+            }
         val hasBus = vehicles.any { it == StopVehicle.Bus || it == StopVehicle.Trolleybus }
         val hasFerry = vehicles.any { it == StopVehicle.Ferry }
         val families = listOf(hasRail, hasBus, hasFerry).count { it }
@@ -1301,6 +1318,7 @@ fun stopKindOf(
         val value = cardCategory.substringAfter('/', "").ifEmpty { null }
         when {
             key == "railway" -> return StopKind.Rail
+            key == "aerialway" -> return null
             key == "highway" && value == "bus_stop" -> return StopKind.Bus
             key == "amenity" && value == "bus_station" -> return StopKind.Bus
             key == "amenity" && value == "ferry_terminal" -> return StopKind.Ferry
@@ -1316,11 +1334,15 @@ fun stopKindOf(
     }
 }
 
-/** Vehicle types tagged `=yes` in OSM [facts] (`tram`, `bus`, `trolleybus`, `subway`, `train`, `ferry`). */
+/**
+ * Vehicle types tagged in OSM [facts] (`tram`, `light_rail`, `bus`, `trolleybus`, `subway`, `train`,
+ * `monorail`, `funicular`, `ferry` = `yes`, and `aerialway` = `yes`/`station`).
+ */
 fun stopVehiclesFromFacts(facts: Map<String, String>?): List<StopVehicle> {
     if (facts.isNullOrEmpty()) return emptyList()
     return StopVehicle.entries.filter { vehicle ->
-        facts[vehicle.osmKey]?.trim()?.equals("yes", ignoreCase = true) == true
+        val value = facts[vehicle.osmKey]?.trim()?.lowercase()
+        value != null && value in vehicle.acceptedValues
     }
 }
 
@@ -1370,7 +1392,19 @@ private val SWISS_RAIL_CATEGORIES =
 
 private val STATION_CATEGORIES = setOf("Station", "Halt")
 private val RAIL_CATEGORIES =
-    setOf("Station", "Halt", "Stop", "Tram stop", "Subway entrance", "Subway", "Light rail", "Monorail", "Train station", "Subway station")
+    setOf(
+        "Station",
+        "Halt",
+        "Stop",
+        "Tram stop",
+        "Subway entrance",
+        "Subway",
+        "Light rail",
+        "Monorail",
+        "Funicular",
+        "Train station",
+        "Subway station",
+    )
 private val BUS_CATEGORIES = setOf("Bus stop", "Bus station")
 
 /** What the map and search call a stop's kind, from the same tags [placeKindOf] counts as transit. */

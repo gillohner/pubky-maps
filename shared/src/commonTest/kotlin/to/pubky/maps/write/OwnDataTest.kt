@@ -8,6 +8,7 @@ import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceTag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -483,5 +484,180 @@ class OwnDataTest {
 
         assertEquals(listOf(freshPost.uri, keptPhoto.uri), own.posts.map { it.uri })
         assertEquals(listOf("/outbox/2.photo"), own.posts[1].photoFiles)
+    }
+
+    @Test
+    fun queuedAndConfirmedEditsAndDeletesUpdatePostsAndSuppressStaleNexusRows() {
+        val noteUri = "pubky://$ME/pub/social/v1/posts/N1"
+        val photoUri = "pubky://$ME/pub/social/v1/posts/I1"
+        val deletedUri = "pubky://$ME/pub/social/v1/posts/D1"
+        val oldFile = "pubky://$ME/pub/social/v1/files/old.jpg"
+        val newFileOutbox = "/outbox/edit-2.photo"
+
+        val cachedPosts =
+            listOf(
+                CachedOwnPost(noteUri, OSM, "note", "Original note", 10L, emptyList()),
+                CachedOwnPost(
+                    photoUri,
+                    OSM,
+                    "image",
+                    "Old caption",
+                    20L,
+                    listOf(oldFile),
+                    listOf("Old alt"),
+                ),
+                CachedOwnPost(deletedUri, OSM, "note", "To delete", 30L, emptyList()),
+            )
+        val queue =
+            listOf(
+                WriteOp.EditPost(
+                    place = OSM,
+                    postUri = photoUri,
+                    text = "Edited caption",
+                    at = 50L,
+                    keepAttachments = listOf(oldFile),
+                    keepAttachmentAlts = listOf("New alt"),
+                    addUploads = listOf(WriteOp.PhotoUpload(newFileOutbox, "/f/edit-2.jpg")),
+                    addAttachmentAlts = listOf("Added alt"),
+                ),
+                WriteOp.DeletePost(place = OSM, uri = deletedUri),
+            )
+        val confirmed =
+            listOf(
+                Confirmed(
+                    op =
+                        WriteOp.EditPost(
+                            place = OSM,
+                            postUri = noteUri,
+                            text = "Edited note",
+                            at = 40L,
+                        ),
+                    at = 41L,
+                    uri = noteUri,
+                ),
+            )
+
+        val own = data(cachedPosts = cachedPosts, queue = queue, confirmed = confirmed)
+        assertTrue(deletedUri in own.deletedPosts)
+        assertEquals(2, own.pending)
+        assertEquals(listOf(photoUri, noteUri), own.posts.map { it.uri })
+
+        val editedPhoto = own.posts[0]
+        assertTrue(editedPhoto.pending)
+        assertTrue(editedPhoto.edited)
+        assertEquals("Edited caption", editedPhoto.text)
+        val uploadedUri = "pubky://$ME/f/edit-2.jpg"
+        assertEquals(listOf(oldFile, uploadedUri), editedPhoto.attachments)
+        assertEquals(listOf("New alt", "Added alt"), editedPhoto.attachmentAlts)
+        assertEquals(listOf(newFileOutbox), editedPhoto.photoFiles)
+        assertEquals(mapOf(uploadedUri to newFileOutbox), editedPhoto.localFiles)
+
+        val editedNote = own.posts[1]
+        assertFalse(editedNote.pending)
+        assertTrue(editedNote.edited)
+        assertEquals("Edited note", editedNote.text)
+
+        val forPlace = own.forPlace(setOf(OSM))
+        val staleNexus =
+            listOf(
+                PlacePost(deletedUri, ME, "note", "To delete", 30L, emptyList()),
+                PlacePost(noteUri, ME, "note", "Original note", 10L, emptyList()),
+                PlacePost(photoUri, ME, "image", "Old caption", 20L, emptyList()),
+            )
+        val hiddenUris = own.deletedPosts + (forPlace.posts + forPlace.photos).filter { it.edited || it.pending }.mapNotNull { it.uri }
+        val rows =
+            ownPostRows(
+                forPlace.posts + forPlace.photos,
+                staleNexus.filterNot { it.uri in hiddenUris },
+                ME,
+                nexusServers = listOf("https://nexus.example.org"),
+            )
+        assertEquals(listOf(photoUri, noteUri), rows.map { it.uri })
+        assertEquals("Edited caption", rows[0].content)
+        assertEquals(
+            listOf(
+                "https://nexus.example.org/v1/static/files/$ME/old.jpg/main",
+                "file://$newFileOutbox",
+            ),
+            rows[0].images.map { it.url },
+        )
+        assertEquals("Edited note", rows[1].content)
+        assertTrue(rows[0].pending)
+        assertFalse(rows[1].pending)
+    }
+
+    @Test
+    fun editPlusEditAndEditPlusDeleteInOutboxAndConcurrentPhotoPreservation() {
+        val postUri = "pubky://$ME/pub/social/v1/posts/I2"
+        val deleteTargetUri = "pubky://$ME/pub/social/v1/posts/I3"
+        val f1 = "pubky://$ME/pub/social/v1/files/f1.jpg"
+        val f2 = "pubky://$ME/pub/social/v1/files/f2.jpg"
+        val f3Concurrent = "pubky://$ME/pub/social/v1/files/f3.jpg"
+        val addedA = "/outbox/a.photo"
+        val addedB = "/outbox/b.photo"
+        val addedAUrl = "pubky://$ME/f/a.jpg"
+        val addedBUrl = "pubky://$ME/f/b.jpg"
+
+        // cachedPosts has f3Concurrent (from a newer scan), while queued edits started from [f1, f2].
+        val cachedPosts =
+            listOf(
+                CachedOwnPost(
+                    postUri,
+                    OSM,
+                    "image",
+                    "Initial",
+                    10L,
+                    listOf(f1, f2, f3Concurrent),
+                    listOf("Alt 1", "Alt 2", "Concurrent alt"),
+                ),
+                CachedOwnPost(deleteTargetUri, OSM, "note", "Will delete", 20L, emptyList()),
+            )
+
+        val queue =
+            listOf(
+                WriteOp.EditPost(
+                    place = OSM,
+                    postUri = postUri,
+                    text = "First edit",
+                    at = 10L,
+                    keepAttachments = listOf(f2),
+                    keepAttachmentAlts = listOf("Alt 2 v1"),
+                    addUploads = listOf(WriteOp.PhotoUpload(addedA, "/f/a.jpg")),
+                    addAttachmentAlts = listOf("Added A"),
+                    baseAttachments = listOf(f1, f2),
+                ),
+                WriteOp.EditPost(
+                    place = OSM,
+                    postUri = postUri,
+                    text = "Second edit",
+                    at = 10L,
+                    keepAttachments = listOf(f2, addedAUrl),
+                    keepAttachmentAlts = listOf("Alt 2 v2", "Added A edited"),
+                    addUploads = listOf(WriteOp.PhotoUpload(addedB, "/f/b.jpg")),
+                    addAttachmentAlts = listOf("Added B"),
+                    baseAttachments = listOf(f2, addedAUrl),
+                ),
+                WriteOp.EditPost(
+                    place = OSM,
+                    postUri = deleteTargetUri,
+                    text = "Edited before delete",
+                    at = 20L,
+                ),
+                WriteOp.DeletePost(place = OSM, uri = deleteTargetUri),
+            )
+
+        val own = data(cachedPosts = cachedPosts, queue = queue)
+        assertTrue(deleteTargetUri in own.deletedPosts)
+        assertEquals(listOf(postUri), own.posts.map { it.uri })
+
+        val result = own.posts.single()
+        assertEquals("Second edit", result.text)
+        assertTrue(result.pending)
+        assertTrue(result.edited)
+        // f1 was removed by Edit #1, f2 kept with Edit #2's alt, f3Concurrent preserved from newer scan,
+        // addedA kept from Edit #1 (with local outbox path), addedB appended from Edit #2.
+        assertEquals(listOf(f2, addedAUrl, f3Concurrent, addedBUrl), result.attachments)
+        assertEquals(listOf("Alt 2 v2", "Added A edited", "Concurrent alt", "Added B"), result.attachmentAlts)
+        assertEquals(mapOf(addedAUrl to addedA, addedBUrl to addedB), result.localFiles)
     }
 }

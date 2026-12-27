@@ -122,7 +122,7 @@ class HttpPlaceSearch(
     private val clock: Clock = Clock.System,
     private val overpassServers: () -> List<String> = { emptyList() },
     private val overpassFallback: ServerFallback = ServerFallback(clock, backOffOnFailure = true),
-    private val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesFor(area.centre, language()) },
+    private val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesForIfLoaded(area.centre, language()) },
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : PlaceSearch {
     private val photonFallback = ServerFallback(clock)
@@ -178,7 +178,7 @@ class HttpPlaceSearch(
         }
         CategoryPresets.ensureLoaded(io)
         CountryLanguages.ensureLoaded(io)
-        val category = text?.let { searchCategoryOf(it, languagesFor(area)) }
+        val category = text?.let { searchCategoryIfLoaded(it, languagesFor(area)) }
         val pinakesCategory = category?.takeIf { it.requiredFacts.isEmpty() }
         val hasTags = allTags.isNotEmpty()
         val type = if (filters.type == SearchTypeFilter.Places || !hasTags) "Place" else "Place,Event"

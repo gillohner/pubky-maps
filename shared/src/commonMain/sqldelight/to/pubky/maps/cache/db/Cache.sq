@@ -64,7 +64,8 @@ CREATE TABLE own_post (
     kind TEXT NOT NULL,
     text TEXT NOT NULL,
     at INTEGER NOT NULL,
-    attachments TEXT NOT NULL
+    attachments TEXT NOT NULL,
+    attachment_alts TEXT NOT NULL DEFAULT '[]'
 );
 
 -- Names of places the user wrote about, for their saved places and lists.
@@ -169,10 +170,13 @@ deleteOtherPosts:
 DELETE FROM other_post;
 
 ownPosts:
-SELECT uri, place, kind, text, at, attachments FROM own_post ORDER BY at DESC, uri DESC;
+SELECT uri, place, kind, text, at, attachments, attachment_alts FROM own_post ORDER BY at DESC, uri DESC;
 
 putOwnPost:
-INSERT OR REPLACE INTO own_post(uri, place, kind, text, at, attachments) VALUES (?, ?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO own_post(uri, place, kind, text, at, attachments, attachment_alts) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deleteOwnPost:
+DELETE FROM own_post WHERE uri = ?;
 
 deleteOwnPosts:
 DELETE FROM own_post;

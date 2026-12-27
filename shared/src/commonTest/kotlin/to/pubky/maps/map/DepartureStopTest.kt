@@ -11,10 +11,12 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StopKind
 import to.pubky.maps.place.TransitStop
+import to.pubky.maps.place.isTransitStop
 import to.pubky.maps.place.parsePinakesCard
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Which place pages ask the timetable for departures, and for which stop. */
 class DepartureStopTest {
@@ -171,5 +173,42 @@ class DepartureStopTest {
                 keptDetails = KeptDetails(mapOf("train" to "yes", "tram" to "yes", "bus" to "yes"), fetchedAt = 1_000L),
             )
         assertEquals(TransitStop("Zürich HB", bahnhofplatz, StopKind.Rail), offline.departureStop)
+    }
+
+    @Test
+    fun aerialwayStationsFunicularsLightRailAndMonorailAreRecognizedAsTransitStops() {
+        val point = GeoPoint(47.37, 8.54)
+        val aerialwayRef = PlaceRef("https://www.openstreetmap.org/node/10", "Felsenegg", point, null, PlaceSource.LinkText)
+        val aerialwayCard = card("Felsenegg", "aerialway/station", point)
+        assertEquals(TransitStop("Felsenegg", point, null), PlacePageState(aerialwayRef, card = aerialwayCard).departureStop)
+
+        val funicularRef = PlaceRef("https://www.openstreetmap.org/node/11", "Polybahn", point, null, PlaceSource.LinkText)
+        assertTrue(isTransitStop("railway/funicular", emptyList<String>(), null))
+        assertEquals(
+            TransitStop("Polybahn", point, StopKind.Rail),
+            PlacePageState(funicularRef, card = card("Polybahn", "railway/funicular", point)).departureStop,
+        )
+
+        val platform = PlaceRef("https://www.openstreetmap.org/node/12", "Platform", point, null, PlaceSource.Map, category = "Platform")
+        assertEquals(
+            StopKind.Rail,
+            PlacePageState(platform, keptDetails = KeptDetails(mapOf("light_rail" to "yes"), 1_000L)).departureStop?.kind,
+        )
+        assertEquals(
+            StopKind.Rail,
+            PlacePageState(platform, keptDetails = KeptDetails(mapOf("monorail" to "yes"), 1_000L)).departureStop?.kind,
+        )
+        assertEquals(
+            StopKind.Rail,
+            PlacePageState(platform, keptDetails = KeptDetails(mapOf("funicular" to "yes"), 1_000L)).departureStop?.kind,
+        )
+        assertNull(PlacePageState(platform, keptDetails = KeptDetails(mapOf("aerialway" to "station"), 1_000L)).departureStop?.kind)
+        val offlineAerialwayStation =
+            PlaceRef("https://www.openstreetmap.org/node/13", "Felsenegg", point, null, PlaceSource.Map, category = "Station")
+        assertNull(
+            PlacePageState(offlineAerialwayStation, keptDetails = KeptDetails(mapOf("aerialway" to "station"), 1_000L))
+                .departureStop
+                ?.kind,
+        )
     }
 }

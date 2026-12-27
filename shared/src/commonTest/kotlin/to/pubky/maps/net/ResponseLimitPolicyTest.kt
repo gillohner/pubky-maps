@@ -567,7 +567,7 @@ class ResponseLimitPolicyTest {
 }
 
 @OptIn(InternalAPI::class)
-private class SignallingReadChannel(
+internal class SignallingReadChannel(
     private val delegate: ByteReadChannel,
     private val onFirstChunkDrained: CompletableDeferred<Unit>,
 ) : ByteReadChannel {

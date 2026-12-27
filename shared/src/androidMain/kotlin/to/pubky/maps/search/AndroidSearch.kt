@@ -63,7 +63,7 @@ fun androidSearchServices(
         }
     }
     val phoneLanguages: (SearchArea) -> List<String> = { area ->
-        CountryLanguages.languagesFor(area.centre, Locale.getDefault().toLanguageTag())
+        CountryLanguages.languagesForIfLoaded(area.centre, Locale.getDefault().toLanguageTag())
     }
     val search =
         HttpPlaceSearch(

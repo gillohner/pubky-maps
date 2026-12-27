@@ -6,8 +6,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.account.CoreFailure
+import to.pubky.maps.account.toFailure
 import to.pubky.maps.core.CollectionEdit
 import to.pubky.maps.core.CollectionItem
+import to.pubky.maps.core.CoreException
 import to.pubky.maps.core.OwnCollection
 import to.pubky.maps.core.PhotoAttachment
 import to.pubky.maps.core.PubkyMapsCore
@@ -20,6 +22,7 @@ import to.pubky.maps.core.buildReview
 import to.pubky.maps.core.buildTag
 import to.pubky.maps.core.defaultCoreConfig
 import to.pubky.maps.core.editCollection
+import to.pubky.maps.core.editPlacePost
 import to.pubky.maps.core.maxPostAttachments
 import java.nio.file.Files
 import kotlin.test.Test
@@ -468,12 +471,72 @@ class RealCoreWritesTest {
     }
 
     @Test
+    fun editPlacePostBuildsVersionForNoteAndPhotoAndRefusesNoOpOrInvalidEdits() {
+        val note = buildReview(AUTHOR, PLACE, "Original review")
+        val noteEditId = requireNotNull(note.editId) { "new review needs editId" }
+
+        val editedNote = editPlacePost(AUTHOR, note.id, noteEditId, note.json, "Updated review", null)!!
+        assertEquals("/pub/social/v1/posts/${note.id}/$noteEditId.json", note.path, "initial path matches head edit id")
+        assertTrue(editedNote.editId!! > noteEditId, "edit version strictly increases")
+        val editedNoteBody = json(editedNote.json)
+        assertEquals("note", editedNoteBody["kind"]!!.jsonPrimitive.content)
+        assertEquals("Updated review", editedNoteBody["content"]!!.jsonPrimitive.content)
+        assertEquals(PLACE, editedNoteBody["parent"]!!.jsonPrimitive.content)
+
+        // Repeating the exact same note text returns null (no-op).
+        assertEquals(
+            null,
+            editPlacePost(AUTHOR, note.id, editedNote.editId!!, editedNote.json, "Updated review", null),
+        )
+        // Blank note is refused.
+        assertFailsWith<CoreException.Validation> {
+            editPlacePost(AUTHOR, note.id, noteEditId, note.json, "   ", null)
+        }
+        // Adding attachments to a note post is refused.
+        val photo1 = buildPhotoFile(AUTHOR, JPEG, "image/jpeg")
+        assertFailsWith<CoreException.Validation> {
+            editPlacePost(AUTHOR, note.id, noteEditId, note.json, "With photo", listOf(PhotoAttachment(photo1.uri, "Alt")))
+        }
+
+        val imagePost = buildPhotoPost(AUTHOR, PLACE, listOf(PhotoAttachment(photo1.uri, "Counter")), "First caption")
+        val imageEditId = requireNotNull(imagePost.editId)
+        val photo2 = buildPhotoFile(AUTHOR, JPEG + byteArrayOf(0x01, 0x02), "image/jpeg")
+        val editedImage =
+            editPlacePost(
+                AUTHOR,
+                imagePost.id,
+                imageEditId,
+                imagePost.json,
+                "",
+                listOf(
+                    PhotoAttachment(photo1.uri, "Espresso bar"),
+                    PhotoAttachment(photo2.uri, null),
+                ),
+            )!!
+        val editedImageBody = json(editedImage.json)
+        assertEquals("image", editedImageBody["kind"]!!.jsonPrimitive.content)
+        assertEquals("", editedImageBody["content"]!!.jsonPrimitive.content)
+        val atts = editedImageBody["attachments"]!!.jsonArray
+        assertEquals(2, atts.size)
+        assertEquals(photo1.uri, atts[0].jsonObject["uri"]!!.jsonPrimitive.content)
+        assertEquals("Espresso bar", atts[0].jsonObject["alt"]!!.jsonPrimitive.content)
+        assertEquals(photo2.uri, atts[1].jsonObject["uri"]!!.jsonPrimitive.content)
+
+        // Clearing all photos on an image post is refused.
+        assertFailsWith<CoreException.Validation> {
+            editPlacePost(AUTHOR, imagePost.id, imageEditId, imagePost.json, "Only caption", emptyList())
+        }
+    }
+
+    @Test
     fun writesWithoutASessionAskForTheSignIn() =
         runBlocking {
             val writes = core().let { core -> UniffiPubkyWrites { core } }
 
             assertFailsWith<CoreFailure.Auth> { writes.tag(PLACE, "cafe") }
             assertFailsWith<CoreFailure.Auth> { writes.save(PLACE) }
+            assertFailsWith<CoreFailure.Auth> { writes.editPost("pubky://$AUTHOR/pub/social/v1/posts/p1", "Updated", null, emptyList()) }
+            assertFailsWith<CoreFailure.Auth> { writes.deletePost("pubky://$AUTHOR/pub/social/v1/posts/p1") }
             assertFailsWith<CoreFailure.Auth> {
                 writes.deleteFile("pubky://$AUTHOR/priv/pubky.maps/covers/a.jpg")
             }
@@ -483,4 +546,19 @@ class RealCoreWritesTest {
             assertEquals(PLACE, writes.normalize("https://osm.org/node/270803095"))
             assertEquals("not a place", writes.normalize("not a place"), "kept as it is when the core cannot read it")
         }
+
+    @Test
+    fun coreHttpStatusExceptionsMapToAuthBusyAndOtherFailures() {
+        val auth = CoreException.Auth("401 unauthorized").toFailure()
+        assertTrue(auth is CoreFailure.Auth)
+
+        val rateLimited = CoreException.RateLimited("429 too many requests").toFailure()
+        assertTrue(rateLimited is CoreFailure.Network && rateLimited.busy)
+
+        val server503 = CoreException.Server(503u, "503 unavailable").toFailure()
+        assertTrue(server503 is CoreFailure.Network && server503.busy)
+
+        val server400 = CoreException.Server(400u, "bad request").toFailure()
+        assertTrue(server400 is CoreFailure.Other)
+    }
 }

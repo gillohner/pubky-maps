@@ -12,6 +12,7 @@ import to.pubky.maps.core.ConditionState
 import to.pubky.maps.core.CoreException
 import to.pubky.maps.core.FoundSpot
 import to.pubky.maps.core.ListOptions
+import to.pubky.maps.core.NewPhoto
 import to.pubky.maps.core.OwnCollection
 import to.pubky.maps.core.PaymentMethod
 import to.pubky.maps.core.PhotoAttachment
@@ -239,6 +240,38 @@ class UniffiPubkyWrites(
         }
     }
 
+    override suspend fun editPost(
+        postUri: String,
+        text: String,
+        keepAttachments: List<EditPostAttachment>?,
+        addPhotos: List<PhotoAttachmentInput>,
+        baseAttachments: List<String>?,
+    ): CachedOwnPost =
+        mapped {
+            val updated =
+                core().editPost(
+                    uri = postUri,
+                    text = text,
+                    keepAttachments = keepAttachments?.map { PhotoAttachment(fileUri = it.fileUri, alt = it.alt) },
+                    addPhotos =
+                        addPhotos.map { item ->
+                            NewPhoto(image = item.image, mimeType = item.mimeType, alt = item.alt)
+                        },
+                    baseAttachments = baseAttachments,
+                )
+            CachedOwnPost(
+                uri = updated.uri,
+                place = updated.place,
+                kind = updated.kind,
+                text = updated.content,
+                at = updated.at,
+                attachments = updated.attachments,
+                attachmentAlts = updated.attachmentAlts,
+            )
+        }
+
+    override suspend fun deletePost(uri: String) = mapped { core().deletePost(uri) }
+
     override suspend fun lists(
         private: Boolean,
         skip: List<String>,
@@ -258,6 +291,7 @@ class UniffiPubkyWrites(
                             text = post.content,
                             at = post.at,
                             attachments = post.attachments,
+                            attachmentAlts = post.attachmentAlts,
                         )
                     },
                 ratings =

@@ -768,6 +768,83 @@ class SearchRankingTest {
         )
         assertEquals("350 kW", filtered.single().place.facts["socket:type2_combo:output"])
     }
+
+    @Test
+    fun stopRowsUseKeptDetailsBesideKeptHoursAndDropStopPositionsBesidePlatformsOrStops() {
+        val tramStopOsm = OsmId(OsmType.Node, 9140785825)
+        val busOnlyOsm = OsmId(OsmType.Node, 6841654483)
+        val platformOsm = OsmId(OsmType.Way, 7001)
+        val stopPosOsm = OsmId(OsmType.Node, 7002)
+        val entranceOsm = OsmId(OsmType.Node, 7003)
+
+        val damPhoton =
+            listOf(
+                photonPlace(tramStopOsm.id, "Dam", 52.37357, 4.89151, rank = 0, key = "highway", value = "bus_stop"),
+                photonPlace(platformOsm.id, "Dam", 52.37358, 4.89152, rank = 1, key = "public_transport", value = "platform")
+                    .copy(osm = platformOsm),
+                photonPlace(stopPosOsm.id, "Dam", 52.37359, 4.89153, rank = 2, key = "public_transport", value = "stop_position"),
+                photonPlace(busOnlyOsm.id, "Dam", 52.37354, 4.89360, rank = 3, key = "highway", value = "bus_stop"),
+                photonPlace(entranceOsm.id, "Dam", 52.37360, 4.89154, rank = 4, key = "entrance", value = "yes"),
+            )
+        val area = SearchArea(GeoPoint(52.3735, 4.8915), zoom = 16.0, halfDiagonalMeters = 500.0)
+        val rows =
+            SearchRanking.rank(
+                query = "Dam",
+                area = area,
+                photon = damPhoton,
+                pinakes = emptyList(),
+                keptFacts =
+                    mapOf(
+                        tramStopOsm to mapOf("tram" to "yes", "bus" to "yes"),
+                        busOnlyOsm to mapOf("bus" to "yes"),
+                    ),
+                keptHours = mapOf(tramStopOsm to "Mo-Su 05:00-24:00"),
+            )
+        // Kept details upgrade the combined bus-stop row and offline rows; Platform + Stop position drop against it; Entrance stays.
+        assertEquals(setOf(tramStopOsm, busOnlyOsm, entranceOsm), rows.map { it.place.osm }.toSet())
+        val combinedRow = rows.first { it.place.osm == tramStopOsm }
+        assertEquals("Tram and bus stop", combinedRow.place.category)
+        assertEquals("Mo-Su 05:00-24:00", combinedRow.openingHours)
+        assertEquals("Bus stop", rows.first { it.place.osm == busOnlyOsm }.place.category)
+
+        // When only a generic Platform and a Stop position exist within 150 m, Stop position is dropped too.
+        val platformOnly =
+            listOf(
+                photonPlace(platformOsm.id, "Letzi", 47.38, 8.50, rank = 0, key = "public_transport", value = "platform")
+                    .copy(osm = platformOsm),
+                photonPlace(stopPosOsm.id, "Letzi", 47.3801, 8.5001, rank = 1, key = "public_transport", value = "stop_position"),
+            )
+        val deduped =
+            SearchRanking.rank(
+                "Letzi",
+                SearchArea(GeoPoint(47.38, 8.50), 16.0, halfDiagonalMeters = 500.0),
+                platformOnly,
+                emptyList(),
+            )
+        assertEquals(listOf(platformOsm), deduped.map { it.place.osm })
+
+        // Offline search rows carrying vehicle tags in facts also show the specific stop kind.
+        val offlineRows =
+            SearchRanking.rank(
+                query = "Dam",
+                area = area,
+                photon = emptyList(),
+                pinakes = emptyList(),
+                offline =
+                    listOf(
+                        OfflinePlace(
+                            name = "Dam",
+                            osm = tramStopOsm,
+                            key = "highway",
+                            value = "bus_stop",
+                            category = "Bus stop",
+                            point = GeoPoint(52.37357, 4.89151),
+                            facts = mapOf("tram" to "yes"),
+                        ),
+                    ),
+            )
+        assertEquals("Tram stop", offlineRows.single().place.category)
+    }
 }
 
 internal fun photonPlace(

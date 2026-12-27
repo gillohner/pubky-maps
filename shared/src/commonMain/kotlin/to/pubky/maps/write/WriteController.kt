@@ -540,6 +540,168 @@ class WriteController(
         if (add(target, WriteOp.DeleteTypedPost(target.uri, uri))) send()
     }
 
+    /**
+     * Edits the user's public `note` or `image` [post] about the place (writing a new post version on
+     * the homeserver via the outbox), keeping [keptAttachments] and uploading any [addedPhotos] first.
+     */
+    fun editPost(
+        target: WriteTarget,
+        post: OwnPost,
+        newText: String,
+        keptAttachments: List<EditPostAttachment>? = null,
+        addedPhotos: List<ComposerPhoto> = emptyList(),
+        baseAttachments: List<String>? = if (post.isPhoto && keptAttachments != null) post.attachments else null,
+        onQueued: (Boolean) -> Unit = {},
+    ) = enqueue {
+        var queued = false
+        try {
+            val postUri = post.uri
+            if (postUri == null) {
+                tell("This post can't be edited yet.")
+                return@enqueue
+            }
+            val trimmed = frozenTrim(newText)
+            if (codePointCount(trimmed) > POST_MAX) {
+                tell("Your post can have at most $POST_MAX characters.")
+                return@enqueue
+            }
+            if (!post.isPhoto) {
+                if (trimmed.isEmpty()) {
+                    tell("Write something before saving.")
+                    return@enqueue
+                }
+                if (keptAttachments != null || addedPhotos.isNotEmpty()) {
+                    tell("Only photo posts can have photos.")
+                    return@enqueue
+                }
+                if (trimmed == frozenTrim(post.text)) {
+                    queued = true
+                    return@enqueue
+                }
+                if (!add(target, WriteOp.EditPost(place = target.uri, postUri = postUri, text = trimmed, at = post.at))) {
+                    return@enqueue
+                }
+                queued = true
+                tell("Saved changes to post.")
+                send()
+                return@enqueue
+            }
+            val kept =
+                keptAttachments
+                    ?: post.attachments.mapIndexed { index, uri ->
+                        EditPostAttachment(uri, post.attachmentAlts.getOrNull(index))
+                    }
+            if (kept.isEmpty() && addedPhotos.isEmpty()) {
+                tell("A photo post needs at least one photo.")
+                return@enqueue
+            }
+            if (kept.any { altLength(it.alt.orEmpty()) > ALT_MAX } || addedPhotos.any { altLength(it.alt) > ALT_MAX }) {
+                tell("Each photo description can have at most $ALT_MAX characters.")
+                return@enqueue
+            }
+            val normalizedKeptAlts = kept.map { photoAlt(it.alt) }
+            val originalAlts = post.attachments.indices.map { index -> photoAlt(post.attachmentAlts.getOrNull(index)) }
+            if (
+                addedPhotos.isEmpty() &&
+                trimmed == frozenTrim(post.text) &&
+                kept.map { it.fileUri } == post.attachments &&
+                normalizedKeptAlts == originalAlts
+            ) {
+                queued = true
+                return@enqueue
+            }
+            val builtSet =
+                if (addedPhotos.isEmpty()) {
+                    null
+                } else {
+                    build { core, author ->
+                        if (kept.size + addedPhotos.size > core.maxPhotoAttachments) {
+                            throw CoreFailure.Other("attachments: at most ${core.maxPhotoAttachments}")
+                        }
+                        core.buildPhotos(
+                            author,
+                            target.uri,
+                            addedPhotos.map { PhotoAttachmentInput(it.photo.bytes, it.photo.mimeType, photoAlt(it.alt)) },
+                            null,
+                        )
+                    } ?: return@enqueue
+                }
+            val writtenFiles =
+                if (builtSet == null) {
+                    emptyList()
+                } else {
+                    val fileResult =
+                        attempt {
+                            io {
+                                val written = ArrayList<String>(addedPhotos.size)
+                                try {
+                                    for (item in addedPhotos) {
+                                        written += files.write(item.photo.bytes)
+                                    }
+                                    written
+                                } catch (e: Throwable) {
+                                    written.forEach { path -> runCatching { files.delete(path) } }
+                                    throw e
+                                }
+                            }
+                        }
+                    val err = fileResult.exceptionOrNull()
+                    if (err != null) {
+                        tell("Couldn't keep the photos on this phone: ${(err as? CoreFailure)?.reason ?: err.message}")
+                        return@enqueue
+                    }
+                    fileResult.getOrNull() ?: return@enqueue
+                }
+            val uploads =
+                builtSet
+                    ?.filePaths
+                    ?.mapIndexed { index, remotePath ->
+                        WriteOp.PhotoUpload(file = writtenFiles[index], filePath = remotePath)
+                    }.orEmpty()
+            val addedAlts = addedPhotos.map { photoAlt(it.alt) }
+            val effectiveBase = baseAttachments ?: post.attachments
+            val op =
+                WriteOp.EditPost(
+                    place = target.uri,
+                    postUri = postUri,
+                    text = trimmed,
+                    at = post.at,
+                    keepAttachments = kept.map { it.fileUri },
+                    keepAttachmentAlts = normalizedKeptAlts,
+                    addUploads = uploads,
+                    addAttachmentAlts = addedAlts,
+                    baseAttachments = effectiveBase,
+                )
+            var enqueued = false
+            try {
+                enqueued = add(target, op)
+            } finally {
+                if (!enqueued && writtenFiles.isNotEmpty()) {
+                    withContext(NonCancellable + io) {
+                        writtenFiles.forEach { path -> runCatching { files.delete(path) } }
+                    }
+                }
+            }
+            if (!enqueued) return@enqueue
+            queued = true
+            tell("Saved changes to post.")
+            send()
+        } finally {
+            onQueued(queued)
+        }
+    }
+
+    /** Deletes the user's public `note` or `image` post [uri] (every version on the homeserver). */
+    fun deletePost(
+        target: WriteTarget,
+        uri: String,
+    ) = enqueue {
+        if (add(target, WriteOp.DeletePost(target.uri, uri))) {
+            tell("Deleted post.")
+            send()
+        }
+    }
+
     /** Posts [photo] of the place with its [alt] text and [caption]. */
     fun photo(
         target: WriteTarget,
@@ -565,6 +727,7 @@ class WriteController(
                     path = built.post.path,
                     uri = built.post.uri,
                     json = built.post.json,
+                    attachmentAlts = listOf(photoAlt(alt)),
                 ),
             )
         if (added) {
@@ -668,6 +831,7 @@ class WriteController(
                                 uri = it.post.uri,
                                 json = it.post.json,
                                 files = uploads,
+                                attachmentAlts = photos.map { item -> photoAlt(item.alt) },
                             ),
                         )
                     }
@@ -1688,6 +1852,27 @@ class WriteController(
                 core.deleteTypedPost(op.uri)
             }
 
+            is WriteOp.EditPost -> {
+                val addPhotos =
+                    op.addUploads.mapIndexed { index, upload ->
+                        val bytes = io { files.read(upload.file) } ?: throw CoreFailure.Other("the photo is no longer on this phone")
+                        PhotoAttachmentInput(
+                            image = bytes,
+                            mimeType = photoMimeTypeOf(upload.filePath),
+                            alt = op.addAttachmentAlts.getOrNull(index),
+                        )
+                    }
+                val keep =
+                    op.keepAttachments?.mapIndexed { index, uri ->
+                        EditPostAttachment(fileUri = uri, alt = op.keepAttachmentAlts.getOrNull(index))
+                    }
+                core.editPost(op.postUri, op.text, keep, addPhotos, op.baseAttachments)
+            }
+
+            is WriteOp.DeletePost -> {
+                core.deletePost(op.uri)
+            }
+
             // Every file first, then the single post that attaches them.
             is WriteOp.Photo -> {
                 val uploads = op.uploads
@@ -1822,6 +2007,7 @@ class WriteController(
         val candidates =
             when (op) {
                 is WriteOp.Photo -> op.uploads.map { it.file }
+                is WriteOp.EditPost -> op.addUploads.map { it.file }
                 is WriteOp.ReviseList -> listOfNotNull(op.coverUpload?.file)
                 else -> emptyList()
             }
@@ -1837,6 +2023,7 @@ class WriteController(
             .flatMap { (_, op) ->
                 when (op) {
                     is WriteOp.Photo -> op.uploads.map { it.file }
+                    is WriteOp.EditPost -> op.addUploads.map { it.file }
                     is WriteOp.ReviseList -> listOfNotNull(op.coverUpload?.file)
                     else -> emptyList()
                 }
@@ -1918,10 +2105,64 @@ class WriteController(
                     } else {
                         emptyList()
                     }
-                val saved = CachedOwnPost(uri, normalize(op.place), "image", op.caption.orEmpty(), op.at, attachments)
+                val saved = CachedOwnPost(uri, normalize(op.place), "image", op.caption.orEmpty(), op.at, attachments, op.attachmentAlts)
                 io { store.putPost(saved) }
                 cachedPosts = listOf(saved) + cachedPosts.filterNot { it.uri == uri }
                 if (listsLoading) postsSinceScan = postsSinceScan + (uri to saved)
+            }
+
+            is WriteOp.EditPost -> {
+                val existing = cachedPosts.firstOrNull { it.uri == op.postUri }
+                val author = signedIn?.user?.publicKey
+                val addedUris =
+                    if (author != null) op.addUploads.map { "pubky://$author${it.filePath}" } else emptyList()
+                val concurrentExtras =
+                    if (op.keepAttachments != null && op.baseAttachments != null && existing != null) {
+                        val baseSet = op.baseAttachments.toSet()
+                        val keepSet = op.keepAttachments.toSet()
+                        val addedSet = addedUris.toSet()
+                        existing.attachments.mapIndexedNotNull { index, uri ->
+                            if (uri !in baseSet && uri !in keepSet && uri !in addedSet) {
+                                uri to existing.attachmentAlts.getOrNull(index)
+                            } else {
+                                null
+                            }
+                        }
+                    } else {
+                        emptyList()
+                    }
+                val fallbackAttachments =
+                    when {
+                        op.keepAttachments != null -> op.keepAttachments + concurrentExtras.map { it.first } + addedUris
+                        else -> existing?.attachments.orEmpty()
+                    }
+                val fallbackAlts =
+                    if (op.keepAttachments != null) {
+                        op.keepAttachmentAlts + concurrentExtras.map { it.second } + op.addAttachmentAlts
+                    } else {
+                        existing?.attachmentAlts.orEmpty()
+                    }
+                val saved =
+                    (result as? CachedOwnPost)?.copy(place = normalize((result).place))
+                        ?: CachedOwnPost(
+                            uri = op.postUri,
+                            place = existing?.place ?: normalize(op.place),
+                            kind = existing?.kind ?: if (fallbackAttachments.isNotEmpty()) "image" else "note",
+                            text = op.text,
+                            at = existing?.at ?: op.at,
+                            attachments = fallbackAttachments,
+                            attachmentAlts = fallbackAlts,
+                        )
+                io { store.putPost(saved) }
+                cachedPosts = listOf(saved) + cachedPosts.filterNot { it.uri == saved.uri }
+                if (listsLoading) postsSinceScan = postsSinceScan + (saved.uri to saved)
+                deleteUnusedOutboxFiles(op)
+            }
+
+            is WriteOp.DeletePost -> {
+                io { store.deletePost(op.uri) }
+                cachedPosts = cachedPosts.filterNot { it.uri == op.uri }
+                if (listsLoading) postsSinceScan = postsSinceScan - op.uri
             }
 
             is WriteOp.TypedPost -> {
@@ -2020,13 +2261,21 @@ class WriteController(
             lists = lists.filterNot { (it.kept == Kept.Private) == isPrivate } + merged
         }
         public?.getOrNull()?.let { scan ->
-            val written = postsSinceScan.values
+            val deletedPosts =
+                confirmed
+                    .map { it.op }
+                    .filterIsInstance<WriteOp.DeletePost>()
+                    .map { it.uri }
+                    .toSet()
+            val written = postsSinceScan.values.filterNot { it.uri in deletedPosts }
             val unread =
                 cachedPosts.filter { known ->
+                    if (known.uri in deletedPosts) return@filter false
                     val id = listAddress(known.uri)?.second ?: known.uri.substringAfterLast('/')
                     id in scan.unreadPostIds || isBeyondScan(id, scan)
                 }
-            val found = scan.posts + unread.filterNot { kept -> scan.posts.any { it.uri == kept.uri } }
+            val scannedPosts = scan.posts.filterNot { it.uri in deletedPosts }
+            val found = scannedPosts + unread.filterNot { kept -> scannedPosts.any { it.uri == kept.uri } }
             val merged = found.filterNot { post -> written.any { it.uri == post.uri } } + written
             io { store.replacePosts(merged) }
             cachedPosts = merged
@@ -2493,6 +2742,14 @@ internal fun failedText(
                 "delete the typed post"
             }
 
+            is WriteOp.EditPost -> {
+                "update your post"
+            }
+
+            is WriteOp.DeletePost -> {
+                "delete your post"
+            }
+
             is WriteOp.Photo -> {
                 "post your photo"
             }
@@ -2536,6 +2793,13 @@ private fun List<OwnList>.replaceOrAppend(
     uri: String,
     updated: OwnList,
 ): List<OwnList> = if (any { it.uri == uri }) map { if (it.uri == uri) updated else it } else this + updated
+
+private fun photoMimeTypeOf(filePath: String): String =
+    when {
+        filePath.endsWith(".png", ignoreCase = true) -> "image/png"
+        filePath.endsWith(".webp", ignoreCase = true) -> "image/webp"
+        else -> "image/jpeg"
+    }
 
 /** [this] cut to 60 characters with "…", for a message that names what failed. */
 private fun String.shortened(): String = if (length <= 60) this else take(59).trimEnd() + "…"

@@ -133,7 +133,7 @@ class AlongRouteSearch(
     val offline: OfflinePlaceSearch? = null,
     val hours: KeptOpeningHours? = null,
     val viewer: () -> String? = { null },
-    val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesFor(area.centre, "en") },
+    val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesForIfLoaded(area.centre, "en") },
     val io: CoroutineDispatcher = Dispatchers.IO,
 )
 
@@ -228,7 +228,7 @@ class AlongRouteController(
                     tile?.category() ?: run {
                         CategoryPresets.ensureLoaded(sources.io)
                         CountryLanguages.ensureLoaded(sources.io)
-                        searchCategoryOf(query, sources.languagesFor(area))
+                        searchCategoryIfLoaded(query, sources.languagesFor(area))
                     }
                 if (category != null) sources.placeSearch.resetOverpassErrors()
                 val viewer = sources.viewer()
