@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
 import okio.ByteString.Companion.toByteString
 import okio.IOException
+import okio.Path.Companion.toPath
+import okio.fakefilesystem.FakeFileSystem
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -50,6 +52,7 @@ import to.pubky.maps.search.SearchRanking
 import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.registerTestSearchAssets
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -1858,6 +1861,324 @@ class FuelPricesTest {
         val near = grid.stationsNear(queryPt, 150.0)
         assertTrue(near.any { it.id == "border" }, "Expected station at 149.9 m across 0.02° boundary, got ${near.map { it.id }}")
     }
+
+    @Test
+    fun corruptUpdateDoesNotOverwriteValidDiskCache() =
+        runTest {
+            val now = 1_798_326_000L
+            val v1Payload =
+                """
+                {"country":"fr","fetchedAt":$now,"stations":[
+                  {"id":"1","lat":48.8566,"lon":2.3522,"brand":"Total","prices":[{"grade":"diesel","price":1.75}]}
+                ]}
+                """.trimIndent().encodeToByteArray()
+            val v1Sha = v1Payload.toByteString().sha256().hex()
+            val corruptPayload = "{not valid json".encodeToByteArray()
+            val corruptSha = corruptPayload.toByteString().sha256().hex()
+            val metaV1 = frMeta.copy(fetchedAt = now, file = "fr-${v1Sha.take(8)}.json.gz", sha256 = v1Sha)
+            val metaV2Corrupt = frMeta.copy(fetchedAt = now + 60, file = "fr-${corruptSha.take(8)}.json.gz", sha256 = corruptSha)
+
+            val disk = ShaCheckingFakeDiskCache()
+            var clockMs = now * 1000L
+            var activeManifest = FuelManifest(1, now, listOf(metaV1))
+            val files =
+                mapOf(
+                    metaV1.file to v1Payload,
+                    metaV2Corrupt.file to corruptPayload,
+                )
+            val source =
+                object : FuelPriceSource {
+                    override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(activeManifest, "https://fuel.example")
+
+                    override suspend fun countryFile(
+                        servers: List<String>,
+                        file: String,
+                        expectedSha256: String,
+                    ): SourceAnswer<ByteArray> =
+                        files[file]?.let { SourceAnswer.Answered(it, "https://fuel.example") } ?: SourceAnswer.Unreachable
+                }
+
+            val repo =
+                FuelPriceRepository(
+                    source = source,
+                    cache = disk,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { clockMs },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val initial = repo.loadCountries(listOf("fr"))
+            assertFalse(initial.failed)
+            assertEquals(
+                1.75,
+                initial.countries["fr"]
+                    ?.stations
+                    ?.single()
+                    ?.prices
+                    ?.single()
+                    ?.price,
+            )
+
+            // Manifest advances to a matching-SHA payload whose JSON is corrupt: must keep v1 on disk intact.
+            activeManifest = FuelManifest(1, now + 60, listOf(metaV2Corrupt))
+            clockMs += 35L * 60L * 1000L
+            val afterCorrupt = repo.loadCountries(listOf("fr"))
+            assertFalse(afterCorrupt.failed)
+            assertEquals(
+                1.75,
+                afterCorrupt.countries["fr"]
+                    ?.stations
+                    ?.single()
+                    ?.prices
+                    ?.single()
+                    ?.price,
+            )
+
+            // Cold offline restart against the same disk cache must still restore v1.
+            val coldOfflineRepo =
+                FuelPriceRepository(
+                    source = source,
+                    cache = disk,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { clockMs },
+                    offlineMode = { true },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val restored = coldOfflineRepo.loadCountries(listOf("fr"))
+            assertTrue(restored.countries.containsKey("fr"), "Expected v1 preserved on disk after corrupt update")
+            assertEquals(
+                1.75,
+                restored.countries["fr"]
+                    ?.stations
+                    ?.single()
+                    ?.prices
+                    ?.single()
+                    ?.price,
+            )
+        }
+
+    @Test
+    fun mismatchedCountryMetaShaIsRejectedOnFallbackDiskRead() =
+        runTest {
+            val now = 1_798_326_000L
+            val v1Payload =
+                """
+                {"country":"fr","fetchedAt":$now,"stations":[
+                  {"id":"1","lat":48.8566,"lon":2.3522,"prices":[{"grade":"diesel","price":1.75}]}
+                ]}
+                """.trimIndent().encodeToByteArray()
+            val v2Meta = frMeta.copy(fetchedAt = now + 60, file = "fr-22222222.json.gz", sha256 = "b".repeat(64))
+            val disk = ShaCheckingFakeDiskCache()
+            disk.writeCountryGz("fr", v1Payload)
+            disk.writeCountryMeta("fr", v2Meta)
+            disk.writeManifest(
+                kotlinx.serialization.json.Json
+                    .encodeToString(FuelManifest.serializer(), FuelManifest(1, now + 60, listOf(v2Meta))),
+            )
+
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Unreachable
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Unreachable
+                        },
+                    cache = disk,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { now * 1000L },
+                    offlineMode = { true },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val res = repo.loadCountries(listOf("fr"))
+            assertTrue(res.countries.isEmpty(), "Expected mismatched .json.gz / .meta.json SHA-256 to be rejected")
+        }
+
+    @Test
+    fun fileDiskCacheRejectsMismatchedCountryMetaAndBlankFile() {
+        val fs = FakeFileSystem()
+        val dir = "/cache/fuel-prices".toPath()
+        val cache = FileFuelPriceDiskCache(fs, dir)
+        val payload = """{"country":"fr","fetchedAt":1798326000,"stations":[]}""".encodeToByteArray()
+        val sha = payload.toByteString().sha256().hex()
+        cache.writeCountryGz("fr", payload)
+        assertNotNull(cache.readCountryGz("fr", sha.uppercase()))
+        assertNull(cache.readCountryGz("fr", "0".repeat(64)))
+
+        cache.writeCountryMeta("fr", frMeta.copy(country = "es", file = "es.json.gz", sha256 = sha))
+        assertNull(cache.readCountryMeta("fr"))
+
+        cache.writeCountryMeta("fr", frMeta.copy(country = "fr", file = "", sha256 = sha))
+        assertNull(cache.readCountryMeta("fr"))
+
+        val validMeta = frMeta.copy(country = "fr", file = "fr-${sha.take(8)}.json.gz", sha256 = sha)
+        cache.writeCountryMeta("fr", validMeta)
+        assertEquals(validMeta, cache.readCountryMeta("fr"))
+    }
+
+    @Test
+    fun failedManifestRefreshMarksUncachedCountryFailedAndCaseInsensitiveShaReusesMemory() =
+        runTest {
+            val now = 1_798_326_000L
+            val frPayload =
+                """
+                {"country":"fr","fetchedAt":$now,"stations":[
+                  {"id":"1","lat":48.8566,"lon":2.3522,"prices":[{"grade":"diesel","price":1.75}]}
+                ]}
+                """.trimIndent().encodeToByteArray()
+            val frShaLower =
+                frPayload
+                    .toByteString()
+                    .sha256()
+                    .hex()
+                    .lowercase()
+            val metaFrLower = frMeta.copy(fetchedAt = now, file = "fr-${frShaLower.take(8)}.json.gz", sha256 = frShaLower)
+            val metaFrUpper = metaFrLower.copy(sha256 = frShaLower.uppercase())
+
+            var manifestAnswer: SourceAnswer<FuelManifest> =
+                SourceAnswer.Answered(FuelManifest(1, now, listOf(metaFrLower)), "https://fuel.example")
+            var fileFetches = 0
+            var gunzipCalls = 0
+            var clockMs = now * 1000L
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = manifestAnswer
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ): SourceAnswer<ByteArray> {
+                                fileFetches++
+                                return SourceAnswer.Answered(frPayload, "https://fuel.example")
+                            }
+                        },
+                    cache = ShaCheckingFakeDiskCache(),
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ ->
+                        gunzipCalls++
+                        b
+                    },
+                    nowMillis = { clockMs },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            assertFalse(repo.loadCountries(listOf("fr")).failed)
+            assertEquals(1, fileFetches)
+            assertEquals(1, gunzipCalls)
+
+            // Same SHA in uppercase hex with unchanged fetchedAt reuses in-memory country without re-fetching or re-decoding.
+            clockMs += 35L * 60L * 1000L
+            manifestAnswer = SourceAnswer.Answered(FuelManifest(1, now, listOf(metaFrUpper)), "https://fuel.example")
+            assertFalse(repo.loadCountries(listOf("fr")).failed)
+            assertEquals(1, fileFetches)
+            assertEquals(1, gunzipCalls)
+
+            // Stale manifest cached (only fr), manifest refresh fails, user asks for es -> failed = true.
+            clockMs += 35L * 60L * 1000L
+            manifestAnswer = SourceAnswer.Unreachable
+            val esResult = repo.loadCountries(listOf("es"))
+            assertTrue(esResult.countries.isEmpty())
+            assertTrue(esResult.failed)
+        }
+
+    @Test
+    fun parseFuelCountryAndGridAndAreaHardeningHandlesInvalidInputs() =
+        runTest {
+            val raw =
+                """
+                {
+                  "country": "fr",
+                  "fetchedAt": 1798326000,
+                  "stations": [
+                    {
+                      "id": "   ",
+                      "lat": 48.8566,
+                      "lon": 2.3522,
+                      "prices": [{"grade": "diesel", "price": 1.65}]
+                    },
+                    {
+                      "id": "ok-1",
+                      "lat": 48.8566,
+                      "lon": 2.3522,
+                      "prices": [
+                        {"grade": "diesel", "price": 1.65, "at": 9223372036854775807},
+                        {"grade": "e10", "price": 1.72, "at": -5}
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent()
+            val stations = parseFuelCountryJson(raw, expectedCountry = "fr")
+            assertEquals(1, stations.size)
+            assertEquals("ok-1", stations[0].id)
+            assertEquals(listOf<Long?>(null, null), stations[0].prices.map { it.updatedAtEpochSec })
+
+            val now = 1_798_326_000L
+            val futureMeta = frMeta.copy(rhythmHours = -1, priceRhythmHours = -1, fetchedAt = now, sourceUpdatedAt = now)
+            val freshEntry = FuelPriceEntry(FuelGrade.Diesel, 1.65, updatedAtEpochSec = now)
+            assertFalse(freshEntry.isOld(futureMeta, now))
+            assertFalse(FuelStationPrices(stations[0], futureMeta).isFeedOld(now))
+            assertFalse(FuelStationPrices(stations[0], futureMeta).isLatestTimestampOld(now))
+
+            val formatSafe = formatFuelTimestamp(Long.MAX_VALUE, now, TimeZone.UTC)
+            assertTrue(formatSafe.isNotEmpty())
+
+            // Grid skips invalid/NaN stations and handles interpolated segment points at extreme bounds.
+            val grid =
+                FuelStationGrid.build(
+                    listOf(
+                        stations[0],
+                        FuelStation("nan", "fr", Double.NaN, 2.0, prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.6))),
+                        FuelStation("oob", "fr", 90.001, 2.0, prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.6))),
+                        FuelStation("pole", "fr", 90.0, 180.0, prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.6))),
+                    ),
+                )
+            assertTrue(grid.stationsNear(GeoPoint(0.0, 2.0), 1_000.0).isEmpty())
+            assertTrue(grid.stationsNear(GeoPoint(90.0, 2.0), 1_000.0).isEmpty())
+            assertEquals(setOf("ok-1", "pole"), grid.stationsInBox(GeoBox(-180.0, -90.0, 180.0, 90.0)).map { it.id }.toSet())
+            val poleHit = grid.stationsNearPoints(listOf(GeoPoint(89.9, 179.9), GeoPoint(90.0, 180.0)), 1_000.0)
+            assertEquals(listOf("pole"), poleHit.map { it.id })
+
+            // countriesForArea ignores out-of-range / NaN GeoBox edges while still keeping valid centre.
+            registerTestSearchAssets()
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Unreachable
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Unreachable
+                        },
+                    cache = null,
+                    servers = { emptyList() },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { now * 1000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val countries =
+                repo.countriesForArea(
+                    SearchArea(
+                        centre = paris,
+                        zoom = 14.0,
+                        halfDiagonalMeters = 1_000.0,
+                        view = GeoBox(west = -185.0, south = -95.0, east = Double.NaN, north = 95.0),
+                    ),
+                )
+            assertEquals(listOf("fr"), countries)
+        }
 
     private class ShaCheckingFakeDiskCache : FuelPriceDiskCache {
         private var manifestJson: String? = null

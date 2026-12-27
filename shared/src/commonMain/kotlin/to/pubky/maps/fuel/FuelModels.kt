@@ -29,6 +29,9 @@ internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
 /** Maximum plausible fuel price in EUR/unit. */
 internal const val MAX_PLAUSIBLE_FUEL_PRICE = 10.0
 
+/** Upper timestamp bound (9999-12-31T23:59:59Z) accepted from wire fuel prices. */
+internal const val MAX_FUEL_EPOCH_SEC = 253_402_300_799L
+
 /** Canonical fuel grade across the seven national fuel-price feeds. */
 enum class FuelGrade(
     val key: String,
@@ -73,10 +76,10 @@ data class FuelPriceEntry(
     ): Boolean {
         val feedAt = meta.sourceUpdatedAt ?: meta.fetchedAt
         if (feedAt > nowEpochSec + CLOCK_SKEW_GRACE_SEC) return false
-        if (nowEpochSec - feedAt > meta.rhythmHours * 3600L) return true
+        if (nowEpochSec - feedAt > meta.rhythmHours.coerceAtLeast(0) * 3600L) return true
         val priceAt = updatedAtEpochSec ?: return false
         if (priceAt > nowEpochSec + CLOCK_SKEW_GRACE_SEC) return false
-        return nowEpochSec - priceAt > meta.priceRhythmHours * 3600L
+        return nowEpochSec - priceAt > meta.priceRhythmHours.coerceAtLeast(0) * 3600L
     }
 
     /** Formats the price for a search row (`€1.649`) or place page (`€1.649/L`). */
@@ -227,7 +230,10 @@ class FuelStationGrid private constructor(
                         b
                     } else {
                         val t = step.toDouble() / steps
-                        GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+                        GeoPoint(
+                            (a.lat + t * (b.lat - a.lat)).coerceIn(-90.0, 90.0),
+                            (a.lon + t * (b.lon - a.lon)).coerceIn(-180.0, 180.0),
+                        )
                     }
                 val box =
                     GeoBox(
@@ -265,6 +271,7 @@ class FuelStationGrid private constructor(
             if (stations.isEmpty()) return FuelStationGrid(emptyMap())
             val map = HashMap<Long, MutableList<FuelStation>>()
             for (st in stations) {
+                if (st.lat !in -90.0..90.0 || st.lon !in -180.0..180.0) continue
                 val key = spatialCellKey(spatialCellCoord(st.lat), spatialCellCoord(st.lon))
                 map.getOrPut(key) { ArrayList(2) }.add(st)
             }
@@ -300,7 +307,7 @@ data class FuelStationPrices(
     fun isFeedOld(nowEpochSec: Long): Boolean {
         val feedAt = meta.sourceUpdatedAt ?: meta.fetchedAt
         if (feedAt > nowEpochSec + CLOCK_SKEW_GRACE_SEC) return false
-        return nowEpochSec - feedAt > meta.rhythmHours * 3600L
+        return nowEpochSec - feedAt > meta.rhythmHours.coerceAtLeast(0) * 3600L
     }
 
     /** True when the displayed [latestTimestampEpochSec] line itself is older than [meta]'s rhythm. */
@@ -308,7 +315,7 @@ data class FuelStationPrices(
         if (isFeedOld(nowEpochSec)) return true
         val ts = latestTimestampEpochSec() ?: return false
         if (ts > nowEpochSec + CLOCK_SKEW_GRACE_SEC) return false
-        return nowEpochSec - ts > meta.priceRhythmHours * 3600L
+        return nowEpochSec - ts > meta.priceRhythmHours.coerceAtLeast(0) * 3600L
     }
 
     /** True when any price of [station] is older than [meta]'s rhythm. */
@@ -387,6 +394,7 @@ fun parseFuelCountryJson(
     val country = payload.country.lowercase()
     if (expectedCountry != null && country != expectedCountry.lowercase()) return emptyList()
     return payload.stations.mapNotNull { st ->
+        if (st.id.isBlank()) return@mapNotNull null
         if (st.lat !in -90.0..90.0 || st.lon !in -180.0..180.0) return@mapNotNull null
         val prices =
             st.prices.mapNotNull { p ->
@@ -395,7 +403,7 @@ fun parseFuelCountryJson(
                 FuelPriceEntry(
                     grade = grade,
                     price = p.price,
-                    updatedAtEpochSec = p.at,
+                    updatedAtEpochSec = p.at?.takeIf { it in 0L..MAX_FUEL_EPOCH_SEC },
                     selfServe = p.selfServe,
                     unit = p.unit.ifBlank { grade.defaultUnit },
                 )
@@ -433,8 +441,8 @@ fun formatFuelTimestamp(
     nowEpochSec: Long,
     timeZone: TimeZone,
 ): String {
-    val dt = Instant.fromEpochSeconds(epochSec).toLocalDateTime(timeZone)
-    val nowDt = Instant.fromEpochSeconds(nowEpochSec).toLocalDateTime(timeZone)
+    val dt = Instant.fromEpochSeconds(epochSec.coerceIn(0L, MAX_FUEL_EPOCH_SEC)).toLocalDateTime(timeZone)
+    val nowDt = Instant.fromEpochSeconds(nowEpochSec.coerceIn(0L, MAX_FUEL_EPOCH_SEC)).toLocalDateTime(timeZone)
     val hh = dt.hour.toString().padStart(2, '0')
     val mm = dt.minute.toString().padStart(2, '0')
     val timePart = "$hh:$mm"
