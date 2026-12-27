@@ -87,14 +87,26 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 | Full | Its top 8 dp under the route panel, or the end of a short list |
 
 - The sheet opens at its lowest stop, so the map shows the route.
-- For **Car** routes, **Route options** under the mode tabs applies an avoid switch at once and opens
-  **My vehicle** for sizes, weight and fuel. When **Settings → My vehicle** sets dimensions, weight or
-  avoid switches (stored on this phone only and sent to Valhalla in `costing_options.auto`), one line
-  under the arrival time names what was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft`
-  in feet units; `Avoids tolls and ferries` when only avoids are on), and whenever sizes or weight are
-  set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle or an
-  avoid switch re-routes an open car route at once, and if Valhalla refuses or fails a route within
-  those sizes, route planning never silently retries without them.
+- For **Car** routes:
+  - **Route options** under the mode tabs applies an avoid switch at once and opens **My vehicle**
+    for sizes, weight and fuel.
+  - When Valhalla reports tolls (`has_toll`), the route sheet shows **Includes tolls** (or
+    **Tolls on route — could not avoid** when **Avoid tolls** is on in Settings → My vehicle), and
+    tolled turn steps are tagged **· Toll**.
+  - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
+    only and sent to Valhalla in `costing_options.auto`), one line under the arrival time names what
+    was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
+    `Avoids tolls and ferries` when only avoids are on), and whenever sizes or weight are set a
+    short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle or an
+    avoid switch re-routes an open car route at once, and if Valhalla refuses or fails a route within
+    those sizes, route planning never silently retries without them.
+  - On-device country checks (`countries.tsv.gz`, never sent to any server) also surface concise
+    toll notices when your vehicle crosses them: Switzerland **Over 3.5 t: Swiss PSVA applies on all
+    roads**; Austria (on tolled motorways) **Over 3.5 t: GO-Box required on Austrian motorways**;
+    France (on tolled motorways) **France Class 2 tall-vehicle toll rates apply** (> 2.0 m..3.0 m,
+    <= 3.5 t) or **France Class 3 tall/heavy toll rates apply** (> 3.0 m or > 3.5 t); Germany and
+    Belgium for **Van** > 3.5 t **Over 3.5 t van: German/Belgian truck toll may apply** (private
+    motorhomes and cars are exempt).
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps
@@ -357,8 +369,13 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `routing/DirectionsController.kt`: directions, steps, start here.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`,
   `search/AlongRouteSearch.kt`: along-route fuel prices and **Cheapest** / grade sorting.
+<<<<<<< HEAD
 - `routing/DirectionsViews.kt`, `routing/RouteOptions.kt`, `routing/RouteTexts.kt`: the route panel,
   its Car options, the route sheet's header and steps, and their texts.
+=======
+- `routing/DirectionsViews.kt`, `routing/RouteTexts.kt`, `routing/RouteTolls.kt`: the route panel,
+  the route sheet's header, toll and vehicle-weight/height notices, steps, and their texts.
+>>>>>>> 498d76b0 (feat(routing): show car toll flags and vehicle toll notices)
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.

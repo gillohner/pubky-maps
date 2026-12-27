@@ -1,18 +1,23 @@
 package to.pubky.maps.routing
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.search.CountryLanguages
+import to.pubky.maps.search.registerTestSearchAssets
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -1808,5 +1813,144 @@ class DirectionsControllerTest {
             c.optimizeStops()
             advanceUntilIdle()
             assertEquals(listOf(TravelMode.Car to shorter), seenOptimize)
+        }
+
+    @Test
+    fun carRoutePopulatesCrossedCountriesOffMainAndClearsOnNonCar() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerTestSearchAssets()
+            val geneva = GeoPoint(46.2044, 6.1432)
+            val border = GeoPoint(46.1100, 6.0800)
+            val lyon = GeoPoint(45.7640, 4.8357)
+            val chFrRoute =
+                Route(
+                    points = listOf(geneva, border, lyon),
+                    seconds = 5_400.0,
+                    meters = 148_000.0,
+                    steps =
+                        listOf(
+                            RouteStep("Drive south.", Turn.Depart, 5_000.0, geneva, shapeIndex = 0, toll = false),
+                            RouteStep("Take A40.", Turn.Merge, 143_000.0, border, shapeIndex = 1, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, lyon, shapeIndex = 2, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            var currentVehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 2.9, weightTonnes = 4.2)
+            val dispatcher =
+                kotlin.coroutines.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher
+            val c =
+                DirectionsController(
+                    Routing { _, _ -> RouteAnswer.Found(chFrRoute, "s") },
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { currentVehicle },
+                    io = dispatcher,
+                    work = dispatcher,
+                )
+            c.start("osm:node/1", lyon, geneva)
+            advanceUntilIdle()
+            val dir = c.directions.value!!
+            assertEquals(setOf("CH", "FR"), dir.routeCountries)
+            assertEquals(setOf("FR"), dir.tolledCountries)
+
+            // Switching to Bike clears vehicle toll rules and country sets.
+            c.selectMode(TravelMode.Bike)
+            advanceUntilIdle()
+            assertEquals(emptySet(), c.directions.value?.routeCountries)
+            assertEquals(emptySet(), c.directions.value?.tolledCountries)
+
+            // Switching back to Car and changing VehicleKind re-evaluates cleanly.
+            currentVehicle = currentVehicle.copy(kind = VehicleKind.Van)
+            c.selectMode(TravelMode.Car)
+            advanceUntilIdle()
+            assertEquals(
+                VehicleKind.Van,
+                c.directions.value
+                    ?.vehicle
+                    ?.kind,
+            )
+            assertEquals(setOf("CH", "FR"), c.directions.value?.routeCountries)
+
+            // onVehicleChanged while Car is active re-routes and refreshes vehicle/countries.
+            currentVehicle = currentVehicle.copy(kind = VehicleKind.Motorhome)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertEquals(
+                VehicleKind.Motorhome,
+                c.directions.value
+                    ?.vehicle
+                    ?.kind,
+            )
+            assertEquals(setOf("CH", "FR"), c.directions.value?.routeCountries)
+        }
+
+    @Test
+    fun stopChangeRerouteIsNotCancelledByOnRouteFixWhileCountryLookupSuspendsAndOptimizePopulatesCountries() =
+        runTest {
+            val lookupGate = CompletableDeferred<Unit>()
+            val s1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "A")
+            val s2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "B")
+            val s3 = RouteStop("osm:node/12", GeoPoint(47.3715, 8.5470), "C")
+            val chRoute =
+                Route(
+                    points = listOf(here, GeoPoint(47.374, 8.544), kunsthaus),
+                    seconds = 300.0,
+                    meters = 1_500.0,
+                    hasToll = true,
+                )
+            val dispatcher =
+                kotlin.coroutines.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher
+            val routing =
+                object : Routing, OptimizedRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(chRoute, "s")
+
+                    override suspend fun optimizeRoute(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): OptimizedRouteAnswer = OptimizedRouteAnswer.Found(chRoute, listOf(0, 2, 1), "s")
+                }
+            var lookupCount = 0
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { VehicleProfile(kind = VehicleKind.Motorhome, weightTonnes = 4.2) },
+                    io = dispatcher,
+                    work = dispatcher,
+                    routeCountriesLookup = {
+                        lookupCount += 1
+                        if (lookupCount >= 3) lookupGate.await()
+                        setOf("CH") to setOf("CH")
+                    },
+                )
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(s1, s2, s3))
+            advanceUntilIdle()
+            c.optimizeStops()
+            advanceUntilIdle()
+            assertEquals(setOf("CH"), c.directions.value?.routeCountries)
+            assertEquals(setOf("CH"), c.directions.value?.tolledCountries)
+
+            // Start guidance and insert a stop; an on-route GPS fix arriving while country lookup suspends must not cancel it.
+            c.startGuidance(here)
+            runCurrent()
+            c.addNextStop(RouteStop("osm:node/13", GeoPoint(47.3735, 8.5430), "D"))
+            runCurrent()
+            c.guide(GeoPoint(47.374, 8.544))
+            runCurrent()
+            lookupGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                "D",
+                c.directions.value
+                    ?.stops
+                    ?.firstOrNull()
+                    ?.name,
+            )
+            assertEquals(setOf("CH"), c.directions.value?.routeCountries)
         }
 }

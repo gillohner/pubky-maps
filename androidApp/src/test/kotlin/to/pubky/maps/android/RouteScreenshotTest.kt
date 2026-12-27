@@ -380,4 +380,43 @@ class RouteScreenshotTest {
     @Test
     fun vehicleLimitsLargeFontPhoneLight() =
         capture("route-plan-vehicle", Device.Phone, dark = false, largeFont = true) { RouteScreen(tallVehicleRoute) }
+
+    private val tolledVehicleRoute =
+        RouteFixtures.ui(
+            RouteFixtures
+                .directions(
+                    status =
+                        RouteStatus.Found(
+                            RouteFixtures.route.copy(
+                                steps =
+                                    RouteFixtures.steps.mapIndexed { index, step ->
+                                        if (index == 1) step.copy(toll = true) else step
+                                    },
+                                hasToll = true,
+                            ),
+                            "https://valhalla1.openstreetmap.de",
+                        ),
+                    mode = TravelMode.Car,
+                ).copy(
+                    vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, weightTonnes = 4.2, avoidTolls = true),
+                    routeCountries = setOf("CH"),
+                    tolledCountries = setOf("CH"),
+                ),
+        )
+
+    @Test
+    fun vehicleTollPhoneLight() = capture("route-plan-toll", Device.Phone, dark = false) { RouteScreen(tolledVehicleRoute) }
+
+    @Test
+    fun vehicleTollPhoneDark() = capture("route-plan-toll", Device.Phone, dark = true) { RouteScreen(tolledVehicleRoute) }
+
+    @Test
+    fun vehicleTollTabletLight() = capture("route-plan-toll", Device.Tablet, dark = false) { RouteScreen(tolledVehicleRoute) }
+
+    @Test
+    fun vehicleTollTabletDark() = capture("route-plan-toll", Device.Tablet, dark = true) { RouteScreen(tolledVehicleRoute) }
+
+    @Test
+    fun vehicleTollLargeFontPhoneLight() =
+        capture("route-plan-toll", Device.Phone, dark = false, largeFont = true) { RouteScreen(tolledVehicleRoute) }
 }

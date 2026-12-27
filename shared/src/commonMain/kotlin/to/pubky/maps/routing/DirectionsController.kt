@@ -1,6 +1,9 @@
 package to.pubky.maps.routing
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -10,10 +13,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
@@ -282,6 +287,10 @@ data class Directions(
     val stopNotice: GuidanceAnnouncement? = null,
     /** Vehicle sizes and road avoid options active for this Car route; null when default or non-Car. */
     val vehicle: VehicleProfile? = null,
+    /** ISO 3166-1 alpha-2 country codes crossed by a found Car route when vehicle toll rules apply. */
+    val routeCountries: Set<String> = emptySet(),
+    /** ISO 3166-1 alpha-2 country codes where a found Car route uses tolled road spans. */
+    val tolledCountries: Set<String> = emptySet(),
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -414,6 +423,9 @@ class DirectionsController(
     private val clock: Clock = Clock.System,
     private val transit: TransitRouting? = null,
     private val vehicle: () -> VehicleProfile = { VehicleProfile.Default },
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val work: CoroutineDispatcher = Dispatchers.Default,
+    private val routeCountriesLookup: (suspend (Route) -> Pair<Set<String>, Set<String>>)? = null,
 ) {
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
@@ -700,6 +712,8 @@ class DirectionsController(
                 transitFocus = null,
                 request = ++requests,
                 vehicle = activeVehicle,
+                routeCountries = emptySet(),
+                tolledCountries = emptySet(),
             )
         state.value = asked
         asking = asked
@@ -711,6 +725,9 @@ class DirectionsController(
                 when (answer) {
                     is OptimizedRouteAnswer.Found -> {
                         health?.recovered(ServicePart.Routing)
+                        val (allCountries, tolledCountries) = computeRouteCountries(asked.mode, activeVehicle, answer.route)
+                        val latest = state.value
+                        if (asking !== asked || latest == null) return@launch
                         val validOrder =
                             answer.orderedStopIndices.size == asked.stops.size &&
                                 answer.orderedStopIndices.toSet() == asked.stops.indices.toSet()
@@ -722,10 +739,12 @@ class DirectionsController(
                             }
                         val changed = reordered != asked.stops
                         state.value =
-                            now.copy(
+                            latest.copy(
                                 status = RouteStatus.Found(answer.route, answer.server),
                                 stops = reordered,
                                 reachedStops = 0,
+                                routeCountries = allCountries,
+                                tolledCountries = tolledCountries,
                             )
                         onOptimized(asked.stops, changed)
                     }
@@ -1726,6 +1745,8 @@ class DirectionsController(
                 transitFocus = null,
                 request = ++requests,
                 vehicle = activeVehicle,
+                routeCountries = emptySet(),
+                tolledCountries = emptySet(),
             )
         state.value = asked
         asking = asked
@@ -1751,14 +1772,38 @@ class DirectionsController(
                     val now = state.value
                     if (asking !== asked || now == null) return@launch
                     val status = statusOf(answer)
-                    state.value =
-                        if (status is RouteStatus.Found) {
-                            now.copy(status = status, stops = remainingStops, reachedStops = 0)
-                        } else {
-                            now.copy(status = status)
-                        }
+                    if (status is RouteStatus.Found) {
+                        val (allCountries, tolledCountries) = computeRouteCountries(asked.mode, activeVehicle, status.route)
+                        val latest = state.value
+                        if (asking !== asked || latest == null) return@launch
+                        state.value =
+                            latest.copy(
+                                status = status,
+                                stops = remainingStops,
+                                reachedStops = 0,
+                                routeCountries = allCountries,
+                                tolledCountries = tolledCountries,
+                            )
+                    } else {
+                        state.value = now.copy(status = status)
+                    }
                 }
             }
+    }
+
+    private suspend fun computeRouteCountries(
+        mode: TravelMode,
+        activeVehicle: VehicleProfile?,
+        route: Route,
+    ): Pair<Set<String>, Set<String>> {
+        if (mode != TravelMode.Car || activeVehicle?.hasTollCountryRule != true) return emptySet<String>() to emptySet()
+        routeCountriesLookup?.let { return it(route) }
+        CountryLanguages.ensureLoaded(io)
+        return withContext(work) {
+            val all = routeCountriesOf(route.points, CountryLanguages::countryCodeIfLoaded)
+            val tolled = if (route.hasToll) tolledCountriesOf(route, CountryLanguages::countryCodeIfLoaded) else emptySet()
+            all to tolled
+        }
     }
 
     private suspend fun routeWithVehicle(
@@ -1826,15 +1871,33 @@ class DirectionsController(
                     )
                     return@launch
                 }
+                val (allCountries, tolledCountries) =
+                    if (status is RouteStatus.Found) {
+                        computeRouteCountries(asked.mode, activeVehicle, status.route)
+                    } else {
+                        emptySet<String>() to emptySet()
+                    }
+                val latest = state.value
+                if (asking !== asked || latest == null) return@launch
                 rebuildingForStopChange = false
                 pendingStops = null
                 state.value =
                     when {
-                        !now.guiding -> {
+                        !latest.guiding -> {
                             if (status is RouteStatus.Found) {
-                                now.copy(status = status, stops = targetRemaining, reachedStops = 0)
+                                latest.copy(
+                                    status = status,
+                                    stops = targetRemaining,
+                                    reachedStops = 0,
+                                    routeCountries = allCountries,
+                                    tolledCountries = tolledCountries,
+                                )
                             } else {
-                                now.copy(status = status)
+                                latest.copy(
+                                    status = status,
+                                    routeCountries = emptySet(),
+                                    tolledCountries = emptySet(),
+                                )
                             }
                         }
 
@@ -1842,32 +1905,34 @@ class DirectionsController(
                             offFixes = 0
                             val newlyReached =
                                 if (preserveNewlyReached) {
-                                    (now.reachedStops - asked.reachedStops).coerceIn(0, targetRemaining.size)
+                                    (latest.reachedStops - asked.reachedStops).coerceIn(0, targetRemaining.size)
                                 } else {
                                     0
                                 }
-                            val progress = now.position?.let { routeProgress(status.route, it, accuracyMeters = accuracy) }
-                            now.copy(
+                            val progress = latest.position?.let { routeProgress(status.route, it, accuracyMeters = accuracy) }
+                            latest.copy(
                                 status = status,
                                 stops = targetRemaining,
                                 reachedStops = newlyReached,
                                 progress = progress,
-                                arrivedAt = now.arrivedAt(progress),
+                                arrivedAt = latest.arrivedAt(progress),
                                 rerouting = false,
-                                announcement = announcementText?.let { GuidanceAnnouncement(++announcements, it) } ?: now.announcement,
+                                announcement = announcementText?.let { GuidanceAnnouncement(++announcements, it) } ?: latest.announcement,
                                 stopNotice = null,
+                                routeCountries = allCountries,
+                                tolledCountries = tolledCountries,
                             )
                         }
 
                         forStopChange -> {
                             val prefix = failureLabel ?: "Couldn't update stops"
-                            val reason = routeNotice(now.copy(status = status))?.text
+                            val reason = routeNotice(latest.copy(status = status))?.text
                             val message = if (reason != null) "$prefix: $reason" else prefix
-                            now.copy(rerouting = false, stopNotice = GuidanceAnnouncement(++stopNotices, message))
+                            latest.copy(rerouting = false, stopNotice = GuidanceAnnouncement(++stopNotices, message))
                         }
 
                         else -> {
-                            now.copy(rerouting = false, noNewRoute = status)
+                            latest.copy(rerouting = false, noNewRoute = status)
                         }
                     }
             }

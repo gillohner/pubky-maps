@@ -931,8 +931,22 @@ private fun RouteSummary(
                     Text(arrivalLine(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (directions.mode == TravelMode.Car) {
+                    routeTollNotice(directions, route)?.let { toll ->
+                        Text(
+                            toll.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (toll.unavoided) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     routeVehicleSummary(directions.vehicle, currentDistanceUnit)?.let { summary ->
                         Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    for (notice in routeVehicleTollNotices(directions, route)) {
+                        Text(
+                            notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     if (directions.vehicle?.hasDimensions == true) {
                         Text(
@@ -1280,10 +1294,9 @@ private fun RouteStepRow(
         Spacer(Modifier.width(Space.lg))
         Column(Modifier.weight(1f)) {
             Text(step.instruction, style = MaterialTheme.typography.bodyLarge)
-            // Below 5 m the distance would read "0 m".
-            if (step.meters >= 5) {
+            stepDetailText(step, directions.mode, currentDistanceUnit)?.let { detail ->
                 Text(
-                    formatDistance(step.meters, currentDistanceUnit),
+                    detail,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

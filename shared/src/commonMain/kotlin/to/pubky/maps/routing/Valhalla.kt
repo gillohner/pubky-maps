@@ -24,21 +24,23 @@ enum class TravelMode(
     Transit("transit"),
 }
 
-/** One leg of a route (between two consecutive stops): how long it takes, how long it is, its slice of [Route.steps], and its end point index in [Route.points]. */
+/** One leg of a route (between two consecutive stops): how long it takes, how long it is, its slice of [Route.steps], its end point index in [Route.points], and whether it uses tolled roads. */
 data class RouteLeg(
     val seconds: Double,
     val meters: Double,
     val stepRange: IntRange = 0 until 0,
     val endPointIndex: Int = -1,
+    val hasToll: Boolean = false,
 )
 
-/** A route: its line from start to end, how long it takes and how long it is, its [steps] in order, and its [legs]. */
+/** A route: its line from start to end, how long it takes and how long it is, its [steps] in order, its [legs], and whether any part is tolled. */
 data class Route(
     val points: List<GeoPoint>,
     val seconds: Double,
     val meters: Double,
     val steps: List<RouteStep> = emptyList(),
     val legs: List<RouteLeg> = emptyList(),
+    val hasToll: Boolean = false,
 )
 
 /**
@@ -47,7 +49,8 @@ data class Route(
  * until the next step ([meters], 0 at the end) and how long that takes ([seconds]), where on the
  * route's line it is ([at], the map shows it there when the step is tapped; [shapeIndex], the index
  * of that point in [Route.points], where guidance takes it as the next step to do until the user is
- * past it), and what guidance says aloud for it ([spoken]; null when the server wrote nothing to say).
+ * past it), what guidance says aloud for it ([spoken]; null when the server wrote nothing to say),
+ * and whether this stretch uses a toll road ([toll]).
  */
 data class RouteStep(
     val instruction: String,
@@ -57,6 +60,7 @@ data class RouteStep(
     val shapeIndex: Int = 0,
     val seconds: Double = 0.0,
     val spoken: SpokenStep? = null,
+    val toll: Boolean = false,
 )
 
 /**
@@ -261,6 +265,7 @@ fun parseValhallaOptimizedRoute(
                     shapeIndex = offset + index,
                     seconds = maneuver.time,
                     spoken = maneuver.spoken(),
+                    toll = maneuver.toll,
                 )
         }
         val legSeconds =
@@ -269,17 +274,27 @@ fun parseValhallaOptimizedRoute(
         val legMeters =
             leg.summary?.length?.times(metersPerUnit)
                 ?: if (trip.legs.size == 1) trip.summary.length * metersPerUnit else leg.maneuvers.sumOf { it.length * metersPerUnit }
+        val legHasToll = (leg.summary?.hasToll == true) || leg.maneuvers.any { it.toll }
         legs +=
             RouteLeg(
                 seconds = legSeconds,
                 meters = legMeters,
                 stepRange = startStep until steps.size,
                 endPointIndex = points.lastIndex,
+                hasToll = legHasToll,
             )
     }
     require(points.size >= 2) { "A route needs two points" }
+    val hasToll = trip.summary.hasToll || legs.any { it.hasToll } || steps.any { it.toll }
     val route =
-        Route(points = points, seconds = trip.summary.time, meters = trip.summary.length * metersPerUnit, steps = steps, legs = legs)
+        Route(
+            points = points,
+            seconds = trip.summary.time,
+            meters = trip.summary.length * metersPerUnit,
+            steps = steps,
+            legs = legs,
+            hasToll = hasToll,
+        )
     val indices = trip.locations.mapNotNull { it.originalIndex }
     return OptimizedValhallaRoute(route, indices)
 }
@@ -437,6 +452,7 @@ private data class ValhallaManeuver(
     @SerialName("verbal_transition_alert_instruction") val verbalAlert: String? = null,
     @SerialName("verbal_pre_transition_instruction") val verbalBefore: String? = null,
     @SerialName("verbal_post_transition_instruction") val verbalAfter: String? = null,
+    val toll: Boolean = false,
 ) {
     fun spoken(): SpokenStep? {
         val spoken = SpokenStep(verbalAlert.sentence(), verbalBefore.sentence(), verbalAfter.sentence())
@@ -450,6 +466,7 @@ private data class ValhallaManeuver(
 private data class ValhallaSummary(
     val time: Double,
     val length: Double,
+    @SerialName("has_toll") val hasToll: Boolean = false,
 )
 
 @Serializable

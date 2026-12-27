@@ -375,6 +375,42 @@ class ValhallaTest {
         assertEquals(0.0, matrixAuto["use_ferry"]!!.jsonPrimitive.double, 0.001)
     }
 
+    @Test
+    fun routeParsesHasTollOnTripLegAndSteps() {
+        val leg0Shape = encode(GeoPoint(47.3779, 8.5403), GeoPoint(47.3748, 8.5435))
+        val leg1Shape = encode(GeoPoint(47.3748, 8.5435), GeoPoint(47.3702, 8.5486))
+        val json =
+            """{"trip":{"legs":[""" +
+                """{"shape":"$leg0Shape","summary":{"time":120.0,"length":0.8,"has_toll":false},"maneuvers":[""" +
+                """{"type":1,"instruction":"Drive south.","length":0.8,"time":120.0,"begin_shape_index":0}]},""" +
+                """{"shape":"$leg1Shape","summary":{"time":180.0,"length":1.2,"has_toll":true},"maneuvers":[""" +
+                """{"type":10,"instruction":"Take toll motorway.","length":1.2,"time":180.0,"begin_shape_index":0,"toll":true},""" +
+                """{"type":4,"instruction":"Arrive.","length":0.0,"time":0.0,"begin_shape_index":1}]}],""" +
+                """"summary":{"time":300.0,"length":2.0,"has_toll":true}}}"""
+        val route = parseValhallaRoute(json)
+        assertEquals(true, route.hasToll)
+        assertEquals(listOf(false, true), route.legs.map { it.hasToll })
+        assertEquals(listOf(false, true, false), route.steps.map { it.toll })
+
+        // Summary-only toll flag (such as an urban toll gantry node with untagged maneuvers) sets route.hasToll.
+        val gantryJson =
+            """{"trip":{"legs":[{"shape":"$leg0Shape","maneuvers":[""" +
+                """{"type":1,"instruction":"Drive north.","length":0.8,"time":60.0,"begin_shape_index":0}]}],""" +
+                """"summary":{"time":60.0,"length":0.8,"has_toll":true}}}"""
+        val gantryRoute = parseValhallaRoute(gantryJson)
+        assertEquals(true, gantryRoute.hasToll)
+        assertEquals(listOf(false), gantryRoute.steps.map { it.toll })
+
+        // Leg summary omitting/false has_toll still records leg.hasToll = true when a maneuver carries toll = true.
+        val legMixedJson =
+            """{"trip":{"legs":[{"shape":"$leg0Shape","summary":{"time":120.0,"length":0.8,"has_toll":false},"maneuvers":[""" +
+                """{"type":1,"instruction":"Take toll ramp.","length":0.8,"time":120.0,"begin_shape_index":0,"toll":true}]}],""" +
+                """"summary":{"time":120.0,"length":0.8,"has_toll":false}}}"""
+        val legMixedRoute = parseValhallaRoute(legMixedJson)
+        assertEquals(true, legMixedRoute.hasToll)
+        assertEquals(listOf(true), legMixedRoute.legs.map { it.hasToll })
+    }
+
     private fun encode(vararg points: GeoPoint): String {
         val out = StringBuilder()
         var lastLat = 0L

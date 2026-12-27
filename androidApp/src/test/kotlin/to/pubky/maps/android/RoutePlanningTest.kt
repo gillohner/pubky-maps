@@ -47,6 +47,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.VehicleKind
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.routing.DirectionsUi
@@ -55,7 +57,9 @@ import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.ROUTE_STEPS_LOADING
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.Turn
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
@@ -731,6 +735,55 @@ class RoutePlanningWideTest {
         compose.waitForIdle()
         val failed = compose.onNode(pane).getUnclippedBoundsInRoot()
         assertTrue("the panel is as high as its line: ${failed.bottom - failed.top}", (failed.bottom - failed.top).value < 120f)
+    }
+
+    @Test
+    fun carRouteShowsTollStatusStepTagAndCountryVehicleNotices() {
+        val tolledSteps =
+            listOf(
+                RouteStep("Drive north.", Turn.Depart, 35.0, RouteFixtures.hb, 0, toll = false),
+                RouteStep("Take A1 motorway.", Turn.Merge, 1_200.0, RouteFixtures.hb, 0, toll = true),
+                RouteStep("Your destination is on the right.", Turn.Arrive, 0.0, RouteFixtures.kunsthaus, 1),
+            )
+        val tolledRoute = RouteFixtures.route.copy(steps = tolledSteps, hasToll = true)
+        var ui by mutableStateOf(
+            RouteFixtures.ui(
+                RouteFixtures
+                    .directions(status = RouteStatus.Found(tolledRoute, "s"), mode = TravelMode.Car)
+                    .copy(
+                        vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 2.9, weightTonnes = 4.2, avoidTolls = true),
+                        routeCountries = setOf("CH", "FR"),
+                        tolledCountries = setOf("FR"),
+                    ),
+            ),
+        )
+        compose.setContent { PubkyMapsTheme { RouteScreen(ui) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Tolls on route — could not avoid").assertIsDisplayed()
+        compose.onNodeWithText("Over 3.5 t: Swiss PSVA applies on all roads").assertIsDisplayed()
+        compose.onNodeWithText("France Class 3 tall/heavy toll rates apply").assertIsDisplayed()
+        compose.onNodeWithText("1.2 km · Toll").assertIsDisplayed()
+
+        // Switching to a Van in Germany shows the HGV warning; switching to Bike hides car toll lines.
+        ui =
+            RouteFixtures.ui(
+                RouteFixtures
+                    .directions(status = RouteStatus.Found(tolledRoute.copy(hasToll = false), "s"), mode = TravelMode.Car)
+                    .copy(
+                        vehicle = VehicleProfile(kind = VehicleKind.Van, weightTonnes = 4.2),
+                        routeCountries = setOf("DE"),
+                    ),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Tolls on route — could not avoid").assertDoesNotExist()
+        compose.onNodeWithText("Over 3.5 t van: German truck toll may apply").assertIsDisplayed()
+
+        ui = RouteFixtures.ui(RouteFixtures.directions(status = RouteStatus.Found(tolledRoute, "s"), mode = TravelMode.Bike))
+        compose.waitForIdle()
+        compose.onNodeWithText("Includes tolls").assertDoesNotExist()
+        compose.onNodeWithText("1.2 km · Toll").assertDoesNotExist()
+        compose.onNodeWithText("1.2 km").assertIsDisplayed()
     }
 }
 
