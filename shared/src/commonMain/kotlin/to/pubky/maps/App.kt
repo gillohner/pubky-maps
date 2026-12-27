@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -106,6 +108,8 @@ import to.pubky.maps.place.start
 import to.pubky.maps.routes.SavedRoutesScreen
 import to.pubky.maps.routes.SavedRoutesState
 import to.pubky.maps.routing.LastRouteStore
+import to.pubky.maps.routing.LocalRouteOptions
+import to.pubky.maps.routing.RouteOptions
 import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SourceAnswer
@@ -402,28 +406,41 @@ fun App(
         // The settings file is read in a few milliseconds at start-up; until then the window stays
         // blank instead of loading the default map style and switching to the user's own.
         loaded?.let { settings ->
-            AppNavigation(
-                appInfo,
-                settings,
-                settingsRepository,
-                loadLicences,
-                updates,
-                updatesState,
-                account,
-                links,
-                search,
-                places,
-                writes,
-                offline,
-                regions,
-                onMapDrawn,
-                lastMapView,
-                lastRoute,
-                tracks,
-                onMapRenderStats,
-                voiceQueryInput,
-                osmAccount,
-            )
+            val update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } }
+            val navController = rememberNavController()
+            CompositionLocalProvider(
+                LocalRouteOptions provides
+                    RouteOptions(
+                        vehicle = settings.vehicle,
+                        onVehicleChange = { change -> update { it.copy(vehicle = change(it.vehicle)) } },
+                        onOpenMyVehicle = { navController.open(MyVehicleDestination) },
+                    ),
+            ) {
+                AppNavigation(
+                    appInfo,
+                    settings,
+                    settingsRepository,
+                    loadLicences,
+                    updates,
+                    updatesState,
+                    account,
+                    links,
+                    search,
+                    places,
+                    writes,
+                    offline,
+                    regions,
+                    onMapDrawn,
+                    lastMapView,
+                    lastRoute,
+                    tracks,
+                    onMapRenderStats,
+                    voiceQueryInput,
+                    osmAccount,
+                    update = update,
+                    navController = navController,
+                )
+            }
         }
         val dialog = updatesState?.dialog
         if (updates != null && dialog != null) {
@@ -514,12 +531,12 @@ fun AppNavigation(
     onMapRenderStats: ((MapRenderStats) -> Unit)?,
     voiceQueryInput: VoiceQueryInput? = null,
     osmAccount: OsmAccountUi? = null,
+    update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } },
+    navController: NavHostController = rememberNavController(),
     mapContent: (@Composable (AppMapScreenUi) -> Unit)? = null,
 ) {
-    val update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } }
     // Outlives SettingsDestination so an in-flight reset finishes its post-write update even if the user leaves.
     val appScope = rememberCoroutineScope()
-    val navController = rememberNavController()
     val popBack: () -> Boolean = {
         // Only from a page that is fully shown: a second quick tap would also leave the page below.
         if (navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) {

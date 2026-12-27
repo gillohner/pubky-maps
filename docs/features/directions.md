@@ -45,7 +45,7 @@ my-location button does (the permission only then) and routes from there to the 
 
 ### The route panel
 
-The route panel takes the search bar's place, about 104 dp high, as wide as the bar (the side panel's
+The route panel takes the search bar's place, about 104 dp high before Car's route options, as wide as the bar (the side panel's
 width on a wide screen). It slides down from the top and fades in while the bar fades out.
 
 | Control | What it does |
@@ -55,6 +55,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops; not offered in **Transit**) |
 | Swap | Routes the other way, reversing start, destination, and all stops ([Swap](#swap)) |
 | **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (at large font sizes, icons stack above labels so all four fit) |
+| **Route options** | For **Car**, opens **Avoid motorways**, **Avoid tolls** and **Avoid ferries** switches and **My vehicle**; once avoids are on, the button names them instead |
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
   large font), the start is on a first line and the arrow and the destination on a second; a name is
@@ -86,13 +87,14 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 | Full | Its top 8 dp under the route panel, or the end of a short list |
 
 - The sheet opens at its lowest stop, so the map shows the route.
-- For **Car** routes when **Settings → My vehicle** sets dimensions, weight or avoid switches
-  (stored on this phone only and sent to Valhalla in `costing_options.auto`), one line under the
-  arrival time names what was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in
-  feet units; `Avoids tolls and ferries` when only avoids are on), and whenever sizes or weight are
-  set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle
-  re-routes an open car route at once, and if Valhalla refuses or fails a route within those sizes,
-  route planning never silently retries without them.
+- For **Car** routes, **Route options** under the mode tabs applies an avoid switch at once and opens
+  **My vehicle** for sizes, weight and fuel. When **Settings → My vehicle** sets dimensions, weight or
+  avoid switches (stored on this phone only and sent to Valhalla in `costing_options.auto`), one line
+  under the arrival time names what was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft`
+  in feet units; `Avoids tolls and ferries` when only avoids are on), and whenever sizes or weight are
+  set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle or an
+  avoid switch re-routes an open car route at once, and if Valhalla refuses or fails a route within
+  those sizes, route planning never silently retries without them.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps
@@ -355,8 +357,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `routing/DirectionsController.kt`: directions, steps, start here.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`,
   `search/AlongRouteSearch.kt`: along-route fuel prices and **Cheapest** / grade sorting.
-- `routing/DirectionsViews.kt`, `routing/RouteTexts.kt`: the route panel, the route sheet's header
-  and steps, and their texts.
+- `routing/DirectionsViews.kt`, `routing/RouteOptions.kt`, `routing/RouteTexts.kt`: the route panel,
+  its Car options, the route sheet's header and steps, and their texts.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.

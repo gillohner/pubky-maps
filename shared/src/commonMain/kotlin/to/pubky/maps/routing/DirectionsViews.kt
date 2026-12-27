@@ -203,6 +203,9 @@ const val STOP_DRAG_HANDLE = "stop-drag-handle"
 
 private val WAYPOINTS_LIST_MAX_HEIGHT = 256.dp
 private val WAYPOINTS_LIST_MIN_HEIGHT = 88.dp
+
+/** One stop at a time: the least the list keeps where Route options takes a row of its own. */
+private val WAYPOINTS_LIST_MIN_HEIGHT_WITH_OPTIONS = TouchTarget
 private val WAYPOINTS_CHROME_RESERVE = 264.dp
 private val STOP_BADGE_SIZE = 24.dp
 
@@ -210,7 +213,8 @@ private val STOP_BADGE_SIZE = 24.dp
  * The route panel, in the search bar's place while directions are open: Back, the route's two ends on
  * one line ("Your location → Kunsthaus"; a tap on an end opens the search for that end), or a short
  * reorderable list when intermediate stops are added, the button that swaps them, and the tabs Car,
- * Bike and Walk. The ends go on two lines when their names do not fit on one (a long name, a large font).
+ * Bike, Walk and Transit. Car also has Route options when they are provided. The ends go on two lines
+ * when their names do not fit on one (a long name, a large font).
  */
 @Composable
 fun RoutePanel(
@@ -256,6 +260,9 @@ fun RoutePanel(
                 StopsRoutePanelContent(directions, ends, ui)
             }
             ModeTabs(directions.mode, ui.onMode)
+            if (directions.mode == TravelMode.Car) {
+                LocalRouteOptions.current?.let { RouteOptionsRow(it) }
+            }
         }
     }
 }
@@ -308,12 +315,15 @@ private fun StopsRoutePanelContent(
     val windowHeightPx = LocalWindowInfo.current.containerSize.height
     // Short/landscape screens (e.g. 360 dp tall) shrink the scrollable waypoints list so the route
     // summary and Start stay visible in the side panel below instead of collapsing to a strip.
+    val hasRouteOptions = directions.mode == TravelMode.Car && LocalRouteOptions.current != null
+    val chromeReserve = if (hasRouteOptions) WAYPOINTS_CHROME_RESERVE + TouchTarget else WAYPOINTS_CHROME_RESERVE
+    val minListHeight = if (hasRouteOptions) WAYPOINTS_LIST_MIN_HEIGHT_WITH_OPTIONS else WAYPOINTS_LIST_MIN_HEIGHT
     val maxListHeight = WAYPOINTS_LIST_MAX_HEIGHT * density.fontScale.coerceIn(1f, 1.3f)
     val waypointsMaxHeight =
         if (windowHeightPx > 0) {
             val safeVerticalPx = WindowInsets.safeDrawing.getTop(density) + WindowInsets.safeDrawing.getBottom(density)
             val usableHeightDp = with(density) { (windowHeightPx - safeVerticalPx).coerceAtLeast(0).toDp() }
-            (usableHeightDp - WAYPOINTS_CHROME_RESERVE).coerceIn(WAYPOINTS_LIST_MIN_HEIGHT, maxListHeight)
+            (usableHeightDp - chromeReserve).coerceIn(minListHeight, maxListHeight)
         } else {
             maxListHeight
         }
