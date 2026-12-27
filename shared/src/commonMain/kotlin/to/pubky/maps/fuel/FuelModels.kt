@@ -8,8 +8,13 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.roundToLong
 import kotlin.time.Instant
 
@@ -166,11 +171,108 @@ data class FuelManifest(
     val countries: List<FuelCountryMeta> = emptyList(),
 )
 
-/** Loaded stations for one country together with its source metadata. */
-data class LoadedFuelCountry(
+private const val FUEL_GRID_STEP_DEG = 0.02
+private const val METERS_PER_DEG_LAT = 111_320.0
+
+/**
+ * Spatial index bucketing a country's fuel stations into 0.02° (~2.2 km) cells once on decode so
+ * viewport, corridor, and place lookups inspect only nearby stations instead of walking all ~21k.
+ */
+class FuelStationGrid private constructor(
+    private val cells: Map<Long, List<FuelStation>>,
+) {
+    /** Returns stations in grid cells within [radiusMeters] around [point]. */
+    fun stationsNear(
+        point: GeoPoint,
+        radiusMeters: Double,
+    ): List<FuelStation> =
+        stationsInBox(
+            GeoBox(west = point.lon, south = point.lat, east = point.lon, north = point.lat),
+            marginMeters = radiusMeters,
+        )
+
+    /** Returns stations in grid cells overlapping [box] expanded by [marginMeters]. */
+    fun stationsInBox(
+        box: GeoBox,
+        marginMeters: Double = 200.0,
+    ): List<FuelStation> {
+        if (cells.isEmpty()) return emptyList()
+        val dLat = marginMeters / METERS_PER_DEG_LAT
+        val maxLatAbs = maxOf(abs(box.south), abs(box.north)).coerceAtMost(85.0)
+        val cosLat = cos(maxLatAbs * PI / 180.0).coerceAtLeast(0.1)
+        val dLon = marginMeters / (METERS_PER_DEG_LAT * cosLat)
+        val minLatCell = cellCoord((box.south - dLat).coerceAtLeast(-90.0))
+        val maxLatCell = cellCoord((box.north + dLat).coerceAtMost(90.0))
+        val minLonCell = cellCoord((box.west - dLon).coerceAtLeast(-180.0))
+        val maxLonCell = cellCoord((box.east + dLon).coerceAtMost(180.0))
+        val out = ArrayList<FuelStation>()
+        for (latC in minLatCell..maxLatCell) {
+            for (lonC in minLonCell..maxLonCell) {
+                cells[cellKey(latC, lonC)]?.let { out.addAll(it) }
+            }
+        }
+        return out
+    }
+
+    /** Returns deduplicated stations from grid cells within [radiusMeters] of any point in [points]. */
+    fun stationsNearPoints(
+        points: List<GeoPoint>,
+        radiusMeters: Double,
+    ): List<FuelStation> {
+        if (cells.isEmpty() || points.isEmpty()) return emptyList()
+        val dLat = radiusMeters / METERS_PER_DEG_LAT
+        val seenKeys = HashSet<Long>()
+        val out = ArrayList<FuelStation>()
+        for (pt in points) {
+            val cosLat = cos(pt.lat * PI / 180.0).coerceAtLeast(0.1)
+            val dLon = radiusMeters / (METERS_PER_DEG_LAT * cosLat)
+            val minLatCell = cellCoord((pt.lat - dLat).coerceAtLeast(-90.0))
+            val maxLatCell = cellCoord((pt.lat + dLat).coerceAtMost(90.0))
+            val minLonCell = cellCoord((pt.lon - dLon).coerceAtLeast(-180.0))
+            val maxLonCell = cellCoord((pt.lon + dLon).coerceAtMost(180.0))
+            for (latC in minLatCell..maxLatCell) {
+                for (lonC in minLonCell..maxLonCell) {
+                    val key = cellKey(latC, lonC)
+                    if (seenKeys.add(key)) {
+                        cells[key]?.let { out.addAll(it) }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    companion object {
+        fun build(stations: List<FuelStation>): FuelStationGrid {
+            if (stations.isEmpty()) return FuelStationGrid(emptyMap())
+            val map = HashMap<Long, MutableList<FuelStation>>()
+            for (st in stations) {
+                val key = cellKey(cellCoord(st.lat), cellCoord(st.lon))
+                map.getOrPut(key) { ArrayList(2) }.add(st)
+            }
+            return FuelStationGrid(map)
+        }
+
+        private fun cellCoord(deg: Double): Int = floor(deg / FUEL_GRID_STEP_DEG).toInt()
+
+        private fun cellKey(
+            latCell: Int,
+            lonCell: Int,
+        ): Long = (latCell.toLong() shl 32) or (lonCell.toLong() and 0xffffffffL)
+    }
+}
+
+/** Loaded stations for one country together with its source metadata and spatial grid. */
+class LoadedFuelCountry(
     val meta: FuelCountryMeta,
     val stations: List<FuelStation>,
-)
+    val grid: FuelStationGrid = FuelStationGrid.build(stations),
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is LoadedFuelCountry && meta == other.meta && stations == other.stations)
+
+    override fun hashCode(): Int = 31 * meta.hashCode() + stations.hashCode()
+}
 
 /** Fuel prices attached to a single matched or standalone station, with source and age metadata. */
 data class FuelStationPrices(
@@ -183,7 +285,22 @@ data class FuelStationPrices(
     fun latestTimestampEpochSec(): Long? =
         station.prices.mapNotNull { it.updatedAtEpochSec }.maxOrNull() ?: meta.sourceUpdatedAt ?: meta.fetchedAt
 
-    /** True when the feed itself or all displayed prices are older than [meta]'s rhythm. */
+    /** True when the feed itself is older than [meta]'s rhythm. */
+    fun isFeedOld(nowEpochSec: Long): Boolean {
+        val feedAt = meta.sourceUpdatedAt ?: meta.fetchedAt
+        if (feedAt > nowEpochSec + CLOCK_SKEW_GRACE_SEC) return false
+        return nowEpochSec - feedAt > meta.rhythmHours * 3600L
+    }
+
+    /** True when the displayed [latestTimestampEpochSec] line itself is older than [meta]'s rhythm. */
+    fun isLatestTimestampOld(nowEpochSec: Long): Boolean {
+        if (isFeedOld(nowEpochSec)) return true
+        val ts = latestTimestampEpochSec() ?: return false
+        if (ts > nowEpochSec + CLOCK_SKEW_GRACE_SEC) return false
+        return nowEpochSec - ts > meta.priceRhythmHours * 3600L
+    }
+
+    /** True when any price of [station] is older than [meta]'s rhythm. */
     fun isAnyOld(nowEpochSec: Long): Boolean = station.prices.any { it.isOld(meta, nowEpochSec) }
 
     /** True when all prices of [station] are older than [meta]'s rhythm. */

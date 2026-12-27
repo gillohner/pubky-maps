@@ -14,7 +14,7 @@ on:
 
 concurrency:
   group: fuel-prices
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -45,9 +45,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view fuel-prices -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload fuel-prices dist/* -R "$GITHUB_REPOSITORY" --clobber
+            gh release edit fuel-prices -R "$GITHUB_REPOSITORY" --prerelease --latest=false
           else
-            gh release create fuel-prices dist/* -R "$GITHUB_REPOSITORY" \
+            gh release create fuel-prices -R "$GITHUB_REPOSITORY" \
+              --prerelease --latest=false \
               --title "European fuel prices" \
               --notes "Per-country fuel price files built from the official keyless feeds (FR, ES, IT, AT, PT, SI, HR)."
           fi
+          shopt -s nullglob
+          country_files=(dist/*.json.gz)
+          if [ "${#country_files[@]}" -gt 0 ]; then
+            existing=$(gh release view fuel-prices -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+            to_upload=()
+            for f in "${country_files[@]}"; do
+              name=$(basename "$f")
+              if ! printf '%s\n' "$existing" | grep -Fxq "$name"; then
+                to_upload+=("$f")
+              fi
+            done
+            if [ "${#to_upload[@]}" -gt 0 ]; then
+              gh release upload fuel-prices "${to_upload[@]}" -R "$GITHUB_REPOSITORY" --clobber
+            fi
+          fi
+          gh release upload fuel-prices dist/fuel-manifest.json -R "$GITHUB_REPOSITORY" --clobber
+          python3 -I scripts/fuel/prune-fuel-assets.py --manifest dist/fuel-manifest.json --repo "$GITHUB_REPOSITORY" --min-age-seconds 3600

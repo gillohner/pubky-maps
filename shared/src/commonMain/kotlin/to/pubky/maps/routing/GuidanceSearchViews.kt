@@ -346,6 +346,7 @@ private fun AlongRouteResultRow(
                 item.result.isMotorhomePlace,
                 item.result.osmDetails,
                 includeMissingPlug = place.askedPlugs || place.facts.keys.any { it == "amenity" || it.startsWith("socket:") },
+                includeFuels = fuelSummary == null,
             ),
             place.address?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")

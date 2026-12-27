@@ -235,6 +235,7 @@ object SearchRanking {
         showUnknownChargers: Boolean = false,
         preferredFuel: String? = null,
         fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
+        precomputedFuel: PrecomputedFuelMatches? = null,
     ): RankedResults {
         val tagSearch = parseTagSearch(query)
         val isCategorySearch =
@@ -349,6 +350,7 @@ object SearchRanking {
                             fuelCountries,
                             area,
                             category,
+                            precomputedFuel,
                         )
                     val availableGrades = availableFuelGrades(mergedWithFuel.mapNotNull { it.fuelPrices })
                     val activeGrade =
@@ -489,6 +491,7 @@ object SearchRanking {
                             fuelCountries,
                             area,
                             category = null,
+                            precomputed = precomputedFuel,
                         )
                     val availableGrades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
                     val activeGrade =
@@ -569,13 +572,25 @@ object SearchRanking {
         }
     }
 
-    private fun attachFuelPrices(
+    /** Pre-matched fuel prices computed once off the main thread for a search snapshot. */
+    class PrecomputedFuelMatches internal constructor(
+        internal val matchedByOsmKey: Map<String, FuelStationPrices>,
+        internal val unmatchedFuelRows: List<SearchResult>,
+        val stationsExamined: Int = 0,
+    ) {
+        companion object {
+            internal val EMPTY = PrecomputedFuelMatches(emptyMap(), emptyList(), stationsExamined = 0)
+        }
+    }
+
+    /** Runs 1-to-1 fuel matching once for [rows] in [area] so repeated ranking/sorting never re-matches. */
+    fun precomputeFuelMatches(
         rows: List<SearchResult>,
         fuelCountries: Map<String, LoadedFuelCountry>,
         area: SearchArea,
         category: SearchCategory?,
-    ): List<SearchResult> {
-        if (fuelCountries.isEmpty()) return rows
+    ): PrecomputedFuelMatches? {
+        if (fuelCountries.isEmpty()) return null
         val candidates =
             rows.mapNotNull { row ->
                 val point = row.place.point ?: return@mapNotNull null
@@ -588,16 +603,38 @@ object SearchRanking {
                     operator = row.place.facts["operator"],
                 )
             }
-        val matchResult = matchFuelStations(candidates, fuelCountries)
-        val enriched =
-            rows.map { row ->
-                val matched = matchResult.matchedByOsmKey[row.place.uri]
-                if (matched != null) row.copy(fuelPrices = matched) else row
-            }
         val isFuelCategory = category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
-        if (!isFuelCategory) return enriched
+        if (candidates.isEmpty() && !isFuelCategory) {
+            return PrecomputedFuelMatches(emptyMap(), emptyList(), stationsExamined = 0)
+        }
         val view = area.view
         val nearbyRadius = maxOf(MAX_CATEGORY_RADIUS_METERS, area.halfDiagonalMeters * 2.0)
+        val unmatchedBox =
+            if (isFuelCategory) {
+                view ?: run {
+                    val dLat = nearbyRadius / 111_320.0
+                    val cosLat = kotlin.math.cos(area.centre.lat * kotlin.math.PI / 180.0).coerceAtLeast(0.1)
+                    val dLon = nearbyRadius / (111_320.0 * cosLat)
+                    GeoBox(
+                        west = (area.centre.lon - dLon).coerceAtLeast(-180.0),
+                        south = (area.centre.lat - dLat).coerceAtLeast(-89.9),
+                        east = (area.centre.lon + dLon).coerceAtMost(180.0),
+                        north = (area.centre.lat + dLat).coerceAtMost(89.9),
+                    )
+                }
+            } else {
+                null
+            }
+        val matchResult =
+            matchFuelStations(
+                osmCandidates = candidates,
+                countries = fuelCountries,
+                unmatchedBox = unmatchedBox,
+                includeUnmatched = isFuelCategory,
+            )
+        if (!isFuelCategory) {
+            return PrecomputedFuelMatches(matchResult.matchedByOsmKey, emptyList(), matchResult.stationsExamined)
+        }
         val requiredLpg =
             category.requiredFacts.containsKey("fuel:lpg") ||
                 category.tags.any { it.key == "fuel:lpg" || (it.key == "fuel" && it.value == "lpg") }
@@ -605,7 +642,7 @@ object SearchRanking {
             matchResult.unmatchedStations.mapNotNull { prices ->
                 val st = prices.station
                 val inView = view?.contains(st.point) == true
-                if (!inView && distanceMeters(area.centre, st.point) > nearbyRadius) return@mapNotNull null
+                if (!inView && (view != null || distanceMeters(area.centre, st.point) > nearbyRadius)) return@mapNotNull null
                 if (requiredLpg && st.prices.none { it.grade == FuelGrade.Lpg }) return@mapNotNull null
                 val ref = st.toPlaceRef()
                 SearchResult(
@@ -616,7 +653,24 @@ object SearchRanking {
                     inView = view?.let { inView },
                 )
             }
-        return if (unmatchedRows.isEmpty()) enriched else enriched + unmatchedRows
+        return PrecomputedFuelMatches(matchResult.matchedByOsmKey, unmatchedRows, matchResult.stationsExamined)
+    }
+
+    private fun attachFuelPrices(
+        rows: List<SearchResult>,
+        fuelCountries: Map<String, LoadedFuelCountry>,
+        area: SearchArea,
+        category: SearchCategory?,
+        precomputed: PrecomputedFuelMatches? = null,
+    ): List<SearchResult> {
+        if (fuelCountries.isEmpty()) return rows
+        val matches = precomputed ?: precomputeFuelMatches(rows, fuelCountries, area, category) ?: return rows
+        val enriched =
+            rows.map { row ->
+                val matched = matches.matchedByOsmKey[row.place.uri]
+                if (matched != null) row.copy(fuelPrices = matched) else row
+            }
+        return if (matches.unmatchedFuelRows.isEmpty()) enriched else enriched + matches.unmatchedFuelRows
     }
 
     private fun selectByScope(

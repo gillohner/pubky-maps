@@ -1075,6 +1075,7 @@ private fun ResultRow(
             result.isMotorhomePlace,
             result.osmDetails,
             includeMissingPlug,
+            fuelSummary == null,
         ) {
             placeDetailsSummaryText(
                 place.title,
@@ -1083,6 +1084,7 @@ private fun ResultRow(
                 result.isMotorhomePlace,
                 result.osmDetails,
                 includeMissingPlug,
+                includeFuels = fuelSummary == null,
             )
         }
     ListRow(

@@ -1455,17 +1455,17 @@ private fun FuelPricesSection(
             }
         }
         val ts = prices.latestTimestampEpochSec()
-        val anyOld = prices.isAnyOld(nowEpochSec)
+        val timeOld = prices.isLatestTimestampOld(nowEpochSec)
         val timeText =
             ts?.let {
                 val formatted = formatFuelTimestamp(it, nowEpochSec, zone)
-                if (anyOld) "Old · $formatted" else "Updated $formatted"
+                if (timeOld) "Old · $formatted" else "Updated $formatted"
             }
         if (timeText != null) {
             Text(
                 timeText,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (anyOld) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (timeOld) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = Space.lg, vertical = 2.dp),
             )
         }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.FuelPriceLookup
 import to.pubky.maps.fuel.FuelStationPrices
@@ -369,20 +370,29 @@ class AlongRouteController(
                 val kept = sources.hours.readDetails(merged.map { it.place.osm })
                 val withFacts = merged.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
                 val fuelCountries = fuelTask?.await().orEmpty()
-                val withFuel = attachCorridorFuelPrices(withFacts, fuelCountries)
-                val availableGrades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
-                val activeGrade =
-                    preferredFuelGradeForQuery(
-                        query,
-                        availableGrades,
-                        category?.requiredFacts?.keys.orEmpty() +
-                            category
-                                ?.tags
-                                ?.map { "${it.key}=${it.value}" }
-                                ?.toSet()
-                                .orEmpty(),
-                    )
-                val corridorHits = rankCorridorCandidates(withFuel, ahead).map { it.copy(fuelPrices = it.result.fuelPrices) }
+                val (availableGrades, activeGrade, corridorHits) =
+                    if (fuelCountries.isNotEmpty()) {
+                        withContext(sources.io) {
+                            val withFuel = attachCorridorFuelPrices(withFacts, fuelCountries, ahead)
+                            val grades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
+                            val active =
+                                preferredFuelGradeForQuery(
+                                    query,
+                                    grades,
+                                    category?.requiredFacts?.keys.orEmpty() +
+                                        category
+                                            ?.tags
+                                            ?.map { "${it.key}=${it.value}" }
+                                            ?.toSet()
+                                            .orEmpty(),
+                                )
+                            val hits = rankCorridorCandidates(withFuel, ahead).map { it.copy(fuelPrices = it.result.fuelPrices) }
+                            Triple(grades, active, hits)
+                        }
+                    } else {
+                        val hits = rankCorridorCandidates(withFacts, ahead).map { it.copy(fuelPrices = it.result.fuelPrices) }
+                        Triple(emptyList(), null, hits)
+                    }
                 allCorridorHits = corridorHits
                 val queriedOnline = listOfNotNull(fetched.photon, fetched.pinakes, fetched.overpass)
                 val allOnlineDown = queriedOnline.isNotEmpty() && queriedOnline.all { it is SourceAnswer.Unreachable }
@@ -630,6 +640,7 @@ private fun detourMinutes(detourSeconds: Double?): Int? = detourSeconds?.let { (
 private fun attachCorridorFuelPrices(
     rows: List<SearchResult>,
     countries: Map<String, to.pubky.maps.fuel.LoadedFuelCountry>,
+    ahead: List<GeoPoint>,
 ): List<SearchResult> {
     if (countries.isEmpty()) return rows
     val candidates =
@@ -644,7 +655,14 @@ private fun attachCorridorFuelPrices(
                 operator = row.place.facts["operator"],
             )
         }
-    val matchResult = matchFuelStations(candidates, countries)
+    val matchResult =
+        matchFuelStations(
+            osmCandidates = candidates,
+            countries = countries,
+            unmatchedPoints = ahead,
+            unmatchedRadiusMeters = MAX_CORRIDOR_RADIUS_METERS,
+            includeUnmatched = true,
+        )
     val enriched =
         rows.map { row ->
             val matched = matchResult.matchedByOsmKey[row.place.uri]

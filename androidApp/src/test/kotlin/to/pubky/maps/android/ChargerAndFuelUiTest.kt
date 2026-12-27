@@ -1010,4 +1010,150 @@ class ChargerAndFuelUiTest {
         compose.onNodeWithText("Source: Untrusted Feed").assertIsDisplayed().performClick()
         assertEquals(emptyList<String>(), openedUrls)
     }
+
+    @Test
+    fun searchRowWithFuelPricesOmitsDuplicateFuelNamesWhileKeepingPayment() {
+        val paris = GeoPoint(48.8566, 2.3522)
+        val frMeta =
+            FuelCountryMeta(
+                country = "fr",
+                sourceName = "Prix des carburants",
+                sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                rhythmHours = 6,
+                priceRhythmHours = 24,
+                fetchedAt = 1_796_996_400L,
+                file = "fr-12345678.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "75001001",
+                country = "fr",
+                lat = paris.lat,
+                lon = paris.lon,
+                brand = "TotalEnergies",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 1.649, updatedAtEpochSec = 1_796_996_000L, selfServe = true),
+                        FuelPriceEntry(FuelGrade.E10, 1.729, updatedAtEpochSec = 1_796_996_000L, selfServe = true),
+                    ),
+            )
+        val rowResult =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/301",
+                        name = "TotalEnergies Rivoli",
+                        point = paris,
+                        osm = OsmId(OsmType.Node, 301),
+                        source = PlaceSource.Map,
+                        address = "Rue de Rivoli 12, Paris",
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "fuel:e10" to "yes", "payment:cards" to "yes"),
+                    ),
+                osmDetails =
+                    OsmDetails.from(
+                        mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "fuel:e10" to "yes", "payment:cards" to "yes"),
+                    ),
+                kind = PlaceKind.Fuel,
+                fuelPrices = FuelStationPrices(station, frMeta),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        MapSearch(
+                            SearchState(
+                                mode = SearchMode.Results,
+                                query = "Petrol stations",
+                                resultsQuery = "Petrol stations",
+                                results = listOf(rowResult),
+                                overpass = SourceState.Answered,
+                            ),
+                            recents = emptyList(),
+                            userLocation = paris,
+                            actions = SearchActions(),
+                        ),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Diesel €1.649 · E10 €1.729", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Cards").assertIsDisplayed()
+        compose.onAllNodesWithText("Diesel, E10", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun placePageKeepsFreshUpdatedLineWhenOnlyOneGradeIsOld() {
+        val paris = GeoPoint(48.8566, 2.3522)
+        val frMeta =
+            FuelCountryMeta(
+                country = "fr",
+                sourceName = "Prix des carburants",
+                sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                rhythmHours = 6,
+                priceRhythmHours = 24,
+                fetchedAt = 1_796_996_400L,
+                file = "fr-12345678.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "75001001",
+                country = "fr",
+                lat = paris.lat,
+                lon = paris.lon,
+                brand = "TotalEnergies",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 1.649, updatedAtEpochSec = 1_796_996_000L, selfServe = true),
+                        FuelPriceEntry(FuelGrade.E10, 1.729, updatedAtEpochSec = 1_796_996_000L, selfServe = true),
+                        FuelPriceEntry(FuelGrade.Petrol98, 1.839, updatedAtEpochSec = 1_796_800_000L, selfServe = false),
+                    ),
+            )
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/301",
+                        name = "TotalEnergies Rivoli",
+                        point = paris,
+                        osm = OsmId(OsmType.Node, 301),
+                        source = PlaceSource.Map,
+                        address = "Rue de Rivoli 12, Paris",
+                        category = "Petrol station",
+                    ),
+                loading = emptySet(),
+                fuelPrices = FuelStationPrices(station, frMeta),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(page, fixedPlaceContext(), stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Old").assertIsDisplayed()
+        compose.onAllNodesWithText("Old ·", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Updated ", substring = true).assertIsDisplayed()
+    }
 }

@@ -163,6 +163,8 @@ class PubkyMapsApplication : Application() {
             context = this,
             appVersion = BuildConfig.VERSION_NAME,
             settings = settingsRepository.settings,
+            offline = offlineSources,
+            overpassFallback = overpassFallback,
         )
     }
 

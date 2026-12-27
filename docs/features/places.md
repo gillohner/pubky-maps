@@ -168,10 +168,12 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    (showing **"Plug not known"** on a charging station when socket tags are missing and the active
    source queried plug tags), fuel types
    (diesel, petrol grades, LPG, CNG, AdBlue, E85), live or cached fuel prices (`Fuel prices` with
-   price per unit, fuel grade, update time, **`Old`** badge when the feed or station price is older
-   than that source's own rhythm, and a tappable `Source: …` link) in supported European countries
-   (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`) when the station matches a feed entry by distance and
-   brand or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report
+   price per unit, fuel grade, update time, **`Old`** badge on stale grade rows and `Old · …` on the
+   summary timestamp when the feed or latest timestamp itself is older than that source's own
+   rhythm, and a tappable `Source: …` link) in supported European countries (`fr`, `es`, `it`, `at`,
+   `pt`, `si`, `hr`) when the station matches a feed entry by 1-to-1 distance and brand (or an
+   unambiguous single unbranded feed station within 100 m with none within 200 m) or opens from its
+   own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
    actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
    station and grey water / chemical toilet support, max length and seasonal opening), and trail difficulty (`sac_scale`), trail visibility and surface when the

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import gzip
 import importlib.util
+import io
 import json
 from pathlib import Path
+import re
+import sys
 import tempfile
 import unittest
 
@@ -14,6 +17,11 @@ SPEC = importlib.util.spec_from_file_location("build_fuel_prices", HERE / "build
 assert SPEC and SPEC.loader
 MOD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MOD)
+
+PRUNE_SPEC = importlib.util.spec_from_file_location("prune_fuel_assets", HERE / "prune-fuel-assets.py")
+assert PRUNE_SPEC and PRUNE_SPEC.loader
+PRUNE_MOD = importlib.util.module_from_spec(PRUNE_SPEC)
+PRUNE_SPEC.loader.exec_module(PRUNE_MOD)
 
 
 class BuildFuelPricesTest(unittest.TestCase):
@@ -204,8 +212,91 @@ class BuildFuelPricesTest(unittest.TestCase):
 
             self.assertEqual(1, len(manifest["countries"]))
             self.assertEqual(100, manifest["countries"][0]["fetchedAt"])
-            unpacked = json.loads(gzip.decompress((out / "si.json.gz").read_bytes()))
+            filename = manifest["countries"][0]["file"]
+            self.assertRegex(filename, r"^si-[0-9a-f]{8}\.json\.gz$")
+            unpacked = json.loads(gzip.decompress((out / filename).read_bytes()))
             self.assertEqual("1", unpacked["stations"][0]["id"])
+
+    def test_partial_country_keeps_previous_and_stale_fallback_turns_red(self):
+        def make_stations(count: int):
+            return [
+                {"id": str(i), "lat": 46.05 + i * 0.001, "lon": 14.5, "prices": [{"grade": "diesel", "price": 1.65}]}
+                for i in range(count)
+            ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prev = root / "prev"
+            out = root / "out"
+            prev.mkdir()
+            prev_payload = {"country": "si", "fetchedAt": 1_000_000, "sourceUpdatedAt": 1_000_000, "stations": make_stations(10)}
+            prev_entry = MOD.write_country_gz(prev, "si", prev_payload)
+            # Simulate Croatia whose upstream prices are 65 days old, while our download was recent.
+            hr_payload = {"country": "hr", "fetchedAt": 1_000_000, "sourceUpdatedAt": 1_000_000 - 65 * 86400, "stations": make_stations(10)}
+            hr_entry = MOD.write_country_gz(prev, "hr", hr_payload)
+            (prev / "fuel-manifest.json").write_text(json.dumps({"version": 1, "builtAt": 1_000_000, "countries": [prev_entry, hr_entry]}))
+
+            orig_si = MOD.FETCHERS["si"]
+            orig_hr = MOD.FETCHERS["hr"]
+            try:
+                # Half a country (5 of 10 < 70%) keeps previous and prints warning.
+                MOD.FETCHERS["si"] = lambda now: {"country": "si", "fetchedAt": now, "sourceUpdatedAt": now, "stations": make_stations(5)}
+                MOD.FETCHERS["hr"] = lambda _now: (_ for _ in ()).throw(RuntimeError("hr down"))
+                stderr_buf = io.StringIO()
+                old_stderr = sys.stderr
+                sys.stderr = stderr_buf
+                try:
+                    manifest = MOD.build(["si", "hr"], out, prev, now_epoch=1_000_000 + 2 * 86400)
+                finally:
+                    sys.stderr = old_stderr
+                self.assertEqual(2, len(manifest["countries"]))
+                self.assertEqual(10, manifest["countries"][0]["stationCount"])
+                self.assertIn("warning:", stderr_buf.getvalue())
+                self.assertIn("< 70% of previous 10", stderr_buf.getvalue())
+
+                # > 3 days since previous download turns red.
+                with self.assertRaises(RuntimeError):
+                    MOD.build(["si"], root / "out_stale", prev, now_epoch=1_000_000 + 3 * 86400 + 1)
+            finally:
+                MOD.FETCHERS["si"] = orig_si
+                MOD.FETCHERS["hr"] = orig_hr
+
+    def test_workflow_prevents_latest_and_uploads_hashed_bundles_before_manifest(self):
+        workflow_path = HERE.parent.parent / ".github" / "workflows" / "fuel-prices.yml"
+        text = workflow_path.read_text(encoding="utf-8")
+        self.assertIn("cancel-in-progress: false", text)
+        create_match = re.search(r"gh release create fuel-prices[^\n]*(?:\n[ \t]+[^\n]*)*", text)
+        edit_match = re.search(r"gh release edit fuel-prices[^\n]*", text)
+        self.assertIsNotNone(create_match)
+        self.assertIsNotNone(edit_match)
+        self.assertIn("--prerelease", create_match.group(0))
+        self.assertIn("--latest=false", create_match.group(0))
+        self.assertIn("--prerelease", edit_match.group(0))
+        self.assertIn("--latest=false", edit_match.group(0))
+        bundle_pos = text.index("dist/*.json.gz")
+        manifest_pos = text.index("gh release upload fuel-prices dist/fuel-manifest.json")
+        prune_pos = text.index("prune-fuel-assets.py")
+        self.assertLess(bundle_pos, manifest_pos)
+        self.assertLess(manifest_pos, prune_pos)
+        self.assertIn("--min-age-seconds 3600", text)
+
+    def test_prune_keeps_active_and_recent_assets(self):
+        assets = [
+            {"name": "fuel-manifest.json", "updatedAt": "2020-01-01T00:00:00Z"},
+            {"name": "it-11111111.json.gz", "updatedAt": "2020-01-01T00:00:00Z"},
+            {"name": "it-00000000.json.gz", "updatedAt": "2026-12-27T00:40:00Z"},  # 20m old: keep
+            {"name": "it-old00000.json.gz", "updatedAt": "2026-12-26T22:00:00Z"},  # 3h old: prune
+            {"name": "fr-old00000.json.gz", "updatedAt": "2026-12-26T23:00:00Z"},  # 2h old: prune
+        ]
+        now_epoch = PRUNE_MOD.parse_iso_epoch("2026-12-27T01:00:00Z")
+        assert now_epoch is not None
+        obsolete = PRUNE_MOD.select_obsolete_assets(
+            assets,
+            active_files={"it-11111111.json.gz"},
+            now_epoch=now_epoch,
+            min_age_seconds=3600,
+        )
+        self.assertEqual(["fr-old00000.json.gz", "it-old00000.json.gz"], obsolete)
 
 
 if __name__ == "__main__":

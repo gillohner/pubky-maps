@@ -12,6 +12,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.IOException
@@ -29,6 +30,7 @@ import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import kotlin.concurrent.Volatile
 
 private const val MANIFEST_FILE = "fuel-manifest.json"
 private const val MANIFEST_TTL_MS = 30L * 60L * 1000L
@@ -41,6 +43,18 @@ data class FuelCountriesAnswer(
     /** True when at least one requested country had no cached data and the server list failed online. */
     val failed: Boolean = false,
 )
+
+/** Outcome of fetching a country bundle from [FuelPriceSource]. */
+sealed interface FuelFileFetch {
+    data class Downloaded(
+        val bytes: ByteArray,
+        val server: String,
+    ) : FuelFileFetch
+
+    data object ChecksumMismatch : FuelFileFetch
+
+    data object Unreachable : FuelFileFetch
+}
 
 /** Lookup surface used by Search, AlongRouteSearch, and PlacePageController. */
 interface FuelPriceLookup {
@@ -57,7 +71,7 @@ interface FuelPriceLookup {
     suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices?
 }
 
-/** Network source for `fuel-manifest.json` and `<cc>.json.gz`. */
+/** Network source for `fuel-manifest.json` and `<cc>-<sha8>.json.gz`. */
 interface FuelPriceSource {
     suspend fun manifest(servers: List<String>): SourceAnswer<FuelManifest>
 
@@ -66,9 +80,34 @@ interface FuelPriceSource {
         file: String,
         expectedSha256: String,
     ): SourceAnswer<ByteArray>
+
+    suspend fun fetchCountryFile(
+        servers: List<String>,
+        file: String,
+        expectedSha256: String,
+    ): FuelFileFetch =
+        when (val ans = countryFile(servers, file, expectedSha256)) {
+            is SourceAnswer.Answered -> {
+                if (expectedSha256.isNotEmpty() &&
+                    !ans.value
+                        .toByteString()
+                        .sha256()
+                        .hex()
+                        .equals(expectedSha256, ignoreCase = true)
+                ) {
+                    FuelFileFetch.ChecksumMismatch
+                } else {
+                    FuelFileFetch.Downloaded(ans.value, ans.server)
+                }
+            }
+
+            SourceAnswer.Unreachable -> {
+                FuelFileFetch.Unreachable
+            }
+        }
 }
 
-/** Disk cache under `noBackupFilesDir/fuel-prices/` keeping `manifest.json` and `<cc>.json.gz`. */
+/** Disk cache under `noBackupFilesDir/fuel-prices/` keeping `fuel-manifest.json`, `<cc>.json.gz`, and `<cc>.meta.json`. */
 interface FuelPriceDiskCache {
     fun readManifest(): FuelManifest?
 
@@ -83,6 +122,23 @@ interface FuelPriceDiskCache {
         country: String,
         bytes: ByteArray,
     )
+
+    fun readCountryMeta(country: String): FuelCountryMeta? = null
+
+    fun writeCountryMeta(
+        country: String,
+        meta: FuelCountryMeta,
+    ) {}
+}
+
+/** Validates that [file] matches the exact filename pattern produced by `build-fuel-prices.py` for [country]. */
+internal fun isValidFuelBundleFilename(
+    country: String,
+    file: String,
+): Boolean {
+    val cc = country.lowercase()
+    if (cc !in SUPPORTED_FUEL_COUNTRIES) return false
+    return Regex("^${Regex.escape(cc)}(?:-[0-9a-f]{8})?\\.json\\.gz$").matches(file)
 }
 
 /** [FuelPriceSource] over HTTP using [ServerFallback] across the user's `Service.FuelPrices` list. */
@@ -111,26 +167,47 @@ class HttpFuelPriceSource(
         file: String,
         expectedSha256: String,
     ): SourceAnswer<ByteArray> =
-        fallback.first(servers) { server ->
-            val url =
-                URLBuilder(server)
-                    .apply { appendPathSegments(file) }
-                    .buildString()
-            val bytes =
-                client.getLimited(url, ResponseLimits.BULK_FEED_BYTES, {
-                    timeout { requestTimeoutMillis = FETCH_TIMEOUT_MS }
-                }) { response ->
-                    if (!response.status.isSuccess()) throw IOException("HTTP ${response.status.value}")
-                    response.readLimitedBytes(ResponseLimits.BULK_FEED_BYTES)
-                }
-            if (expectedSha256.isNotEmpty()) {
-                val actual = bytes.toByteString().sha256().hex()
-                if (!actual.equals(expectedSha256, ignoreCase = true)) {
-                    throw IOException("Fuel file $file checksum mismatch")
-                }
-            }
-            bytes
+        when (val res = fetchCountryFile(servers, file, expectedSha256)) {
+            is FuelFileFetch.Downloaded -> SourceAnswer.Answered(res.bytes, res.server)
+            FuelFileFetch.ChecksumMismatch, FuelFileFetch.Unreachable -> SourceAnswer.Unreachable
         }
+
+    override suspend fun fetchCountryFile(
+        servers: List<String>,
+        file: String,
+        expectedSha256: String,
+    ): FuelFileFetch {
+        var sawChecksumMismatch = false
+        for (server in servers) {
+            val attempt =
+                fallback.attempt(server) {
+                    val url =
+                        URLBuilder(server)
+                            .apply { appendPathSegments(file) }
+                            .buildString()
+                    client.getLimited(url, ResponseLimits.BULK_FEED_BYTES, {
+                        timeout { requestTimeoutMillis = FETCH_TIMEOUT_MS }
+                    }) { response ->
+                        if (!response.status.isSuccess()) throw IOException("HTTP ${response.status.value}")
+                        response.readLimitedBytes(ResponseLimits.BULK_FEED_BYTES)
+                    }
+                }
+            if (attempt is to.pubky.maps.search.ServerAttempt.Answered) {
+                val bytes = attempt.value
+                if (expectedSha256.isEmpty() ||
+                    bytes
+                        .toByteString()
+                        .sha256()
+                        .hex()
+                        .equals(expectedSha256, ignoreCase = true)
+                ) {
+                    return FuelFileFetch.Downloaded(bytes, server)
+                }
+                sawChecksumMismatch = true
+            }
+        }
+        return if (sawChecksumMismatch) FuelFileFetch.ChecksumMismatch else FuelFileFetch.Unreachable
+    }
 }
 
 /** Okio [FuelPriceDiskCache] writing atomically inside [dir]. */
@@ -138,6 +215,9 @@ class FileFuelPriceDiskCache(
     private val fileSystem: FileSystem,
     private val dir: Path,
 ) : FuelPriceDiskCache {
+    @Volatile
+    private var tempSeq = 0L
+
     override fun readManifest(): FuelManifest? =
         try {
             val path = dir / MANIFEST_FILE
@@ -175,13 +255,33 @@ class FileFuelPriceDiskCache(
         writeAtomic(dir / "${country.lowercase()}.json.gz", bytes)
     }
 
+    override fun readCountryMeta(country: String): FuelCountryMeta? =
+        try {
+            val path = dir / "${country.lowercase()}.meta.json"
+            if (!fileSystem.exists(path)) return null
+            Json.decodeFromString(FuelCountryMeta.serializer(), fileSystem.read(path) { readUtf8() })
+        } catch (_: Exception) {
+            null
+        }
+
+    override fun writeCountryMeta(
+        country: String,
+        meta: FuelCountryMeta,
+    ) {
+        writeAtomic(
+            dir / "${country.lowercase()}.meta.json",
+            Json.encodeToString(FuelCountryMeta.serializer(), meta).encodeToByteArray(),
+        )
+    }
+
     private fun writeAtomic(
         target: Path,
         bytes: ByteArray,
     ) {
         try {
             target.parent?.let(fileSystem::createDirectories)
-            val tmp = target.parent?.let { it / "${target.name}.new" } ?: "${target.name}.new".toPath()
+            val seq = tempSeq++
+            val tmp = target.parent?.let { it / "${target.name}.$seq.new" } ?: "${target.name}.$seq.new".toPath()
             fileSystem.write(tmp) { write(bytes) }
             fileSystem.atomicMove(tmp, target)
         } catch (_: IOException) {
@@ -201,10 +301,13 @@ class FuelPriceRepository(
     private val gunzip: (ByteArray, Int) -> ByteArray,
     private val nowMillis: () -> Long,
     private val offlineMode: () -> Boolean = { OfflineMode.on },
+    private val nearbyOsmFuelStations: suspend (GeoPoint) -> List<OsmFuelCandidate> = { emptyList() },
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : FuelPriceLookup {
     private val mutex = Mutex()
+    private val diskMutex = Mutex()
     private var cachedManifest: FuelManifest? = null
+    private var previousDiskManifest: FuelManifest? = null
     private var manifestFetchedAtMs: Long = 0L
     private val inMemory = HashMap<String, LoadedFuelCountry>()
 
@@ -248,7 +351,7 @@ class FuelPriceRepository(
         val wanted = countries.map { it.lowercase() }.filter { it in SUPPORTED_FUEL_COUNTRIES }.distinct()
         if (wanted.isEmpty()) return FuelCountriesAnswer()
         val offline = offlineMode()
-        val manifestResult = loadManifest(offline)
+        val manifestResult = loadManifest(offline, forceRefresh = false)
         val manifest = manifestResult.first
         var anyFailed = manifestResult.second && manifest == null
         val out = LinkedHashMap<String, LoadedFuelCountry>()
@@ -280,23 +383,31 @@ class FuelPriceRepository(
             val directStation = loaded.stations.firstOrNull { it.id == parsedDirect.second } ?: return null
             return FuelStationPrices(directStation, loaded.meta)
         }
+        val nearby = runCatching { nearbyOsmFuelStations(point) }.getOrDefault(emptyList())
         return matchSingleFuelStation(
             point = point,
             name = place.name,
             brand = place.facts["brand"],
             operator = place.facts["operator"],
             loaded = loaded,
+            nearbyOsmCandidates = nearby,
+            targetKey = place.osm?.url ?: place.uri,
         )
     }
 
-    private suspend fun loadManifest(offline: Boolean): Pair<FuelManifest?, Boolean> {
+    private suspend fun loadManifest(
+        offline: Boolean,
+        forceRefresh: Boolean,
+    ): Pair<FuelManifest?, Boolean> {
         val now = nowMillis()
         mutex.withLock {
             if (cachedManifest == null) {
-                cachedManifest = withContext(io) { cache?.readManifest() }
+                val disk = diskMutex.withLock { withContext(io) { cache?.readManifest() } }
+                cachedManifest = disk
+                if (previousDiskManifest == null) previousDiskManifest = disk
             }
             val current = cachedManifest
-            if (offline || (current != null && now - manifestFetchedAtMs in 0L until MANIFEST_TTL_MS)) {
+            if (offline || (!forceRefresh && current != null && now - manifestFetchedAtMs in 0L until MANIFEST_TTL_MS)) {
                 return current to false
             }
         }
@@ -307,13 +418,13 @@ class FuelPriceRepository(
         return when (val ans = source.manifest(activeServers)) {
             is SourceAnswer.Answered -> {
                 val manifest = ans.value
-                withContext(io) {
-                    cache?.writeManifest(
-                        kotlinx.serialization.json.Json
-                            .encodeToString(FuelManifest.serializer(), manifest),
-                    )
+                diskMutex.withLock {
+                    withContext(io) {
+                        cache?.writeManifest(Json.encodeToString(FuelManifest.serializer(), manifest))
+                    }
                 }
                 mutex.withLock {
+                    if (cachedManifest != null) previousDiskManifest = cachedManifest
                     cachedManifest = manifest
                     manifestFetchedAtMs = nowMillis()
                 }
@@ -338,7 +449,7 @@ class FuelPriceRepository(
             return current
         }
         if (meta != null) {
-            val cachedBytes = withContext(io) { cache?.readCountryGz(country, meta.sha256) }
+            val cachedBytes = diskMutex.withLock { withContext(io) { cache?.readCountryGz(country, meta.sha256) } }
             if (cachedBytes != null) {
                 val parsed = decodeCountryBytes(country, meta, cachedBytes)
                 if (parsed != null) {
@@ -346,39 +457,83 @@ class FuelPriceRepository(
                     return parsed
                 }
             }
-        } else {
-            val cachedBytes = withContext(io) { cache?.readCountryGz(country, expectedSha256 = "") }
-            if (cachedBytes != null && current != null) return current
-            // When manifest failed, decode cached gz with synthetic metadata from disk if manifest was cached.
-            if (cachedBytes != null) {
-                val diskMeta = withContext(io) { cache?.readManifest()?.countries?.firstOrNull { it.country == country } }
-                if (diskMeta != null) {
-                    val parsed = decodeCountryBytes(country, diskMeta, cachedBytes)
-                    if (parsed != null) {
-                        mutex.withLock { inMemory[country] = parsed }
-                        return parsed
-                    }
-                }
-            }
         }
-        if (offline || meta == null) return current
+        val fallbackDisk = readAnyKeptCountryFromDisk(country, fallbackMeta = meta)
+        val kept = current ?: fallbackDisk
+        if (offline || meta == null) return kept
+
         val activeServers = servers()
-        if (activeServers.isEmpty()) return current
-        return when (val ans = source.countryFile(activeServers, meta.file, meta.sha256)) {
-            is SourceAnswer.Answered -> {
-                withContext(io) { cache?.writeCountryGz(country, ans.value) }
-                val parsed = decodeCountryBytes(country, meta, ans.value)
-                if (parsed != null) {
-                    mutex.withLock { inMemory[country] = parsed }
-                    parsed
-                } else {
-                    current
-                }
+        if (activeServers.isEmpty()) return kept
+        if (!isValidFuelBundleFilename(country, meta.file)) return kept
+
+        when (val firstFetch = source.fetchCountryFile(activeServers, meta.file, meta.sha256)) {
+            is FuelFileFetch.Downloaded -> {
+                return saveAndDecodeCountry(country, meta, firstFetch.bytes) ?: kept
             }
 
-            SourceAnswer.Unreachable -> {
-                current
+            FuelFileFetch.ChecksumMismatch -> {
+                // Re-read the manifest once before counting a sha mismatch as a failure.
+                val refreshed = loadManifest(offline = false, forceRefresh = true).first
+                val newMeta = refreshed?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
+                if (newMeta != null && (newMeta.file != meta.file || !newMeta.sha256.equals(meta.sha256, ignoreCase = true))) {
+                    val cachedNew = diskMutex.withLock { withContext(io) { cache?.readCountryGz(country, newMeta.sha256) } }
+                    if (cachedNew != null) {
+                        decodeCountryBytes(country, newMeta, cachedNew)?.let {
+                            mutex.withLock { inMemory[country] = it }
+                            return it
+                        }
+                    }
+                    if (isValidFuelBundleFilename(country, newMeta.file)) {
+                        val retry = source.fetchCountryFile(activeServers, newMeta.file, newMeta.sha256)
+                        if (retry is FuelFileFetch.Downloaded) {
+                            return saveAndDecodeCountry(country, newMeta, retry.bytes) ?: kept
+                        }
+                    }
+                }
+                return kept
             }
+
+            FuelFileFetch.Unreachable -> {
+                return kept
+            }
+        }
+    }
+
+    private suspend fun saveAndDecodeCountry(
+        country: String,
+        meta: FuelCountryMeta,
+        bytes: ByteArray,
+    ): LoadedFuelCountry? {
+        diskMutex.withLock {
+            withContext(io) {
+                cache?.writeCountryGz(country, bytes)
+                cache?.writeCountryMeta(country, meta)
+            }
+        }
+        val parsed = decodeCountryBytes(country, meta, bytes) ?: return null
+        mutex.withLock { inMemory[country] = parsed }
+        return parsed
+    }
+
+    private suspend fun readAnyKeptCountryFromDisk(
+        country: String,
+        fallbackMeta: FuelCountryMeta?,
+    ): LoadedFuelCountry? {
+        val (bytes, diskMeta) =
+            diskMutex.withLock {
+                withContext(io) {
+                    val gz = cache?.readCountryGz(country, expectedSha256 = "") ?: return@withContext null to null
+                    val meta =
+                        cache.readCountryMeta(country)
+                            ?: previousDiskManifest?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
+                            ?: cache.readManifest()?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
+                            ?: fallbackMeta
+                    gz to meta
+                }
+            }
+        if (bytes == null || diskMeta == null) return null
+        return decodeCountryBytes(country, diskMeta, bytes)?.also {
+            mutex.withLock { inMemory[country] = it }
         }
     }
 
@@ -391,7 +546,7 @@ class FuelPriceRepository(
             withContext(io) {
                 val rawJson = gunzip(gzBytes, MAX_COUNTRY_UNCOMPRESSED_BYTES).decodeToString()
                 val stations = parseFuelCountryJson(rawJson, expectedCountry = country)
-                LoadedFuelCountry(meta, stations)
+                LoadedFuelCountry(meta, stations, FuelStationGrid.build(stations))
             }
         } catch (e: CancellationException) {
             throw e

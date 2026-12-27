@@ -209,10 +209,12 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   `CCS1`, `NACS`) and **Min kW** (`Any power`, `11+`, `22+`, `50+`, `100+`, `150+`, `300+ kW`)
   filtering and the visible list locally without re-asking Overpass. Petrol station searches (`fuel`) and
   named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`) also
-  attach official fuel prices, matching OpenStreetMap stations by distance and brand and adding
-  unmatched feed stations as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
+  attach official fuel prices off the main thread from a per-country spatial grid, matching
+  OpenStreetMap stations 1-to-1 by distance and brand (without repeating OpenStreetMap fuel grade
+  names underneath the price line while keeping operator/payment facts) and adding
+  unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
   dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `LPG`, `CNG`, etc.) that re-sort before
-  truncating to the 15-result list without extra network requests; prices older than their source's
+  truncating to the 15-result list without re-matching or extra network requests; prices older than their source's
   rhythm show `(Old)`, and when every server in the **Fuel prices** list fails and no cache is
   present, `"Fuel prices are not answering"` appears under the results without blocking the list.
   When a plug or power filter omits

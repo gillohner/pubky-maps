@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
+import okio.ByteString.Companion.toByteString
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -1046,6 +1047,665 @@ class FuelPricesTest {
                     ?.price,
             )
         }
+
+    @Test
+    fun shaMismatchRefreshesManifestOnceAndKeepsCachedFileWhenRetryFails() =
+        runTest {
+            val now = 1_798_326_000L
+            val v1Payload =
+                """
+                {"country":"it","fetchedAt":$now,"stations":[
+                  {"id":"1","lat":45.4642,"lon":9.1900,"brand":"Eni","prices":[{"grade":"diesel","price":1.75}]}
+                ]}
+                """.trimIndent().encodeToByteArray()
+            val v1Sha = v1Payload.toByteString().sha256().hex()
+            val v2Payload =
+                """
+                {"country":"it","fetchedAt":${now + 60},"stations":[
+                  {"id":"1","lat":45.4642,"lon":9.1900,"brand":"Eni","prices":[{"grade":"diesel","price":1.71}]}
+                ]}
+                """.trimIndent().encodeToByteArray()
+            val v2Sha = v2Payload.toByteString().sha256().hex()
+
+            val metaV1 =
+                FuelCountryMeta(
+                    country = "it",
+                    sourceName = "MIMIT",
+                    sourceUrl = "https://carburanti.mise.gov.it/",
+                    rhythmHours = 36,
+                    priceRhythmHours = 168,
+                    fetchedAt = now,
+                    file = "it-${v1Sha.take(8)}.json.gz",
+                    sha256 = v1Sha,
+                )
+            val metaV2 =
+                metaV1.copy(
+                    fetchedAt = now + 60,
+                    file = "it-${v2Sha.take(8)}.json.gz",
+                    sha256 = v2Sha,
+                )
+            val metaV3Bad =
+                metaV1.copy(
+                    fetchedAt = now + 120,
+                    file = "it-deadbeef.json.gz",
+                    sha256 = "0".repeat(64),
+                )
+
+            val disk = ShaCheckingFakeDiskCache()
+            var currentClock = now * 1000L
+            var manifestCalls = 0
+            var manifestSequence = ArrayDeque(listOf(FuelManifest(1, now, listOf(metaV1)), FuelManifest(1, now + 60, listOf(metaV2))))
+            val filesByName =
+                mutableMapOf(
+                    metaV1.file to v2Payload, // wrong bytes for metaV1 -> checksum mismatch
+                    metaV2.file to v2Payload,
+                    metaV3Bad.file to v2Payload, // checksum mismatch for metaV3Bad
+                )
+            val source =
+                object : FuelPriceSource {
+                    override suspend fun manifest(servers: List<String>): SourceAnswer<FuelManifest> {
+                        manifestCalls++
+                        val next =
+                            if (manifestSequence.isNotEmpty()) {
+                                manifestSequence.removeFirst()
+                            } else {
+                                FuelManifest(
+                                    1,
+                                    now + 120,
+                                    listOf(metaV3Bad),
+                                )
+                            }
+                        return SourceAnswer.Answered(next, "https://fuel.example")
+                    }
+
+                    override suspend fun countryFile(
+                        servers: List<String>,
+                        file: String,
+                        expectedSha256: String,
+                    ): SourceAnswer<ByteArray> =
+                        filesByName[file]?.let { SourceAnswer.Answered(it, "https://fuel.example") } ?: SourceAnswer.Unreachable
+                }
+            val repo =
+                FuelPriceRepository(
+                    source = source,
+                    cache = disk,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { currentClock },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            // 1. First manifest points to stale v1 whose bytes mismatch -> refreshes manifest once and succeeds with v2!
+            val ok = repo.loadCountries(listOf("it"))
+            assertFalse(ok.failed)
+            assertEquals(2, manifestCalls)
+            assertEquals(
+                1.71,
+                ok.countries["it"]
+                    ?.stations
+                    ?.single()
+                    ?.prices
+                    ?.single()
+                    ?.price,
+            )
+
+            // 2. Later, a new manifest v3 points to a broken file -> refreshes manifest once, keeps v2 in use without failing!
+            currentClock += 35L * 60L * 1000L // past 30 min manifest TTL
+            manifestSequence =
+                ArrayDeque(listOf(FuelManifest(1, now + 120, listOf(metaV3Bad)), FuelManifest(1, now + 120, listOf(metaV3Bad))))
+            val kept = repo.loadCountries(listOf("it"))
+            assertFalse(kept.failed)
+            assertEquals(4, manifestCalls) // 1 initial + 1 retry -> 2 more calls
+            assertEquals(
+                1.71,
+                kept.countries["it"]
+                    ?.stations
+                    ?.single()
+                    ?.prices
+                    ?.single()
+                    ?.price,
+            )
+
+            // 3. Cold repo with NO kept file and persistent sha mismatch reads manifest again once before failing!
+            val coldRepo =
+                FuelPriceRepository(
+                    source = source,
+                    cache = ShaCheckingFakeDiskCache(),
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { currentClock },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            manifestSequence =
+                ArrayDeque(listOf(FuelManifest(1, now + 120, listOf(metaV3Bad)), FuelManifest(1, now + 120, listOf(metaV3Bad))))
+            val failed = coldRepo.loadCountries(listOf("it"))
+            assertTrue(failed.failed)
+            assertTrue(failed.countries.isEmpty())
+            assertEquals(6, manifestCalls)
+        }
+
+    @Test
+    fun repositoryRejectsInvalidBundleFilenamesWithoutNetworkCall() =
+        runTest {
+            val now = 1_798_326_000L
+            assertTrue(isValidFuelBundleFilename("it", "it-0123abcd.json.gz"))
+            assertTrue(isValidFuelBundleFilename("fr", "fr.json.gz"))
+            assertFalse(isValidFuelBundleFilename("it", "../update.json"))
+            assertFalse(isValidFuelBundleFilename("it", "it/sub.json.gz"))
+            assertFalse(isValidFuelBundleFilename("it", "fr-0123abcd.json.gz"))
+            assertFalse(isValidFuelBundleFilename("it", "it-0123abcd.json.gz?x=1"))
+
+            var fileCalls = 0
+            val badMeta =
+                FuelCountryMeta(
+                    country = "it",
+                    sourceName = "MIMIT",
+                    sourceUrl = "https://carburanti.mise.gov.it/",
+                    rhythmHours = 36,
+                    priceRhythmHours = 168,
+                    fetchedAt = now,
+                    file = "../releases/latest/download/update.json",
+                    sha256 = "a".repeat(64),
+                )
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) =
+                                SourceAnswer.Answered(FuelManifest(1, now, listOf(badMeta)), "https://fuel.example")
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ): SourceAnswer<ByteArray> {
+                                fileCalls++
+                                return SourceAnswer.Unreachable
+                            }
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { now * 1000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val res = repo.loadCountries(listOf("it"))
+            assertTrue(res.failed)
+            assertEquals(0, fileCalls)
+        }
+
+    @Test
+    fun milanGridExaminesHundredsNot21000StationsAndSearchControllerMatchesOnceAcrossCheapestAndGrade() =
+        runTest {
+            val milanCentre = GeoPoint(45.4642, 9.1900)
+            val milanView = GeoBox(west = 9.170, south = 45.450, east = 9.210, north = 45.480)
+            val area = SearchArea(centre = milanCentre, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = milanView)
+
+            // Build 21,500 Italian stations: 250 in/around Milan, 21,250 spread elsewhere across Italy.
+            val stations = ArrayList<FuelStation>(21_500)
+            for (i in 0 until 250) {
+                val lat = 45.445 + (i / 20) * 0.004
+                val lon = 9.165 + (i % 20) * 0.003
+                stations +=
+                    FuelStation(
+                        id = "mi-$i",
+                        country = "it",
+                        lat = lat,
+                        lon = lon,
+                        brand = if (i % 2 == 0) "Agip Eni" else "Q8",
+                        prices =
+                            listOf(
+                                FuelPriceEntry(FuelGrade.Diesel, 1.65 + (i % 10) * 0.02),
+                                FuelPriceEntry(FuelGrade.Petrol95, 1.75 + (i % 10) * 0.02),
+                            ),
+                    )
+            }
+            for (i in 0 until 21_250) {
+                val lat = 37.0 + (i % 150) * 0.05 // 37.0..44.45 (south of Milan)
+                val lon = 10.0 + (i / 150) * 0.05 // 10.0..17.1 (east of Milan)
+                stations +=
+                    FuelStation(
+                        id = "other-$i",
+                        country = "it",
+                        lat = lat,
+                        lon = lon,
+                        brand = "Api-Ip",
+                        prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.80)),
+                    )
+            }
+            val itMeta =
+                FuelCountryMeta(
+                    country = "it",
+                    sourceName = "MIMIT",
+                    sourceUrl = "https://carburanti.mise.gov.it/",
+                    rhythmHours = 36,
+                    priceRhythmHours = 168,
+                    fetchedAt = 1_798_326_000L,
+                    file = "it-12345678.json.gz",
+                )
+            val loadedIt = LoadedFuelCountry(itMeta, stations)
+            val osmPlaces =
+                (0 until 15).map { idx ->
+                    val st = stations[idx]
+                    OfflinePlace(
+                        osm = OsmId(OsmType.Node, 1000L + idx),
+                        name = if (idx % 2 == 0) "Eni $idx" else "Q8 $idx",
+                        point = st.point,
+                        category = "Petrol station",
+                        key = "amenity",
+                        value = "fuel",
+                        facts = mapOf("amenity" to "fuel", "brand" to if (idx % 2 == 0) "Eni" else "Q8"),
+                    )
+                }
+            val category = SearchCategory(tags = listOf(OsmTag("amenity", "fuel")), kind = PlaceKind.Fuel)
+            val pre =
+                SearchRanking.precomputeFuelMatches(
+                    rows =
+                        osmPlaces.map {
+                            to.pubky.maps.search.SearchResult(
+                                place =
+                                    PlaceRef(
+                                        uri = it.osm!!.url,
+                                        name = it.name,
+                                        point = it.point,
+                                        osm = it.osm,
+                                        source = PlaceSource.Map,
+                                        category = it.category,
+                                        facts = it.facts,
+                                    ),
+                                kind = PlaceKind.Fuel,
+                            )
+                        },
+                    fuelCountries = mapOf("it" to loadedIt),
+                    area = area,
+                    category = category,
+                )
+            assertNotNull(pre)
+            assertTrue(pre.stationsExamined in 100..600, "Expected some hundreds examined, got ${pre.stationsExamined}")
+            assertEquals(15, pre.matchedByOsmKey.size)
+
+            // SearchController runs matchFuelStations ONCE across initial search + Cheapest + grade + scope.
+            var matchCalls = 0
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val placeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(osmPlaces, "https://overpass.example")
+                }
+            val fuelLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea) = listOf("it")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>) = emptyList<String>()
+
+                    override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(mapOf("it" to loadedIt))
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+                }
+            val controller =
+                SearchController(
+                    search = placeSearch,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    fuelPrices = fuelLookup,
+                    io = dispatcher,
+                    onFuelMatch = { matchCalls++ },
+                )
+            controller.searchKind(
+                to.pubky.maps.search
+                    .SearchGridKind("Petrol stations"),
+                area,
+            )
+            advanceUntilIdle()
+            val afterSearchCalls = matchCalls
+            assertEquals(1, afterSearchCalls)
+
+            controller.toggleCheapestFuel()
+            controller.setFuelGrade(FuelGrade.Petrol95)
+            controller.setScope(SearchScope.ThisArea)
+            controller.setScope(SearchScope.Everywhere)
+            assertEquals(1, matchCalls)
+            assertEquals(FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+        }
+
+    @Test
+    fun incrementalPublishRecomputesWhenBrandArrivesForSameCandidateUri() =
+        runTest {
+            val milanCentre = GeoPoint(45.4642, 9.1900)
+            val area = SearchArea(centre = milanCentre, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(9.17, 45.45, 9.21, 45.48))
+            val osm = OsmId(OsmType.Node, 42L)
+            val shellStation =
+                FuelStation(
+                    "sh-1",
+                    "it",
+                    45.4642,
+                    9.1900,
+                    brand = "Shell",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.80)),
+                )
+            val q8Station =
+                FuelStation(
+                    "q8-1",
+                    "it",
+                    45.4643,
+                    9.1900,
+                    brand = "Q8",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.75)),
+                )
+            val itMeta =
+                FuelCountryMeta(
+                    "it",
+                    "MIMIT",
+                    "https://carburanti.mise.gov.it/",
+                    36,
+                    168,
+                    1_798_326_000L,
+                    file = "it-12345678.json.gz",
+                )
+            val loadedIt = LoadedFuelCountry(itMeta, listOf(q8Station, shellStation))
+
+            val overpassGate = CompletableDeferred<Unit>()
+            val placeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(
+                        listOf(
+                            PhotonPlace(
+                                osm = osm,
+                                name = "Station 42",
+                                point = GeoPoint(45.4643, 9.1900),
+                                osmKey = "amenity",
+                                osmValue = "fuel",
+                                type = "other",
+                                street = null,
+                                houseNumber = null,
+                                postcode = null,
+                                city = null,
+                                state = null,
+                                country = null,
+                                rank = 1,
+                            ),
+                        ),
+                        "https://photon.example",
+                    )
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        overpassGate.await()
+                        return SourceAnswer.Answered(
+                            listOf(
+                                OfflinePlace(
+                                    osm = osm,
+                                    name = "Station 42",
+                                    point = GeoPoint(45.4643, 9.1900),
+                                    category = "Petrol station",
+                                    key = "amenity",
+                                    value = "fuel",
+                                    facts = mapOf("amenity" to "fuel", "brand" to "Shell"),
+                                ),
+                            ),
+                            "https://overpass.example",
+                        )
+                    }
+                }
+            val fuelLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea) = listOf("it")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("it")
+
+                    override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(mapOf("it" to loadedIt))
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+                }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val controller =
+                SearchController(
+                    search = placeSearch,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    fuelPrices = fuelLookup,
+                    io = dispatcher,
+                )
+            controller.searchKind(
+                to.pubky.maps.search
+                    .SearchGridKind("Petrol stations"),
+                area,
+            )
+            advanceUntilIdle()
+            assertEquals(
+                "q8-1",
+                controller.state.value.listed
+                    .first { it.place.osm == osm }
+                    .fuelPrices
+                    ?.station
+                    ?.id,
+            )
+
+            overpassGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                "sh-1",
+                controller.state.value.listed
+                    .first { it.place.osm == osm }
+                    .fuelPrices
+                    ?.station
+                    ?.id,
+            )
+        }
+
+    @Test
+    fun brandRulesRejectSharedPlaceNamesEsCampConflictsAndAmbiguousUnbrandedPlaceLookup() {
+        // 1. "Shell Milano Nord" vs "Q8 Milano Nord" must NOT match on shared "Milano"/"Nord".
+        val q8Nord =
+            FuelStation(
+                id = "q8",
+                country = "it",
+                lat = 45.4642,
+                lon = 9.1900,
+                brand = null,
+                name = "Q8 Milano Nord",
+                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.79)),
+            )
+        val shellNordOsm =
+            OsmFuelCandidate(
+                key = "shell-nord",
+                point = GeoPoint(45.46425, 9.1900), // 5 m away
+                name = "Shell Milano Nord",
+                brand = null,
+            )
+        assertTrue(
+            matchFuelStations(listOf(shellNordOsm), mapOf("it" to LoadedFuelCountry(frMeta, listOf(q8Nord)))).matchedByOsmKey.isEmpty(),
+        )
+
+        // 2. "Es Camp" must NOT match "Esso".
+        val essoStation =
+            FuelStation(
+                id = "esso",
+                country = "es",
+                lat = 39.70,
+                lon = 2.90,
+                brand = "Esso",
+                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.55)),
+            )
+        val esCampOsm = OsmFuelCandidate(key = "es-camp", point = GeoPoint(39.7003, 2.90), name = "Es Camp", brand = "Es Camp")
+        assertTrue(
+            matchFuelStations(listOf(esCampOsm), mapOf("es" to LoadedFuelCountry(frMeta, listOf(essoStation)))).matchedByOsmKey.isEmpty(),
+        )
+
+        // 3. Explicit brand conflict within 5 m NEVER matches.
+        val bpCloseOsm = OsmFuelCandidate(key = "bp-5m", point = GeoPoint(45.46424, 9.1900), name = "BP", brand = "BP")
+        val shellClose =
+            FuelStation("sh-5m", "it", 45.4642, 9.1900, brand = "Shell", prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.85)))
+        assertTrue(
+            matchFuelStations(listOf(bpCloseOsm), mapOf("it" to LoadedFuelCountry(frMeta, listOf(shellClose)))).matchedByOsmKey.isEmpty(),
+        )
+
+        // 4. Place page 1-to-1 with nearby OSM stations prevents missing station from stealing opposite carriageway price.
+        val motorwaySouth = GeoPoint(44.1940, 4.7310)
+        val motorwayNorth = GeoPoint(44.1946, 4.7310) // ~67 m north
+        val officialNorth =
+            FuelStation("m-north", "fr", motorwayNorth.lat, motorwayNorth.lon, prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.88)))
+        val loadedFrMotorway = LoadedFuelCountry(frMeta, listOf(officialNorth))
+        val osmNorth = OsmFuelCandidate(key = "osm-north", point = motorwayNorth, name = "Station Nord")
+        assertNull(
+            matchSingleFuelStation(
+                point = motorwaySouth,
+                name = "Station Sud",
+                brand = null,
+                operator = null,
+                loaded = loadedFrMotorway,
+                nearbyOsmCandidates = listOf(osmNorth),
+            ),
+        )
+
+        // 5. Without a brand on either side, requires 1 official within 100 m and 0 others within 200 m.
+        val frSingle = FuelStation("fr-1", "fr", 48.8569, 2.3522, prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.79))) // ~33 m
+        val frSecond = FuelStation("fr-2", "fr", 48.8580, 2.3522, prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.81))) // ~155 m
+        assertNotNull(matchSingleFuelStation(paris, "Station", null, null, LoadedFuelCountry(frMeta, listOf(frSingle))))
+        assertNull(matchSingleFuelStation(paris, "Station", null, null, LoadedFuelCountry(frMeta, listOf(frSingle, frSecond))))
+
+        // 6. Generic "Petrol station" name is not mistaken for the Slovenian "Petrol" chain, and "Shell Petrol Station" matches Shell.
+        val eniSt = FuelStation("eni-1", "it", 45.4642, 9.1900, brand = "Agip Eni", prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.79)))
+        val unnamedOsm = OsmFuelCandidate("unnamed-1", GeoPoint(45.46425, 9.1900), name = "Petrol station", brand = null)
+        assertEquals(
+            "eni-1",
+            matchFuelStations(
+                listOf(unnamedOsm),
+                mapOf("it" to LoadedFuelCountry(frMeta, listOf(eniSt))),
+            ).matchedByOsmKey["unnamed-1"]?.station?.id,
+        )
+        val petrolSi =
+            FuelStation("petrol-1", "si", 46.05, 14.50, brand = "Petrol", prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.65)))
+        val shellGeneric = OsmFuelCandidate("sh-gen", GeoPoint(46.0501, 14.50), name = "Shell Petrol Station", brand = null)
+        assertTrue(
+            matchFuelStations(listOf(shellGeneric), mapOf("si" to LoadedFuelCountry(frMeta, listOf(petrolSi)))).matchedByOsmKey.isEmpty(),
+        )
+
+        // 7. Same OSM element with a slightly shifted out-center coordinate is deduplicated by targetKey.
+        val wayCenterOsm =
+            OsmFuelCandidate(
+                key = "https://www.openstreetmap.org/way/50",
+                point = GeoPoint(48.8570, 2.3522),
+                name = "Station",
+            )
+        assertNotNull(
+            matchSingleFuelStation(
+                point = paris,
+                name = "Station",
+                brand = null,
+                operator = null,
+                loaded = LoadedFuelCountry(frMeta, listOf(frSingle)),
+                nearbyOsmCandidates = listOf(wayCenterOsm),
+                targetKey = "https://www.openstreetmap.org/way/50",
+            ),
+        )
+    }
+
+    @Test
+    fun latestTimestampLineIsOldOnlyWhenFeedOrLatestTimestampIsOld() {
+        val now = 1_798_326_000L
+        val prices =
+            FuelStationPrices(
+                FuelStation(
+                    id = "1",
+                    country = "fr",
+                    lat = 48.8566,
+                    lon = 2.3522,
+                    prices =
+                        listOf(
+                            FuelPriceEntry(FuelGrade.Diesel, 1.649, updatedAtEpochSec = now - 3_600L), // Today, fresh
+                            FuelPriceEntry(FuelGrade.E85, 0.899, updatedAtEpochSec = now - 200L * 3600L), // Old
+                        ),
+                ),
+                frMeta.copy(fetchedAt = now, sourceUpdatedAt = now - 1_800L),
+            )
+        assertTrue(prices.isAnyOld(now))
+        assertFalse(prices.isLatestTimestampOld(now))
+
+        val staleLatest =
+            prices.copy(
+                station =
+                    prices.station.copy(
+                        prices = listOf(FuelPriceEntry(FuelGrade.E85, 0.899, updatedAtEpochSec = now - 200L * 3600L)),
+                    ),
+            )
+        assertTrue(staleLatest.isLatestTimestampOld(now))
+    }
+
+    private class ShaCheckingFakeDiskCache : FuelPriceDiskCache {
+        private var manifestJson: String? = null
+        private val files = HashMap<String, ByteArray>()
+        private val metas = HashMap<String, FuelCountryMeta>()
+
+        override fun readManifest(): FuelManifest? = manifestJson?.let(::parseFuelManifest)
+
+        override fun writeManifest(manifestJson: String) {
+            this.manifestJson = manifestJson
+        }
+
+        override fun readCountryGz(
+            country: String,
+            expectedSha256: String,
+        ): ByteArray? {
+            val bytes = files[country.lowercase()] ?: return null
+            if (expectedSha256.isNotEmpty() &&
+                !bytes
+                    .toByteString()
+                    .sha256()
+                    .hex()
+                    .equals(expectedSha256, ignoreCase = true)
+            ) {
+                return null
+            }
+            return bytes
+        }
+
+        override fun writeCountryGz(
+            country: String,
+            bytes: ByteArray,
+        ) {
+            files[country.lowercase()] = bytes
+        }
+
+        override fun readCountryMeta(country: String): FuelCountryMeta? = metas[country.lowercase()]
+
+        override fun writeCountryMeta(
+            country: String,
+            meta: FuelCountryMeta,
+        ) {
+            metas[country.lowercase()] = meta
+        }
+    }
 
     private class FakeDiskCache : FuelPriceDiskCache {
         private var manifestJson: String? = null

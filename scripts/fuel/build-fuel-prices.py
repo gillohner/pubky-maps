@@ -771,12 +771,16 @@ FETCHERS = {
 }
 
 
+MAX_STALE_FALLBACK_SECONDS = 3 * 86400
+MIN_STATION_KEEP_RATIO = 0.7
+
+
 def write_country_gz(out_dir: Path, country: str, payload: dict[str, object]) -> dict[str, object]:
     raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     gz_bytes = gzip.compress(raw, compresslevel=6, mtime=0)
-    filename = f"{country}.json.gz"
-    (out_dir / filename).write_bytes(gz_bytes)
     sha = hashlib.sha256(gz_bytes).hexdigest()
+    filename = f"{country}-{sha[:8]}.json.gz"
+    (out_dir / filename).write_bytes(gz_bytes)
     meta = SOURCES[country]
     return {
         "country": country,
@@ -793,6 +797,13 @@ def write_country_gz(out_dir: Path, country: str, payload: dict[str, object]) ->
     }
 
 
+def _safe_country_filename(country: str, raw_file: object) -> str:
+    text = str(raw_file or "").strip()
+    if re.fullmatch(rf"{re.escape(country)}(?:-[0-9a-f]{{8}})?\.json\.gz", text):
+        return text
+    return f"{country}.json.gz"
+
+
 def build(countries: list[str], out_dir: Path, previous_dir: Path | None, now_epoch: int) -> dict[str, object]:
     out_dir.mkdir(parents=True, exist_ok=True)
     prev_entries: dict[str, dict[str, object]] = {}
@@ -806,26 +817,39 @@ def build(countries: list[str], out_dir: Path, previous_dir: Path | None, now_ep
             print(f"warning: ignoring unreadable previous manifest: {err}", file=sys.stderr)
 
     manifest_countries: list[dict[str, object]] = []
+    stale_fallbacks: list[str] = []
     for cc in countries:
         fetcher = FETCHERS[cc]
+        prev_entry = prev_entries.get(cc)
+        prev_count = int(prev_entry.get("stationCount") or 0) if prev_entry else 0
         try:
             data = fetcher(now_epoch)
             stations = data.get("stations") or []
             if not stations:
                 raise ValueError(f"{cc} returned 0 stations")
+            if prev_count > 0 and len(stations) < prev_count * MIN_STATION_KEEP_RATIO:
+                raise ValueError(
+                    f"{cc} returned {len(stations)} stations (< 70% of previous {prev_count})"
+                )
             entry = write_country_gz(out_dir, cc, data)
             manifest_countries.append(entry)
             print(f"{cc}: {entry['stationCount']} stations -> {entry['sizeBytes']} B gz")
         except Exception as err:
-            prev_entry = prev_entries.get(cc)
-            prev_file = previous_dir / f"{cc}.json.gz" if previous_dir else None
+            prev_file_name = _safe_country_filename(cc, prev_entry.get("file")) if prev_entry else f"{cc}.json.gz"
+            prev_file = previous_dir / prev_file_name if previous_dir else None
             if prev_entry and prev_file and prev_file.exists():
                 gz_bytes = prev_file.read_bytes()
-                (out_dir / f"{cc}.json.gz").write_bytes(gz_bytes)
+                (out_dir / prev_file_name).write_bytes(gz_bytes)
                 manifest_countries.append(prev_entry)
-                print(f"{cc}: fetch failed ({err}); kept previous build from {prev_entry.get('fetchedAt')}", file=sys.stderr)
+                prev_fetched = int(prev_entry.get("fetchedAt") or 0)
+                print(
+                    f"warning: {cc}: fetch failed ({err}); kept previous build from {prev_fetched}",
+                    file=sys.stderr,
+                )
+                if now_epoch - prev_fetched > MAX_STALE_FALLBACK_SECONDS:
+                    stale_fallbacks.append(cc)
             else:
-                print(f"{cc}: fetch failed ({err}); no previous file", file=sys.stderr)
+                print(f"warning: {cc}: fetch failed ({err}); no previous file", file=sys.stderr)
 
     if not manifest_countries:
         raise RuntimeError("All country fuel builds failed with no fallback")
@@ -835,6 +859,10 @@ def build(countries: list[str], out_dir: Path, previous_dir: Path | None, now_ep
         json.dumps(manifest, separators=(",", ":"), ensure_ascii=False),
         encoding="utf-8",
     )
+    if stale_fallbacks:
+        raise RuntimeError(
+            f"Previous fuel build is older than 3 days for: {', '.join(stale_fallbacks)}"
+        )
     return manifest
 
 
