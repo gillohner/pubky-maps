@@ -328,6 +328,24 @@ class BackoffDevice:
         raise Failed(msg)
 
 
+# Run 52072645286: Android started the job again 7 ms after the process died, while the script was still
+# reading the log for the death. The kill is timed before it is sent, so that start counts as after it.
+with tempfile.TemporaryDirectory() as tmp:
+    class SlowKill(BackoffDevice):
+        def shell(self, cmd, check=False, timeout=60):
+            if cmd.startswith("run-as"):
+                self.t += 2.0
+            return super().shell(cmd, check, timeout)
+
+    kdev = SlowKill(tmp, dumps_sequence=[""], pid_sequence=["4800", "5775"])
+    kdev.t = 10.0
+    expect(blocked.kill_in_background(kdev, "killed.txt", now=kdev.now, sleep=kdev.sleep), ("4800", 10.0),
+           "the kill is timed before it is sent")
+at_once = dump([job(1, "ef8248d", "1s900ms"), job(2, "e2ee8f8", "1s200ms")],
+               [entry("-17s", "START", 1), entry("-1s907ms", "STOP", 1, " unexpectedly disconnected"),
+                entry("-1s900ms", "START", 1)])
+expect(blocked.rerun_after_kill(at_once, 2.0), "android", "a restart 7 ms after the death")
+
 with tempfile.TemporaryDirectory() as tmp:
     # First dumpsys sees active run at 2 s; sleeps 56 s; second dumpsys sees jobFinished (earliest +28.8 s);
     # kills pid 4800; polls pidof only (zero dumpsys!) until pid 5493 appears; final dumpsys sees START.

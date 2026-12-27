@@ -581,7 +581,10 @@ def verify_outbox_proc_start(dev, pid, out_name):
 
 
 def kill_in_background(dev, log_name, require_running=True, now=time.time, sleep=time.sleep):
-    """Moves the app off-screen if resumed, kills its process, and checks ActivityManager saw a background death."""
+    """Moves the app off-screen if resumed, kills its process, and checks ActivityManager saw a background death.
+
+    Returns the killed pid ("" when none ran) and the time right before the kill was sent: Android can start the
+    job again a few ms after the process died, long before this function is done, and that start counts."""
     if PKG in dev.shell("dumpsys activity activities | grep -i resumedactivity"):
         dev.shell("input keyevent KEYCODE_HOME")
         deadline = now() + 15
@@ -592,9 +595,9 @@ def kill_in_background(dev, log_name, require_running=True, now=time.time, sleep
     if not before:
         if require_running:
             dev.fail("the app's process is not running before it is killed again")
-        return ""
-    dev.shell(f"run-as {PKG} kill {before}")
+        return "", now()
     killed = now()
+    dev.shell(f"run-as {PKG} kill {before}")
     deadline = killed + 20
     while now() < deadline and app_pid(dev) == before:
         sleep(1)
@@ -607,7 +610,7 @@ def kill_in_background(dev, log_name, require_running=True, now=time.time, sleep
     (dev.out / log_name).write_text("\n".join(died_as) + "\n")
     if not died_as or " TOP" in died_as[-1]:
         dev.fail(f"the app was not killed in the background ({log_name}: {died_as[-1:]})")
-    return before
+    return before, killed
 
 
 def died_since(jobs, since_kill):
@@ -666,8 +669,7 @@ def outbox_retries_the_closed_app(dev):
         dev.fail("the outbox job is not an expedited one (jobs-retry-before.txt)")
     # Off the screen first: a process that dies on top makes JobScheduler look at the app's jobs again
     # (its state changes), one that dies in the background, as Android kills it, does not.
-    before = kill_in_background(dev, "outbox-killed.txt")
-    killed = time.time()
+    before, killed = kill_in_background(dev, "outbox-killed.txt")
     log("the app is closed during a run of its outbox job, while its write still cannot be sent")
     # Android starts the app again and runs the job: at once, when it restarts the crashed service itself,
     # or for the run's guard job (after 90 s), which schedules the outbox job anew (rerun_after_kill). The
@@ -743,7 +745,7 @@ def outbox_backoff_reruns_the_closed_app(dev, now=time.monotonic, sleep=time.sle
     if earliest_s <= 5.0:
         dev.fail(f"the post-jobFinished dump ran too close to or past Run time: earliest ({earliest_s:.1f} s); "
                  "dumpsys would trigger Android 15 TimeController.evaluateStateLocked (jobs-backoff-before.txt)")
-    before = kill_in_background(dev, "outbox-backoff-killed.txt", require_running=False, now=now, sleep=sleep)
+    before, _ = kill_in_background(dev, "outbox-backoff-killed.txt", require_running=False, now=now, sleep=sleep)
     finished_at = dumped_at - stop_age
     delay_after_finished = stop_age + earliest_s
     limit_s = backoff_wait_limit(delay_after_finished)
