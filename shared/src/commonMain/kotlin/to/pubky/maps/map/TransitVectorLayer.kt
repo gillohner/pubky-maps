@@ -100,14 +100,11 @@ import to.pubky.maps.routing.fallbackColor
 import to.pubky.maps.routing.lightenForDarkSurface
 import to.pubky.maps.routing.parseRgbHexColor
 import to.pubky.maps.routing.toHexRgb
-import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.TRAIN_GLYPH
 import to.pubky.maps.ui.TRAM_GLYPH
-import kotlin.math.PI
-import kotlin.math.cos
 
 const val TRANSIT_VECTOR_PREFIX = "transit-vector-"
 const val TRANSIT_VECTOR_BUS_CASING_ID = "${TRANSIT_VECTOR_PREFIX}bus-casing"
@@ -203,6 +200,7 @@ data class TransitVectorStop(
     val rank: Int,
     val refs: String?,
     val relIds: Set<Long>,
+    val routeSeqs: Map<Long, Int> = emptyMap(),
 ) {
     fun toPlaceRef(): PlaceRef =
         PlaceRef(
@@ -437,7 +435,15 @@ internal fun parseTransitStopFeature(
     val rank = (props["rank"] as? JsonPrimitive)?.intOrNull ?: 3
     val refs = (props["refs"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
     val relIdsRaw = (props["rel_ids"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-    val relIds = relIdsRaw.split(',').mapNotNull { it.trim().toLongOrNull() }.toSet()
+    val seqsRaw = (props["seqs"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+    val rawRelIds = relIdsRaw.split(',')
+    val rawSeqs = seqsRaw.split(',')
+    val routeSeqs = linkedMapOf<Long, Int>()
+    for (i in rawRelIds.indices) {
+        val relId = rawRelIds[i].trim().toLongOrNull() ?: continue
+        val seq = rawSeqs.getOrNull(i)?.trim()?.toIntOrNull() ?: Int.MAX_VALUE
+        routeSeqs[relId] = minOf(routeSeqs[relId] ?: Int.MAX_VALUE, seq)
+    }
     return TransitVectorStop(
         osmId = OsmId(osmType, osmIdNum),
         name = name,
@@ -446,7 +452,8 @@ internal fun parseTransitStopFeature(
         point = point,
         rank = rank,
         refs = refs,
-        relIds = relIds,
+        relIds = routeSeqs.keys.toSet(),
+        routeSeqs = routeSeqs,
     )
 }
 
@@ -455,113 +462,6 @@ internal fun transitStopPlaceOf(
     properties: JsonObject?,
     point: GeoPoint,
 ): PlaceRef? = parseTransitStopFeature(properties, point)?.toPlaceRef()
-
-/**
- * Orders [stops] along the line [segments] of a tapped route by projecting each stop onto its
- * nearest segment along a greedily chained path, reversing when [fromName]/[toName] indicate the
- * opposite direction. Deduplicates stops with identical [OsmId].
- */
-internal fun orderStopsAlongSegments(
-    stops: List<TransitVectorStop>,
-    segments: List<List<GeoPoint>>,
-    fromName: String? = null,
-    toName: String? = null,
-): List<TransitVectorStop> {
-    val unique = stops.distinctBy { it.osmId }
-    if (unique.size <= 1 || segments.isEmpty()) return unique
-    val chained = chainSegments(segments)
-    if (chained.size < 2) return unique
-    val cumulative = DoubleArray(chained.size)
-    for (i in 1 until chained.size) {
-        cumulative[i] = cumulative[i - 1] + distanceMeters(chained[i - 1], chained[i])
-    }
-    val ordered =
-        unique
-            .map { stop ->
-                val cosLat = cos(stop.point.lat * PI / 180.0).coerceAtLeast(0.01)
-                val cosLatSq = cosLat * cosLat
-                var bestPos = 0.0
-                var bestDistSq = Double.MAX_VALUE
-                for (i in 0 until chained.size - 1) {
-                    val a = chained[i]
-                    val b = chained[i + 1]
-                    val dx = b.lon - a.lon
-                    val dy = b.lat - a.lat
-                    val lenSq = dx * dx + dy * dy
-                    val t =
-                        if (lenSq > 0.0) {
-                            (((stop.point.lon - a.lon) * dx + (stop.point.lat - a.lat) * dy) / lenSq).coerceIn(0.0, 1.0)
-                        } else {
-                            0.0
-                        }
-                    val dLat = stop.point.lat - (a.lat + t * dy)
-                    val dLon = stop.point.lon - (a.lon + t * dx)
-                    val distSq = dLat * dLat + dLon * dLon * cosLatSq
-                    if (distSq < bestDistSq) {
-                        bestDistSq = distSq
-                        bestPos = cumulative[i] + t * (cumulative[i + 1] - cumulative[i])
-                    }
-                }
-                stop to bestPos
-            }.sortedBy { it.second }
-            .map { it.first }
-    val first = ordered.firstOrNull()?.name
-    val last = ordered.lastOrNull()?.name
-    if (first != null && last != null && !fromName.isNullOrBlank() && !toName.isNullOrBlank()) {
-        val matchesReversed =
-            (first.equals(toName, ignoreCase = true) || last.equals(fromName, ignoreCase = true)) &&
-                !(first.equals(fromName, ignoreCase = true) || last.equals(toName, ignoreCase = true))
-        if (matchesReversed) return ordered.reversed()
-    }
-    return ordered
-}
-
-private fun approxSquaredDegrees(
-    a: GeoPoint,
-    b: GeoPoint,
-    cosLatSq: Double,
-): Double {
-    val dLat = a.lat - b.lat
-    val dLon = a.lon - b.lon
-    return dLat * dLat + dLon * dLon * cosLatSq
-}
-
-private fun chainSegments(segments: List<List<GeoPoint>>): List<GeoPoint> {
-    val nonEmpty = segments.filter { it.size >= 2 }.toMutableList()
-    if (nonEmpty.isEmpty()) return emptyList()
-    val result = nonEmpty.removeAt(0).toMutableList()
-    val cosLat = cos(result.first().lat * PI / 180.0).coerceAtLeast(0.01)
-    val cosLatSq = cosLat * cosLat
-    while (nonEmpty.isNotEmpty()) {
-        val tail = result.last()
-        var bestIdx = 0
-        var reverse = false
-        var bestDistSq = Double.MAX_VALUE
-        for (i in nonEmpty.indices) {
-            val seg = nonEmpty[i]
-            val dStart = approxSquaredDegrees(tail, seg.first(), cosLatSq)
-            if (dStart < bestDistSq) {
-                bestDistSq = dStart
-                bestIdx = i
-                reverse = false
-            }
-            val dEnd = approxSquaredDegrees(tail, seg.last(), cosLatSq)
-            if (dEnd < bestDistSq) {
-                bestDistSq = dEnd
-                bestIdx = i
-                reverse = true
-            }
-        }
-        val next = nonEmpty.removeAt(bestIdx)
-        val oriented = if (reverse) next.asReversed() else next
-        if (distanceMeters(tail, oriented.first()) < 1.0) {
-            result.addAll(oriented.drop(1))
-        } else {
-            result.addAll(oriented)
-        }
-    }
-    return result
-}
 
 private val TRANSIT_VECTOR_HEALTH_REPORTER = Any()
 
@@ -1187,17 +1087,23 @@ internal fun computeTransitRouteDetails(
         }
     }
     val stops =
-        stopFeatures.mapNotNull { feat ->
-            val props = feat.properties ?: return@mapNotNull null
-            val relIdsRaw = (props["rel_ids"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-            if (relToken !in relIdsRaw) return@mapNotNull null
-            val pt = (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) } ?: return@mapNotNull null
-            val stop = parseTransitStopFeature(props, pt) ?: return@mapNotNull null
-            stop.takeIf { route.relId in it.relIds }
-        }
+        stopFeatures
+            .mapNotNull { feat ->
+                val props = feat.properties ?: return@mapNotNull null
+                val relIdsRaw = (props["rel_ids"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                if (relToken !in relIdsRaw) return@mapNotNull null
+                val pt = (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) } ?: return@mapNotNull null
+                val stop = parseTransitStopFeature(props, pt) ?: return@mapNotNull null
+                stop.takeIf { route.relId in it.relIds }
+            }.distinctBy { it.osmId }
+            .sortedWith(
+                compareBy<TransitVectorStop> { it.routeSeqs[route.relId] ?: Int.MAX_VALUE }
+                    .thenBy { it.osmId.type.ordinal }
+                    .thenBy { it.osmId.id },
+            )
     return TransitVectorRouteDetails(
         segments = segments,
-        stops = orderStopsAlongSegments(stops, segments, route.from, route.to),
+        stops = stops,
         operatorName = resolvedOperator,
     )
 }

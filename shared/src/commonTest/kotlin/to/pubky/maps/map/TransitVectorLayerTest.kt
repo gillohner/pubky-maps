@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.maplibre.spatialk.geojson.Feature
+import org.maplibre.spatialk.geojson.Geometry
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
@@ -89,6 +90,7 @@ class TransitVectorLayerTest {
                     "rank" to JsonPrimitive(1),
                     "refs" to JsonPrimitive("S2,S7,IR36"),
                     "rel_ids" to JsonPrimitive("101, 202,bad"),
+                    "seqs" to JsonPrimitive("4, 12, 1"),
                 ),
             )
         val stop = parseTransitStopFeature(stationProps, pt)!!
@@ -96,6 +98,7 @@ class TransitVectorLayerTest {
         assertEquals("Zürich HB", stop.name)
         assertEquals(1, stop.rank)
         assertEquals(setOf(101L, 202L), stop.relIds)
+        assertEquals(mapOf(101L to 4, 202L to 12), stop.routeSeqs)
 
         val place = transitStopPlaceOf(stationProps, pt)!!
         assertEquals("https://www.openstreetmap.org/node/268080054", place.uri)
@@ -132,44 +135,126 @@ class TransitVectorLayerTest {
     }
 
     @Test
-    fun ordersAndDeduplicatesStopsAlongLineSegments() {
-        val s1 =
-            TransitVectorStop(OsmId(OsmType.Node, 1), "Central", "tram", TransitLegMode.Tram, GeoPoint(47.376, 8.544), 2, null, setOf(1L))
-        val s2 =
-            TransitVectorStop(
-                OsmId(OsmType.Node, 2),
-                "Bahnhofquai",
-                "tram",
-                TransitLegMode.Tram,
-                GeoPoint(47.377, 8.541),
-                2,
-                null,
-                setOf(1L),
+    fun ordersStopsByFileSequenceAcrossCutSegmentsRingsAndTwelveLineHub() {
+        fun stopFeature(
+            osmId: Long,
+            name: String,
+            lat: Double,
+            lon: Double,
+            relIds: String,
+            seqs: String,
+        ): Feature<Geometry, JsonObject?> =
+            Feature(
+                geometry = Point(Position(lon, lat)),
+                properties =
+                    JsonObject(
+                        mapOf(
+                            "osm_id" to JsonPrimitive(osmId),
+                            "osm_type" to JsonPrimitive(0),
+                            "name" to JsonPrimitive(name),
+                            "mode" to JsonPrimitive("bus"),
+                            "rank" to JsonPrimitive(3),
+                            "rel_ids" to JsonPrimitive(relIds),
+                            "seqs" to JsonPrimitive(seqs),
+                        ),
+                    ),
             )
-        val s3 =
-            TransitVectorStop(
-                OsmId(OsmType.Node, 3),
-                "Bahnhofstrasse/HB",
-                "tram",
-                TransitLegMode.Tram,
-                GeoPoint(47.3775, 8.539),
-                2,
-                null,
-                setOf(1L),
+
+        fun lineFeature(
+            relId: Long,
+            vararg pts: Pair<Double, Double>,
+        ): Feature<Geometry, JsonObject?> =
+            Feature(
+                geometry = LineString(pts.map { (lat, lon) -> Position(lon, lat) }),
+                properties =
+                    JsonObject(
+                        mapOf(
+                            "rel_id" to JsonPrimitive(relId),
+                            "mode" to JsonPrimitive("bus"),
+                            "ref" to JsonPrimitive("1"),
+                            "operator" to JsonPrimitive("VBL"),
+                        ),
+                    ),
             )
-        val s1Dup = s1.copy(rank = 3)
-        val segments =
+
+        // 1. Cut/disconnected tile segments in middle-first and reversed order: seqs restores exact route order
+        //    even across a shared duplicate stop from two adjacent tiles.
+        val cutRoute =
+            TappedTransitRoute(368227L, "bus", TransitLegMode.Bus, "1", listOf("1"), null, null, "Fildern", "Obernau", "VBL", emptyList())
+        val cutSegments =
             listOf(
-                listOf(GeoPoint(47.3755, 8.545), GeoPoint(47.3772, 8.5405)),
-                listOf(GeoPoint(47.3772, 8.5405), GeoPoint(47.378, 8.538)),
+                lineFeature(368227L, 47.046 to 8.303, 47.048 to 8.306), // middle piece first
+                lineFeature(368227L, 47.044 to 8.300, 47.046 to 8.303),
+                lineFeature(368227L, 47.052 to 8.314, 47.050 to 8.310), // reversed piece
             )
+        val cutStops =
+            listOf(
+                stopFeature(103L, "Paulusplatz", 47.044, 8.300, "368227", "4"),
+                stopFeature(101L, "Luzern Bahnhof", 47.050, 8.310, "368227", "0"),
+                stopFeature(102L, "Pilatusplatz", 47.047, 8.305, "368227", "2"),
+                stopFeature(102L, "Pilatusplatz", 47.047, 8.305, "368227", "2"),
+                stopFeature(104L, "Eichhof", 47.041, 8.295, "368227", "5"),
+            )
+        val cutDetails = computeTransitRouteDetails(cutRoute, cutSegments, cutStops)
+        assertEquals(
+            listOf("Luzern Bahnhof", "Pilatusplatz", "Paulusplatz", "Eichhof"),
+            cutDetails.stops.map { it.name },
+        )
 
-        val ordered = orderStopsAlongSegments(listOf(s3, s1, s1Dup, s2), segments, fromName = "Central", toName = "Bahnhofstrasse/HB")
-        assertEquals(listOf("Central", "Bahnhofquai", "Bahnhofstrasse/HB"), ordered.map { it.name })
+        // 2. Ring line (Circle): start/end share name and geometry loops back; seqs keeps full loop order.
+        val ringRoute =
+            TappedTransitRoute(
+                9001L,
+                "subway",
+                TransitLegMode.Subway,
+                "Circle",
+                listOf("Circle"),
+                "#FFD300",
+                null,
+                "Edgware Road",
+                "Edgware Road",
+                "TfL",
+                emptyList(),
+            )
+        val ringSegments =
+            listOf(
+                lineFeature(9001L, 51.520 to -0.168, 51.524 to -0.138, 51.515 to -0.072, 51.501 to -0.141, 51.520 to -0.168),
+            )
+        val ringStops =
+            listOf(
+                stopFeature(203L, "Victoria", 51.496, -0.144, "9001", "8"),
+                stopFeature(201L, "Paddington", 51.515, -0.175, "9001", "1"),
+                stopFeature(200L, "Edgware Road", 51.520, -0.168, "9001", "0"),
+                stopFeature(202L, "Liverpool Street", 51.518, -0.081, "9001", "4"),
+                stopFeature(204L, "High Street Kensington", 51.501, -0.193, "9001", "11"),
+            )
+        val ringDetails = computeTransitRouteDetails(ringRoute, ringSegments, ringStops)
+        assertEquals(
+            listOf("Edgware Road", "Paddington", "Liverpool Street", "Victoria", "High Street Kensington"),
+            ringDetails.stops.map { it.name },
+        )
 
-        // Matching reversed endpoints reverses the stop order along the geometry.
-        val reversed = orderStopsAlongSegments(listOf(s1, s2, s3), segments, fromName = "Bahnhofstrasse/HB", toName = "Central")
-        assertEquals(listOf("Bahnhofstrasse/HB", "Bahnhofquai", "Central"), reversed.map { it.name })
+        // 3. Busy hub serving 12 lines: opening the 12th line still includes the hub in its seqs position.
+        val line12 = TappedTransitRoute(12L, "bus", TransitLegMode.Bus, "12", listOf("12"), null, null, "Start", "End", "TfL", emptyList())
+        val busyHub =
+            stopFeature(
+                osmId = 301L,
+                name = "Victoria Station",
+                lat = 51.495,
+                lon = -0.144,
+                relIds = "1,2,3,4,5,6,7,8,9,10,11,12",
+                seqs = "4,9,2,7,1,3,8,6,5,10,11,3",
+            )
+        val firstStop = stopFeature(300L, "Pimlico", 51.489, -0.133, "12", "0")
+        val lastStop = stopFeature(302L, "Hyde Park Corner", 51.503, -0.153, "12", "7")
+        val hubDetails =
+            computeTransitRouteDetails(
+                line12,
+                listOf(lineFeature(12L, 51.489 to -0.133, 51.503 to -0.153)),
+                listOf(lastStop, busyHub, firstStop),
+            )
+        assertEquals(12, parseTransitStopFeature(busyHub.properties!!, GeoPoint(51.495, -0.144))!!.relIds.size)
+        assertEquals(listOf("Pimlico", "Victoria Station", "Hyde Park Corner"), hubDetails.stops.map { it.name })
     }
 
     @Test
@@ -342,6 +427,7 @@ class TransitVectorLayerTest {
                                 "mode" to JsonPrimitive("train"),
                                 "rank" to JsonPrimitive(1),
                                 "rel_ids" to JsonPrimitive("777"),
+                                "seqs" to JsonPrimitive("$j"),
                             ),
                         ),
                 )
