@@ -272,8 +272,15 @@ internal fun startJob(
  * Known limit: a backoff built up while the phone had a network but the homeserver could not be
  * reached stays when the network goes and comes back between two runs (only a run stopped by the
  * network going is followed by a fresh job), so with the app closed such a write goes out when that
- * backoff ends; opening the app sends it at once. A run whose process died is started again by its
- * guard as a fresh job, with no backoff kept.
+ * backoff ends (on Android 15 `TimeController` schedules that delay alarm with
+ * `AlarmManager.WINDOW_HEURISTIC` and 30 s coalescing, so initial reruns normally start ~20–50 s
+ * past `earliest`); opening the app sends it at once. A run whose process died is started again by
+ * its guard as a fresh job, with no backoff kept.
+ *
+ * Note for debugging and tests: running `dumpsys jobscheduler` between a rescheduled job's
+ * `earliest` time and its delay alarm triggers Android 15 `TimeController.evaluateStateLocked`,
+ * which satisfies `TIMING_DELAY` and stops tracking the job without notifying `JobSchedulerService`,
+ * leaving it `Ready: true` and unqueued indefinitely. Normal runs without `dumpsys` do not hit this.
  */
 class OutboxJobService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

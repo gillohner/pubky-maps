@@ -435,7 +435,8 @@ The emulator gets a DNS server that blocks every host run by Synonym (`*.pubky.a
   missing part: the list must name the homeserver);
 - keep a place Bookmarked in airplane mode waiting;
 - with the app closed, be started by Android for the outbox job, again after its process is killed
-  during a run.
+  during a run, and again after that run ends on its own (`jobFinished(reschedule=true)`) within
+  its backoff window without polling `dumpsys jobscheduler` past `earliest`.
 
 The run counts as ended by the kill whichever way JobScheduler noticed the dead process. On the API
 35 emulator, Android sometimes restarts the job service at once and otherwise leaves it to the run's
