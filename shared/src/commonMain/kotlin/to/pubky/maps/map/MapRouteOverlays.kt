@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.maplibre.compose.camera.CameraFit
 import org.maplibre.compose.camera.CameraMoveReason
@@ -245,6 +247,7 @@ internal class MapStyleRouteState(
     val visibleStops: Pair<List<RouteStop>, Int>,
     val markedStep: GeoPoint?,
     val transitVectorActive: Boolean = false,
+    val transitOverpassCollections: TransitOverpassCollections? = null,
     val transitReloadToken: Int = 0,
     val tappedTransitRoute: TappedTransitRoute? = null,
     val tappedTransitRouteDetails: TransitVectorRouteDetails? = null,
@@ -319,6 +322,15 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         DetailTiles(detail, server, overlayAnchor = poiBase?.overlayAnchor, reducedMotion = noMotion)
     }
     val routes = input.routes
+    val transitStopHandler: (TransitVectorStop) -> Boolean = { stop ->
+        val handler = routes.onSelectTransitStop
+        if (mapTapBlocked(input.transitGuiding, input.pickingArea) || handler == null) {
+            false
+        } else {
+            handler(stop)
+            true
+        }
+    }
     if (routes.transitVectorActive) {
         TransitVectorMapLayers(
             transitReloadToken = routes.transitReloadToken,
@@ -330,15 +342,20 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             selectedRoute = routes.tappedTransitRoute,
             routeDetails = routes.tappedTransitRouteDetails,
             focusedStop = routes.focusedTransitVectorStop,
-            onSelectStop = { stop ->
-                val handler = routes.onSelectTransitStop
-                if (mapTapBlocked(input.transitGuiding, input.pickingArea) || handler == null) {
-                    false
-                } else {
-                    handler(stop)
-                    true
-                }
-            },
+            onSelectStop = transitStopHandler,
+        )
+    } else if (routes.transitOverpassCollections != null) {
+        TransitOverpassMapLayers(
+            collections = routes.transitOverpassCollections,
+            overlayAnchor = poiBase?.overlayAnchor,
+            stopsAnchor = poiBase?.streetNames,
+            font = poiBase?.font,
+            dark = input.dark,
+            satellite = detailLayers.satelliteActive,
+            selectedRoute = routes.tappedTransitRoute,
+            routeDetails = routes.tappedTransitRouteDetails,
+            focusedStop = routes.focusedTransitVectorStop,
+            onSelectStop = transitStopHandler,
         )
     }
     // Over the base map's fills, roads, and bridges; under its labels after them, the route, and every pin.
@@ -393,7 +410,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             it,
             dark = input.dark,
             satellite = detailLayers.satelliteActive,
-            hideTransit = routes.transitVectorActive,
+            hideTransit = routes.transitVectorActive || routes.transitOverpassCollections != null,
         )
     }
     // Over the base map's points of interest, under the highlights; a Pubky place or a
@@ -1136,7 +1153,12 @@ internal fun MapRouteOverlaysAndScreen(
             moves = map.moves,
         )
 
-    val transitLineOn = map.transitVectorActive && MapDetail.Transit in map.layerChoice.shownDetails
+    val overpassTransitCollections =
+        map.detailLayers.transitOverpassCollections.value
+            ?.takeUnless { it.isEmpty }
+    val transitLineOn =
+        MapDetail.Transit in map.layerChoice.shownDetails &&
+            (map.transitVectorActive || overpassTransitCollections != null)
     val linkedPlaceOpen = session.linkOpening || session.linkedShownPlace != null
     val searchCardOpen = selected != null
     LaunchedEffect(
@@ -1171,6 +1193,7 @@ internal fun MapRouteOverlaysAndScreen(
         map.transitReloadToken,
         map.restState.value,
         ui.transitVectorDrawnState.value,
+        overpassTransitCollections,
     ) {
         val route = ui.tappedTransitRouteState.value
         if (route == null) {
@@ -1181,8 +1204,15 @@ internal fun MapRouteOverlaysAndScreen(
         if (route.relId != loadedRouteRelId) {
             ui.tappedTransitRouteDetailsState.value = null
         }
-        if (transitLineOn) {
+        if (map.transitVectorActive && MapDetail.Transit in map.layerChoice.shownDetails) {
             val details = map.mapState.loadTransitRouteDetails(route)
+            loadedRouteRelId = route.relId
+            ui.tappedTransitRouteDetailsState.value = details
+        } else if (overpassTransitCollections != null && MapDetail.Transit in map.layerChoice.shownDetails) {
+            val details =
+                withContext(Dispatchers.Default) {
+                    computeTransitOverpassRouteDetails(route, overpassTransitCollections)
+                }
             loadedRouteRelId = route.relId
             ui.tappedTransitRouteDetailsState.value = details
         }
@@ -1473,8 +1503,12 @@ private fun MapRouteScreen(
                                         val transitVectorOn =
                                             !liveSession.guiding &&
                                                 ui.onMapRoutePickState.value == null &&
-                                                liveMap.transitVectorActive &&
-                                                MapDetail.Transit in liveMap.layerChoice.shownDetails
+                                                MapDetail.Transit in liveMap.layerChoice.shownDetails &&
+                                                (
+                                                    liveMap.transitVectorActive ||
+                                                        liveMap.detailLayers.transitOverpassCollections.value
+                                                            ?.isEmpty == false
+                                                )
                                         liveMap.scope.launch {
                                             // A place at the tap opens; else street view's coverage opens street view there;
                                             // a tap on neither closes an open place sheet (outside route planning) or does nothing.
@@ -1677,6 +1711,9 @@ private fun rememberLayerStatusPresentation(
                 transitVectorActive = currentMap.transitVectorActive,
                 transitVectorDrawn = ui.transitVectorDrawnState.value,
                 transitVectorRemoteFailed = currentMap.transitVectorRemoteFailed,
+                customTransitServer = currentMap.detailLayers.customTransitServer,
+                transitCatalogPending = currentMap.detailLayers.transitCatalogPending,
+                transitOverpass = currentMap.detailLayers.transitOverpassState.value,
                 held = currentMap.layerHeld.value,
                 heldDetails = currentMap.heldDetailsPendingMove.value,
             )

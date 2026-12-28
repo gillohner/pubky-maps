@@ -168,6 +168,119 @@ internal class SqlOverpassCellStore(
             },
         )
 
+    fun transit(): OverpassCellCache<TransitOverpassCell> =
+        forLayer(
+            layer = "transit",
+            serializer = ListSerializer(CachedTransitCellDto.serializer()),
+            toDto = { cell ->
+                CachedTransitCellDto(
+                    x = cell.cell.x,
+                    y = cell.cell.y,
+                    routes =
+                        cell.routes.map { route ->
+                            CachedTransitRouteDto(
+                                relId = route.relId,
+                                mode = route.mode,
+                                ref = route.ref,
+                                colourHex = route.colourHex,
+                                name = route.name,
+                                from = route.from,
+                                to = route.to,
+                                operatorName = route.operatorName,
+                                wayIds = route.wayIds,
+                                nodeIds = route.nodeIds,
+                            )
+                        },
+                    ways =
+                        cell.ways.entries.map { (id, pts) ->
+                            val coords = ArrayList<Double>(pts.size * 2)
+                            for (pt in pts) {
+                                coords += pt.lat
+                                coords += pt.lon
+                            }
+                            CachedTransitWayDto(id = id, points = coords)
+                        },
+                    stops =
+                        cell.stops.map { stop ->
+                            CachedTransitStopDto(
+                                type = stop.osm.type.name,
+                                id = stop.osm.id,
+                                lat = stop.point.lat,
+                                lon = stop.point.lon,
+                                name = stop.name,
+                                mode = stop.mode,
+                                rank = stop.rank,
+                            )
+                        },
+                )
+            },
+            fromDto = { dto ->
+                if (dto.x !in -12_000..12_000 || dto.y !in -6_000..6_000) return@forLayer null
+                val ways =
+                    buildMap(dto.ways.size) {
+                        for (w in dto.ways) {
+                            if (w.id <= 0L || w.points.size < 4 || w.points.size % 2 != 0) continue
+                            val pts = ArrayList<to.pubky.maps.links.GeoPoint>(w.points.size / 2)
+                            var valid = true
+                            var i = 0
+                            while (i + 1 < w.points.size) {
+                                val pt = geoPointOrNull(w.points[i], w.points[i + 1])
+                                if (pt == null) {
+                                    valid = false
+                                    break
+                                }
+                                pts += pt
+                                i += 2
+                            }
+                            if (valid && pts.size >= 2) put(w.id, pts)
+                        }
+                    }
+                val routes =
+                    dto.routes.mapNotNull { r ->
+                        if (r.relId <= 0L) return@mapNotNull null
+                        val mode = normalizedTransitRouteMode(r.mode) ?: return@mapNotNull null
+                        val wids = r.wayIds.filter { it in ways }.distinct()
+                        if (wids.isEmpty()) return@mapNotNull null
+                        TransitOverpassRoute(
+                            relId = r.relId,
+                            mode = mode,
+                            ref = cleanTransitTag(r.ref, MAX_TRANSIT_REF_LEN),
+                            colourHex = normalizeOsmColourHex(r.colourHex),
+                            name = cleanTransitTag(r.name, MAX_TRANSIT_TAG_LEN),
+                            from = cleanTransitTag(r.from, MAX_TRANSIT_TAG_LEN),
+                            to = cleanTransitTag(r.to, MAX_TRANSIT_TAG_LEN),
+                            operatorName = cleanTransitTag(r.operatorName, MAX_TRANSIT_TAG_LEN),
+                            wayIds = wids,
+                            nodeIds = r.nodeIds.filter { it > 0L }.distinct(),
+                        )
+                    }
+                val stops =
+                    dto.stops.mapNotNull { s ->
+                        if (s.id <= 0L || s.rank !in 1..3) return@mapNotNull null
+                        val pt = geoPointOrNull(s.lat, s.lon) ?: return@mapNotNull null
+                        val type = OsmType.entries.firstOrNull { it.name == s.type } ?: return@mapNotNull null
+                        val mode = normalizedTransitRouteMode(s.mode) ?: return@mapNotNull null
+                        val cleanName = cleanTransitTag(s.name, MAX_TRANSIT_TAG_LEN) ?: return@mapNotNull null
+                        TransitOverpassStop(
+                            osm = OsmId(type, s.id),
+                            name = cleanName,
+                            point = pt,
+                            mode = mode,
+                            rank = s.rank,
+                        )
+                    }
+                if ((dto.routes.isNotEmpty() || dto.stops.isNotEmpty()) && routes.isEmpty() && stops.isEmpty()) {
+                    return@forLayer null
+                }
+                TransitOverpassCell(
+                    cell = GridCell(dto.x, dto.y),
+                    routes = routes,
+                    ways = ways,
+                    stops = stops,
+                )
+            },
+        )
+
     private fun <P, D> forLayer(
         layer: String,
         serializer: kotlinx.serialization.KSerializer<List<D>>,
@@ -264,4 +377,44 @@ private data class CachedMotorhomeDto(
     val name: String? = null,
     val kind: String,
     val facts: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+private data class CachedTransitCellDto(
+    val x: Int,
+    val y: Int,
+    val routes: List<CachedTransitRouteDto> = emptyList(),
+    val ways: List<CachedTransitWayDto> = emptyList(),
+    val stops: List<CachedTransitStopDto> = emptyList(),
+)
+
+@Serializable
+private data class CachedTransitRouteDto(
+    val relId: Long,
+    val mode: String,
+    val ref: String? = null,
+    val colourHex: String? = null,
+    val name: String? = null,
+    val from: String? = null,
+    val to: String? = null,
+    val operatorName: String? = null,
+    val wayIds: List<Long> = emptyList(),
+    val nodeIds: List<Long> = emptyList(),
+)
+
+@Serializable
+private data class CachedTransitWayDto(
+    val id: Long,
+    val points: List<Double>,
+)
+
+@Serializable
+private data class CachedTransitStopDto(
+    val type: String,
+    val id: Long,
+    val lat: Double,
+    val lon: Double,
+    val name: String,
+    val mode: String,
+    val rank: Int,
 )

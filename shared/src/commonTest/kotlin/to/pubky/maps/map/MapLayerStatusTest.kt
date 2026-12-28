@@ -58,6 +58,10 @@ import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.StreetPhotoTiles
 import to.pubky.maps.place.TrailConditionsLayer
 import to.pubky.maps.place.TrailWay
+import to.pubky.maps.place.TransitOverpassCell
+import to.pubky.maps.place.TransitOverpassLayer
+import to.pubky.maps.place.TransitOverpassRoute
+import to.pubky.maps.place.TransitOverpassStop
 import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.VeganLayer
 import to.pubky.maps.place.VeganPlace
@@ -65,6 +69,7 @@ import to.pubky.maps.place.VeganSource
 import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.place.WheelchairLayer
 import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.gridCellOf
 import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.status.ServiceHealth
@@ -136,7 +141,7 @@ class MapLayerStatusTest {
                 assertEquals(MapDetailStatus.Drawn, detailStatus(detail, drawnSignals), "${detail.name} drawn in $cityView")
 
                 val emptySignals = emptySignalsFor(detail, cityView)
-                if (detail !in setOf(MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking)) {
+                if (detail !in setOf(MapDetail.Cycling, MapDetail.Hiking)) {
                     assertIs<MapDetailStatus.Empty>(detailStatus(detail, emptySignals), "${detail.name} empty in $cityView")
                 }
 
@@ -1066,7 +1071,7 @@ class MapLayerStatusTest {
                 ),
             ),
         )
-        // Offline without a local or remote vector pack -> NeedsConnection ("Transit needs a connection").
+        // Offline without a local or remote vector pack or cached Overpass cell -> NeedsConnection.
         val offlineStatus =
             detailStatus(
                 MapDetail.Transit,
@@ -1074,6 +1079,95 @@ class MapLayerStatusTest {
             )!!
         assertEquals(MapDetailStatus.NeedsConnection, offlineStatus)
         assertEquals("Transit needs a connection", layerStatusMessage(MapDetail.Transit, offlineStatus))
+
+        // Overpass z14+ fallback outside published packs: TooFarOut < 14, Loading, Drawn (online & offline cached), Empty, Unreachable.
+        val tokyoView = GeoBox(west = 139.698, south = 35.656, east = 139.705, north = 35.661)
+        val tokyoPoint = GeoPoint(35.6581, 139.7017)
+        val tokyoCell =
+            TransitOverpassCell(
+                cell = gridCellOf(tokyoPoint.lat, tokyoPoint.lon),
+                routes = listOf(TransitOverpassRoute(101L, "train", ref = "JY", wayIds = listOf(501L))),
+                ways = mapOf(501L to listOf(tokyoPoint, GeoPoint(35.659, 139.702))),
+                stops = listOf(TransitOverpassStop(OsmId(OsmType.Node, 701L), "渋谷", tokyoPoint, "train", rank = 1)),
+            )
+        val overpassTooFar =
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(choice = base, zoom = 13.5, view = tokyoView, transitVectorActive = false),
+            )!!
+        assertEquals(MapDetailStatus.TooFarOut(TransitOverpassLayer.MIN_ZOOM), overpassTooFar)
+        assertEquals("Zoom in to see transit", layerStatusMessage(MapDetail.Transit, overpassTooFar))
+
+        // While region packs/catalog are loading initially, show Loading rather than Overpass fallback.
+        assertEquals(
+            MapDetailStatus.Loading,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 13.5,
+                    view = tokyoView,
+                    transitVectorActive = false,
+                    transitCatalogPending = true,
+                ),
+            ),
+        )
+
+        assertEquals(
+            MapDetailStatus.Drawn,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base.copy(usable = false),
+                    zoom = 14.5,
+                    view = tokyoView,
+                    transitVectorActive = false,
+                    transitOverpass = CellLayerState(places = listOf(tokyoCell), zoomedOut = false),
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Unreachable,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 14.5,
+                    view = tokyoView,
+                    transitVectorActive = false,
+                    transitOverpass = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Empty(),
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 14.5,
+                    view = tokyoView,
+                    transitVectorActive = false,
+                    transitOverpass = CellLayerState(places = emptyList(), zoomedOut = false),
+                ),
+            ),
+        )
+
+        // Custom Service.Transit raster URL keeps using Service.Transit tile states.
+        val openRailwayMap = ServerDefaults.lists[Service.Transit].first()
+        assertEquals(
+            MapDetailStatus.Drawn,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 12.0,
+                    view = tokyoView,
+                    customTransitServer = true,
+                    tileStates = mapOf(Service.Transit to TileLayerState.Shown(openRailwayMap)),
+                ),
+            ),
+        )
 
         // Stale remote failure flag never reports Unreachable offline over a local/empty pack.
         assertEquals(
@@ -1101,7 +1195,8 @@ class MapLayerStatusTest {
             MapDetail.Vegan -> VeganLayer.MIN_ZOOM
             MapDetail.Motorhomes -> MotorhomeLayer.MIN_ZOOM
             MapDetail.Foraging -> ForagingLayer.MIN_ZOOM
-            MapDetail.Bookmarks, MapDetail.Transit, MapDetail.Cycling, MapDetail.Hiking, MapDetail.Bitcoin -> 0.0
+            MapDetail.Transit -> TransitOverpassLayer.MIN_ZOOM
+            MapDetail.Bookmarks, MapDetail.Cycling, MapDetail.Hiking, MapDetail.Bitcoin -> 0.0
         }
 
     private fun loadingSignalsFor(
@@ -1194,6 +1289,19 @@ class MapLayerStatusTest {
                         ),
                     zoomedOut = false,
                 ),
+            transitOverpass =
+                CellLayerState(
+                    places =
+                        listOf(
+                            TransitOverpassCell(
+                                cell = gridCellOf(point.lat, point.lon),
+                                routes = listOf(TransitOverpassRoute(1L, "train", ref = "S1", wayIds = listOf(10L))),
+                                ways = mapOf(10L to listOf(point, GeoPoint(point.lat + 0.001, point.lon + 0.001))),
+                                stops = listOf(TransitOverpassStop(OsmId(OsmType.Node, 2L), "Station", point, "train", rank = 1)),
+                            ),
+                        ),
+                    zoomedOut = false,
+                ),
             foraging =
                 ForagingLayerState(
                     cells =
@@ -1247,6 +1355,7 @@ class MapLayerStatusTest {
             vegan = CellLayerState(places = emptyList(), zoomedOut = false),
             motorhomes = CellLayerState(places = emptyList(), zoomedOut = false),
             trailConditions = CellLayerState(places = emptyList(), zoomedOut = false),
+            transitOverpass = CellLayerState(places = emptyList(), zoomedOut = false),
             foraging = ForagingLayerState(cells = emptyList(), zoomedOut = false),
         )
     }
@@ -1268,6 +1377,7 @@ class MapLayerStatusTest {
             vegan = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
             motorhomes = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
             trailConditions = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
+            transitOverpass = CellLayerState(places = emptyList(), zoomedOut = false, unreachable = true),
             foraging = ForagingLayerState(cells = emptyList(), zoomedOut = false, unreachable = true),
             foragingUnreachable = true,
         )

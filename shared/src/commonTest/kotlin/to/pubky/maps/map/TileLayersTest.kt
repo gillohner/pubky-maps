@@ -578,5 +578,37 @@ class TileLayersTest {
                 transitVectorDrawn = true,
             )
         assertEquals(emptySet(), drawnOk.notDrawnDetails)
+
+        // With default Service.Transit outside published packs, Overpass replaces OpenRailwayMap without tile requests.
+        assertEquals(setOf(Service.Hiking), choice.tileServices(transitVectorActive = false, customTransitServer = false))
+        assertEquals(setOf(Service.Transit, Service.Hiking), choice.tileServices(transitVectorActive = false, customTransitServer = true))
+        val overpassUnreachable =
+            unreachableLayers(
+                choice = choice,
+                streetPhotosUnreachable = false,
+                tileStates = emptyMap(),
+                transitVectorActive = false,
+                customTransitServer = false,
+                transitOverpassUnreachable = true,
+            )
+        assertEquals(listOf("the transit layer"), overpassUnreachable)
+        val overpassWaiting =
+            choice.withNotDrawn(
+                mapOf(Service.Hiking to TileLayerState.Shown(ServerDefaults.lists[Service.Hiking].first())),
+                streetPhotosDrawn = false,
+                transitVectorActive = false,
+                customTransitServer = false,
+                transitOverpassDrawn = false,
+            )
+        assertEquals(setOf(MapDetail.Transit), overpassWaiting.notDrawnDetails)
+        val overpassDrawn =
+            choice.withNotDrawn(
+                mapOf(Service.Hiking to TileLayerState.Shown(ServerDefaults.lists[Service.Hiking].first())),
+                streetPhotosDrawn = false,
+                transitVectorActive = false,
+                customTransitServer = false,
+                transitOverpassDrawn = true,
+            )
+        assertEquals(emptySet(), overpassDrawn.notDrawnDetails)
     }
 }

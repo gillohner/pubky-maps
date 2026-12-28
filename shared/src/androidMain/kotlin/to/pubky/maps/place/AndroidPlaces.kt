@@ -200,6 +200,15 @@ fun androidPlaceServices(
             requestMutex = overpassMutex,
             onTryAgain = overpassFallback::clearErrorCooldowns,
         )
+    val transitOverpass =
+        TransitOverpassLayer(
+            OverpassTransit(client, fallback = overpassFallback),
+            main,
+            health,
+            diskCache = overpassCache.transit(),
+            requestMutex = overpassMutex,
+            onTryAgain = overpassFallback::clearErrorCooldowns,
+        )
     val foraging = ForagingLayer(HttpOpenMeteo(client), main, health, regionSource = HttpForagingRegionSource(client))
     val foragingForests =
         ForagingForestLayer(
@@ -341,6 +350,7 @@ fun androidPlaceServices(
         vegan = vegan,
         motorhomes = motorhomes,
         trailConditions = trailConditions,
+        transitOverpass = transitOverpass,
         foraging = foraging,
         foragingForests = foragingForests,
         foragingFinds = foragingFinds,
