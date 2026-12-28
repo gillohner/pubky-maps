@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -13,6 +14,7 @@ import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.METERS_PER_MILE
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
+import kotlin.math.round
 
 /** How the user travels: by car, by bike, on foot (Valhalla), or by public transport (MOTIS / Transitous). */
 enum class TravelMode(
@@ -24,21 +26,23 @@ enum class TravelMode(
     Transit("transit"),
 }
 
-/** One leg of a route (between two consecutive stops): how long it takes, how long it is, its slice of [Route.steps], and its end point index in [Route.points]. */
+/** One leg of a route (between two consecutive stops): how long it takes, how long it is, its slice of [Route.steps], its end point index in [Route.points], and whether it uses tolled roads. */
 data class RouteLeg(
     val seconds: Double,
     val meters: Double,
     val stepRange: IntRange = 0 until 0,
     val endPointIndex: Int = -1,
+    val hasToll: Boolean = false,
 )
 
-/** A route: its line from start to end, how long it takes and how long it is, its [steps] in order, and its [legs]. */
+/** A route: its line from start to end, how long it takes and how long it is, its [steps] in order, its [legs], and whether any part is tolled. */
 data class Route(
     val points: List<GeoPoint>,
     val seconds: Double,
     val meters: Double,
     val steps: List<RouteStep> = emptyList(),
     val legs: List<RouteLeg> = emptyList(),
+    val hasToll: Boolean = false,
 )
 
 /**
@@ -47,7 +51,8 @@ data class Route(
  * until the next step ([meters], 0 at the end) and how long that takes ([seconds]), where on the
  * route's line it is ([at], the map shows it there when the step is tapped; [shapeIndex], the index
  * of that point in [Route.points], where guidance takes it as the next step to do until the user is
- * past it), and what guidance says aloud for it ([spoken]; null when the server wrote nothing to say).
+ * past it), what guidance says aloud for it ([spoken]; null when the server wrote nothing to say),
+ * and whether this stretch uses a toll road ([toll]).
  */
 data class RouteStep(
     val instruction: String,
@@ -57,6 +62,7 @@ data class RouteStep(
     val shapeIndex: Int = 0,
     val seconds: Double = 0.0,
     val spoken: SpokenStep? = null,
+    val toll: Boolean = false,
 )
 
 /**
@@ -261,6 +267,7 @@ fun parseValhallaOptimizedRoute(
                     shapeIndex = offset + index,
                     seconds = maneuver.time,
                     spoken = maneuver.spoken(),
+                    toll = maneuver.toll,
                 )
         }
         val legSeconds =
@@ -269,17 +276,27 @@ fun parseValhallaOptimizedRoute(
         val legMeters =
             leg.summary?.length?.times(metersPerUnit)
                 ?: if (trip.legs.size == 1) trip.summary.length * metersPerUnit else leg.maneuvers.sumOf { it.length * metersPerUnit }
+        val legHasToll = (leg.summary?.hasToll == true) || leg.maneuvers.any { it.toll }
         legs +=
             RouteLeg(
                 seconds = legSeconds,
                 meters = legMeters,
                 stepRange = startStep until steps.size,
                 endPointIndex = points.lastIndex,
+                hasToll = legHasToll,
             )
     }
     require(points.size >= 2) { "A route needs two points" }
+    val hasToll = trip.summary.hasToll || legs.any { it.hasToll } || steps.any { it.toll }
     val route =
-        Route(points = points, seconds = trip.summary.time, meters = trip.summary.length * metersPerUnit, steps = steps, legs = legs)
+        Route(
+            points = points,
+            seconds = trip.summary.time,
+            meters = trip.summary.length * metersPerUnit,
+            steps = steps,
+            legs = legs,
+            hasToll = hasToll,
+        )
     val indices = trip.locations.mapNotNull { it.originalIndex }
     return OptimizedValhallaRoute(route, indices)
 }
@@ -300,11 +317,33 @@ fun noRouteReason(code: Int): NoRouteReason? =
         else -> NoRouteReason.NotConnected
     }
 
-/**
- * Decodes an encoded polyline with 6 decimals (Valhalla's `polyline6`): latitude then longitude, each
- * the difference to the point before. A truncated string ends at its last whole point.
- */
+/** Decodes an encoded polyline with 6 decimals (Valhalla's `polyline6`): latitude then longitude. */
 fun decodePolyline6(encoded: String): List<GeoPoint> = decodePolyline(encoded, precision = 6)
+
+/** Encodes [points] as a 6-decimal Valhalla `polyline6` string. */
+internal fun encodePolyline6(points: List<GeoPoint>): String {
+    val out = StringBuilder(points.size * 6)
+    var lastLat = 0L
+    var lastLon = 0L
+
+    fun writeSigned(value: Long) {
+        var v = if (value < 0) (value shl 1).inv() else value shl 1
+        while (v >= 0x20) {
+            out.append(((0x20 or (v and 0x1f).toInt()) + 63).toChar())
+            v = v shr 5
+        }
+        out.append((v.toInt() + 63).toChar())
+    }
+    for (point in points) {
+        val lat = round(point.lat * 1_000_000.0).toLong()
+        val lon = round(point.lon * 1_000_000.0).toLong()
+        writeSigned(lat - lastLat)
+        writeSigned(lon - lastLon)
+        lastLat = lat
+        lastLon = lon
+    }
+    return out.toString()
+}
 
 /**
  * Decodes an encoded polyline with [precision] decimals (6 for Valhalla and MOTIS 2, 5 or 7 on
@@ -386,7 +425,99 @@ fun valhallaMatrixBody(
     }.toString()
 }
 
+/** Maximum polyline points sent in one `/trace_attributes` request (server cap is 16,000). */
+internal const val MAX_TRACE_POINTS = 15_000
+
+/** Maximum path length in metres sent in one `/trace_attributes` request (server cap is 1,000 km). */
+internal const val MAX_TRACE_METERS = 800_000.0
+
+/** One road edge decoded from Valhalla `/trace_attributes`. */
+data class ValhallaTraceEdge(
+    val toll: Boolean,
+    val lengthKm: Double,
+    val beginShapeIndex: Int,
+    val endShapeIndex: Int,
+    val countryCode: String?,
+)
+
+/** Decoded edges from one Valhalla `/trace_attributes` response, with shape indices relative to its slice. */
+data class ValhallaTraceAttributes(
+    val edges: List<ValhallaTraceEdge>,
+)
+
+/** Valhalla's `/trace_attributes` request (`edge_walk`) for edge-level toll flags and country codes. */
+fun valhallaTraceAttributesBody(encodedPolyline: String): String =
+    buildJsonObject {
+        put("encoded_polyline", encodedPolyline)
+        put("costing", TravelMode.Car.costing)
+        put("shape_match", "edge_walk")
+        put("units", "kilometers")
+        putJsonObject("filters") {
+            put("action", "include")
+            putJsonArray("attributes") {
+                add("edge.toll")
+                add("edge.length")
+                add("edge.begin_shape_index")
+                add("edge.end_shape_index")
+                add("edge.end_node.admin_index")
+                add("node.admin_index")
+                add("admin.country_code")
+            }
+        }
+    }.toString()
+
+/** Reads Valhalla's `/trace_attributes` JSON response into [ValhallaTraceAttributes]. */
+fun parseValhallaTraceAttributes(json: String): ValhallaTraceAttributes {
+    val response = ValhallaJson.decodeFromString(ValhallaTraceResponse.serializer(), json)
+    val rawEdges = requireNotNull(response.edges) { "Missing edges in trace_attributes response" }
+    val kmPerUnit = if (response.units == "miles") METERS_PER_MILE / 1_000.0 else 1.0
+    val edges =
+        rawEdges.map { edge ->
+            val country =
+                edge.endNode
+                    ?.adminIndex
+                    ?.let { response.admins.getOrNull(it)?.countryCode }
+                    ?.trim()
+                    ?.uppercase()
+                    ?.takeIf { it.isNotEmpty() }
+            ValhallaTraceEdge(
+                toll = edge.toll,
+                lengthKm = edge.length.coerceAtLeast(0.0) * kmPerUnit,
+                beginShapeIndex = edge.beginShapeIndex.coerceAtLeast(0),
+                endShapeIndex = edge.endShapeIndex.coerceAtLeast(edge.beginShapeIndex.coerceAtLeast(0)),
+                countryCode = country,
+            )
+        }
+    return ValhallaTraceAttributes(edges)
+}
+
 private val ValhallaJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class ValhallaTraceResponse(
+    val units: String? = null,
+    val admins: List<ValhallaTraceAdmin> = emptyList(),
+    val edges: List<ValhallaTraceEdgeDto>? = null,
+)
+
+@Serializable
+private data class ValhallaTraceAdmin(
+    @SerialName("country_code") val countryCode: String? = null,
+)
+
+@Serializable
+private data class ValhallaTraceEdgeDto(
+    val toll: Boolean = false,
+    val length: Double = 0.0,
+    @SerialName("begin_shape_index") val beginShapeIndex: Int = 0,
+    @SerialName("end_shape_index") val endShapeIndex: Int = 0,
+    @SerialName("end_node") val endNode: ValhallaTraceNodeDto? = null,
+)
+
+@Serializable
+private data class ValhallaTraceNodeDto(
+    @SerialName("admin_index") val adminIndex: Int? = null,
+)
 
 @Serializable
 private data class ValhallaMatrixResponse(
@@ -437,6 +568,7 @@ private data class ValhallaManeuver(
     @SerialName("verbal_transition_alert_instruction") val verbalAlert: String? = null,
     @SerialName("verbal_pre_transition_instruction") val verbalBefore: String? = null,
     @SerialName("verbal_post_transition_instruction") val verbalAfter: String? = null,
+    val toll: Boolean = false,
 ) {
     fun spoken(): SpokenStep? {
         val spoken = SpokenStep(verbalAlert.sentence(), verbalBefore.sentence(), verbalAfter.sentence())
@@ -450,6 +582,7 @@ private data class ValhallaManeuver(
 private data class ValhallaSummary(
     val time: Double,
     val length: Double,
+    @SerialName("has_toll") val hasToll: Boolean = false,
 )
 
 @Serializable

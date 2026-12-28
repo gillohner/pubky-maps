@@ -375,6 +375,111 @@ class ValhallaTest {
         assertEquals(0.0, matrixAuto["use_ferry"]!!.jsonPrimitive.double, 0.001)
     }
 
+    @Test
+    fun routeParsesHasTollOnTripLegAndSteps() {
+        val leg0Shape = encode(GeoPoint(47.3779, 8.5403), GeoPoint(47.3748, 8.5435))
+        val leg1Shape = encode(GeoPoint(47.3748, 8.5435), GeoPoint(47.3702, 8.5486))
+        val json =
+            """{"trip":{"legs":[""" +
+                """{"shape":"$leg0Shape","summary":{"time":120.0,"length":0.8,"has_toll":false},"maneuvers":[""" +
+                """{"type":1,"instruction":"Drive south.","length":0.8,"time":120.0,"begin_shape_index":0}]},""" +
+                """{"shape":"$leg1Shape","summary":{"time":180.0,"length":1.2,"has_toll":true},"maneuvers":[""" +
+                """{"type":10,"instruction":"Take toll motorway.","length":1.2,"time":180.0,"begin_shape_index":0,"toll":true},""" +
+                """{"type":4,"instruction":"Arrive.","length":0.0,"time":0.0,"begin_shape_index":1}]}],""" +
+                """"summary":{"time":300.0,"length":2.0,"has_toll":true}}}"""
+        val route = parseValhallaRoute(json)
+        assertEquals(true, route.hasToll)
+        assertEquals(listOf(false, true), route.legs.map { it.hasToll })
+        assertEquals(listOf(false, true, false), route.steps.map { it.toll })
+
+        // Summary-only toll flag (such as an urban toll gantry node with untagged maneuvers) sets route.hasToll.
+        val gantryJson =
+            """{"trip":{"legs":[{"shape":"$leg0Shape","maneuvers":[""" +
+                """{"type":1,"instruction":"Drive north.","length":0.8,"time":60.0,"begin_shape_index":0}]}],""" +
+                """"summary":{"time":60.0,"length":0.8,"has_toll":true}}}"""
+        val gantryRoute = parseValhallaRoute(gantryJson)
+        assertEquals(true, gantryRoute.hasToll)
+        assertEquals(listOf(false), gantryRoute.steps.map { it.toll })
+
+        // Leg summary omitting/false has_toll still records leg.hasToll = true when a maneuver carries toll = true.
+        val legMixedJson =
+            """{"trip":{"legs":[{"shape":"$leg0Shape","summary":{"time":120.0,"length":0.8,"has_toll":false},"maneuvers":[""" +
+                """{"type":1,"instruction":"Take toll ramp.","length":0.8,"time":120.0,"begin_shape_index":0,"toll":true}]}],""" +
+                """"summary":{"time":120.0,"length":0.8,"has_toll":false}}}"""
+        val legMixedRoute = parseValhallaRoute(legMixedJson)
+        assertEquals(true, legMixedRoute.hasToll)
+        assertEquals(listOf(true), legMixedRoute.legs.map { it.hasToll })
+    }
+
+    @Test
+    fun traceAttributesBodyRequestsEdgeWalkKilometersAndRequiredFilters() {
+        val body = Json.parseToJsonElement(valhallaTraceAttributesBody("abc~def")).jsonObject
+        assertEquals("abc~def", body["encoded_polyline"]!!.jsonPrimitive.content)
+        assertEquals("auto", body["costing"]!!.jsonPrimitive.content)
+        assertEquals("edge_walk", body["shape_match"]!!.jsonPrimitive.content)
+        assertEquals("kilometers", body["units"]!!.jsonPrimitive.content)
+        val filters = body["filters"]!!.jsonObject
+        assertEquals("include", filters["action"]!!.jsonPrimitive.content)
+        val attributes = filters["attributes"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet()
+        assertEquals(
+            setOf(
+                "edge.toll",
+                "edge.length",
+                "edge.begin_shape_index",
+                "edge.end_shape_index",
+                "edge.end_node.admin_index",
+                "node.admin_index",
+                "admin.country_code",
+            ),
+            attributes,
+        )
+    }
+
+    @Test
+    fun parseValhallaTraceAttributesReadsCountriesTollLengthsAndUnits() {
+        val json =
+            """{"units":"kilometers","admins":[{"country_code":" de "},{"country_code":"CH"},{}],""" +
+                """"edges":[{"toll":true,"length":1.25,"begin_shape_index":0,"end_shape_index":3,"end_node":{"admin_index":0}},""" +
+                """{"toll":false,"length":0.8,"begin_shape_index":3,"end_shape_index":5,"end_node":{"admin_index":1}},""" +
+                """{"toll":true,"length":0.4,"begin_shape_index":5,"end_shape_index":6,"end_node":{"admin_index":99}}]}"""
+        val parsed = parseValhallaTraceAttributes(json)
+        assertEquals(
+            listOf(
+                ValhallaTraceEdge(toll = true, lengthKm = 1.25, beginShapeIndex = 0, endShapeIndex = 3, countryCode = "DE"),
+                ValhallaTraceEdge(toll = false, lengthKm = 0.8, beginShapeIndex = 3, endShapeIndex = 5, countryCode = "CH"),
+                ValhallaTraceEdge(toll = true, lengthKm = 0.4, beginShapeIndex = 5, endShapeIndex = 6, countryCode = null),
+            ),
+            parsed.edges,
+        )
+
+        val milesJson =
+            """{"units":"miles","admins":[{"country_code":"fr"}],""" +
+                """"edges":[{"toll":true,"length":2.0,"begin_shape_index":0,"end_shape_index":2,"end_node":{"admin_index":0}}]}"""
+        val milesParsed = parseValhallaTraceAttributes(milesJson)
+        assertEquals(2.0 * METERS_PER_MILE / 1_000.0, milesParsed.edges.single().lengthKm, 1e-6)
+
+        assertFailsWith<IllegalArgumentException> {
+            parseValhallaTraceAttributes("""{"units":"kilometers","admins":[]}""")
+        }
+    }
+
+    @Test
+    fun encodePolyline6RoundTripsWithDecodePolyline6() {
+        val points =
+            listOf(
+                GeoPoint(47.378186, 8.540583),
+                GeoPoint(47.370255, 8.548698),
+                GeoPoint(-34.603722, -58.381592),
+                GeoPoint(51.500729, -0.124625),
+            )
+        val decoded = decodePolyline6(encodePolyline6(points))
+        assertEquals(points.size, decoded.size)
+        for (i in points.indices) {
+            assertEquals(points[i].lat, decoded[i].lat, 1e-6)
+            assertEquals(points[i].lon, decoded[i].lon, 1e-6)
+        }
+    }
+
     private fun encode(vararg points: GeoPoint): String {
         val out = StringBuilder()
         var lastLat = 0L

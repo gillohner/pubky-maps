@@ -931,6 +931,13 @@ private fun RouteSummary(
                     Text(arrivalLine(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (directions.mode == TravelMode.Car) {
+                    routeTollLine(directions, route)?.let { toll ->
+                        Text(
+                            toll,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     routeVehicleSummary(directions.vehicle, currentDistanceUnit)?.let { summary ->
                         Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -1280,10 +1287,14 @@ private fun RouteStepRow(
         Spacer(Modifier.width(Space.lg))
         Column(Modifier.weight(1f)) {
             Text(step.instruction, style = MaterialTheme.typography.bodyLarge)
-            // Below 5 m the distance would read "0 m".
-            if (step.meters >= 5) {
+            stepDetailText(
+                step,
+                directions.mode,
+                currentDistanceUnit,
+                showToll = isStepTolled(directions, index, step),
+            )?.let { detail ->
                 Text(
-                    formatDistance(step.meters, currentDistanceUnit),
+                    detail,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

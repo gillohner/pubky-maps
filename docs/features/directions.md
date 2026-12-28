@@ -87,14 +87,45 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 | Full | Its top 8 dp under the route panel, or the end of a short list |
 
 - The sheet opens at its lowest stop, so the map shows the route.
-- For **Car** routes, **Route options** under the mode tabs applies an avoid switch at once and opens
-  **My vehicle** for sizes, weight and fuel. When **Settings → My vehicle** sets dimensions, weight or
-  avoid switches (stored on this phone only and sent to Valhalla in `costing_options.auto`), one line
-  under the arrival time names what was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft`
-  in feet units; `Avoids tolls and ferries` when only avoids are on), and whenever sizes or weight are
-  set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle or an
-  avoid switch re-routes an open car route at once, and if Valhalla refuses or fails a route within
-  those sizes, route planning never silently retries without them.
+- For **Car** routes:
+  - **Route options** under the mode tabs applies an avoid switch at once and opens **My vehicle**
+    for sizes, weight and fuel.
+  - When Valhalla marks a road with tolls (`has_toll`) or the active vehicle is over **3.5 t**,
+    Pubky Maps asks the same routing server's `/trace_attributes` (`edge_walk`) in the background
+    which country owns each edge (at least `0.5 km`, or the longest tolled stretch if none reaches
+    `0.5 km`), while showing the route and allowing **Start** at once and hiding the toll line
+    until `/trace_attributes` answers (split into sequential stretches under `15,000` points and
+    `800 km`, or only tolled stretches for vehicles up to `3.5 t`).
+  - Up to `3.5 t`:
+    - When every qualified tolled country is in the motorway-vignette list (`CH`, `CZ`, `SK`, `SI`,
+      `HU`), the sheet shows one muted **Motorway vignette needed** line (or **Motorway vignette
+      needed — could not avoid** when **Avoid tolls** is on) without tagging steps as **· Toll**.
+    - When every qualified tolled country is in `CH`, `CZ`, `SK`, `SI`, `HU`, `AT`, `RO`, `BG`, `MD`
+      (and includes at least one of `AT`, `RO`, `BG`, `MD`, where motorways use a vignette while
+      special tunnels, passes and bridges charge per crossing), the sheet shows **Vignette or toll
+      needed** (or **Vignette or toll needed — could not avoid**), again without tagging steps as
+      **· Toll**.
+    - When any tolled stretch lies outside those two lists (for instance France, Italy or Croatia), or
+      when `/trace_attributes` does not answer, the sheet shows **Includes tolls** (or **Tolls on
+      route — could not avoid**). Only steps with at least `0.5 km` or half of the step tolled
+      outside those two lists carry **· Toll** (when `/trace_attributes` failed, no step carries
+      **· Toll**).
+  - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
+    only and sent to Valhalla in `costing_options.auto`), one line under the arrival time names what
+    was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
+    `Avoids tolls and ferries` when only avoids are on), and whenever sizes or weight are set a
+    short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle or an
+    avoid switch re-routes an open car route at once, and if Valhalla refuses or fails a route within
+    those sizes, route planning never silently retries without them.
+  - Country-specific vehicle toll rules join on one muted line (joined with ` · ` when several
+    countries apply), while keeping any remaining tolled country outside those rules visible on the
+    same line (e.g. `Over 3.5 t: GO-Box or toll needed in Austria · Includes tolls` in `AT` + `IT`):
+    Switzerland **Over 3.5 t: Swiss heavy vehicle charge applies** (at least `0.5 km` on any road);
+    Austria **Over 3.5 t: GO-Box or toll needed in Austria** (when Austria has tolled stretches);
+    France **Tolls, class 2 in France** (`> 2.0 m` and `< 3.0 m`, `<= 3.5 t`) or **Tolls, class 3
+    in France** (`>= 3.0 m` or `> 3.5 t`, on French tolled stretches, Décret art. 25.2); Germany and
+    Belgium for **Van** `> 3.5 t` **Over 3.5 t van: German/Belgian truck toll may apply** (at least
+    `0.5 km` on any road; private motorhomes and cars are exempt).
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps
@@ -357,8 +388,9 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `routing/DirectionsController.kt`: directions, steps, start here.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`,
   `search/AlongRouteSearch.kt`: along-route fuel prices and **Cheapest** / grade sorting.
-- `routing/DirectionsViews.kt`, `routing/RouteOptions.kt`, `routing/RouteTexts.kt`: the route panel,
-  its Car options, the route sheet's header and steps, and their texts.
+- `routing/DirectionsViews.kt`, `routing/RouteOptions.kt`, `routing/RouteTexts.kt`,
+  `routing/RouteTolls.kt`: the route panel, its Car options, the route sheet's header, toll and
+  vehicle-weight/height notices, steps, and their texts.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.

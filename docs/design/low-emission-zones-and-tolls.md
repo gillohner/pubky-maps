@@ -1,6 +1,6 @@
 # Low emission zones and tolls by vehicle
 
-Status: Spike measured on 2026-12-27, research only — not built yet.
+Status: Slice A built (2026-12-27); Slices B–C remain design/research — not built yet.
 
 Today [Settings → My vehicle](../features/settings-and-servers.md) lets drivers pick Car, Motorhome or Van, enter height, width, length and weight, pick a fuel or EV plug, and toggle **Avoid tolls**, **Avoid ferries** and **Avoid motorways**. Car routes send `costing_options.auto` (`height`, `width`, `length`, `weight`, `use_tolls`, `use_ferry`, `use_highways`) to Valhalla, while Valhalla's own toll flags (`summary.has_toll`, `maneuvers[].toll`), heavy-vehicle (`> 3.5 t`) toll rules, urban congestion charges, and low emission zones (LEZs) are not surfaced anywhere on the route sheet or map.
 
@@ -93,8 +93,8 @@ Live `/route` tests across 20 European and non-European corridors (`2026-12-27`,
 2. **Height-dependent motorway classes (France, Italy, Spain, Portugal):**
    - **France (`Tarifs autoroutes APRR`, `2026-02.csv`, Etalab `lov2`, `21,506` OD pairs):** Measured on `ALLAINES → AMBERIEU` (`462.6 km`):
      - Class 1 (`height <= 2.0 m`, `weight <= 3.5 t`, Car): **`€58.20`**
-     - Class 2 (`2.0 m < height <= 3.0 m`, `weight <= 3.5 t`, most motorhomes/campervans): **`€89.10`** (`+53 %`)
-     - Class 3 (`height > 3.0 m` or `weight > 3.5 t`): **`€143.00`** (`+146 %`)
+     - Class 2 (`2.0 m < height < 3.0 m`, `weight <= 3.5 t`, most motorhomes/campervans): **`€89.10`** (`+53 %`)
+     - Class 3 (`height >= 3.0 m` or `weight > 3.5 t`, Décret art. 25.2): **`€143.00`** (`+146 %`)
    - **Data gap:** On `data.gouv.fr`, only `APRR` (`21,506` rows) publishes machine-readable toll tariffs; major French networks (Vinci/ASF/Cofiroute/Escota, SANEF/SAPN, ATMB/SFTRF) publish PDFs or web calculators only. Norway's `NVDB` (`vegobjekter/45`) returned `HTTP 400` without station-specific filters, and commercial multi-country toll price APIs require paid keys.
 
 ---
@@ -109,9 +109,9 @@ Live `/route` tests across 20 European and non-European corridors (`2026-12-27`,
 
 ## 4. Recommended build slices (future work)
 
-1. **Slice A — Surface Valhalla toll flags & vehicle-weight/height toll notices (no new files):**
-   - Decode `trip.summary.has_toll` and `maneuvers[].toll` in `Valhalla.kt`.
-   - Show a muted `"Includes tolls"` (or `"Tolls on route — could not avoid"` when `avoidTolls = true`) badge on the Car route sheet, plus concise country-aware notes when `VehicleProfile` triggers a rule (e.g. `weight > 3.5 t` entering Switzerland/Austria → `"Over 3.5 t: Swiss PSVA applies on all roads"` / `"GO-Box required on motorways"`; `height > 2.0 m` in France for Car, Van or Motorhome → `"France Class 2/3 tall-vehicle toll rates apply"`).
+1. **Slice A — Surface Valhalla toll flags & vehicle-weight/height toll notices (built; see [Directions](../features/directions.md)):**
+   - Decode `trip.summary.has_toll` and `maneuvers[].toll` in `Valhalla.kt`, and classify countries/tolled steps asynchronously via the same server's `/trace_attributes` (`edge_walk`).
+   - Show one muted toll line on the Car route sheet (`"Motorway vignette needed"` for `CH`/`CZ`/`SK`/`SI`/`HU`, `"Vignette or toll needed"` for `AT`/`RO`/`BG`/`MD` up to 3.5 t, `"Includes tolls"` / `"Tolls on route — could not avoid"` otherwise, combined with country-aware vehicle rules joined with `" · "` while keeping any uncovered tolled country visible: `CH` heavy vehicle charge > 3.5 t on all roads, `AT` GO-Box or toll needed in Austria > 3.5 t on tolled roads, `FR` Class 2 `< 3.0 m` / Class 3 `>= 3.0 m` or `> 3.5 t` on tolled roads, and `DE`/`BE` HGV tolls for `> 3.5 t` vans while exempting private motorhomes) and `"Toll"` only on steps with >= 0.5 km or >= 50 % tolled outside both lists.
 2. **Slice B — Offline LEZ & urban-toll polygon warnings (`~350–500 KiB` gzipped):**
    - Build a compact bundled asset (or scheduled feed configured in `config/ServerDefaults.kt`) from OSM `boundary=low_emission_zone` + `type=toll`, France `aires.geojson` (`odc-odbl`), and Netherlands `emissiezones.xml.gz` (`CC0 1.0`), omitting repealed zones verified against Germany UBA (`35` active, `23` repealed). Before shipping Slice B, verify ODbL share-alike and attribution handling for any external polygon merged alongside OSM polygons (or keep non-ODbL sources separated cleanly as with Overture) and confirm UBA's reuse terms.
    - Check `Route.points` locally on `Dispatchers.Default` against zone bounding boxes + point-in-polygon; show `"Crosses Berlin Umweltzone"` / `"Crosses London Congestion Charge"` on the route sheet with rules, active hours, and official URL.

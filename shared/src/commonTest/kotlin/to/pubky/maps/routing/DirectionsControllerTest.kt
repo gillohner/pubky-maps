@@ -1,18 +1,27 @@
 package to.pubky.maps.routing
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -1809,4 +1818,419 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             assertEquals(listOf(TravelMode.Car to shorter), seenOptimize)
         }
+
+    @Test
+    fun carRouteShowsImmediatelyThenPopulatesCountriesOffCallerThreadAndClearsOnNonCar() =
+        runTest {
+            val geneva = GeoPoint(46.2044, 6.1432)
+            val border = GeoPoint(46.1100, 6.0800)
+            val lyon = GeoPoint(45.7640, 4.8357)
+            val chFrRoute =
+                Route(
+                    points = listOf(geneva, border, lyon),
+                    seconds = 5_400.0,
+                    meters = 148_000.0,
+                    steps =
+                        listOf(
+                            RouteStep("Drive south.", Turn.Depart, 5_000.0, geneva, shapeIndex = 0, toll = false),
+                            RouteStep("Take A40.", Turn.Merge, 143_000.0, border, shapeIndex = 1, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, lyon, shapeIndex = 2, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            var currentVehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 2.9, weightTonnes = 4.2)
+            var workDispatches = 0
+            val offThreadWork =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        workDispatches += 1
+                        Dispatchers.Default.dispatch(context, block)
+                    }
+                }
+            var traceGate = CompletableDeferred<Unit>()
+            val traceServers = ArrayList<String>()
+            val routing =
+                object : Routing, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(chFrRoute, "https://valhalla-chosen.example")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String {
+                        traceServers += server
+                        traceGate.await()
+                        return """{"units":"kilometers","admins":[{"country_code":"CH"},{"country_code":"FR"}],""" +
+                            """"edges":[{"toll":false,"length":5.0,"begin_shape_index":0,""" +
+                            """"end_shape_index":1,"end_node":{"admin_index":0}},""" +
+                            """{"toll":true,"length":143.0,"begin_shape_index":1,""" +
+                            """"end_shape_index":2,"end_node":{"admin_index":1}}]}"""
+                    }
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { currentVehicle },
+                    work = offThreadWork,
+                )
+            c.start("osm:node/1", lyon, geneva)
+            runCurrent()
+
+            // Route and guidance are available immediately while trace_attributes is pending; toll line stays hidden.
+            val pending = c.directions.value!!
+            assertIs<RouteStatus.Found>(pending.status)
+            assertTrue(pending.tollsPending)
+            assertNull(routeTollLine(pending, chFrRoute))
+            c.startGuidance(geneva)
+            runCurrent()
+            assertTrue(c.directions.value?.guiding == true)
+            c.endGuidance()
+            runCurrent()
+
+            traceGate.complete(Unit)
+            awaitTollSettled(c)
+            val settled = c.directions.value!!
+            assertEquals(listOf("https://valhalla-chosen.example"), traceServers)
+            assertTrue(workDispatches > 0, "Expected trace slicing/parsing/aggregation on work dispatcher")
+            assertEquals(setOf("CH", "FR"), settled.routeCountries)
+            assertEquals(setOf("FR"), settled.tolledCountries)
+            assertEquals(setOf(1), settled.nonVignetteTollSteps)
+
+            // Switching to Bike clears vehicle toll rules and never calls trace_attributes.
+            val tracesBeforeBike = traceServers.size
+            c.selectMode(TravelMode.Bike)
+            advanceUntilIdle()
+            assertEquals(tracesBeforeBike, traceServers.size)
+            assertEquals(false, c.directions.value?.tollsPending)
+            assertEquals(emptySet(), c.directions.value?.routeCountries)
+            assertEquals(emptySet(), c.directions.value?.tolledCountries)
+            assertNull(c.directions.value?.nonVignetteTollSteps)
+
+            // Switching back to Car and changing VehicleKind re-traces cleanly.
+            currentVehicle = currentVehicle.copy(kind = VehicleKind.Van)
+            c.selectMode(TravelMode.Car)
+            awaitTollSettled(c)
+            assertEquals(
+                VehicleKind.Van,
+                c.directions.value
+                    ?.vehicle
+                    ?.kind,
+            )
+            assertEquals(setOf("CH", "FR"), c.directions.value?.routeCountries)
+
+            // onVehicleChanged while Car is active re-routes and refreshes vehicle/countries.
+            currentVehicle = currentVehicle.copy(kind = VehicleKind.Motorhome)
+            c.onVehicleChanged(currentVehicle)
+            awaitTollSettled(c)
+            assertEquals(
+                VehicleKind.Motorhome,
+                c.directions.value
+                    ?.vehicle
+                    ?.kind,
+            )
+            assertEquals(setOf("CH", "FR"), c.directions.value?.routeCountries)
+        }
+
+    @Test
+    fun plainCarHandlesVignettesMixedCountriesFallback443ChunkedTraceAndStaleRouteDrop() =
+        runTest {
+            val geneva = GeoPoint(46.2044, 6.1432)
+            val chMotorway = GeoPoint(46.1700, 6.1000)
+            val frA40 = GeoPoint(46.0800, 5.9500)
+            val lyon = GeoPoint(45.7640, 4.8357)
+            val chFrMotorway =
+                Route(
+                    points = listOf(geneva, chMotorway, frA40, lyon),
+                    seconds = 5_400.0,
+                    meters = 157_800.0,
+                    steps =
+                        listOf(
+                            RouteStep("Drive in Geneva.", Turn.Depart, 3_000.0, geneva, shapeIndex = 0, toll = false),
+                            RouteStep("Take A1a.", Turn.Merge, 6_000.0, chMotorway, shapeIndex = 1, toll = true),
+                            RouteStep("Take A40.", Turn.Straight, 148_800.0, frA40, shapeIndex = 2, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, lyon, shapeIndex = 3, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            val zurich = GeoPoint(47.3769, 8.5417)
+            val bern = GeoPoint(46.9480, 7.4474)
+            val chOnly =
+                Route(
+                    points = listOf(zurich, GeoPoint(47.25, 8.0), bern),
+                    seconds = 4_800.0,
+                    meters = 124_800.0,
+                    steps =
+                        listOf(
+                            RouteStep("Drive.", Turn.Depart, 8_600.0, zurich, shapeIndex = 0, toll = false),
+                            RouteStep("Take A1.", Turn.Merge, 116_200.0, GeoPoint(47.25, 8.0), shapeIndex = 1, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, bern, shapeIndex = 2, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            val budapest = GeoPoint(47.4979, 19.0402)
+            val arad = GeoPoint(46.1866, 21.3123)
+            val aradRoute =
+                Route(
+                    points = listOf(budapest, GeoPoint(46.8, 20.1), arad),
+                    seconds = 9_600.0,
+                    meters = 260_000.0,
+                    steps =
+                        listOf(
+                            RouteStep("Take M5.", Turn.Merge, 180_000.0, budapest, shapeIndex = 0, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, arad, shapeIndex = 2, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            val longPts = List(16_500) { i -> GeoPoint(47.0 + i * 0.00001, 8.0) }
+            val longRoute =
+                Route(
+                    points = longPts,
+                    seconds = 3_600.0,
+                    meters = 20_000.0,
+                    steps =
+                        listOf(
+                            RouteStep("Take toll motorway.", Turn.Depart, 20_000.0, longPts[0], shapeIndex = 0, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, longPts.last(), shapeIndex = longPts.lastIndex, toll = false),
+                        ),
+                    hasToll = true,
+                )
+
+            val dispatcher = kotlin.coroutines.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+            var answerRoute = chOnly
+            val staleGate = CompletableDeferred<Unit>()
+            var routeSeq = 0
+            var activeTraces = 0
+            var maxConcurrentTraces = 0
+            var longSliceCalls = 0
+            val routing =
+                object : Routing, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(answerRoute, "s-${++routeSeq}")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String? {
+                        activeTraces += 1
+                        maxConcurrentTraces = maxOf(maxConcurrentTraces, activeTraces)
+                        return try {
+                            when (answerRoute) {
+                                chOnly -> {
+                                    """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                                        """"edges":[{"toll":false,"length":8.6,"begin_shape_index":0,""" +
+                                        """"end_shape_index":1,"end_node":{"admin_index":0}},""" +
+                                        """{"toll":true,"length":116.2,"begin_shape_index":1,""" +
+                                        """"end_shape_index":2,"end_node":{"admin_index":0}}]}"""
+                                }
+
+                                chFrMotorway -> {
+                                    if (server == "s-stale") staleGate.await()
+                                    """{"units":"kilometers","admins":[{"country_code":"CH"},{"country_code":"FR"}],""" +
+                                        """"edges":[{"toll":false,"length":3.0,"begin_shape_index":0,""" +
+                                        """"end_shape_index":1,"end_node":{"admin_index":0}},""" +
+                                        """{"toll":true,"length":6.0,"begin_shape_index":1,""" +
+                                        """"end_shape_index":2,"end_node":{"admin_index":0}},""" +
+                                        """{"toll":true,"length":148.8,"begin_shape_index":2,""" +
+                                        """"end_shape_index":3,"end_node":{"admin_index":1}}]}"""
+                                }
+
+                                aradRoute -> {
+                                    null
+                                }
+
+                                else -> {
+                                    longSliceCalls += 1
+                                    val end = decodePolyline6(encodedPolyline).lastIndex
+                                    """{"units":"kilometers","admins":[{"country_code":"DE"}],""" +
+                                        """"edges":[{"toll":true,"length":10.0,"begin_shape_index":0,""" +
+                                        """"end_shape_index":$end,"end_node":{"admin_index":0}}]}"""
+                                }
+                            }
+                        } finally {
+                            activeTraces -= 1
+                        }
+                    }
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { VehicleProfile.Default },
+                    work = dispatcher,
+                )
+
+            // 1. CH only -> vignette, no step marked Toll.
+            c.start("osm:node/1", bern, zurich)
+            advanceUntilIdle()
+            val dirCh = c.directions.value!!
+            assertEquals(setOf("CH"), dirCh.tolledCountries)
+            assertEquals(emptySet(), dirCh.nonVignetteTollSteps)
+            assertEquals("Motorway vignette needed", routeTollLine(dirCh, chOnly))
+
+            // 2. CH + FR -> "Includes tolls", only FR step marked Toll.
+            answerRoute = chFrMotorway
+            c.start("osm:node/2", lyon, geneva)
+            advanceUntilIdle()
+            val dirMixed = c.directions.value!!
+            assertEquals(setOf("CH", "FR"), dirMixed.tolledCountries)
+            assertEquals(setOf(2), dirMixed.nonVignetteTollSteps)
+            assertEquals("Includes tolls", routeTollLine(dirMixed, chFrMotorway))
+
+            // 3. Error / 443 fallback (Budapest-Arad) -> plain "Includes tolls" with no step "Toll" tag.
+            answerRoute = aradRoute
+            c.start("osm:node/3", arad, budapest)
+            advanceUntilIdle()
+            val dirArad = c.directions.value!!
+            assertEquals(false, dirArad.tollsPending)
+            assertEquals(emptySet(), dirArad.tolledCountries)
+            assertNull(dirArad.nonVignetteTollSteps)
+            assertEquals("Includes tolls", routeTollLine(dirArad, aradRoute))
+            assertEquals(false, isStepTolled(dirArad, 0, aradRoute.steps[0]))
+
+            // 4. Stale trace result for an earlier route must never overwrite a newer route.
+            answerRoute = chFrMotorway
+            val staleRouting =
+                object : Routing, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(answerRoute, if (answerRoute === chFrMotorway) "s-stale" else "s-fresh")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String {
+                        if (server == "s-stale") {
+                            staleGate.await()
+                            return """{"units":"kilometers","admins":[{"country_code":"FR"}],""" +
+                                """"edges":[{"toll":true,"length":50.0,"begin_shape_index":0,""" +
+                                """"end_shape_index":1,"end_node":{"admin_index":0}}]}"""
+                        }
+                        return """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                            """"edges":[{"toll":true,"length":116.2,"begin_shape_index":0,""" +
+                            """"end_shape_index":1,"end_node":{"admin_index":0}}]}"""
+                    }
+                }
+            val staleController =
+                DirectionsController(
+                    staleRouting,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { VehicleProfile.Default },
+                    work = dispatcher,
+                )
+            staleController.start("osm:node/2", lyon, geneva)
+            runCurrent()
+            answerRoute = chOnly
+            staleController.start("osm:node/1", bern, zurich)
+            runCurrent()
+            staleGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(setOf("CH"), staleController.directions.value?.tolledCountries)
+
+            // 5. > 16,000 pts splits sequentially across 2 chunks.
+            answerRoute = longRoute
+            c.start("osm:node/4", longPts.last(), longPts.first())
+            advanceUntilIdle()
+            assertEquals(2, longSliceCalls)
+            assertEquals(1, maxConcurrentTraces)
+            assertEquals(setOf("DE"), c.directions.value?.tolledCountries)
+            assertEquals(setOf(0), c.directions.value?.nonVignetteTollSteps)
+        }
+
+    @Test
+    fun stopChangeRerouteIsNotCancelledByOnRouteFixWhileTraceSuspendsAndOptimizePopulatesCountries() =
+        runTest {
+            val lookupGate = CompletableDeferred<Unit>()
+            val s1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "A")
+            val s2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "B")
+            val s3 = RouteStop("osm:node/12", GeoPoint(47.3715, 8.5470), "C")
+            val chRoute =
+                Route(
+                    points = listOf(here, GeoPoint(47.374, 8.544), kunsthaus),
+                    seconds = 300.0,
+                    meters = 1_500.0,
+                    hasToll = true,
+                )
+            val dispatcher = kotlin.coroutines.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+            var lookupCount = 0
+            val routing =
+                object : Routing, OptimizedRouting, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(chRoute, "s")
+
+                    override suspend fun optimizeRoute(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): OptimizedRouteAnswer = OptimizedRouteAnswer.Found(chRoute, listOf(0, 2, 1), "s")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String {
+                        lookupCount += 1
+                        if (lookupCount >= 3) lookupGate.await()
+                        return """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                            """"edges":[{"toll":true,"length":1.5,"begin_shape_index":0,""" +
+                            """"end_shape_index":2,"end_node":{"admin_index":0}}]}"""
+                    }
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { VehicleProfile(kind = VehicleKind.Motorhome, weightTonnes = 4.2) },
+                    work = dispatcher,
+                )
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(s1, s2, s3))
+            advanceUntilIdle()
+            c.optimizeStops()
+            advanceUntilIdle()
+            assertEquals(setOf("CH"), c.directions.value?.routeCountries)
+            assertEquals(setOf("CH"), c.directions.value?.tolledCountries)
+
+            // Start guidance and insert a stop; an on-route GPS fix arriving while trace_attributes suspends must not cancel it.
+            c.startGuidance(here)
+            runCurrent()
+            c.addNextStop(RouteStop("osm:node/13", GeoPoint(47.3735, 8.5430), "D"))
+            runCurrent()
+            c.guide(GeoPoint(47.374, 8.544))
+            runCurrent()
+            lookupGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                "D",
+                c.directions.value
+                    ?.stops
+                    ?.firstOrNull()
+                    ?.name,
+            )
+            assertEquals(setOf("CH"), c.directions.value?.routeCountries)
+        }
+
+    private suspend fun TestScope.awaitTollSettled(controller: DirectionsController) {
+        advanceUntilIdle()
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) {
+                while (controller.directions.value?.tollsPending != false) {
+                    delay(5)
+                    advanceUntilIdle()
+                }
+            }
+        }
+        advanceUntilIdle()
+    }
 }

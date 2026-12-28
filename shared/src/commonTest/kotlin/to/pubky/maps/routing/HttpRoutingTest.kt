@@ -439,4 +439,80 @@ class HttpRoutingTest {
             assertEquals(1, optBodies.size)
             assertTrue("\"height\":3.2" in optBodies.single())
         }
+
+    @Test
+    fun traceAttributesUsesSingleServerRespectsSpacingAndReturnsNullOnErrorsWithoutPoisoningFallback() =
+        runTest {
+            val traceHosts = ArrayList<String>()
+            val tracePaths = ArrayList<String>()
+            val traceTimes = ArrayList<Long>()
+            val traceBodies = ArrayList<String>()
+            var traceMode = "ok"
+            val engine =
+                MockEngine { request ->
+                    traceHosts += request.url.host
+                    tracePaths += request.url.encodedPath
+                    traceTimes += currentTime
+                    traceBodies += (request.body as TextContent).text
+                    if (request.url.encodedPath.endsWith("/route")) {
+                        respond(Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json"), HttpStatusCode.OK, json)
+                    } else {
+                        when (traceMode) {
+                            "ok" -> {
+                                respond(
+                                    """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                                        """"edges":[{"toll":true,"length":1.0,"begin_shape_index":0,""" +
+                                        """"end_shape_index":1,"end_node":{"admin_index":0}}]}""",
+                                    HttpStatusCode.OK,
+                                    json,
+                                )
+                            }
+
+                            "443" -> {
+                                respond(
+                                    """{"error_code":443,"error":"Cannot find edges within edge_walk tolerances","status_code":400}""",
+                                    HttpStatusCode.BadRequest,
+                                    json,
+                                )
+                            }
+
+                            "500" -> {
+                                respondError(HttpStatusCode.InternalServerError)
+                            }
+
+                            else -> {
+                                throw kotlinx.io.IOException("network down")
+                            }
+                        }
+                    }
+                }
+            val client = HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }
+            val routing = HttpRouting(client, { listOf("https://b.test", "https://a.test") }, timeSource = testScheduler.timeSource)
+
+            val routeAnswer = assertIs<RouteAnswer.Found>(routing.route(listOf(from, to), TravelMode.Car))
+            assertEquals("https://b.test", routeAnswer.server)
+
+            // Same-server trace respects 1s pacing and posts edge_walk request.
+            val okJson = routing.traceAttributes("https://b.test", "encoded~1")
+            assertTrue(okJson != null && "\"country_code\":\"CH\"" in okJson)
+            assertEquals(1_000L, traceTimes.last())
+            val reqJson = Json.parseToJsonElement(traceBodies.last()).jsonObject
+            assertEquals("edge_walk", reqJson["shape_match"]!!.jsonPrimitive.content)
+
+            // Errors (443, 500, network failure) return null, never fail over to another server, and never cool down b.test.
+            for (mode in listOf("443", "500", "io")) {
+                traceMode = mode
+                assertNull(routing.traceAttributes("https://b.test", "encoded~err"))
+            }
+            assertEquals(listOf("b.test", "b.test", "b.test", "b.test", "b.test"), traceHosts)
+            assertEquals(
+                listOf("/route", "/trace_attributes", "/trace_attributes", "/trace_attributes", "/trace_attributes"),
+                tracePaths,
+            )
+            assertEquals(listOf(0L, 1_000L, 2_000L, 3_000L, 4_000L), traceTimes)
+
+            // Subsequent route still uses https://b.test first rather than skipping it on fallback cooldown.
+            val nextRoute = assertIs<RouteAnswer.Found>(routing.route(listOf(from, to), TravelMode.Car))
+            assertEquals("https://b.test", nextRoute.server)
+        }
 }
