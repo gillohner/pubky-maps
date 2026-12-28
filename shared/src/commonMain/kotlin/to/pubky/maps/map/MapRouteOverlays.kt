@@ -1361,6 +1361,7 @@ private fun MapRouteScreen(
         missing = context.health.missing,
         onTryAgain = context.health.onTryAgain,
         retrying = context.health.retrying,
+        busyServices = context.health.busy,
         pinakesFallback = map.layerState?.fallback,
         foragingCell = foraging.selectedForaging,
         foragingForest = foraging.selectedForest,

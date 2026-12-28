@@ -81,9 +81,17 @@ a collection. They come from Pinakes, from zoom 12, clustered.
   (`referenced=true`).
 - Where an area holds more than the map takes, the most active are kept.
 - The layer asks Pinakes for the referenced places of the view grown by half and widened to a
-  1/16° grid, at most 1,000 places (two pages of 500; fewer from a Pinakes with smaller pages, see
+  1/16° grid (keeping up to 16 recently fetched areas for 5 minutes so panning back asks nothing
+  again), at most 1,000 places (two pages of 500; fewer from a Pinakes with smaller pages, see
   [Settings](settings-and-servers.md)). MapLibre clusters them.
-- When no Pinakes server answers, the map's notice says "Can't reach Pubky places". When signed in,
+- A single Pinakes refusal waits (`Retry-After` on HTTP 429, or 2 s on another error) and asks once
+  more automatically while keeping places already on the map; only when the second try fails too
+  does the map's notice say "Can't reach Pubky places" (and `Pubky places` become unreachable when no
+  fallback shows). Offline or in Offline mode, it asks nothing, cancels pending retries and raises
+  no notice. Once reachable again, an automatic retry (`Retry-After`, or 5 s, 15 s, 30 s, 60 s
+  while online with the map open) updates the map and clears the notice by itself without moving
+  the map.
+- When no Pinakes server answers after the retry, the map's notice says "Can't reach Pubky places". When signed in,
   the layer asks the homeservers of people you follow directly (bounded, for `geo:` pins and places
   whose coordinates are in the place cache), and also shows places of
   [downloaded areas](offline.md#pubky-places-of-an-area); the missing-services list says which
@@ -630,8 +638,9 @@ the update chip ends with **Install** and an unreachable layer chip with **Try a
   server answering (the part waits until every one of those lists has answered, then leaves or
   stays with "Still no answer"). While they are asked the button says
   "Trying again…" (30 s at most). A part that answers leaves the list, and once none is left the
-  sheet closes; a part still missing after its answer leaves the line "Still no answer" under the
-  button.
+  sheet closes; tapping **Try again** while Pinakes is waiting on `429 Retry-After` leaves the
+  cooldown untouched and shows "Busy, trying again shortly", while a part still missing after its
+  answer leaves the line "Still no answer" under the button.
 - A part that nothing on screen needs any more is taken back: closing the place whose street-level
   photos failed, or turning the photo layer off, takes "Can't reach street-level photos" away, and
   Try again takes back a part none of whose owners has anything to ask. Each owner takes back only

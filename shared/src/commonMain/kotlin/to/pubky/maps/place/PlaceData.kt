@@ -8,6 +8,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.contentType
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -30,6 +31,8 @@ import to.pubky.maps.search.postSearchText
 import to.pubky.maps.search.readSearchTextOrThrow
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * What the place page and the map's Pubky places layer read: Pinakes (cards, places in an area) and
@@ -92,6 +95,12 @@ interface PlaceData {
         ids: List<String>,
         viewer: String?,
     ): SourceAnswer<List<PlacePerson>>
+
+    /**
+     * Earliest time Pinakes accepts a request again when every server on its list is currently
+     * rate-limited (`429 Retry-After`) or cooling down; null when a server may be tried now.
+     */
+    suspend fun pinakesRetryAt(): Instant? = null
 }
 
 /** The most links one Pinakes lookup (`POST /v1/resources/lookup`) takes. */
@@ -190,21 +199,26 @@ class HttpPlaceData(
      * server that has not said, which is asked.
      */
     private val pinakesResolves: (server: String) -> Set<String>? = { null },
+    private val clock: Clock = Clock.System,
+    private val hasNetwork: () -> Boolean = { true },
+    private val decodeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : PlaceData {
-    private val pinakes = ServerFallback()
+    private val pinakes = ServerFallback(clock = clock, hasNetwork = hasNetwork)
 
     /**
      * Pinakes' reads on demand have their own, lower rate limit: a server that refuses more of them
      * for a while still answers card reads and searches.
      */
-    private val previews = ServerFallback()
-    private val nexus = ServerFallback()
+    private val previews = ServerFallback(clock = clock, hasNetwork = hasNetwork)
+    private val nexus = ServerFallback(clock = clock, hasNetwork = hasNetwork)
+
+    override suspend fun pinakesRetryAt(): Instant? = pinakes.nextAttemptAt(pinakesServers())
 
     override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> =
         pinakes.first(pinakesServers()) { server ->
             uris.distinct().firstNotNullOfOrNull { uri ->
                 val url = url(server, "v1", "resources", "by-uri") { append("uri", uri) }
-                getOrNull(url)?.let { json -> withContext(Dispatchers.Default) { parseKnownCard(json) } }
+                getOrNull(url)?.let { json -> withContext(decodeDispatcher) { parseKnownCard(json) } }
             }
         }
 
@@ -216,7 +230,7 @@ class HttpPlaceData(
             uris.distinct().take(LOOKUP_BATCH).chunked(batch).flatMap { links ->
                 val body = JsonObject(mapOf("uris" to JsonArray(links.map(::JsonPrimitive))))
                 val json = post(url(server, "v1", "resources", "lookup"), body.toString())
-                withContext(Dispatchers.Default) { parsePinakesCards(json) }
+                withContext(decodeDispatcher) { parsePinakesCards(json) }
             }
         }
 
@@ -256,7 +270,7 @@ class HttpPlaceData(
                     null
                 } else {
                     val json = response.readSearchTextOrThrow(ResponseLimits.SEARCH_AND_PLACE_BYTES)
-                    withContext(Dispatchers.Default) { parseResolvedCard(json) }
+                    withContext(decodeDispatcher) { parseResolvedCard(json) }
                 }
             }
         }
@@ -277,7 +291,7 @@ class HttpPlaceData(
                     if (cursor != null) append("cursor", cursor)
                 }
             val json = getOrNull(url) ?: throw SearchHttpException(HttpStatusCode.NotFound.value, null)
-            withContext(Dispatchers.Default) { parseMapPlaces(json) }
+            withContext(decodeDispatcher) { parseMapPlaces(json) }
         }
 
     override suspend fun views(

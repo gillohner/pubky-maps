@@ -564,6 +564,12 @@ fun AppNavigation(
             ?.retrying
             ?.collectAsStateWithLifecycle()
             ?.value ?: emptySet()
+    val busy =
+        account
+            ?.health
+            ?.busy
+            ?.collectAsStateWithLifecycle()
+            ?.value ?: emptySet()
     if (account != null) {
         // Pubky Ring sent the user back: show the sign-in, also when the app was started by that.
         LaunchedEffect(account) {
@@ -776,11 +782,12 @@ fun AppNavigation(
                     )
                 }
             val missingServices =
-                remember(missing, retrying, account) {
+                remember(missing, retrying, busy, account) {
                     MapMissingServices(
                         missing = missing,
                         onTryAgain = { account?.health?.tryAgain() },
                         retrying = retrying,
+                        busy = busy,
                     )
                 }
             val pinakesState = rememberUpdatedState(settings.servers[Service.Pinakes].map { it.url })
