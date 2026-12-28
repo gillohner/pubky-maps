@@ -2,8 +2,11 @@ package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.DpOffset
@@ -11,12 +14,20 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -42,6 +53,8 @@ import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.write.SavedEntry
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** The id of the layers of [CategoryPins] start with it (one per source of points of interest). */
 internal const val CATEGORY_LAYER_PREFIX = "search-category-"
@@ -226,6 +239,9 @@ private fun clickedCategoryPin(
     return ClickResult.Consume
 }
 
+/** How long [ListCategoryMarksEffect] waits for map marks after search sources finish before settling empty. */
+val CATEGORY_MARKS_WAIT_LIMIT: Duration = 3.seconds
+
 /**
  * Lists the places a search for a kind of place marks on the map ([CategoryPins]) under its results:
  * while the results of [state] are listed and the map is still on the area searched
@@ -240,19 +256,58 @@ internal fun ListCategoryMarks(
     mapState: MapState,
     hasPoiSources: Boolean? = null,
 ) {
-    val reading =
-        state
-            .takeIf { it.categoryOnMap != null && it.mode == SearchMode.Results && it.resultsAreCurrent }
-            ?.markedArea
-            ?.let { Triple(state.resultsQuery, state.results, Pair(it, state.categoryOnMap)) }
-    LaunchedEffect(controller, mapState, reading, hasPoiSources) {
-        val query = reading?.first ?: return@LaunchedEffect
-        val category = reading.third.second
+    ListCategoryMarksEffect(
+        controller = controller,
+        state = state,
+        idle = mapState.events.filter { it == MapEvent.Idle }.map { },
+        hasPoiSources = hasPoiSources,
+        idleKey = mapState,
+    ) { category ->
+        mapState.categoryMarks(category)
+    }
+}
+
+/**
+ * Feeds base-map category marks into [controller] via [categoryMarkReads] while [state] lists
+ * results for the searched area, settling as empty if no marks arrive within [waitLimit] after all
+ * search sources finish.
+ */
+@Composable
+fun ListCategoryMarksEffect(
+    controller: SearchController,
+    state: SearchState,
+    idle: Flow<Unit>,
+    hasPoiSources: Boolean? = null,
+    idleKey: Any? = idle,
+    waitLimit: Duration = CATEGORY_MARKS_WAIT_LIMIT,
+    wait: suspend (Duration) -> Unit = { delay(it) },
+    readMarks: suspend (SearchCategory?) -> List<SearchResult>?,
+) {
+    val active = state.takeIf { it.categoryOnMap != null && it.mode == SearchMode.Results && it.resultsAreCurrent }
+    val area = active?.markedArea
+    val query = active?.resultsQuery
+    val category = active?.categoryOnMap
+    val filters = active?.filters
+    val noPoiSources = hasPoiSources == false
+    val currentState by rememberUpdatedState(state)
+    val currentHasPoiSources by rememberUpdatedState(hasPoiSources)
+    val currentIdle by rememberUpdatedState(idle)
+    val currentReadMarks by rememberUpdatedState(readMarks)
+    val currentWait by rememberUpdatedState(wait)
+
+    LaunchedEffect(controller, idleKey, query, area, category, filters, noPoiSources, waitLimit) {
+        val activeQuery = query ?: return@LaunchedEffect
+        val activeCategory = category ?: return@LaunchedEffect
+        if (area == null) return@LaunchedEffect
         categoryMarkReads(
-            idle = mapState.events.filter { it == MapEvent.Idle }.map { },
-            hasPoiSources = hasPoiSources,
-        ) { mapState.categoryMarks(category) }
-            .collect { controller.mapMarked(query, it) }
+            idle = currentIdle,
+            hasPoiSources = if (noPoiSources) false else currentHasPoiSources,
+            settled = snapshotFlow { currentState.sourcesSettled && !currentState.marksRead },
+            refresh = snapshotFlow { currentState.results to (currentHasPoiSources == true) }.drop(1).map { },
+            waitLimit = waitLimit,
+            wait = { currentWait(it) },
+        ) { currentReadMarks(activeCategory) }
+            .collect { controller.mapMarked(activeQuery, it) }
     }
 }
 
@@ -261,21 +316,78 @@ internal fun ListCategoryMarks(
  * marks drawn), leaving out reads that could not tell (null: no layer of the marks yet, or the
  * style changing), which would otherwise empty the list for a moment. An initial `onStart` read
  * that returns empty is ignored until [idle] confirms the newly mounted layer really drew nothing;
- * when [hasPoiSources] is false (a style with no base category POI sources or no loaded style),
+ * if no marks arrive within [waitLimit] after [settled] becomes true, emits an empty list once so
+ * [SearchState.marksRead] settles, while continuing to emit marks read on later [idle] events.
+ * When [hasPoiSources] is false (a style with no base category POI sources or no loaded style),
  * emits an empty list at once so [SearchState.marksRead] settles.
  */
 internal fun categoryMarkReads(
     idle: Flow<Unit>,
     hasPoiSources: Boolean? = null,
+    settled: Flow<Boolean> = flowOf(false),
+    refresh: Flow<Unit> = emptyFlow(),
+    waitLimit: Duration = CATEGORY_MARKS_WAIT_LIMIT,
+    wait: suspend (Duration) -> Unit = { delay(it) },
     read: suspend () -> List<SearchResult>?,
 ): Flow<List<SearchResult>> =
     if (hasPoiSources == false) {
         flowOf(emptyList())
     } else {
-        idle
-            .map { true }
-            .onStart { emit(false) }
-            .mapNotNull { fromIdle -> read()?.takeIf { fromIdle || it.isNotEmpty() } }
+        channelFlow {
+            val readMutex = Mutex()
+            var emitted = false
+            var timeoutJob: Job? = null
+
+            suspend fun tryRead(fromIdle: Boolean) {
+                val marks =
+                    readMutex.withLock {
+                        read()?.takeIf { fromIdle || it.isNotEmpty() }?.also {
+                            emitted = true
+                            timeoutJob?.cancel()
+                            timeoutJob = null
+                        }
+                    }
+                if (marks != null) send(marks)
+            }
+
+            // Read once before subscribing to idle so buffered test flows keep onStart -> idle order.
+            tryRead(fromIdle = false)
+
+            launch {
+                idle.collect { tryRead(fromIdle = true) }
+            }
+            launch {
+                refresh.collect { tryRead(fromIdle = false) }
+            }
+            launch {
+                settled.distinctUntilChanged().collect { done ->
+                    readMutex.withLock {
+                        if (done && !emitted && timeoutJob == null) {
+                            timeoutJob =
+                                this@channelFlow.launch {
+                                    wait(waitLimit)
+                                    val timedOut =
+                                        readMutex.withLock {
+                                            if (!emitted) {
+                                                emitted = true
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                    if (timedOut) {
+                                        ensureActive()
+                                        send(emptyList())
+                                    }
+                                }
+                        } else if (!done) {
+                            timeoutJob?.cancel()
+                            timeoutJob = null
+                        }
+                    }
+                }
+            }
+        }
     }
 
 /**

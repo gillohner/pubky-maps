@@ -1,8 +1,14 @@
 package to.pubky.maps.map
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -24,6 +30,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class CategoryPinsTest {
     @BeforeTest
@@ -236,5 +243,115 @@ class CategoryPinsTest {
             val got = categoryMarkReads(idle.receiveAsFlow()) { reads.removeFirst() }.toList()
             assertEquals(listOf(listOf(cafe), emptyList()), got)
             assertTrue(reads.isEmpty())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun settledTimeoutSettlesEmptyWhenNoIdleArrivesAndKeepsReadingLaterMarks() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(false)
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            var nextRead: List<SearchResult>? = null
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        waitLimit = 3.seconds,
+                    ) { nextRead }.collect { got += it }
+                }
+            runCurrent()
+            // While sources are still searching, no timeout fires even after 5 s and failing Idle reads.
+            idle.tryEmit(Unit)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            // Once sources settle, wait up to 3 s, then settle empty without Idle.
+            settled.value = true
+            runCurrent()
+            advanceTimeBy(2_900)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            advanceTimeBy(200)
+            runCurrent()
+            assertEquals(listOf(emptyList()), got)
+
+            // Later marks arriving after the limit still emit to update the list.
+            nextRead = listOf(cafe)
+            idle.tryEmit(Unit)
+            runCurrent()
+            assertEquals(listOf(emptyList(), listOf(cafe)), got)
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun settledTimeoutCancelsWhenMarksArriveBeforeLimit() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(true)
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            var nextRead: List<SearchResult>? = null
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        waitLimit = 3.seconds,
+                    ) { nextRead }.collect { got += it }
+                }
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            nextRead = listOf(cafe)
+            idle.tryEmit(Unit)
+            runCurrent()
+            assertEquals(listOf(listOf(cafe)), got)
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(listOf(listOf(cafe)), got)
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun refreshDoesNotResetSettledTimeoutAndEmptyRefreshStillWaitsForIdleOrLimit() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(true)
+            val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            var nextRead: List<SearchResult>? = emptyList()
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        refresh = refresh,
+                        waitLimit = 3.seconds,
+                    ) { nextRead }.collect { got += it }
+                }
+            runCurrent()
+            advanceTimeBy(2_000)
+            runCurrent()
+            // Refresh returning emptyList does not satisfy marksRead or reset the remaining 1 s wait.
+            refresh.tryEmit(Unit)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            advanceTimeBy(1_050)
+            runCurrent()
+            assertEquals(listOf(emptyList()), got)
+            job.cancel()
         }
 }

@@ -44,6 +44,23 @@ class ResultsSheetRestTest {
         // Until the map has read its marks, they may still come as rows: the sheet stays where it is.
         assertNull(resultsSheetRest(answered("cafe"), recents = emptyList()))
         assertEquals(SheetStop.Lowest, resultsSheetRest(answered("cafe").copy(marksRead = true), recents = emptyList()))
+        // Everywhere ignores tile marks, and panning stops mark reading, so neither holds the sheet at null.
+        assertEquals(SheetStop.Lowest, resultsSheetRest(answered("cafe").copy(scope = SearchScope.Everywhere), recents = emptyList()))
+        assertEquals(SheetStop.Lowest, resultsSheetRest(answered("cafe").copy(mapMovedSinceAsked = true), recents = emptyList()))
+    }
+
+    @Test
+    fun aKindOfPlaceListedOnlyByTileMarksRestsAtHalfAndLoadingOverpassHoldsNull() {
+        val mark =
+            kunsthaus.copy(
+                place = kunsthaus.place.copy(uri = "https://www.openstreetmap.org/node/9", name = "Tile Café"),
+                inView = true,
+            )
+        assertEquals(
+            SheetStop.Half,
+            resultsSheetRest(answered("cafe").copy(marked = listOf(mark), marksRead = true), recents = emptyList()),
+        )
+        assertNull(resultsSheetRest(answered("cafe").copy(overpass = SourceState.Loading, marksRead = true), recents = emptyList()))
     }
 
     @Test

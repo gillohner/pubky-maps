@@ -4769,4 +4769,38 @@ class SearchControllerTest {
                     .map { it.place.title },
             )
         }
+
+    @Test
+    fun waitingOnCategoryCoversOverpassMarksAndScopeConsistently() {
+        val base =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "cafe",
+                resultsQuery = "cafe",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Answered,
+                markedArea = Fixtures.oldTownArea,
+                marksRead = true,
+                resultsViewKnown = true,
+            )
+        assertFalse(base.waitingOnCategory(SearchScope.AreaFirst))
+        assertFalse(base.waitingOnCategory(SearchScope.AreaFirst, includeDefaultArea = true))
+
+        val waitingOnOverpass = base.copy(overpass = SourceState.Loading, marksRead = true)
+        assertTrue(waitingOnOverpass.waitingOnCategory(SearchScope.Everywhere))
+        assertTrue(waitingOnOverpass.waitingOnCategory(SearchScope.AreaFirst))
+
+        val waitingOnMarks = base.copy(marksRead = false)
+        assertTrue(waitingOnMarks.waitingOnCategory(SearchScope.AreaFirst))
+        assertFalse(waitingOnMarks.waitingOnCategory(SearchScope.Everywhere))
+
+        val settledEmpty = waitingOnMarks.copy(marksRead = true)
+        assertFalse(settledEmpty.waitingOnCategory(SearchScope.AreaFirst))
+        assertFalse(settledEmpty.waitingOnCategory(SearchScope.AreaFirst, includeDefaultArea = true))
+
+        val defaultAreaFromMarks = settledEmpty.copy(marked = listOf(nearMark))
+        assertFalse(defaultAreaFromMarks.waitingOnCategory(SearchScope.AreaFirst))
+        assertTrue(defaultAreaFromMarks.waitingOnCategory(SearchScope.AreaFirst, includeDefaultArea = true))
+    }
 }

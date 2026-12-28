@@ -241,6 +241,27 @@ data class SearchState(
     val pickToMoveTo: Int? get() = picks.takeIf { mode == SearchMode.Selected && selected != null && it != mapMovedFor }
 
     /**
+     * True when a category search has no in-view results yet and is still waiting on Overpass or on
+     * the map's tile badges ([marksRead]) for [targetScope] before framing places elsewhere.
+     */
+    internal fun waitingOnCategory(
+        targetScope: SearchScope = scope,
+        includeDefaultArea: Boolean = false,
+    ): Boolean =
+        resolvedCategory() != null &&
+            results.none { it.inView == true } &&
+            (
+                overpass == SourceState.Loading ||
+                    (includeDefaultArea && listedScope == SearchScope.ThisArea) ||
+                    (
+                        targetScope == SearchScope.AreaFirst &&
+                            categoryOnMap != null &&
+                            !marksRead &&
+                            (markedArea != null || mapMovedSinceAsked)
+                    )
+            )
+
+    /**
      * The results the map still has to fit, once per search: shown on the map, answering the text in
      * the bar, some with a point, for a text the map has not been fitted to. A slower source adding
      * results, a place's card and back, or coming back from Settings fit nothing again. A category
@@ -254,23 +275,13 @@ data class SearchState(
                     resultsAreCurrent &&
                     resultsQuery.trim() != fittedQuery &&
                     r.any { it.place.point != null } &&
-                    !(
-                        resolvedCategory() != null &&
-                            r.none { it.inView == true } &&
-                            (
-                                overpass == SourceState.Loading ||
-                                    listedScope == SearchScope.ThisArea ||
-                                    (
-                                        scope == SearchScope.AreaFirst &&
-                                            categoryOnMap != null &&
-                                            !marksRead &&
-                                            (markedArea != null || mapMovedSinceAsked)
-                                    )
-                            )
-                    )
+                    !waitingOnCategory(includeDefaultArea = true)
             }
 
     val searching: Boolean get() = photon == SourceState.Loading || pinakes == SourceState.Loading || overpass == SourceState.Loading
+
+    /** True once every active search source (online and offline) has finished for this query. */
+    internal val sourcesSettled: Boolean get() = !searching && offlineMaps != SourceState.Loading
 
     /**
      * "Search this area" ([SearchController.searchThisArea]) is offered: the results of a text search
@@ -905,20 +916,9 @@ class SearchController(
                 listed = again
                 // The bar's text, as fitting and the chips compare it (a source may be asked a text parsed from it).
                 val text = s.resultsQuery.trim().takeIf { s.resultsAreCurrent }
-                val waitingOnCategory =
-                    s.resolvedCategory() != null &&
-                        s.results.none { it.inView == true } &&
-                        (
-                            s.overpass == SourceState.Loading ||
-                                (
-                                    nextScope == SearchScope.AreaFirst &&
-                                        s.categoryOnMap != null &&
-                                        !s.marksRead &&
-                                        (s.markedArea != null || s.mapMovedSinceAsked)
-                                )
-                        )
+                val waitingOnCategory = s.waitingOnCategory(targetScope = nextScope)
                 val settledOrHasPoint =
-                    (!s.searching && s.offlineMaps != SourceState.Loading) ||
+                    s.sourcesSettled ||
                         (!waitingOnCategory && s.results.any { it.place.point != null })
                 val next =
                     candidate.copy(
