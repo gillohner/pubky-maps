@@ -1377,4 +1377,131 @@ class TransitTest {
         )
         assertTrue(denseBounds.south >= -17.81, "Expected split at -17.80 vertex across ±180°, got south=${denseBounds.south}")
     }
+
+    @Test
+    fun longMultiItineraryTransitPlansDecodeUnchangedWithinPointLimit() {
+        // Matches the 6-itinerary Tromsø–Palermo scale (325,287 total points).
+        val legShape = "??".repeat(54_214)
+        val extraLegShape = "??".repeat(3)
+
+        fun itinerary(
+            idx: Int,
+            withExtra: Boolean,
+        ): String =
+            """
+            {
+              "startTime": "2026-12-26T10:0$idx:00Z",
+              "endTime": "2026-12-26T12:0$idx:00Z",
+              "legs": [
+                {
+                  "mode": "RAIL",
+                  "routeShortName": "IC$idx",
+                  "from": {"name": "A", "lat": 47.0, "lon": 8.0},
+                  "to": {"name": "B", "lat": 47.5, "lon": 8.5},
+                  "duration": 3600,
+                  "legGeometry": {"points": "${if (withExtra) legShape + extraLegShape else legShape}", "precision": 6}
+                }
+              ]
+            }
+            """.trimIndent()
+        val items = (0 until 6).joinToString(",") { itinerary(it, withExtra = it == 0) }
+        val plan = parseMotisPlan("""{"itineraries":[$items]}""", "https://api.transitous.org")
+        assertEquals(6, plan.itineraries.size)
+        assertEquals(325_287, plan.itineraries.sumOf { it.legs.sumOf { leg -> leg.points.size } })
+    }
+
+    @Test
+    fun transitPlanAndTripRefuseAnswersExceedingPointBudgetAcrossAllLegsAndHandOver() =
+        runTest {
+            fun motisLeg(pointsCount: Int): String =
+                """
+                {
+                  "mode": "RAIL",
+                  "routeShortName": "S1",
+                  "from": {"name": "A", "lat": 47.0, "lon": 8.0},
+                  "to": {"name": "B", "lat": 47.5, "lon": 8.5},
+                  "duration": 600,
+                  "legGeometry": {"points": "${"??".repeat(pointsCount)}", "precision": 6}
+                }
+                """.trimIndent()
+
+            fun planWithTwoItineraries(
+                firstPts: Int,
+                secondPts: Int,
+            ): String =
+                """
+                {
+                  "itineraries": [
+                    {"startTime": "2026-12-26T10:00:00Z", "endTime": "2026-12-26T10:10:00Z", "legs": [${motisLeg(firstPts)}]},
+                    {"startTime": "2026-12-26T10:20:00Z", "endTime": "2026-12-26T10:30:00Z", "legs": [${motisLeg(secondPts)}]}
+                  ]
+                }
+                """.trimIndent()
+
+            fun tripWithTwoLegs(
+                firstPts: Int,
+                secondPts: Int,
+            ): String =
+                """
+                {
+                  "startTime": "2026-12-26T10:00:00Z",
+                  "endTime": "2026-12-26T10:20:00Z",
+                  "legs": [${motisLeg(firstPts)}, ${motisLeg(secondPts)}]
+                }
+                """.trimIndent()
+
+            val overPlan = planWithTwoItineraries(300_000, 200_001)
+            val singleItineraryTwoLegsOver =
+                """{"itineraries":[{"startTime":"2026-12-26T10:00:00Z","endTime":"2026-12-26T10:20:00Z","legs":[${motisLeg(
+                    300_000,
+                )},${motisLeg(200_001)}]}]}"""
+            val overTrip = tripWithTwoLegs(300_000, 200_001)
+            val badVarintPlan =
+                """{"itineraries":[{"startTime":"2026-12-26T10:00:00Z","endTime":"2026-12-26T10:10:00Z","legs":[{"mode":"RAIL","routeShortName":"S1","from":{"name":"A","lat":47.0,"lon":8.0},"to":{"name":"B","lat":47.5,"lon":8.5},"duration":600,"legGeometry":{"points":"${"~".repeat(
+                    20,
+                )}?","precision":6}}]}]}"""
+            assertFailsWith<IllegalArgumentException> { parseMotisPlan(overPlan, "https://motis.test") }
+            assertFailsWith<IllegalArgumentException> { parseMotisPlan(singleItineraryTwoLegsOver, "https://motis.test") }
+            assertFailsWith<IllegalArgumentException> { parseMotisPlan(badVarintPlan, "https://motis.test") }
+            assertFailsWith<IllegalArgumentException> { parseMotisTrip(overTrip, "t1", "https://motis.test") }
+
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        when {
+                            request.url.host == "over.test" && request.url.encodedPath.endsWith("/plan") -> {
+                                respond(overPlan, HttpStatusCode.OK, jsonHeaders)
+                            }
+
+                            request.url.host == "over.test" && request.url.encodedPath.endsWith("/trip") -> {
+                                respond(overTrip, HttpStatusCode.OK, jsonHeaders)
+                            }
+
+                            request.url.host == "ok.test" && request.url.encodedPath.endsWith("/plan") -> {
+                                respond(luzernZurich, HttpStatusCode.OK, jsonHeaders)
+                            }
+
+                            request.url.host == "ok.test" && request.url.encodedPath.endsWith("/trip") -> {
+                                respond(tokyoTrip, HttpStatusCode.OK, jsonHeaders)
+                            }
+
+                            else -> {
+                                respondError(HttpStatusCode.NotFound)
+                            }
+                        }
+                    },
+                ) { expectSuccess = false }
+
+            val from = GeoPoint(47.0502, 8.3093)
+            val to = GeoPoint(47.3769, 8.5417)
+            val fallbackRouting = HttpTransitRouting(client, { listOf("https://over.test", "https://ok.test") })
+            val planFound = assertIs<TransitPlanAnswer.Found>(fallbackRouting.plan(from, to, TransitTimeChoice(), null))
+            assertEquals("https://ok.test", planFound.plan.server)
+            val tripFound = assertIs<TransitTripRunAnswer.Found>(fallbackRouting.trip("hanzomon-1"))
+            assertEquals("https://ok.test", tripFound.run.server)
+
+            val onlyOver = HttpTransitRouting(client, { listOf("https://over.test") })
+            assertEquals(TransitPlanAnswer.Unreachable, onlyOver.plan(from, to, TransitTimeChoice(), null))
+            assertEquals(TransitTripRunAnswer.Unreachable, onlyOver.trip("hanzomon-1"))
+        }
 }

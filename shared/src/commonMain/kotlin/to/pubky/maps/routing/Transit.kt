@@ -491,15 +491,22 @@ fun parseMotisLegMode(raw: String?): TransitLegMode =
 fun parseMotisPlan(
     json: String,
     server: String,
+): TransitPlan = parseMotisPlan(json, server, MAX_ROUTE_POLYLINE_POINTS)
+
+internal fun parseMotisPlan(
+    json: String,
+    server: String,
+    maxPoints: Int,
 ): TransitPlan {
     val root = TransitJson.parseToJsonElement(json).jsonObject
     val prev = root.str("previousPageCursor")
     val next = root.str("nextPageCursor")
     val rawItineraries = root["itineraries"]?.jsonArray ?: throw IllegalArgumentException("Missing itineraries")
+    val budget = PolylinePointBudget(maxPoints)
     val itineraries =
         rawItineraries.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
-            parseMotisItinerary(obj)
+            parseMotisItinerary(obj, budget = budget)
         }
     return TransitPlan(
         itineraries = itineraries,
@@ -514,11 +521,19 @@ fun parseMotisTrip(
     json: String,
     tripId: String,
     server: String,
+): TransitTripRun? = parseMotisTrip(json, tripId, server, MAX_ROUTE_POLYLINE_POINTS)
+
+internal fun parseMotisTrip(
+    json: String,
+    tripId: String,
+    server: String,
+    maxPoints: Int,
 ): TransitTripRun? {
     val root = TransitJson.parseToJsonElement(json).jsonObject
     // A missing or non-array "legs" field is an invalid endpoint payload; fail over via ServerFallback.
     root["legs"]?.jsonArray ?: throw IllegalArgumentException("Missing legs")
-    val itinerary = parseMotisItinerary(root, fallbackToEndpoints = false) ?: return null
+    val budget = PolylinePointBudget(maxPoints)
+    val itinerary = parseMotisItinerary(root, fallbackToEndpoints = false, budget = budget) ?: return null
     return TransitTripRun(tripId = tripId, itinerary = itinerary, server = server)
 }
 
@@ -571,6 +586,7 @@ private fun findMatchingStopIndex(
 private fun parseMotisItinerary(
     obj: JsonObject,
     fallbackToEndpoints: Boolean = true,
+    budget: PolylinePointBudget,
 ): TransitItinerary? {
     val startTime = obj.str("startTime")?.let(::parseInstantOrNull) ?: return null
     val endTime = obj.str("endTime")?.let(::parseInstantOrNull) ?: return null
@@ -578,7 +594,7 @@ private fun parseMotisItinerary(
     val transfers = obj.int("transfers") ?: 0
     val legs =
         (obj["legs"] as? JsonArray)
-            ?.mapNotNull { (it as? JsonObject)?.let { legObj -> parseMotisLeg(legObj, fallbackToEndpoints) } }
+            ?.mapNotNull { (it as? JsonObject)?.let { legObj -> parseMotisLeg(legObj, fallbackToEndpoints, budget) } }
             .orEmpty()
     if (legs.isEmpty()) return null
     val id = buildItineraryId(startTime, endTime, legs)
@@ -595,6 +611,7 @@ private fun parseMotisItinerary(
 private fun parseMotisLeg(
     obj: JsonObject,
     fallbackToEndpoints: Boolean = true,
+    budget: PolylinePointBudget,
 ): TransitLeg? {
     val mode = parseMotisLegMode(obj.str("mode"))
     val from = (obj["from"] as? JsonObject)?.let(::parseMotisPlace) ?: return null
@@ -604,7 +621,7 @@ private fun parseMotisLeg(
     val geomObj = obj["legGeometry"] as? JsonObject
     val geomPoints = geomObj?.str("points")?.takeIf { it.isNotEmpty() }
     val precision = geomObj?.int("precision") ?: 6
-    val decoded = geomPoints?.let { decodePolyline(it, precision) }.orEmpty()
+    val decoded = geomPoints?.let { decodePolyline(it, precision, budget) }.orEmpty()
     val points =
         when {
             decoded.isNotEmpty() -> decoded

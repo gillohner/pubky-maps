@@ -58,7 +58,7 @@ For the core's API, its build scripts and its advisory check, see
 
 ## Sign-in and the session
 
-1. The app opens Ring's `pubkyauth://` link, or shows it as a QR code when Ring is on another device.
+1. The app opens Ring's `pubkyauth://` link in Pubky Ring (`to.pubky.ring`), or shows it as a QR code when Ring is not on this phone or is on another device.
    For Pubky Passport it opens Passport's `/authorize` page with the link in its fragment, in a
    Custom Tab of the browser.
 2. Ring sends the user back with `pubkymaps://auth/…`; Passport sends nobody back (its link has no

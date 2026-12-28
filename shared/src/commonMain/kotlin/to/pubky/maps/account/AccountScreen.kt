@@ -50,7 +50,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.rememberSafeLinkOpener
 
 // Where people get Pubky Ring: links to open, not servers the app talks to.
-private const val RING_PLAY_URL = "https://play.google.com/store/apps/details?id=to.pubky.ring"
+private const val RING_PLAY_URL = "https://play.google.com/store/apps/details?id=$PUBKY_RING_PACKAGE"
 private const val RING_APP_STORE_URL = "https://apps.apple.com/app/pubky-ring/id6739356756"
 private const val RING_GITHUB_URL = "https://github.com/pubky/pubky-ring/releases"
 
@@ -63,8 +63,8 @@ private val PageMargin = 16.dp
 /**
  * The account page: sign in with Pubky Ring or Pubky Passport, wait for the approval (Ring on this
  * phone, a QR code for Ring on another one, or Passport in a browser tab), and once signed in the user,
- * their connection status and sign out. [ringOnThisPhone] says whether an app here handles Ring's
- * `pubkyauth://` links; [browserMissing] that no browser took Passport's page.
+ * their connection status and sign out. [ringOnThisPhone] says whether Pubky Ring is on this phone
+ * and handles `pubkyauth://` links; [browserMissing] that no browser took Passport's page.
  */
 @Composable
 fun AccountScreen(

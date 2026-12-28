@@ -12,13 +12,10 @@
         android:name="android.hardware.location.gps"
         android:required="false" />
 
-    <!-- To know whether Pubky Ring is on this phone (it handles pubkyauth:// sign-in links), and the
-         map apps the place page can hand a place to (package visibility, Android 11+). -->
+    <!-- To know whether Pubky Ring (to.pubky.ring) is on this phone, and the map apps the place
+         page can hand a place to (package visibility, Android 11+). -->
     <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="pubkyauth" />
-        </intent>
+        <package android:name="to.pubky.ring" />
         <package android:name="com.google.android.apps.maps" />
         <package android:name="com.waze" />
         <package android:name="app.organicmaps" />

@@ -235,6 +235,12 @@ fun parseValhallaRoute(
 fun parseValhallaOptimizedRoute(
     json: String,
     units: DistanceUnit = DistanceUnit.Kilometres,
+): OptimizedValhallaRoute = parseValhallaOptimizedRoute(json, units, MAX_ROUTE_POLYLINE_POINTS)
+
+internal fun parseValhallaOptimizedRoute(
+    json: String,
+    units: DistanceUnit = DistanceUnit.Kilometres,
+    maxPoints: Int = MAX_ROUTE_POLYLINE_POINTS,
 ): OptimizedValhallaRoute {
     val response = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json)
     val trip = response.trip
@@ -247,8 +253,9 @@ fun parseValhallaOptimizedRoute(
     val points = ArrayList<GeoPoint>()
     val steps = ArrayList<RouteStep>()
     val legs = ArrayList<RouteLeg>()
+    val budget = PolylinePointBudget(maxPoints)
     for (leg in trip.legs) {
-        val line = decodePolyline6(leg.shape)
+        val line = decodePolyline(leg.shape, precision = 6, budget = budget)
         if (line.isEmpty()) continue
         // A leg starts where the one before it ended.
         val joined = points.isNotEmpty() && line.first() == points.last()
@@ -317,7 +324,34 @@ fun noRouteReason(code: Int): NoRouteReason? =
         else -> NoRouteReason.NotConnected
     }
 
-/** Decodes an encoded polyline with 6 decimals (Valhalla's `polyline6`): latitude then longitude. */
+/**
+ * Maximum total decoded polyline points accepted in one routing or public transport answer across
+ * all legs and itineraries (measured real answers: 1,423 km Hamburg–Nice car route = 21,949 points;
+ * 6-itinerary Tromsø–Palermo transit plan = 325,287 points; 8-itinerary Stockholm–Rome = 228,502
+ * points).
+ */
+internal const val MAX_ROUTE_POLYLINE_POINTS = 500_000
+private const val MAX_POLYLINE_VARINT_SHIFT = 60
+
+/** Tracks cumulative decoded polyline points across all legs and itineraries of one response. */
+internal class PolylinePointBudget(
+    val maxPoints: Int = MAX_ROUTE_POLYLINE_POINTS,
+) {
+    private var remaining = maxPoints.coerceAtLeast(0)
+
+    fun consumePoint() {
+        if (remaining <= 0) {
+            throw IllegalArgumentException("Route line exceeds $maxPoints points")
+        }
+        remaining--
+    }
+}
+
+/**
+ * Decodes an encoded polyline with 6 decimals (Valhalla's `polyline6`): latitude then longitude, each
+ * the difference to the point before. A truncated string ends at its last whole point, and lines
+ * past [MAX_ROUTE_POLYLINE_POINTS] or with invalid varints fail with [IllegalArgumentException].
+ */
 fun decodePolyline6(encoded: String): List<GeoPoint> = decodePolyline(encoded, precision = 6)
 
 /** Encodes [points] as a 6-decimal Valhalla `polyline6` string. */
@@ -348,11 +382,18 @@ internal fun encodePolyline6(points: List<GeoPoint>): String {
 /**
  * Decodes an encoded polyline with [precision] decimals (6 for Valhalla and MOTIS 2, 5 or 7 on
  * some MOTIS deployments): latitude then longitude, each the difference to the point before.
- * A truncated string ends at its last whole point, and out-of-range coordinates are clamped.
+ * A truncated string ends at its last whole point, out-of-range coordinates are clamped, and lines
+ * past [MAX_ROUTE_POLYLINE_POINTS] or with invalid varints fail with [IllegalArgumentException].
  */
 fun decodePolyline(
     encoded: String,
     precision: Int = 6,
+): List<GeoPoint> = decodePolyline(encoded, precision = precision, budget = PolylinePointBudget())
+
+internal fun decodePolyline(
+    encoded: String,
+    precision: Int = 6,
+    budget: PolylinePointBudget,
 ): List<GeoPoint> {
     var scale = 1.0
     repeat(precision.coerceIn(1, 9)) { scale *= 10.0 }
@@ -366,15 +407,22 @@ fun decodePolyline(
         var shift = 0
         while (index < encoded.length) {
             val b = encoded[index++].code - 63
+            if (b !in 0..63) {
+                throw IllegalArgumentException("Invalid polyline character")
+            }
+            if (shift > MAX_POLYLINE_VARINT_SHIFT || (shift == MAX_POLYLINE_VARINT_SHIFT && b > 0x0f)) {
+                throw IllegalArgumentException("Polyline varint is too long")
+            }
             result = result or ((b and 0x1f).toLong() shl shift)
             shift += 5
-            if (b < 0x20) return if (result and 1L != 0L) (result shr 1).inv() else result shr 1
+            if (b < 0x20) return if (result and 1L != 0L) (result ushr 1).inv() else result ushr 1
         }
         return null
     }
     while (index < encoded.length) {
         val dLat = next() ?: break
         val dLon = next() ?: break
+        budget.consumePoint()
         lat += dLat
         lon += dLon
         val pLat = (lat / scale).coerceIn(-90.0, 90.0)
