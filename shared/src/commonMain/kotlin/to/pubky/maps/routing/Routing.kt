@@ -12,6 +12,7 @@ import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -90,6 +91,14 @@ interface VehicleRouting {
         mode: TravelMode,
         vehicle: VehicleProfile,
     ): RouteAnswer
+}
+
+/** Reads `/trace_attributes` JSON from the same routing [server] that returned the route. */
+fun interface TollTraceRouting {
+    suspend fun traceAttributes(
+        server: String,
+        encodedPolyline: String,
+    ): String?
 }
 
 /** Routes through [points] in order (start, any stops, end), through the routing servers of the user's list. */
@@ -176,7 +185,8 @@ class HttpRouting(
 ) : Routing,
     VehicleRouting,
     MatrixRouting,
-    OptimizedRouting {
+    OptimizedRouting,
+    TollTraceRouting {
     private val fallback = ServerFallback(clock)
     private val mutex = Mutex()
     private val lastRequest = HashMap<String, TimeMark>()
@@ -356,6 +366,31 @@ class HttpRouting(
         }
     }
 
+    override suspend fun traceAttributes(
+        server: String,
+        encodedPolyline: String,
+    ): String? {
+        val body = valhallaTraceAttributesBody(encodedPolyline)
+        return try {
+            waitTurn(server)
+            client.postLimited(valhallaTraceAttributesUrl(server), ResponseLimits.ROUTE_BYTES, block = {
+                contentType(ContentType.Application.Json)
+                header(HttpHeaders.Accept, "application/json")
+                setBody(body)
+            }) { response ->
+                if (response.status.isSuccess()) {
+                    response.readLimitedText(ResponseLimits.ROUTE_BYTES)
+                } else {
+                    null
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Waits until [spacing] has passed since the last request to [server], and takes the turn. */
     private suspend fun waitTurn(server: String) {
         mutex.withLock {
@@ -400,6 +435,9 @@ internal fun extractIntermediateOrder(
 
 /** Valhalla's matrix endpoint on [server]. */
 fun valhallaMatrixUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("sources_to_targets") }.buildString()
+
+/** Valhalla's `/trace_attributes` endpoint on [server]. */
+fun valhallaTraceAttributesUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("trace_attributes") }.buildString()
 
 /** Timeouts of one route: a long route takes Valhalla a few seconds, longer means the server is stuck. */
 private const val CONNECT_TIMEOUT_MS = 5_000L

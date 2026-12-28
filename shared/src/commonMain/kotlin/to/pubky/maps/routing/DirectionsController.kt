@@ -3,7 +3,6 @@ package to.pubky.maps.routing
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,12 +12,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
-import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
@@ -287,11 +284,13 @@ data class Directions(
     val stopNotice: GuidanceAnnouncement? = null,
     /** Vehicle sizes and road avoid options active for this Car route; null when default or non-Car. */
     val vehicle: VehicleProfile? = null,
-    /** ISO 3166-1 alpha-2 country codes crossed by a found Car route when toll or vehicle rules apply. */
+    /** Whether `/trace_attributes` for this found Car route is still in flight (hides the toll line until settled). */
+    val tollsPending: Boolean = false,
+    /** ISO 3166-1 alpha-2 country codes with at least 0.5 km traced on this Car route. */
     val routeCountries: Set<String> = emptySet(),
-    /** ISO 3166-1 alpha-2 country codes where a found Car route uses tolled road spans. */
+    /** Qualified ISO 3166-1 alpha-2 country codes where this Car route uses tolled edges. */
     val tolledCountries: Set<String> = emptySet(),
-    /** Indices of [steps] whose tolled span extends outside [VIGNETTE_COUNTRIES]; null when step lookup did not run. */
+    /** Indices of [steps] carrying `"Toll"`, or null when `/trace_attributes` has not resolved them. */
     val nonVignetteTollSteps: Set<Int>? = null,
 ) {
     /**
@@ -425,9 +424,7 @@ class DirectionsController(
     private val clock: Clock = Clock.System,
     private val transit: TransitRouting? = null,
     private val vehicle: () -> VehicleProfile = { VehicleProfile.Default },
-    private val io: CoroutineDispatcher = Dispatchers.IO,
     private val work: CoroutineDispatcher = Dispatchers.Default,
-    private val routeCountriesLookup: (suspend (Route) -> Pair<Set<String>, Set<String>>)? = null,
 ) {
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
@@ -447,6 +444,7 @@ class DirectionsController(
     /** The mode of the next directions: the one the user picked last, by car at first. */
     private var lastMode = TravelMode.Car
     private var request: Job? = null
+    private var tollJob: Job? = null
     private var pagingRequest: Job? = null
     private var tripRunRequest: Job? = null
     private var transitReplanJob: Job? = null
@@ -714,6 +712,7 @@ class DirectionsController(
                 transitFocus = null,
                 request = ++requests,
                 vehicle = activeVehicle,
+                tollsPending = false,
                 routeCountries = emptySet(),
                 tolledCountries = emptySet(),
                 nonVignetteTollSteps = null,
@@ -728,9 +727,6 @@ class DirectionsController(
                 when (answer) {
                     is OptimizedRouteAnswer.Found -> {
                         health?.recovered(ServicePart.Routing)
-                        val tollGeo = computeRouteCountries(asked.mode, activeVehicle, answer.route)
-                        val latest = state.value
-                        if (asking !== asked || latest == null) return@launch
                         val validOrder =
                             answer.orderedStopIndices.size == asked.stops.size &&
                                 answer.orderedStopIndices.toSet() == asked.stops.indices.toSet()
@@ -741,16 +737,19 @@ class DirectionsController(
                                 asked.stops
                             }
                         val changed = reordered != asked.stops
+                        val needsTrace = shouldTraceTolls(asked.mode, activeVehicle, answer.route) && routing is TollTraceRouting
                         state.value =
-                            latest.copy(
+                            now.copy(
                                 status = RouteStatus.Found(answer.route, answer.server),
                                 stops = reordered,
                                 reachedStops = 0,
-                                routeCountries = tollGeo.routeCountries,
-                                tolledCountries = tollGeo.tolledCountries,
-                                nonVignetteTollSteps = tollGeo.nonVignetteTollSteps,
+                                tollsPending = needsTrace,
+                                routeCountries = emptySet(),
+                                tolledCountries = emptySet(),
+                                nonVignetteTollSteps = null,
                             )
                         onOptimized(asked.stops, changed)
+                        if (needsTrace) launchTollTrace(answer.route, answer.server, activeVehicle)
                     }
 
                     is OptimizedRouteAnswer.NoRoute -> {
@@ -1667,6 +1666,8 @@ class DirectionsController(
     private fun cancelJobs() {
         request?.cancel()
         request = null
+        tollJob?.cancel()
+        tollJob = null
         pagingRequest?.cancel()
         pagingRequest = null
         tripRunRequest?.cancel()
@@ -1749,6 +1750,7 @@ class DirectionsController(
                 transitFocus = null,
                 request = ++requests,
                 vehicle = activeVehicle,
+                tollsPending = false,
                 routeCountries = emptySet(),
                 tolledCountries = emptySet(),
                 nonVignetteTollSteps = null,
@@ -1778,18 +1780,18 @@ class DirectionsController(
                     if (asking !== asked || now == null) return@launch
                     val status = statusOf(answer)
                     if (status is RouteStatus.Found) {
-                        val tollGeo = computeRouteCountries(asked.mode, activeVehicle, status.route)
-                        val latest = state.value
-                        if (asking !== asked || latest == null) return@launch
+                        val needsTrace = shouldTraceTolls(asked.mode, activeVehicle, status.route) && routing is TollTraceRouting
                         state.value =
-                            latest.copy(
+                            now.copy(
                                 status = status,
                                 stops = remainingStops,
                                 reachedStops = 0,
-                                routeCountries = tollGeo.routeCountries,
-                                tolledCountries = tollGeo.tolledCountries,
-                                nonVignetteTollSteps = tollGeo.nonVignetteTollSteps,
+                                tollsPending = needsTrace,
+                                routeCountries = emptySet(),
+                                tolledCountries = emptySet(),
+                                nonVignetteTollSteps = null,
                             )
+                        if (needsTrace) launchTollTrace(status.route, status.server, activeVehicle)
                     } else {
                         state.value = now.copy(status = status)
                     }
@@ -1797,33 +1799,27 @@ class DirectionsController(
             }
     }
 
-    private suspend fun computeRouteCountries(
-        mode: TravelMode,
-        activeVehicle: VehicleProfile?,
+    private fun launchTollTrace(
         route: Route,
-    ): RouteTollGeo {
-        if (mode != TravelMode.Car || (!route.hasToll && activeVehicle?.hasTollCountryRule != true)) return RouteTollGeo()
-        routeCountriesLookup?.let { lookup ->
-            val (all, tolled) = lookup(route)
-            val nonVignetteSteps =
-                if (route.hasToll) {
-                    if (tolled.isEmpty() || tolled.any { it !in VIGNETTE_COUNTRIES }) {
-                        route.steps
-                            .withIndex()
-                            .filter { it.value.toll }
-                            .mapTo(LinkedHashSet()) { it.index }
-                    } else {
-                        emptySet()
-                    }
-                } else {
-                    null
-                }
-            return RouteTollGeo(all, tolled, nonVignetteSteps)
-        }
-        CountryLanguages.ensureLoaded(io)
-        return withContext(work) {
-            analyzeRouteTolls(route, CountryLanguages::countryCodeIfLoaded)
-        }
+        server: String,
+        activeVehicle: VehicleProfile?,
+    ) {
+        val traceClient = routing as? TollTraceRouting ?: return
+        tollJob?.cancel()
+        tollJob =
+            scope.launch {
+                val tollGeo = computeTraceTolls(route, server, activeVehicle, traceClient, work)
+                val current = state.value ?: return@launch
+                if (current.mode != TravelMode.Car) return@launch
+                if ((current.status as? RouteStatus.Found)?.route != route) return@launch
+                state.value =
+                    current.copy(
+                        tollsPending = false,
+                        routeCountries = tollGeo?.routeCountries ?: emptySet(),
+                        tolledCountries = tollGeo?.tolledCountries ?: emptySet(),
+                        nonVignetteTollSteps = tollGeo?.nonVignetteTollSteps,
+                    )
+            }
     }
 
     private suspend fun routeWithVehicle(
@@ -1891,31 +1887,30 @@ class DirectionsController(
                     )
                     return@launch
                 }
-                val tollGeo =
-                    if (status is RouteStatus.Found) {
-                        computeRouteCountries(asked.mode, activeVehicle, status.route)
-                    } else {
-                        RouteTollGeo()
-                    }
-                val latest = state.value
-                if (asking !== asked || latest == null) return@launch
                 rebuildingForStopChange = false
                 pendingStops = null
+                val foundStatus = status as? RouteStatus.Found
+                val needsTrace =
+                    foundStatus != null &&
+                        shouldTraceTolls(asked.mode, activeVehicle, foundStatus.route) &&
+                        routing is TollTraceRouting
                 state.value =
                     when {
-                        !latest.guiding -> {
-                            if (status is RouteStatus.Found) {
-                                latest.copy(
-                                    status = status,
+                        !now.guiding -> {
+                            if (foundStatus != null) {
+                                now.copy(
+                                    status = foundStatus,
                                     stops = targetRemaining,
                                     reachedStops = 0,
-                                    routeCountries = tollGeo.routeCountries,
-                                    tolledCountries = tollGeo.tolledCountries,
-                                    nonVignetteTollSteps = tollGeo.nonVignetteTollSteps,
+                                    tollsPending = needsTrace,
+                                    routeCountries = emptySet(),
+                                    tolledCountries = emptySet(),
+                                    nonVignetteTollSteps = null,
                                 )
                             } else {
-                                latest.copy(
+                                now.copy(
                                     status = status,
+                                    tollsPending = false,
                                     routeCountries = emptySet(),
                                     tolledCountries = emptySet(),
                                     nonVignetteTollSteps = null,
@@ -1923,41 +1918,45 @@ class DirectionsController(
                             }
                         }
 
-                        status is RouteStatus.Found -> {
+                        foundStatus != null -> {
                             offFixes = 0
                             val newlyReached =
                                 if (preserveNewlyReached) {
-                                    (latest.reachedStops - asked.reachedStops).coerceIn(0, targetRemaining.size)
+                                    (now.reachedStops - asked.reachedStops).coerceIn(0, targetRemaining.size)
                                 } else {
                                     0
                                 }
-                            val progress = latest.position?.let { routeProgress(status.route, it, accuracyMeters = accuracy) }
-                            latest.copy(
-                                status = status,
+                            val progress = now.position?.let { routeProgress(foundStatus.route, it, accuracyMeters = accuracy) }
+                            now.copy(
+                                status = foundStatus,
                                 stops = targetRemaining,
                                 reachedStops = newlyReached,
                                 progress = progress,
-                                arrivedAt = latest.arrivedAt(progress),
+                                arrivedAt = now.arrivedAt(progress),
                                 rerouting = false,
-                                announcement = announcementText?.let { GuidanceAnnouncement(++announcements, it) } ?: latest.announcement,
+                                announcement = announcementText?.let { GuidanceAnnouncement(++announcements, it) } ?: now.announcement,
                                 stopNotice = null,
-                                routeCountries = tollGeo.routeCountries,
-                                tolledCountries = tollGeo.tolledCountries,
-                                nonVignetteTollSteps = tollGeo.nonVignetteTollSteps,
+                                tollsPending = needsTrace,
+                                routeCountries = emptySet(),
+                                tolledCountries = emptySet(),
+                                nonVignetteTollSteps = null,
                             )
                         }
 
                         forStopChange -> {
                             val prefix = failureLabel ?: "Couldn't update stops"
-                            val reason = routeNotice(latest.copy(status = status))?.text
+                            val reason = routeNotice(now.copy(status = status))?.text
                             val message = if (reason != null) "$prefix: $reason" else prefix
-                            latest.copy(rerouting = false, stopNotice = GuidanceAnnouncement(++stopNotices, message))
+                            now.copy(rerouting = false, stopNotice = GuidanceAnnouncement(++stopNotices, message))
                         }
 
                         else -> {
-                            latest.copy(rerouting = false, noNewRoute = status)
+                            now.copy(rerouting = false, noNewRoute = status)
                         }
                     }
+                if (foundStatus != null && needsTrace) {
+                    launchTollTrace(foundStatus.route, foundStatus.server, activeVehicle)
+                }
             }
     }
 

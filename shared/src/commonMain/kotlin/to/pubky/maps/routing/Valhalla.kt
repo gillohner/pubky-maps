@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -13,6 +14,7 @@ import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.METERS_PER_MILE
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
+import kotlin.math.round
 
 /** How the user travels: by car, by bike, on foot (Valhalla), or by public transport (MOTIS / Transitous). */
 enum class TravelMode(
@@ -315,11 +317,33 @@ fun noRouteReason(code: Int): NoRouteReason? =
         else -> NoRouteReason.NotConnected
     }
 
-/**
- * Decodes an encoded polyline with 6 decimals (Valhalla's `polyline6`): latitude then longitude, each
- * the difference to the point before. A truncated string ends at its last whole point.
- */
+/** Decodes an encoded polyline with 6 decimals (Valhalla's `polyline6`): latitude then longitude. */
 fun decodePolyline6(encoded: String): List<GeoPoint> = decodePolyline(encoded, precision = 6)
+
+/** Encodes [points] as a 6-decimal Valhalla `polyline6` string. */
+internal fun encodePolyline6(points: List<GeoPoint>): String {
+    val out = StringBuilder(points.size * 6)
+    var lastLat = 0L
+    var lastLon = 0L
+
+    fun writeSigned(value: Long) {
+        var v = if (value < 0) (value shl 1).inv() else value shl 1
+        while (v >= 0x20) {
+            out.append(((0x20 or (v and 0x1f).toInt()) + 63).toChar())
+            v = v shr 5
+        }
+        out.append((v.toInt() + 63).toChar())
+    }
+    for (point in points) {
+        val lat = round(point.lat * 1_000_000.0).toLong()
+        val lon = round(point.lon * 1_000_000.0).toLong()
+        writeSigned(lat - lastLat)
+        writeSigned(lon - lastLon)
+        lastLat = lat
+        lastLon = lon
+    }
+    return out.toString()
+}
 
 /**
  * Decodes an encoded polyline with [precision] decimals (6 for Valhalla and MOTIS 2, 5 or 7 on
@@ -401,7 +425,99 @@ fun valhallaMatrixBody(
     }.toString()
 }
 
+/** Maximum polyline points sent in one `/trace_attributes` request (server cap is 16,000). */
+internal const val MAX_TRACE_POINTS = 15_000
+
+/** Maximum path length in metres sent in one `/trace_attributes` request (server cap is 1,000 km). */
+internal const val MAX_TRACE_METERS = 800_000.0
+
+/** One road edge decoded from Valhalla `/trace_attributes`. */
+data class ValhallaTraceEdge(
+    val toll: Boolean,
+    val lengthKm: Double,
+    val beginShapeIndex: Int,
+    val endShapeIndex: Int,
+    val countryCode: String?,
+)
+
+/** Decoded edges from one Valhalla `/trace_attributes` response, with shape indices relative to its slice. */
+data class ValhallaTraceAttributes(
+    val edges: List<ValhallaTraceEdge>,
+)
+
+/** Valhalla's `/trace_attributes` request (`edge_walk`) for edge-level toll flags and country codes. */
+fun valhallaTraceAttributesBody(encodedPolyline: String): String =
+    buildJsonObject {
+        put("encoded_polyline", encodedPolyline)
+        put("costing", TravelMode.Car.costing)
+        put("shape_match", "edge_walk")
+        put("units", "kilometers")
+        putJsonObject("filters") {
+            put("action", "include")
+            putJsonArray("attributes") {
+                add("edge.toll")
+                add("edge.length")
+                add("edge.begin_shape_index")
+                add("edge.end_shape_index")
+                add("edge.end_node.admin_index")
+                add("node.admin_index")
+                add("admin.country_code")
+            }
+        }
+    }.toString()
+
+/** Reads Valhalla's `/trace_attributes` JSON response into [ValhallaTraceAttributes]. */
+fun parseValhallaTraceAttributes(json: String): ValhallaTraceAttributes {
+    val response = ValhallaJson.decodeFromString(ValhallaTraceResponse.serializer(), json)
+    val rawEdges = requireNotNull(response.edges) { "Missing edges in trace_attributes response" }
+    val kmPerUnit = if (response.units == "miles") METERS_PER_MILE / 1_000.0 else 1.0
+    val edges =
+        rawEdges.map { edge ->
+            val country =
+                edge.endNode
+                    ?.adminIndex
+                    ?.let { response.admins.getOrNull(it)?.countryCode }
+                    ?.trim()
+                    ?.uppercase()
+                    ?.takeIf { it.isNotEmpty() }
+            ValhallaTraceEdge(
+                toll = edge.toll,
+                lengthKm = edge.length.coerceAtLeast(0.0) * kmPerUnit,
+                beginShapeIndex = edge.beginShapeIndex.coerceAtLeast(0),
+                endShapeIndex = edge.endShapeIndex.coerceAtLeast(edge.beginShapeIndex.coerceAtLeast(0)),
+                countryCode = country,
+            )
+        }
+    return ValhallaTraceAttributes(edges)
+}
+
 private val ValhallaJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class ValhallaTraceResponse(
+    val units: String? = null,
+    val admins: List<ValhallaTraceAdmin> = emptyList(),
+    val edges: List<ValhallaTraceEdgeDto>? = null,
+)
+
+@Serializable
+private data class ValhallaTraceAdmin(
+    @SerialName("country_code") val countryCode: String? = null,
+)
+
+@Serializable
+private data class ValhallaTraceEdgeDto(
+    val toll: Boolean = false,
+    val length: Double = 0.0,
+    @SerialName("begin_shape_index") val beginShapeIndex: Int = 0,
+    @SerialName("end_shape_index") val endShapeIndex: Int = 0,
+    @SerialName("end_node") val endNode: ValhallaTraceNodeDto? = null,
+)
+
+@Serializable
+private data class ValhallaTraceNodeDto(
+    @SerialName("admin_index") val adminIndex: Int? = null,
+)
 
 @Serializable
 private data class ValhallaMatrixResponse(

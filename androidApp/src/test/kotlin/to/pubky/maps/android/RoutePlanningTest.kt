@@ -754,6 +754,7 @@ class RoutePlanningWideTest {
                         vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 2.9, weightTonnes = 4.2, avoidTolls = true),
                         routeCountries = setOf("CH", "FR"),
                         tolledCountries = setOf("FR"),
+                        nonVignetteTollSteps = setOf(1),
                     ),
             ),
         )
@@ -766,7 +767,63 @@ class RoutePlanningWideTest {
             .assertIsDisplayed()
         compose.onNodeWithText("1.2 km · Toll").assertIsDisplayed()
 
-        // Plain car in a vignette country shows "Motorway vignette needed" and hides "Toll" on its steps.
+        // While /trace_attributes is pending, both the toll line and step "Toll" tag stay hidden.
+        ui =
+            RouteFixtures.ui(
+                RouteFixtures
+                    .directions(status = RouteStatus.Found(tolledRoute, "s"), mode = TravelMode.Car)
+                    .copy(tollsPending = true),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Includes tolls").assertDoesNotExist()
+        compose.onNodeWithText("Motorway vignette needed").assertDoesNotExist()
+        compose.onNodeWithText("1.2 km · Toll").assertDoesNotExist()
+        compose.onNodeWithText("1.2 km").assertIsDisplayed()
+
+        // When /trace_attributes fails, plain "Includes tolls" shows without marking individual steps "Toll".
+        ui =
+            RouteFixtures.ui(
+                RouteFixtures
+                    .directions(status = RouteStatus.Found(tolledRoute, "s"), mode = TravelMode.Car)
+                    .copy(tollsPending = false, nonVignetteTollSteps = null),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Includes tolls").assertIsDisplayed()
+        compose.onNodeWithText("1.2 km · Toll").assertDoesNotExist()
+        compose.onNodeWithText("1.2 km").assertIsDisplayed()
+
+        // Austria + Italy > 3.5 t keeps uncovered tolls visible alongside the Austrian notice.
+        ui =
+            RouteFixtures.ui(
+                RouteFixtures
+                    .directions(status = RouteStatus.Found(tolledRoute, "s"), mode = TravelMode.Car)
+                    .copy(
+                        vehicle = VehicleProfile(kind = VehicleKind.Motorhome, weightTonnes = 4.2),
+                        routeCountries = setOf("AT", "IT"),
+                        tolledCountries = setOf("AT", "IT"),
+                        nonVignetteTollSteps = setOf(1),
+                    ),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Over 3.5 t: GO-Box or toll needed in Austria · Includes tolls").assertIsDisplayed()
+        compose.onNodeWithText("1.2 km · Toll").assertIsDisplayed()
+
+        // Austria/RO/BG/MD up to 3.5 t shows "Vignette or toll needed" without "Toll" on steps.
+        ui =
+            RouteFixtures.ui(
+                RouteFixtures
+                    .directions(status = RouteStatus.Found(tolledRoute, "s"), mode = TravelMode.Car)
+                    .copy(
+                        routeCountries = setOf("AT"),
+                        tolledCountries = setOf("AT"),
+                        nonVignetteTollSteps = emptySet(),
+                    ),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Vignette or toll needed").assertIsDisplayed()
+        compose.onNodeWithText("1.2 km · Toll").assertDoesNotExist()
+
+        // Plain car in a List 1 vignette country shows "Motorway vignette needed" and hides "Toll" on its steps.
         ui =
             RouteFixtures.ui(
                 RouteFixtures

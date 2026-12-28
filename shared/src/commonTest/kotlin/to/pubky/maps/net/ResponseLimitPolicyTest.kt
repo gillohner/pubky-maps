@@ -360,6 +360,7 @@ class ResponseLimitPolicyTest {
                 listOf<Double?>(null),
                 matrixRouting.detourSeconds(point, GeoPoint(47.38, 8.55), listOf(GeoPoint(47.378, 8.545)), TravelMode.Car),
             )
+            assertNull(routing.traceAttributes("https://huge200.example", "_p~iF~ps|U_ulLnnqC"))
 
             // Transit routing (plan & trip > ROUTE_BYTES, and Swiss connections > SMALL_API_BYTES ignored)
             val transitClient =
