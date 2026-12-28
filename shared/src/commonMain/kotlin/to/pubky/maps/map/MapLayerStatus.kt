@@ -23,6 +23,8 @@ import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.TrailConditionsLayer
 import to.pubky.maps.place.TrailConditionsLayerState
 import to.pubky.maps.place.TrailWay
+import to.pubky.maps.place.TransitOverpassLayer
+import to.pubky.maps.place.TransitOverpassLayerState
 import to.pubky.maps.place.VeganLayer
 import to.pubky.maps.place.VeganLayerState
 import to.pubky.maps.place.WheelchairLayer
@@ -107,6 +109,9 @@ data class MapDetailStatusSignals(
     val transitVectorActive: Boolean = false,
     val transitVectorDrawn: Boolean? = null,
     val transitVectorRemoteFailed: Boolean = false,
+    val customTransitServer: Boolean = false,
+    val transitCatalogPending: Boolean = false,
+    val transitOverpass: TransitOverpassLayerState? = null,
     val held: Boolean = false,
     val heldDetails: Set<MapDetail> = emptySet(),
 ) {
@@ -268,20 +273,37 @@ private fun streetPhotosStatus(
 private fun transitStatus(
     zoom: Double,
     signals: MapDetailStatusSignals,
-): MapDetailStatus {
-    if (!signals.transitVectorActive) {
+): MapDetailStatus? {
+    if (signals.customTransitServer) {
         if (!signals.choice.usable) return MapDetailStatus.NeedsConnection
         return tileOverlayStatus(Service.Transit, zoom, signals)
     }
-    if (!(zoom reaches RegionMapFiles.TRANSIT_MIN_ZOOM)) {
-        return MapDetailStatus.TooFarOut(RegionMapFiles.TRANSIT_MIN_ZOOM.toDouble())
+    if (signals.transitVectorActive) {
+        if (!(zoom reaches RegionMapFiles.TRANSIT_MIN_ZOOM)) {
+            return MapDetailStatus.TooFarOut(RegionMapFiles.TRANSIT_MIN_ZOOM.toDouble())
+        }
+        return when {
+            signals.transitVectorDrawn == true -> MapDetailStatus.Drawn
+            signals.transitVectorRemoteFailed && signals.choice.usable -> MapDetailStatus.Unreachable
+            signals.transitVectorDrawn == false -> MapDetailStatus.Empty()
+            else -> MapDetailStatus.Loading
+        }
     }
-    return when {
-        signals.transitVectorDrawn == true -> MapDetailStatus.Drawn
-        signals.transitVectorRemoteFailed && signals.choice.usable -> MapDetailStatus.Unreachable
-        signals.transitVectorDrawn == false -> MapDetailStatus.Empty()
-        else -> MapDetailStatus.Loading
+    if (signals.transitCatalogPending) {
+        return MapDetailStatus.Loading
     }
+    if (!(zoom reaches TransitOverpassLayer.MIN_ZOOM)) {
+        return MapDetailStatus.TooFarOut(TransitOverpassLayer.MIN_ZOOM)
+    }
+    val state = signals.transitOverpass
+    val cells = state?.takeIf { !it.zoomedOut }?.places.orEmpty()
+    if (transitOverpassDrawsInView(cells, signals.view)) return MapDetailStatus.Drawn
+    if (state?.loading == true) return MapDetailStatus.Loading
+    if (!signals.choice.usable) return MapDetailStatus.NeedsConnection
+    if (signals.isHeld(MapDetail.Transit) && (state == null || state.zoomedOut)) return null
+    if (state == null || state.zoomedOut) return MapDetailStatus.Loading
+    if (state.unreachable || state.hasFailedCellInView) return MapDetailStatus.Unreachable
+    return MapDetailStatus.Empty(nearestTransitOverpassOutsideView(cells, signals.view))
 }
 
 private fun tileOverlayStatus(

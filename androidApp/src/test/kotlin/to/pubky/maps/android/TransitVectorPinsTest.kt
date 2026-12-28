@@ -39,6 +39,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.CorridorTransitRoute
+import to.pubky.maps.map.TRANSIT_OVERPASS_PREFIX
 import to.pubky.maps.map.TRANSIT_VECTOR_BUS_CASING_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_BUS_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_CASING_ID
@@ -54,10 +55,12 @@ import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_1_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_2_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_3_ID
 import to.pubky.maps.map.TappedTransitRoute
+import to.pubky.maps.map.TransitOverpassMapLayers
 import to.pubky.maps.map.TransitVectorMapLayers
 import to.pubky.maps.map.TransitVectorMapState
 import to.pubky.maps.map.TransitVectorRouteDetails
 import to.pubky.maps.map.TransitVectorStop
+import to.pubky.maps.map.buildTransitOverpassCollections
 import to.pubky.maps.map.rememberTransitVectorMapState
 import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.offline.AreaBounds
@@ -75,6 +78,10 @@ import to.pubky.maps.offline.regions.RegionTree
 import to.pubky.maps.offline.regions.Regions
 import to.pubky.maps.offline.regions.RegionsState
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.GridCell
+import to.pubky.maps.place.TransitOverpassCell
+import to.pubky.maps.place.TransitOverpassRoute
+import to.pubky.maps.place.TransitOverpassStop
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.update.SignatureVerifier
 import java.lang.reflect.Proxy
@@ -242,6 +249,63 @@ class TransitVectorPinsTest {
         assertEquals("let", lifted.getString(0))
         assertTrue(lifted.toString().contains("to-rgba"))
         assertTrue(lifted.toString().contains("rgb"))
+    }
+
+    @Test
+    fun emitsOverpassTransitLayersInLightStyle() = assertOverpassTransitLayers(dark = false)
+
+    @Test
+    fun emitsOverpassTransitLayersInDarkStyle() = assertOverpassTransitLayers(dark = true)
+
+    private fun assertOverpassTransitLayers(dark: Boolean) {
+        val shibuya = GeoPoint(35.6581, 139.7017)
+        val cell =
+            TransitOverpassCell(
+                cell = GridCell((shibuya.lon * 64).toInt(), (shibuya.lat * 64).toInt()),
+                routes = listOf(TransitOverpassRoute(101L, "train", ref = "JY", colourHex = "#ff0000", wayIds = listOf(501L))),
+                ways = mapOf(501L to listOf(shibuya, GeoPoint(35.659, 139.702))),
+                stops = listOf(TransitOverpassStop(OsmId(OsmType.Node, 701L), "渋谷", shibuya, "train", rank = 1)),
+            )
+        val collections = buildTransitOverpassCollections(listOf(cell))
+        val layers =
+            composeLayerMap {
+                TransitOverpassMapLayers(
+                    collections = collections,
+                    overlayAnchor = null,
+                    stopsAnchor = null,
+                    font = listOf("Noto Sans Regular"),
+                    dark = dark,
+                    satellite = false,
+                )
+            }
+        for (suffix in listOf(
+            "bus-casing",
+            "bus",
+            "ferry-casing",
+            "ferry",
+            "casing",
+            "lines",
+            "ref-labels",
+            "stops-1",
+            "stops-2",
+            "stops-3",
+        )) {
+            val id = "$TRANSIT_OVERPASS_PREFIX$suffix"
+            assertTrue("missing Overpass layer $id (dark=$dark)", id in layers)
+            assertEquals(14, layers.getValue(id).optInt("minzoom"))
+            val layer = layers.getValue(id)
+            assertTrue(
+                "unexpected source-layer in $id: $layer",
+                layer.isNull("source-layer") || layer.optString("source-layer").isEmpty(),
+            )
+        }
+        val lineColor =
+            layers
+                .getValue("${TRANSIT_OVERPASS_PREFIX}lines")
+                .getJSONObject("paint")
+                .getJSONArray("line-color")
+                .toString()
+        if (dark) assertTrue(lineColor.contains("to-rgba")) else assertFalse(lineColor.contains("to-rgba"))
     }
 
     @Test

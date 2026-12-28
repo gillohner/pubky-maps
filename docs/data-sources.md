@@ -75,8 +75,9 @@ The app uses only public sources that need no key. Each one is credited where it
   [IPPUC Curitiba](https://geocuritiba.ippuc.org.br/),
   [USGS The National Map](https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer)
   (public domain), and [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX IT Services (CC BY 4.0,
-  modified Copernicus Sentinel data 2016 and 2017); passenger Transit vector tiles from regional
-  `.transit.pmtiles` packs (OpenStreetMap data) or fallback tiles from
+  modified Copernicus Sentinel data 2016 and 2017); passenger Transit vectors from regional
+  `.transit.pmtiles` packs and `z14+` Overpass fallback outside them (OpenStreetMap data), or custom
+  user-configured raster tiles such as
   [OpenRailwayMap](https://www.openrailwaymap.org) (CC BY-SA 2.0, OpenStreetMap data); Cycling and
   Hiking from
   [Waymarked Trails](https://waymarkedtrails.org) (OpenStreetMap data).

@@ -87,7 +87,8 @@ internal val Service.description: String
 
             Service.Overpass -> {
                 "Overpass servers: opening hours, phone numbers and websites of the places in your offline maps, " +
-                    "and the wheelchair access, vegan places and trail conditions in view while those layers are on. " +
+                    "and the transit fallback outside published regions (from zoom 14), wheelchair access, vegan places, " +
+                    "motorhome stops and trail conditions in view while those layers are on. " +
                     "They learn which areas you keep, and which part of the map you look at while a layer is on."
             }
 
@@ -127,8 +128,9 @@ internal val Service.description: String
             }
 
             Service.Transit -> {
-                "Tiles of railways, trams, subways and their stations, while the Transit layer is on. " +
-                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
+                "Custom raster transit tiles (such as OpenRailwayMap) used when you replace the default list; by default " +
+                    "the Transit layer uses passenger transit vectors from region packs and Overpass outside them. " +
+                    "Each custom address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it and learns which part of the map you look at."
             }
 
             Service.Cycling -> {

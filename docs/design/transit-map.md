@@ -1,6 +1,6 @@
 # Passenger transit map
 
-Status: Partially built on 2026-12-27 (slice 1 `<region>.transit.pmtiles` pipeline merged in `pubky-maps-regions`; slice 2 app PMTiles Transit layer built in [Map](../features/map.md#layers) and [Offline maps](../features/offline.md); slice 3 Overpass `z14+` fallback and slice 4 Cycling/Hiking vectors not built yet).
+Status: Built on 2026-12-28 for Transit (slice 1 `<region>.transit.pmtiles` pipeline merged in `pubky-maps-regions`; slice 2 app PMTiles Transit layer and slice 3 Overpass `z14+` fallback built in [Map](../features/map.md#layers) and [Offline maps](../features/offline.md)); slice 4 Cycling/Hiking vectors not built yet.
 
 Today the **Transit** layer draws [OpenRailwayMap](https://www.openrailwaymap.org)'s raster tiles
 (`512 px` PNGs clamped to `256 dp`, zooms `0–19`). Because OpenRailwayMap is a railway
