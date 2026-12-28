@@ -61,6 +61,9 @@ data class Track(
     /** The length of all its lines, in metres; the gaps between them do not count. */
     val length: Double by lazy { lines.sumOf { line -> line.zipWithNext { a, b -> distanceMeters(a, b) }.sum() } }
 
+    /** True when trimming 200 m from both ends still leaves a non-empty line outside the end circles. */
+    val canTrimEnds: Boolean by lazy { canTrimGpxEnds(lines) }
+
     /**
      * How far along the track each point of each line is, in metres from its start (the gaps between
      * lines do not count): worked out once, so a drag along the profile finds its point by a search.
@@ -658,7 +661,7 @@ private class GpxReader : XmlHandler {
             waypointsInFile = waypointsInFile,
             duration = duration.takeIf { lines.isNotEmpty() },
             started = started.takeIf { duration != null },
-        )
+        ).also { it.canTrimEnds }
     }
 
     /**

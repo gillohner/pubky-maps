@@ -76,6 +76,7 @@ fun SavedRoutesScreen(
     onDelete: (id: String) -> Unit,
     messages: Flow<SavedRouteMessage> = emptyFlow(),
     showStorageBadges: Boolean = false,
+    privateRoutesHidden: Boolean = false,
 ) {
     val snackbars = remember { SnackbarHostState() }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -128,7 +129,9 @@ fun SavedRoutesScreen(
                 modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth(),
             ) {
                 if (routes.isEmpty()) {
-                    item(key = "empty") { PageIntro(SAVED_ROUTES_EMPTY_HINT) }
+                    item(key = "empty") {
+                        PageIntro(if (privateRoutesHidden) HIDDEN_PRIVATE_ROUTES_LINE else SAVED_ROUTES_EMPTY_HINT)
+                    }
                 } else {
                     items(routes, key = { it.id }) { route ->
                         SavedRouteRow(
@@ -140,12 +143,15 @@ fun SavedRoutesScreen(
                             onDelete = { onDelete(route.id) },
                         )
                     }
+                    if (privateRoutesHidden) {
+                        item(key = "hidden-private-routes") { PageIntro(HIDDEN_PRIVATE_ROUTES_LINE) }
+                    }
                 }
             }
         }
     }
     if (sharingRoute != null && onShare != null) {
-        val canTrim = canTrimGpxEnds(sharingRoute.previewLines)
+        val canTrim = sharingRoute.canTrimEnds ?: canTrimGpxEnds(sharingRoute.previewLines)
         ShareGpxDialog(
             defaultTrimEnds = sharingRoute.kind == SavedRouteKind.Track,
             canTrimEnds = canTrim,

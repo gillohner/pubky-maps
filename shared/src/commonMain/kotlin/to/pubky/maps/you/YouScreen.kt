@@ -62,6 +62,7 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.map.UpdateDot
 import to.pubky.maps.map.settingsLabel
+import to.pubky.maps.routes.HIDDEN_PRIVATE_ROUTES_LINE
 import to.pubky.maps.routes.RouteMiniMap
 import to.pubky.maps.routes.SAVED_ROUTES_EMPTY_HINT
 import to.pubky.maps.routes.SavedRoute
@@ -212,6 +213,7 @@ data class YouUiState(
     val busy: Boolean = false,
     val routes: List<SavedRoute> = emptyList(),
     val showRouteStorageBadges: Boolean = false,
+    val privateRoutesHidden: Boolean = false,
     val tags: List<YouTagItem> = emptyList(),
     val tagCloud: List<YouTagGroup> = emptyList(),
     val tagsKnown: Boolean = true,
@@ -235,6 +237,7 @@ fun youUiState(
     settings: AppSettings? = null,
     savedRoutes: List<SavedRoute> = emptyList(),
     typedIndex: List<TypedPostView> = emptyList(),
+    privateRoutesHidden: Boolean = false,
 ): YouUiState {
     val signedOutOrEnding = account !is AccountState.SignedIn || account.signingOut
     val visibleSaved =
@@ -423,6 +426,7 @@ fun youUiState(
         busy = !signedOutOrEnding && own.busy,
         routes = savedRoutes,
         showRouteStorageBadges = !signedOutOrEnding && settings?.typedPosts == true,
+        privateRoutesHidden = !signedOutOrEnding && settings?.typedPosts != true && privateRoutesHidden,
         tags = tags,
         tagCloud = tagCloud,
         tagsKnown = tagsKnown,
@@ -813,7 +817,9 @@ fun YouScreen(
 
                 item(key = "routes-header") { SectionHeader("Routes (${state.routes.size})") }
                 if (state.routes.isEmpty()) {
-                    item(key = "routes-empty") { PageIntro(SAVED_ROUTES_EMPTY_HINT) }
+                    item(key = "routes-empty") {
+                        PageIntro(if (state.privateRoutesHidden) HIDDEN_PRIVATE_ROUTES_LINE else SAVED_ROUTES_EMPTY_HINT)
+                    }
                 } else {
                     items(state.routes.take(YOU_PREVIEW_ITEMS), key = { "route:${it.id}" }) { route ->
                         RoutePreviewRow(
@@ -839,6 +845,9 @@ fun YouScreen(
                                 titleMaxLines = 1,
                             )
                         }
+                    }
+                    if (state.privateRoutesHidden) {
+                        item(key = "routes-hidden") { PageIntro(HIDDEN_PRIVATE_ROUTES_LINE) }
                     }
                 }
 

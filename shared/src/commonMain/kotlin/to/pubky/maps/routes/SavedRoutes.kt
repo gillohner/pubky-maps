@@ -18,6 +18,7 @@ import to.pubky.maps.tracks.GpxWriter
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.Track
+import to.pubky.maps.tracks.canTrimGpxEnds
 import to.pubky.maps.tracks.cutEnd
 import to.pubky.maps.tracks.gpxFileName
 import to.pubky.maps.tracks.showsClimb
@@ -34,6 +35,9 @@ const val MAX_SAVED_ROUTES = 500
 
 /** Maximum geometry points kept per route in the saved-routes index for fast mini-map drawing. */
 internal const val MAX_PREVIEW_POINTS = 48
+
+/** Notice shown on You and Routes when private homeserver routes exist but Experimental is switched off. */
+const val HIDDEN_PRIVATE_ROUTES_LINE = "Routes on your homeserver are hidden while Experimental is off."
 
 /** Where a saved route came from. */
 enum class SavedRouteKind {
@@ -63,6 +67,22 @@ data class SavedRoute(
     val uri: String? = null,
     val kept: Kept = Kept.Phone,
     val pending: Boolean = false,
+    val canTrimEnds: Boolean? = null,
+)
+
+/**
+ * Companion metadata kept on this phone beside a homeserver private `route` post when the user
+ * kept an opened GPX track, preserving the original GPX file, multi-segment previews, waypoint count,
+ * and trim eligibility on the saving device.
+ */
+data class CompanionGpx(
+    val gpxHash: String,
+    val uri: String? = null,
+    val name: String,
+    val waypointsCount: Int = 0,
+    val canTrimEnds: Boolean = false,
+    val previewLines: List<List<GeoPoint>> = emptyList(),
+    val previewWaypoints: List<GeoPoint> = emptyList(),
 )
 
 /** Normalizes a route name by collapsing whitespace/newlines and trimming safely to [MAX_SAVED_ROUTE_NAME]. */
@@ -123,7 +143,7 @@ fun fallbackGpxForTrack(track: OpenTrack): String {
     return if (t.lines.isEmpty()) {
         GpxWriter.waypoints(track.title, waypoints)
     } else {
-        GpxWriter.track(track.title, t.lines.flatten(), waypoints = waypoints)
+        GpxWriter.multiSegmentTrack(track.title, t.lines, waypoints = waypoints)
     }
 }
 
@@ -226,6 +246,7 @@ fun savedRouteFromDirections(
         savedAt = savedAt,
         gpxHash = gpxSha256(gpxText),
         routeSignature = plannedRouteSignature(placeName, directions),
+        canTrimEnds = route.canTrimEnds,
     )
 }
 
@@ -257,6 +278,7 @@ fun savedRouteFromTrack(
         previewWaypoints = downsamplePreviewPoints(t.waypoints.map { it.point }, MAX_PREVIEW_POINTS),
         savedAt = savedAt,
         gpxHash = track.gpxHash ?: gpxSha256(gpxText),
+        canTrimEnds = t.canTrimEnds,
     )
 }
 

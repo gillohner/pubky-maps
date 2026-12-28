@@ -57,6 +57,6 @@ fun routeGpxFile(
     return SharedFile(
         name = gpxFileName(name),
         mimeType = GPX_MIME_TYPE,
-        text = GpxWriter.track(name, trimmed.points, GpxWriter.OpenStreetMap, trimmed.waypoints),
+        text = GpxWriter.multiSegmentTrack(name, trimmed.lines, GpxWriter.OpenStreetMap, trimmed.waypoints),
     )
 }

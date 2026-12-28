@@ -1,0 +1,6 @@
+-- Version 14: remember boolean account flags (such as whether private routes exist on the homeserver while Experimental is off).
+
+CREATE TABLE account_flag (
+    name TEXT NOT NULL PRIMARY KEY,
+    enabled INTEGER NOT NULL
+);

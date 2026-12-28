@@ -86,10 +86,18 @@ class TrackCardTest {
         compose.setContent { PubkyMapsTheme { TrackPanel(shown, onClose = {}, onShare = { trims += it }) } }
         compose.onNodeWithContentDescription("Share track as GPX file").performClick()
         compose.onNodeWithText("Share as GPX file?").assertIsDisplayed()
-        compose.onNodeWithText("Cut first and last 200 m").performClick()
+        // Any line track defaults 200 m trimming on, matching You -> Routes.
         compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(listOf(true), trims)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.onNodeWithText("Cut first and last 200 m").performClick()
+        compose.onNodeWithText("Share").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(true, false), trims)
+
         shown = hike.copy(track = Track(null, emptyList(), waypoints = listOf(Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914)))))
         compose.onNodeWithContentDescription("Share waypoints as GPX file").assertExists()
     }

@@ -140,6 +140,12 @@ interface WriteStore {
     fun putPendingCoverDelete(uri: String) {}
 
     fun deletePendingCoverDelete(uri: String) {}
+
+    /** Whether this signed-in account has private `route` posts on its homeserver. */
+    fun hasPrivateRoutes(): Boolean = false
+
+    /** Stores whether this signed-in account has private `route` posts on its homeserver. */
+    fun setHasPrivateRoutes(has: Boolean) {}
 }
 
 /**
@@ -362,6 +368,16 @@ class SqlWriteStore(
 
     override fun deletePendingCoverDelete(uri: String) {
         queries.deletePendingCoverDelete(uri)
+    }
+
+    override fun hasPrivateRoutes(): Boolean = queries.accountFlag(FLAG_PRIVATE_ROUTES).executeAsOneOrNull()?.let { it != 0L } ?: false
+
+    override fun setHasPrivateRoutes(has: Boolean) {
+        queries.putAccountFlag(FLAG_PRIVATE_ROUTES, if (has) 1L else 0L)
+    }
+
+    private companion object {
+        const val FLAG_PRIVATE_ROUTES = "private_routes"
     }
 }
 

@@ -1028,7 +1028,10 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
             .is_err(),
         "private route must not be readable publicly"
     );
-    let routes_scan = core.list_private_routes(100).await.unwrap();
+    let routes_scan = core
+        .list_private_routes(100, std::collections::HashMap::new())
+        .await
+        .unwrap();
     assert_eq!(routes_scan.routes.len(), 1);
     assert_eq!(routes_scan.routes[0].name, "Evening loop");
     let renamed = core
@@ -1037,14 +1040,18 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
         .unwrap();
     assert_eq!(renamed.name, "Morning loop");
     assert_eq!(
-        core.list_private_routes(100).await.unwrap().routes[0].name,
+        core.list_private_routes(100, std::collections::HashMap::new())
+            .await
+            .unwrap()
+            .routes[0]
+            .name,
         "Morning loop"
     );
     core.delete_private_route(built_route.uri.clone())
         .await
         .unwrap();
     assert!(
-        core.list_private_routes(100)
+        core.list_private_routes(100, std::collections::HashMap::new())
             .await
             .unwrap()
             .routes

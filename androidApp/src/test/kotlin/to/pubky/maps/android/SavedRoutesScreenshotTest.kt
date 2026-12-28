@@ -222,4 +222,18 @@ class SavedRoutesScreenshotTest {
                 onDismiss = {},
             )
         }
+
+    @Test
+    fun savedRoutesHiddenPhoneLight() =
+        capture("saved-routes-hidden", Device.Phone, dark = false) {
+            SavedRoutesScreen(
+                routes = emptyList(),
+                onBack = {},
+                onOpen = {},
+                onRename = { _, _ -> },
+                onShare = { _, _ -> },
+                onDelete = {},
+                privateRoutesHidden = true,
+            )
+        }
 }

@@ -1,7 +1,9 @@
 package to.pubky.maps.routes
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -26,11 +28,13 @@ import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.tracks.Gpx
+import to.pubky.maps.tracks.GpxWaypoint
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.tracks.canTrimGpxEnds
+import to.pubky.maps.tracks.filterWaypointsOutsideTrimmedEnds
 import to.pubky.maps.tracks.trimGpxForShare
 import to.pubky.maps.tracks.trimLineEnds
 import to.pubky.maps.tracks.trimPlannedRouteForShare
@@ -45,12 +49,14 @@ import to.pubky.maps.write.MemoryWriteStore
 import to.pubky.maps.write.NoWebPages
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.PhotoAttachmentInput
+import to.pubky.maps.write.PrivateRouteScanResult
 import to.pubky.maps.write.PubkyWrites
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteOp
 import to.pubky.maps.write.decodeOutboxOp
 import to.pubky.maps.write.encodeOutboxOp
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -519,6 +525,1001 @@ class PrivateRoutesTest {
             assertEquals(listOf(rec.uri), writes.privateRoutes.value.map { it.record.uri })
         }
 
+    @Test
+    fun trimLineEndsHandlesStartJitterLoopsAndMiddlePasses() {
+        val door = GeoPoint(47.3700, 8.5400)
+        // 1) 300 m of GPS jitter within 30 m of the start, then 1 km straight north.
+        val jitter =
+            List(16) { idx ->
+                val latOffset = if (idx % 2 == 0) 0.0 else 0.00020 // ~22 m
+                GeoPoint(door.lat + latOffset, door.lon)
+            }
+        val northEnd = GeoPoint(47.3790, 8.5400) // ~1001 m north
+        val jitterTrack = jitter + listOf(GeoPoint(47.3745, 8.5400), northEnd)
+        val trimmedJitter = trimLineEnds(listOf(jitterTrack))
+        assertEquals(1, trimmedJitter.size)
+        for (pt in trimmedJitter.flatten()) {
+            assertTrue(distanceMeters(pt, door) > 200.0, "dist from start=${distanceMeters(pt, door)}")
+            assertTrue(distanceMeters(pt, northEnd) > 200.0, "dist from end=${distanceMeters(pt, northEnd)}")
+        }
+
+        // 2a) Loop staying within 150 m of the door (> 400 m long total) leaves nothing outside the 200 m circle.
+        val loopCornerA = GeoPoint(47.3712, 8.5400) // ~133 m N
+        val loopCornerB = GeoPoint(47.3712, 8.5415) // ~174 m NE
+        val loopCornerC = GeoPoint(47.3700, 8.5415) // ~113 m E
+        val smallLoop = listOf(door, loopCornerA, loopCornerB, loopCornerC, door)
+        assertFalse(canTrimGpxEnds(listOf(smallLoop)))
+        assertTrue(trimLineEnds(listOf(smallLoop)).isEmpty())
+
+        // 2b) Large loop starting and ending at the exact same door keeps middle outside 200 m from door.
+        val northPeak = GeoPoint(47.3780, 8.5400) // ~890 m N
+        val eastPeak = GeoPoint(47.3780, 8.5450)
+        val largeLoop = listOf(door, northPeak, eastPeak, door)
+        assertTrue(canTrimGpxEnds(listOf(largeLoop)))
+        val trimmedLargeLoop = trimLineEnds(listOf(largeLoop))
+        assertEquals(1, trimmedLargeLoop.size)
+        for (pt in trimmedLargeLoop.flatten()) {
+            assertTrue(distanceMeters(pt, door) > 200.0, "loop pt too close to door: ${distanceMeters(pt, door)}")
+        }
+
+        // 3) Track passing the start again in the middle splits into two segments with a gap across the 200 m circle.
+        val farNorth = GeoPoint(47.3770, 8.5400) // ~778 m N
+        val farSouth = GeoPoint(47.3630, 8.5400) // ~778 m S
+        val figureTrack = listOf(door, farNorth, door, farSouth)
+        val trimmedMiddle = trimLineEnds(listOf(figureTrack))
+        assertEquals(2, trimmedMiddle.size, "expected 2 segments with a gap around the start circle")
+        for (seg in trimmedMiddle) {
+            for (pt in seg) {
+                assertTrue(distanceMeters(pt, door) > 200.0, "point inside start circle: ${distanceMeters(pt, door)}")
+                assertTrue(distanceMeters(pt, farSouth) > 200.0, "point inside end circle: ${distanceMeters(pt, farSouth)}")
+            }
+            seg.zipWithNext { a, b ->
+                val mid = GeoPoint((a.lat + b.lat) / 2.0, (a.lon + b.lon) / 2.0)
+                assertTrue(distanceMeters(mid, door) > 200.0, "chord crosses inside start circle")
+            }
+        }
+        // Multi-segment GPX reconstruction from a stored polyline also preserves the gap across the start circle.
+        val polyRec =
+            PrivateRouteRecord(
+                uri = "pubky://$me/priv/maps/v1/posts/r_mid",
+                path = "/priv/maps/v1/posts/r_mid/e1.json",
+                id = "r_mid",
+                editId = "e1",
+                createdAtMs = 1L,
+                draft =
+                    PrivateRouteDraft(
+                        name = "Figure pass",
+                        activity = PrivateRouteActivity.Hiking,
+                        waypoints =
+                            listOf(
+                                PrivateRouteWaypoint("geo:47.37,8.54", "Start"),
+                                PrivateRouteWaypoint("geo:47.363,8.54", "End"),
+                            ),
+                        line = Polyline5.encode(figureTrack),
+                        recorded = true,
+                    ),
+            )
+        val gpxCut = assertNotNull(privateRouteToGpx(polyRec, trimEnds = true))
+        val parsedCut = assertNotNull(Gpx.read(gpxCut))
+        assertEquals(2, parsedCut.lines.size)
+        for (pt in parsedCut.lines.flatten()) {
+            assertTrue(distanceMeters(pt, door) > 200.0)
+            assertTrue(distanceMeters(pt, farSouth) > 200.0)
+        }
+    }
+
+    @Test
+    fun canTrimEndsOnRowIsComputedOnFullGeometryAndBackfilledOnDisk() =
+        runTest(StandardTestDispatcher()) {
+            val door = GeoPoint(47.3700, 8.5400)
+            val far = GeoPoint(47.3745, 8.5400) // ~500 m N
+            // 100 points: 49 near door, index 49 jumps 500 m N (skipped by 48-point downsample), 50 back at door.
+            val points =
+                List(100) { idx ->
+                    when {
+                        idx == 49 -> far
+                        else -> GeoPoint(door.lat + (idx % 2) * 0.00002, door.lon)
+                    }
+                }
+            val openTrack =
+                OpenTrack(
+                    track = Track(name = "Hidden spike", lines = listOf(points)),
+                    title = "Hidden spike",
+                    openedAt = 1L,
+                )
+            val gpxText = fallbackGpxForTrack(openTrack)
+            val row = savedRouteFromTrack("r_spike", openTrack, gpxText, 100L)
+            assertFalse(canTrimGpxEnds(row.previewLines), "48-point preview misses the 500 m excursion")
+            assertEquals(true, row.canTrimEnds, "full geometry recognizes trim eligibility")
+
+            val rec =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/r_spike",
+                    path = "/priv/maps/v1/posts/r_spike/e1.json",
+                    id = "r_spike",
+                    editId = "e1",
+                    createdAtMs = 100L,
+                    draft = assertNotNull(toPrivateRouteDraft(openTrack)),
+                )
+            assertEquals(true, privateRouteToSavedRoute(rec).canTrimEnds)
+
+            // Legacy index.json without canTrimEnds backfills on load from <id>.gpx on io dispatcher.
+            val fs = FakeFileSystem()
+            val dir = "/legacy-routes".toPath()
+            fs.createDirectories(dir)
+            fs.write(dir / "legacy1.gpx") { writeUtf8(gpxText) }
+            fs.write(dir / "index.json") {
+                writeUtf8(
+                    """{"version":1,"routes":[{"id":"legacy1","name":"Legacy","kind":"Track","meters":1000.0,"savedAt":50}]}""",
+                )
+            }
+            val store = FileSavedRoutesStore(fs, { dir }, StandardTestDispatcher(testScheduler))
+            val loaded = store.list().single()
+            assertEquals(true, loaded.canTrimEnds)
+        }
+
+    @Test
+    fun rapidDoubleTapOnKeepRouteOrTrackCreatesOnlyOnePrivateRoute() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = InMemoryRoutesStore()
+            val remoteFlow = MutableStateFlow<List<OwnPrivateRoute>>(emptyList())
+            val pendingCallbacks = mutableListOf<Pair<PrivateRouteDraft, (SavedRoute?) -> Unit>>()
+            var saveCalls = 0
+            val ctrl =
+                SavedRoutesController(
+                    store = store,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = remoteFlow
+
+                            override fun canSavePrivate(): Boolean = true
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) {
+                                saveCalls++
+                                pendingCallbacks += draft to onQueued
+                            }
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun refresh() {}
+                        },
+                )
+            ctrl.load()
+            runCurrent()
+
+            val dir =
+                Directions(
+                    placeUri = "https://www.openstreetmap.org/node/42",
+                    place = GeoPoint(47.3820, 8.5400),
+                    mode = TravelMode.Bike,
+                    position = GeoPoint(47.3700, 8.5400),
+                    status =
+                        RouteStatus.Found(
+                            Route(listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.3820, 8.5400)), 300.0, 1400.0),
+                            "s",
+                        ),
+                )
+            ctrl.toggleSavePlannedRoute("Kunsthaus", dir)
+            ctrl.toggleSavePlannedRoute("Kunsthaus", dir)
+            runCurrent()
+            assertEquals(1, saveCalls, "rapid second tap on Keep route must not queue twice")
+
+            val (savedDraft, cb) = pendingCallbacks.single()
+            val rec =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/r_1",
+                    path = "/priv/maps/v1/posts/r_1/e1.json",
+                    id = "r_1",
+                    editId = "e1",
+                    createdAtMs = 1L,
+                    draft = savedDraft,
+                    routeSignature = plannedRouteSignature("Kunsthaus", dir),
+                )
+            remoteFlow.value = listOf(OwnPrivateRoute(rec, pending = true))
+            cb(privateRouteToSavedRoute(rec, pending = true))
+            runCurrent()
+            assertEquals(1, ctrl.state.value.routes.size)
+
+            pendingCallbacks.clear()
+            saveCalls = 0
+            val trackGpx =
+                "<gpx><trk><name>Hike</name><trkseg>" +
+                    "<trkpt lat=\"47.3700\" lon=\"8.5400\"/><trkpt lat=\"47.3820\" lon=\"8.5400\"/>" +
+                    "</trkseg></trk></gpx>"
+            val openTrack =
+                OpenTrack(
+                    track = assertNotNull(Gpx.read(trackGpx)),
+                    title = "Hike",
+                    openedAt = 5L,
+                    gpxHash = gpxSha256(trackGpx),
+                )
+            ctrl.toggleSaveTrack(openTrack) { trackGpx }
+            ctrl.toggleSaveTrack(openTrack) { trackGpx }
+            runCurrent()
+            assertEquals(1, saveCalls, "rapid second tap on Keep track must not queue twice")
+        }
+
+    @Test
+    fun keptTrackPreservesOriginalTwoSegmentGpxWithHeightsAndTimesAndActsOnBothForRenameAndDelete() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = FakeFileSystem()
+            val cache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() })
+            val phoneStore = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            val fakeWrites = FakePrivateRouteWrites(me)
+            var typedPostsOn = true
+            val accountState =
+                MutableStateFlow<AccountState>(
+                    AccountState.SignedIn(
+                        user = AccountUser(me, "Ada", null),
+                        cached = CachedAccount(me, "Ada", null, emptyList(), emptyList()),
+                        connection = Connection.Online,
+                        typedPostsGranted = true,
+                        privateRoutesGranted = true,
+                    ),
+                )
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = MemoryWriteStore(),
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+
+            fun makeController(store: SavedRoutesStore) =
+                SavedRoutesController(
+                    store = store,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> get() = writes.privateRoutes
+                            override val privateRoutesHidden: StateFlow<Boolean> get() = writes.privateRoutesHidden
+                            override val signedOut: StateFlow<Boolean> get() = writes.accountSignedOut
+
+                            override fun canSavePrivate(): Boolean =
+                                typedPostsOn && (accountState.value as? AccountState.SignedIn)?.privateRoutesGranted == true
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) = writes.savePrivateRoute(draft, routeSignature, gpxHash, onQueued)
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) = writes.renamePrivateRoute(uri, name)
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) = writes.deletePrivateRoute(uri, name)
+
+                            override fun refresh() = writes.refreshPrivateRoutes()
+                        },
+                )
+
+            val savedController = makeController(phoneStore)
+            savedController.load()
+            runCurrent()
+
+            val waypointsXml =
+                (1..105).joinToString("\n") { i ->
+                    """  <wpt lat="47.37${(10 + i % 80).toString().padStart(
+                        2,
+                        '0',
+                    )}" lon="8.5400"><name>Spot $i</name><desc>Desc $i</desc></wpt>"""
+                }
+            val rawGpx =
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <gpx version="1.1" creator="Recorder" xmlns="http://www.topografix.com/GPX/1/1">
+                $waypointsXml
+                  <trk><name>Two Stage Hike</name>
+                    <trkseg>
+                      <trkpt lat="47.3700" lon="8.5400"><ele>410</ele><time>2026-12-27T08:00:00Z</time></trkpt>
+                      <trkpt lat="47.3750" lon="8.5400"><ele>520</ele><time>2026-12-27T08:20:00Z</time></trkpt>
+                    </trkseg>
+                    <trkseg>
+                      <trkpt lat="47.3800" lon="8.5400"><ele>530</ele><time>2026-12-27T08:40:00Z</time></trkpt>
+                      <trkpt lat="47.3850" lon="8.5400"><ele>640</ele><time>2026-12-27T09:00:00Z</time></trkpt>
+                    </trkseg>
+                  </trk>
+                </gpx>
+                """.trimIndent()
+            val parsedOriginal = assertNotNull(Gpx.read(rawGpx))
+            val openTrack =
+                OpenTrack(
+                    track = parsedOriginal,
+                    title = "Two Stage Hike",
+                    openedAt = 10L,
+                    gpxHash = gpxSha256(rawGpx),
+                )
+            savedController.toggleSaveTrack(openTrack) { rawGpx }
+            runCurrent()
+
+            val row =
+                savedController.state.value.routes
+                    .single()
+            assertEquals(Kept.Private, row.kept)
+            assertEquals(2, row.previewLines.size, "companion keeps separate segments in preview")
+            assertEquals(105, row.waypointsCount, "companion keeps all > 98 waypoints count")
+
+            // Open on the same phone preserves both segments, heights, times, waypoint descriptions and all 105 waypoints.
+            var openedPair: Pair<String, String>? = null
+            savedController.open(row.id) { name, gpxText -> openedPair = name to gpxText }
+            runCurrent()
+            assertEquals(rawGpx, openedPair?.second)
+            val reopened = assertNotNull(Gpx.read(openedPair!!.second))
+            assertEquals(2, reopened.lines.size)
+            assertNotNull(reopened.climb)
+            assertNotNull(reopened.duration)
+            assertEquals(105, reopened.waypoints.size)
+            assertEquals("Desc 105", reopened.waypoints.last().description)
+
+            // Share uncut returns the exact same bytes.
+            val sharedUncut = mutableListOf<SharedFile>()
+            savedController.share(row.id, trimEnds = false) { sharedUncut += it }
+            runCurrent()
+            assertEquals(rawGpx, sharedUncut.single().text)
+
+            // Another phone without companion falls back to the homeserver route line.
+            val otherPhoneStore = InMemoryRoutesStore()
+            val otherPhoneController = makeController(otherPhoneStore)
+            otherPhoneController.load()
+            runCurrent()
+            var otherOpened: Pair<String, String>? = null
+            otherPhoneController.open(row.id) { name, text -> otherOpened = name to text }
+            runCurrent()
+            val otherParsed = assertNotNull(Gpx.read(otherOpened!!.second))
+            assertEquals(1, otherParsed.lines.size)
+            assertEquals(98, otherParsed.waypoints.size)
+
+            // Rename acts on both homeserver post and phone companion.
+            savedController.rename(row.id, "Ridge Traverse")
+            runCurrent()
+            assertEquals(
+                "Ridge Traverse",
+                fakeWrites.stored.values
+                    .single()
+                    .draft.name,
+            )
+            assertEquals("Ridge Traverse", phoneStore.readCompanion(row.uri, row.gpxHash)?.name)
+            var renamedOpen: Pair<String, String>? = null
+            savedController.open(row.id) { name, text -> renamedOpen = name to text }
+            runCurrent()
+            assertEquals("Ridge Traverse", renamedOpen?.first)
+            assertEquals(rawGpx, renamedOpen?.second)
+
+            // Toggling Experimental off preserves companion for when Experimental comes back on.
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertTrue(
+                savedController.state.value.routes
+                    .isEmpty(),
+            )
+            assertTrue(savedController.state.value.privateRoutesHidden)
+            assertNotNull(phoneStore.readCompanionGpx(row.uri, row.gpxHash))
+
+            typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            runCurrent()
+            val restoredRow =
+                savedController.state.value.routes
+                    .single()
+            assertEquals(rawGpx, phoneStore.readCompanionGpx(restoredRow.uri, restoredRow.gpxHash))
+            assertEquals(openTrack.gpxHash, restoredRow.gpxHash)
+            assertTrue(savedController.isTrackSaved(openTrack))
+
+            // Delete removes both homeserver post and companion; Undo restores both.
+            val delMsg = async { savedController.screenMessages.first() }
+            savedController.delete(restoredRow.id)
+            runCurrent()
+            assertTrue(fakeWrites.stored.isEmpty())
+            assertNull(phoneStore.readCompanionGpx(restoredRow.uri, restoredRow.gpxHash))
+
+            val undo = assertNotNull(delMsg.await().undo)
+            undo.invoke()
+            runCurrent()
+            val afterUndo =
+                savedController.state.value.routes
+                    .single()
+            assertEquals(1, fakeWrites.stored.size)
+            assertEquals(rawGpx, phoneStore.readCompanionGpx(afterUndo.uri, afterUndo.gpxHash))
+
+            // Signing out clears companion GPX files.
+            accountState.value = AccountState.SignedOut()
+            runCurrent()
+            assertTrue(phoneStore.listCompanions().isEmpty())
+        }
+
+    @Test
+    fun privateRouteDecodingRunsOnProcessingDispatcherAndSkipsUnchangedRecords() =
+        runTest(StandardTestDispatcher()) {
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val processingDispatcher = StandardTestDispatcher(testScheduler)
+            val remoteFlow = MutableStateFlow<List<OwnPrivateRoute>>(emptyList())
+            var decodeCalls = 0
+            val observedInterceptors = mutableListOf<ContinuationInterceptor?>()
+
+            fun routeRecord(
+                id: String,
+                name: String,
+                latShift: Double = 0.0,
+            ) = PrivateRouteRecord(
+                uri = "pubky://$me/priv/maps/v1/posts/$id",
+                path = "/priv/maps/v1/posts/$id/e1.json",
+                id = id,
+                editId = "e1",
+                createdAtMs = 1_000L,
+                draft =
+                    PrivateRouteDraft(
+                        name = name,
+                        activity = PrivateRouteActivity.Foot,
+                        waypoints =
+                            listOf(
+                                PrivateRouteWaypoint("geo:47.37,8.54"),
+                                PrivateRouteWaypoint("geo:47.38,8.54"),
+                            ),
+                        line =
+                            Polyline5.encode(
+                                listOf(
+                                    GeoPoint(47.3700 + latShift, 8.5400),
+                                    GeoPoint(47.3800 + latShift, 8.5400),
+                                ),
+                            ),
+                        distanceMeters = 1100L,
+                        recorded = false,
+                    ),
+            )
+
+            // Confirm a custom processing dispatcher runs decode off main.
+            val checkCtrl =
+                SavedRoutesController(
+                    store = InMemoryRoutesStore(),
+                    scope = kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + mainDispatcher),
+                    processing =
+                        object : kotlinx.coroutines.CoroutineDispatcher() {
+                            override fun dispatch(
+                                context: kotlin.coroutines.CoroutineContext,
+                                block: kotlinx.coroutines.Runnable,
+                            ) {
+                                observedInterceptors += this
+                                processingDispatcher.dispatch(context, block)
+                            }
+                        },
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = remoteFlow
+
+                            override fun canSavePrivate(): Boolean = true
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) {}
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun refresh() {}
+                        },
+                    decodePrivate = { rec, comp ->
+                        decodeCalls++
+                        decodePrivateGeometry(rec, comp)
+                    },
+                )
+            checkCtrl.load()
+            runCurrent()
+
+            val r1 = routeRecord("r1", "Walk 1")
+            val r2 = routeRecord("r2", "Walk 2")
+            val r3 = routeRecord("r3", "Walk 3")
+            remoteFlow.value = listOf(OwnPrivateRoute(r1, true), OwnPrivateRoute(r2, false), OwnPrivateRoute(r3, false))
+            runCurrent()
+            assertEquals(3, decodeCalls)
+            assertFalse(observedInterceptors.isEmpty())
+
+            // Renaming r1 or clearing pending triggers zero polyline re-decodes.
+            val r1Renamed = r1.copy(draft = r1.draft.copy(name = "Renamed Walk 1"))
+            remoteFlow.value = listOf(OwnPrivateRoute(r1Renamed, false), OwnPrivateRoute(r2, false), OwnPrivateRoute(r3, false))
+            runCurrent()
+            assertEquals(3, decodeCalls, "name/pending changes must not re-decode geometries")
+            assertEquals(
+                "Renamed Walk 1",
+                checkCtrl.state.value.routes
+                    .first { it.uri == r1.uri }
+                    .name,
+            )
+
+            // Editing r2's geometry decodes ONLY r2.
+            val r2Edited = routeRecord("r2", "Walk 2", latShift = 0.002)
+            remoteFlow.value = listOf(OwnPrivateRoute(r1Renamed, false), OwnPrivateRoute(r2Edited, false), OwnPrivateRoute(r3, false))
+            runCurrent()
+            assertEquals(4, decodeCalls, "only changed geometry is re-decoded")
+        }
+
+    @Test
+    fun hidingExperimentalPersistsAccountFlagWithoutRequestsAndRefreshSkipsCachedEditIds() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = FakeFileSystem()
+            val cache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() })
+            val writeStore = MemoryWriteStore()
+            val fakeWrites = FakePrivateRouteWrites(me)
+            var typedPostsOn = true
+            val accountState =
+                MutableStateFlow<AccountState>(
+                    AccountState.SignedIn(
+                        user = AccountUser(me, "Ada", null),
+                        cached = CachedAccount(me, "Ada", null, emptyList(), emptyList()),
+                        connection = Connection.Online,
+                        typedPostsGranted = true,
+                        privateRoutesGranted = true,
+                    ),
+                )
+
+            fun makeWriteController() =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+
+            val writes1 = makeWriteController()
+            runCurrent()
+            assertFalse(writes1.privateRoutesHidden.value)
+
+            val draft =
+                PrivateRouteDraft(
+                    name = "Lake route",
+                    activity = PrivateRouteActivity.Road,
+                    waypoints = listOf(PrivateRouteWaypoint("geo:47.37,8.54"), PrivateRouteWaypoint("geo:47.39,8.56")),
+                    line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.39, 8.56))),
+                )
+            writes1.savePrivateRoute(draft)
+            runCurrent()
+            assertTrue(writeStore.hasPrivateRoutes())
+
+            // Switching Experimental off keeps the persistent flag and surfaces privateRoutesHidden = true.
+            typedPostsOn = false
+            writes1.setTypedPostsEnabled(false)
+            runCurrent()
+            assertTrue(writes1.privateRoutesHidden.value)
+            assertTrue(writes1.privateRoutes.value.isEmpty())
+
+            // Restarting while Experimental is off shows the hidden notice without querying /priv/maps/.
+            val scansBeforeRestart = fakeWrites.listCalls
+            val writes2 = makeWriteController()
+            runCurrent()
+            assertTrue(writes2.privateRoutesHidden.value)
+            assertEquals(scansBeforeRestart, fakeWrites.listCalls, "must not query homeserver while Experimental is off")
+
+            // Switching Experimental back on refreshes, then a second refresh skips reading unchanged editIds.
+            typedPostsOn = true
+            writes2.setTypedPostsEnabled(true)
+            runCurrent()
+            assertFalse(writes2.privateRoutesHidden.value)
+            val savedRec =
+                writes2.privateRoutes.value
+                    .single()
+                    .record
+            assertEquals(listOf(savedRec.id), fakeWrites.lastReturnedIds)
+
+            fakeWrites.lastReturnedIds = emptyList()
+            writes2.refreshPrivateRoutes()
+            runCurrent()
+            assertEquals(emptyList(), fakeWrites.lastReturnedIds, "unchanged editId is skipped without re-reading")
+            assertEquals(listOf(savedRec.id), fakeWrites.lastUnchangedIds)
+
+            // Deleting the last route clears the persistent hidden flag when Experimental turns off again.
+            writes2.deletePrivateRoute(savedRec.uri, savedRec.draft.name)
+            runCurrent()
+            assertFalse(writeStore.hasPrivateRoutes())
+            typedPostsOn = false
+            writes2.setTypedPostsEnabled(false)
+            runCurrent()
+            assertFalse(writes2.privateRoutesHidden.value)
+        }
+
+    @Test
+    fun signInAgainConflationClearsPrivateRoutesAndCompanionsAndOfflineDeleteKeepsHiddenFlag() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val user = AccountUser(me, "Alice", null)
+            val cachedUser = CachedAccount(me, "Alice", null, emptyList(), emptyList())
+            val accountState =
+                MutableStateFlow<AccountState>(
+                    AccountState.SignedIn(
+                        user = user,
+                        cached = cachedUser,
+                        connection = Connection.Online,
+                        typedPostsGranted = true,
+                        privateRoutesGranted = true,
+                    ),
+                )
+            val writeStore = MemoryWriteStore()
+            val fakeWrites = FakePrivateRouteWrites(me)
+            var typedPostsOn = true
+            val fs = FakeFileSystem()
+            val cache = FilePrivateRouteCache(fs) { "/cache/private-routes.json".toPath() }
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+            val companionStore = InMemoryRoutesStore()
+            val controller =
+                SavedRoutesController(
+                    store = companionStore,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = writes.privateRoutes
+                            override val privateRoutesHidden: StateFlow<Boolean> = writes.privateRoutesHidden
+                            override val signedOut: StateFlow<Boolean> = writes.accountSignedOut
+
+                            override fun canSavePrivate(): Boolean =
+                                typedPostsOn &&
+                                    (accountState.value as? AccountState.SignedIn)?.privateRoutesGranted == true
+
+                            override fun normalizeUri(uri: String): String = uri
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) = writes.savePrivateRoute(draft, routeSignature, gpxHash, onQueued)
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) = writes.renamePrivateRoute(uri, name)
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) = writes.deletePrivateRoute(uri, name)
+
+                            override fun refresh() = writes.refreshPrivateRoutes()
+                        },
+                )
+            val firstDraft =
+                PrivateRouteDraft(
+                    name = "First",
+                    activity = PrivateRouteActivity.Hiking,
+                    waypoints = listOf(PrivateRouteWaypoint("geo:47.37,8.54"), PrivateRouteWaypoint("geo:47.39,8.56")),
+                    line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.39, 8.56))),
+                    recorded = true,
+                )
+            val secondDraft = firstDraft.copy(name = "Second")
+            companionStore.saveCompanion(
+                CompanionGpx(
+                    gpxHash = "hash-first",
+                    uri = null,
+                    name = "First",
+                    canTrimEnds = true,
+                ),
+                "<gpx/>",
+            )
+            controller.load()
+            runCurrent()
+            var queuedSummary: SavedRoute? = null
+            writes.savePrivateRoute(firstDraft, gpxHash = "hash-first") { queuedSummary = it }
+            writes.savePrivateRoute(secondDraft)
+            runCurrent()
+            // Queued summary stays lightweight without decoding polyline on caller's thread.
+            val summary = assertNotNull(queuedSummary)
+            assertTrue(summary.previewLines.isEmpty())
+            assertFalse(summary.canTrimEnds == true)
+
+            val firstRec =
+                writes.privateRoutes.value
+                    .first { it.record.draft.name == "First" }
+                    .record
+            assertEquals(firstRec.uri, companionStore.readCompanion(firstRec.uri, null)?.uri)
+
+            // Deleting 1 of 2 offline then turning Experimental off preserves hasPrivateRoutes.
+            accountState.value =
+                AccountState.SignedIn(
+                    user = user,
+                    cached = cachedUser,
+                    connection = Connection.Offline,
+                    typedPostsGranted = true,
+                    privateRoutesGranted = true,
+                )
+            runCurrent()
+            writes.deletePrivateRoute(firstRec.uri, firstRec.draft.name)
+            runCurrent()
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            accountState.value =
+                AccountState.SignedIn(
+                    user = user,
+                    cached = cachedUser,
+                    connection = Connection.Online,
+                    typedPostsGranted = true,
+                    privateRoutesGranted = true,
+                )
+            runCurrent()
+            assertTrue(writeStore.hasPrivateRoutes())
+            assertTrue(writes.privateRoutesHidden.value)
+
+            // Conflated SignedOut -> SigningIn transition (e.g. signInAgain) must still clear caches & companions.
+            typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            runCurrent()
+            assertFalse(cache.read().isEmpty())
+            accountState.value = AccountState.SignedOut()
+            accountState.value = AccountState.SigningIn(link = "pubkyauth://next")
+            runCurrent()
+
+            assertTrue(writes.accountSignedOut.value)
+            assertFalse(writes.privateRoutesHidden.value)
+            assertTrue(cache.read().isEmpty(), "private-routes.json must clear even when SignedOut conflates into SigningIn")
+            assertTrue(companionStore.listCompanions().isEmpty(), "companions must clear on SigningIn after SignedIn")
+            assertNull(companionStore.readCompanionGpx(firstRec.uri, "hash-first"))
+        }
+
+    @Test
+    fun concurrentSignedOutDuringLoadClearsCompanionsAndPhoneDoubleTapSavesOnce() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val listGate = CompletableDeferred<Unit>()
+            val signedOutFlow = MutableStateFlow(false)
+            val routesFlow = MutableStateFlow<List<OwnPrivateRoute>>(emptyList())
+            val delayedStore =
+                object : SavedRoutesStore {
+                    private val backing = InMemoryRoutesStore()
+
+                    suspend fun seedCompanion() {
+                        backing.saveCompanion(
+                            CompanionGpx(
+                                gpxHash = "stale-hash",
+                                uri = "pubky://$me/priv/maps/v1/posts/r1",
+                                name = "Leaked route",
+                                canTrimEnds = false,
+                            ),
+                            "<gpx/>",
+                        )
+                    }
+
+                    override suspend fun list(): List<SavedRoute> = backing.list()
+
+                    override suspend fun readGpx(id: String): String? = backing.readGpx(id)
+
+                    override suspend fun save(
+                        route: SavedRoute,
+                        gpxText: String,
+                    ) = backing.save(route, gpxText)
+
+                    override suspend fun rename(
+                        id: String,
+                        name: String,
+                    ) = backing.rename(id, name)
+
+                    override suspend fun delete(id: String) = backing.delete(id)
+
+                    override suspend fun listCompanions(): List<CompanionGpx> {
+                        listGate.await()
+                        return backing.listCompanions()
+                    }
+
+                    override suspend fun saveCompanion(
+                        companion: CompanionGpx,
+                        gpxText: String,
+                    ) = backing.saveCompanion(companion, gpxText)
+
+                    override suspend fun linkCompanionUri(
+                        gpxHash: String,
+                        uri: String,
+                    ) = backing.linkCompanionUri(gpxHash, uri)
+
+                    override suspend fun readCompanion(
+                        uri: String?,
+                        gpxHash: String?,
+                    ): CompanionGpx? = backing.readCompanion(uri, gpxHash)
+
+                    override suspend fun readCompanionGpx(
+                        uri: String?,
+                        gpxHash: String?,
+                    ): String? = backing.readCompanionGpx(uri, gpxHash)
+
+                    override suspend fun clearCompanions() = backing.clearCompanions()
+                }
+            delayedStore.seedCompanion()
+
+            val controller =
+                SavedRoutesController(
+                    store = delayedStore,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = routesFlow
+                            override val signedOut: StateFlow<Boolean> = signedOutFlow
+
+                            override fun canSavePrivate(): Boolean = false
+
+                            override fun normalizeUri(uri: String): String = uri
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) = onQueued(null)
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun refresh() {}
+                        },
+                )
+            controller.load()
+            runCurrent()
+            // Signed-out signal arrives while load() is still waiting on listCompanions().
+            signedOutFlow.value = true
+            runCurrent()
+            listGate.complete(Unit)
+            runCurrent()
+
+            assertTrue(delayedStore.listCompanions().isEmpty())
+            val matching =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/r1",
+                    path = "/priv/maps/v1/posts/r1/r1.json",
+                    id = "r1",
+                    editId = "r1",
+                    createdAtMs = 1L,
+                    draft =
+                        PrivateRouteDraft(
+                            name = "Probe",
+                            activity = PrivateRouteActivity.Hiking,
+                            waypoints = listOf(PrivateRouteWaypoint("geo:47.37,8.54"), PrivateRouteWaypoint("geo:47.38,8.55")),
+                            line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.38, 8.55))),
+                            recorded = true,
+                        ),
+                    gpxHash = "stale-hash",
+                )
+            routesFlow.value = listOf(OwnPrivateRoute(matching))
+            runCurrent()
+            // Must not revive stale companion name/metadata once signedOut cleared it.
+            assertEquals(
+                "Probe",
+                controller.state.value.routes
+                    .single()
+                    .name,
+            )
+
+            // Rapid double-tap on phone-only planned route keeps it saved instead of deleting.
+            val phoneController =
+                SavedRoutesController(
+                    store = InMemoryRoutesStore(),
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                )
+            phoneController.load()
+            runCurrent()
+            val directions =
+                Directions(
+                    placeUri = "https://www.openstreetmap.org/node/42",
+                    place = GeoPoint(47.38, 8.55),
+                    mode = TravelMode.Walk,
+                    position = GeoPoint(47.37, 8.54),
+                    status =
+                        RouteStatus.Found(
+                            Route(
+                                points = listOf(GeoPoint(47.37, 8.54), GeoPoint(47.375, 8.545), GeoPoint(47.38, 8.55)),
+                                seconds = 1_000.0,
+                                meters = 1_500.0,
+                            ),
+                            server = "s",
+                        ),
+                )
+            phoneController.toggleSavePlannedRoute("End", directions)
+            phoneController.toggleSavePlannedRoute("End", directions)
+            runCurrent()
+            assertEquals(1, phoneController.state.value.routes.size)
+        }
+
+    @Test
+    fun filterWaypointsOutsideTrimmedEndsIncludesSixDecimalRoundingMargin() {
+        val door = GeoPoint(47.3700, 8.5400)
+        val end = GeoPoint(47.3900, 8.5600)
+        // ~200.05 m north of door: inside the 200.15 m rounding margin, must be removed.
+        val borderline = GeoPoint(door.lat + 200.05 / 111_194.9, door.lon)
+        // ~200.5 m north of door: outside 200.15 m, kept.
+        val outside = GeoPoint(door.lat + 200.5 / 111_194.9, door.lon)
+        val filtered =
+            filterWaypointsOutsideTrimmedEnds(
+                waypoints =
+                    listOf(
+                        GpxWaypoint(point = borderline, name = "Borderline"),
+                        GpxWaypoint(point = outside, name = "Safe"),
+                    ),
+                start = door,
+                end = end,
+            )
+        assertEquals(listOf("Safe"), filtered.map { it.name })
+    }
+
     private class FixedClock(
         private val millis: Long,
     ) : Clock {
@@ -528,6 +1529,8 @@ class PrivateRoutesTest {
     private class InMemoryRoutesStore : SavedRoutesStore {
         private val routes = mutableListOf<SavedRoute>()
         private val gpx = mutableMapOf<String, String>()
+        private val companions = mutableListOf<CompanionGpx>()
+        private val companionGpx = mutableMapOf<String, String>()
 
         override suspend fun list(): List<SavedRoute> = routes.toList()
 
@@ -554,12 +1557,75 @@ class PrivateRoutesTest {
             routes.removeAll { it.id == id }
             gpx.remove(id)
         }
+
+        override suspend fun listCompanions(): List<CompanionGpx> = companions.toList()
+
+        override suspend fun saveCompanion(
+            companion: CompanionGpx,
+            gpxText: String,
+        ) {
+            companions.removeAll { it.gpxHash == companion.gpxHash || (companion.uri != null && it.uri == companion.uri) }
+            companions.add(0, companion)
+            companionGpx[companion.gpxHash] = gpxText
+        }
+
+        override suspend fun readCompanion(
+            uri: String?,
+            gpxHash: String?,
+        ): CompanionGpx? =
+            companions.firstOrNull { uri != null && it.uri == uri }
+                ?: companions.firstOrNull { gpxHash != null && it.gpxHash == gpxHash }
+
+        override suspend fun readCompanionGpx(
+            uri: String?,
+            gpxHash: String?,
+        ): String? = readCompanion(uri, gpxHash)?.let { companionGpx[it.gpxHash] } ?: gpxHash?.let { companionGpx[it] }
+
+        override suspend fun linkCompanionUri(
+            gpxHash: String,
+            uri: String,
+        ) {
+            val idx = companions.indexOfFirst { it.gpxHash == gpxHash }
+            if (idx >= 0) companions[idx] = companions[idx].copy(uri = uri)
+        }
+
+        override suspend fun renameCompanion(
+            uri: String?,
+            gpxHash: String?,
+            name: String,
+        ) {
+            for (i in companions.indices) {
+                val item = companions[i]
+                if ((uri != null && item.uri == uri) || (gpxHash != null && item.gpxHash == gpxHash)) {
+                    companions[i] = item.copy(name = name)
+                }
+            }
+        }
+
+        override suspend fun deleteCompanion(
+            uri: String?,
+            gpxHash: String?,
+        ) {
+            val removed = companions.filter { (uri != null && it.uri == uri) || (gpxHash != null && it.gpxHash == gpxHash) }
+            companions.removeAll(removed.toSet())
+            removed.forEach { r ->
+                if (companions.none { it.gpxHash == r.gpxHash }) companionGpx.remove(r.gpxHash)
+            }
+        }
+
+        override suspend fun clearCompanions() {
+            companions.clear()
+            companionGpx.clear()
+        }
     }
 
     private class FakePrivateRouteWrites(
         private val author: String,
     ) : PubkyWrites {
         val stored = linkedMapOf<String, PrivateRouteRecord>()
+        var listCalls = 0
+        var lastReturnedIds: List<String> = emptyList()
+        var lastUnchangedIds: List<String> = emptyList()
         private var seq = 0
 
         override val maxPhotoAttachments: Int = 4
@@ -623,8 +1689,29 @@ class PrivateRoutesTest {
             stored.remove(uri)
         }
 
-        override suspend fun privateRoutes(limit: Int): List<PrivateRouteRecord> =
-            stored.values.toList().sortedByDescending { it.createdAtMs }
+        override suspend fun privateRoutes(
+            limit: Int,
+            knownEditIds: Map<String, String>,
+        ): PrivateRouteScanResult {
+            listCalls++
+            val all =
+                stored.values
+                    .toList()
+                    .sortedByDescending { it.createdAtMs }
+                    .take(limit)
+            val unchanged = mutableSetOf<String>()
+            val returned = mutableListOf<PrivateRouteRecord>()
+            for (rec in all) {
+                if (knownEditIds[rec.id] == rec.editId) {
+                    unchanged += rec.id
+                } else {
+                    returned += rec
+                }
+            }
+            lastReturnedIds = returned.map { it.id }
+            lastUnchangedIds = unchanged.toList()
+            return PrivateRouteScanResult(routes = returned, unchangedIds = unchanged)
+        }
 
         override suspend fun tag(
             place: String,

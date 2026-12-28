@@ -231,11 +231,9 @@ private fun TrackDetails(
         }
     }
     if (askShare && onShare != null) {
-        val isRecorded = track.track.duration != null || track.track.started != null
-        val canTrim = canTrimGpxEnds(track.track.lines)
         ShareGpxDialog(
-            defaultTrimEnds = isRecorded,
-            canTrimEnds = canTrim,
+            defaultTrimEnds = track.track.lines.isNotEmpty(),
+            canTrimEnds = track.track.canTrimEnds,
             onConfirm = { trimEnds ->
                 askShare = false
                 shareCooldown.runNow {

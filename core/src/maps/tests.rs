@@ -507,6 +507,7 @@ fn own_post_targets_cover_maps_and_social_folders() {
 #[derive(Clone, Default)]
 struct FakeFolder {
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    reads: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeFolder {
@@ -517,11 +518,15 @@ impl FakeFolder {
             .insert(built.path.clone(), built.json.clone().into_bytes());
     }
 
-    fn put_raw(&self, path: String, body: &str) {
+    fn put_raw(&self, path: String, body: impl AsRef<[u8]>) {
         self.files
             .lock()
             .unwrap()
-            .insert(path, body.as_bytes().to_vec());
+            .insert(path, body.as_ref().to_vec());
+    }
+
+    fn take_reads(&self) -> Vec<String> {
+        std::mem::take(&mut *self.reads.lock().unwrap())
     }
 }
 
@@ -579,6 +584,7 @@ impl TypedPostFolder for FakeFolder {
     }
 
     fn read(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
+        self.reads.lock().unwrap().push(path.to_string());
         let found = self.files.lock().unwrap().get(path).cloned();
         async move {
             match found {
@@ -629,7 +635,7 @@ async fn a_scan_reads_maps_and_social_ratings_newest_first_and_skips_old_formats
     let note_mint = note
         .create_version(Root::Pub, &PubkyId::try_from(AUTHOR).unwrap(), None)
         .unwrap();
-    folder.put_raw(note_mint.path, &serde_json::to_string(&note).unwrap());
+    folder.put_raw(note_mint.path, serde_json::to_string(&note).unwrap());
 
     // Old-format maps post and oversized maps post: skipped and counted in unreadable.
     let broken = build_typed_post(
@@ -653,10 +659,7 @@ async fn a_scan_reads_maps_and_social_ratings_newest_first_and_skips_old_formats
         },
     )
     .unwrap();
-    folder.put_raw(
-        oversized.path.clone(),
-        &"x".repeat(MAX_TYPED_POST_BYTES + 1),
-    );
+    folder.put_raw(oversized.path.clone(), "x".repeat(MAX_TYPED_POST_BYTES + 1));
 
     let scan = scan_typed_posts(folder.clone(), AUTHOR, 100).await.unwrap();
     assert_eq!(scan.unreadable, 2);
@@ -787,7 +790,7 @@ async fn the_newest_version_is_read_whichever_one_is_named() {
     .unwrap();
     folder.put_raw(
         edit.path.clone(),
-        &serde_json::to_string(&corrected).unwrap(),
+        serde_json::to_string(&corrected).unwrap(),
     );
 
     let read = newest_version(&folder, PostFolder::Maps, AUTHOR, &first.id)
@@ -1073,11 +1076,68 @@ async fn scan_private_routes_reads_newest_versions_and_counts_unreadable() {
     fake.put(&newer);
     fake.put_raw(bad_file, "{not valid json");
 
-    let scan = scan_private_routes(fake, AUTHOR, 10).await.unwrap();
+    let scan = scan_private_routes(fake.clone(), AUTHOR, 10, &HashMap::new())
+        .await
+        .unwrap();
     assert_eq!(scan.unreadable, 1);
     assert_eq!(scan.routes.len(), 2);
+    assert!(scan.unchanged_ids.is_empty());
     assert_eq!(scan.routes[0].name, "Morning run");
     assert_eq!(scan.routes[0].activity, RouteActivity::Running);
     assert_eq!(scan.routes[0].recorded, Some(true));
     assert_eq!(scan.routes[1].name, "Old town walk");
+    assert_eq!(fake.take_reads().len(), 3);
+
+    // Passing known edit_ids skips reading unchanged version files while reading changed ones.
+    let known: HashMap<String, String> = scan
+        .routes
+        .iter()
+        .map(|r| (r.id.clone(), r.edit_id.clone()))
+        .collect();
+    let rescan = scan_private_routes(fake.clone(), AUTHOR, 10, &known)
+        .await
+        .unwrap();
+    assert!(rescan.routes.is_empty());
+    assert_eq!(rescan.unchanged_ids.len(), 2);
+    assert_eq!(
+        fake.take_reads(),
+        vec![format!("{PRIVATE_ROUTES_DIR}{bad_id}/{bad_id}.json")]
+    );
+
+    // A newer edit version on one route is read again while the unchanged one is skipped.
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let mut updated_draft = sample_route_draft();
+    updated_draft.name = "Renamed walk".into();
+    let updated_post = pubky_maps_specs::MapsPost::new_route(
+        maps_route_post_of(updated_draft)
+            .unwrap()
+            .as_route()
+            .unwrap()
+            .clone(),
+        Vec::new(),
+    );
+    let owner = PubkyId::try_from(AUTHOR).unwrap();
+    let edited = pubky_maps_specs::edit_version(
+        &updated_post,
+        &older.id,
+        older.edit_id.as_deref().unwrap(),
+        pubky_maps_specs::Root::Priv,
+        &owner,
+        None,
+    )
+    .unwrap();
+    fake.put_raw(
+        edited.path.clone(),
+        serde_json::to_string(&updated_post).unwrap(),
+    );
+
+    let after_edit = scan_private_routes(fake.clone(), AUTHOR, 10, &known)
+        .await
+        .unwrap();
+    assert_eq!(after_edit.routes.len(), 1);
+    assert_eq!(after_edit.routes[0].name, "Renamed walk");
+    assert_eq!(after_edit.unchanged_ids, vec![newer.id.clone()]);
+    let reads = fake.take_reads();
+    assert!(reads.contains(&edited.path));
+    assert!(!reads.contains(&newer.path));
 }

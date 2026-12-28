@@ -6,6 +6,10 @@ import to.pubky.maps.search.distanceMeters
 /** Distance removed from both the start and end of a route/track when privacy-trimming a GPX share. */
 const val GPX_SHARE_TRIM_METERS = 200.0
 
+private const val CIRCLE_BISECT_ITERATIONS = 44
+private const val TERNARY_SEARCH_ITERATIONS = 32
+private const val MIN_POINT_STEP_METERS = 0.01
+
 /** True when trimming [trimMeters] from both ends of [lines] leaves at least one segment of 2+ points. */
 fun canTrimGpxEnds(
     lines: List<List<GeoPoint>>,
@@ -13,9 +17,10 @@ fun canTrimGpxEnds(
 ): Boolean = trimLineEnds(lines, trimMeters).any { it.size >= 2 }
 
 /**
- * Cuts [trimMeters] from the beginning and [trimMeters] from the end of [lines], interpolating
- * the exact cut points along crossing segments and dropping segments that end up shorter than 2
- * points. Returns empty when the track is too short to leave a line.
+ * Cuts [trimMeters] from the beginning and [trimMeters] from the end of [lines] until the track is
+ * both [trimMeters] along and more than [trimMeters] away as the crow flies from the original start
+ * and end, and omits any remaining parts of the line passing back inside either circle as gaps
+ * between segments. Returns empty when nothing survives outside the trimmed ends.
  */
 fun trimLineEnds(
     lines: List<List<GeoPoint>>,
@@ -24,62 +29,199 @@ fun trimLineEnds(
     val nonEmpty = lines.filter { it.size >= 2 }
     if (nonEmpty.isEmpty()) return emptyList()
     if (trimMeters <= 0.0) return nonEmpty
-    val afterStart = trimStart(nonEmpty, trimMeters)
+    val origStart = nonEmpty.first().first()
+    val origEnd = nonEmpty.last().last()
+    val cutoff = trimCutoffMeters(trimMeters)
+    val afterStart = trimFromStart(nonEmpty, origStart, minAlong = trimMeters, minRadius = cutoff)
     if (afterStart.isEmpty()) return emptyList()
-    return trimStart(afterStart.reversed().map { it.reversed() }, trimMeters)
-        .reversed()
-        .map { it.reversed() }
-        .filter { it.size >= 2 }
+    val afterEnd =
+        trimFromStart(
+            afterStart.reversed().map { it.reversed() },
+            origEnd,
+            minAlong = trimMeters,
+            minRadius = cutoff,
+        ).reversed().map { it.reversed() }
+    if (afterEnd.isEmpty()) return emptyList()
+    return excludeCircle(excludeCircle(afterEnd, origStart, cutoff), origEnd, cutoff)
+        .filter { seg -> seg.size >= 2 && segmentLength(seg) > MIN_POINT_STEP_METERS }
 }
 
-private fun trimStart(
+private fun trimFromStart(
     lines: List<List<GeoPoint>>,
-    trimMeters: Double,
+    origin: GeoPoint,
+    minAlong: Double,
+    minRadius: Double,
 ): List<List<GeoPoint>> {
-    var remaining = trimMeters
-    val result = mutableListOf<List<GeoPoint>>()
-    var done = false
-    for (segment in lines) {
-        if (done) {
-            result += segment
-            continue
-        }
-        val kept = trimSegmentStart(segment, remaining)
-        if (kept.leftover <= 0.0 && kept.points.size >= 2) {
-            result += kept.points
-            done = true
-        } else {
-            remaining = kept.leftover
+    var along = 0.0
+    for (segIdx in lines.indices) {
+        val segment = lines[segIdx]
+        for (i in 1 until segment.size) {
+            val a = segment[i - 1]
+            val b = segment[i]
+            val step = distanceMeters(a, b)
+            if (step <= 0.0) continue
+            if (along + step < minAlong) {
+                along += step
+                continue
+            }
+            val tAlong = if (along >= minAlong) 0.0 else ((minAlong - along) / step).coerceIn(0.0, 1.0)
+            val pAlong = if (tAlong <= 0.0) a else interpolatePoint(a, b, tAlong)
+            val dAlong = distanceMeters(pAlong, origin)
+            val dEnd = distanceMeters(b, origin)
+            val cutPoint =
+                when {
+                    dAlong > minRadius -> pAlong
+                    dEnd > minRadius -> interpolatePoint(a, b, findExitT(a, b, origin, minRadius, tAlong, 1.0))
+                    else -> null
+                }
+            if (cutPoint == null) {
+                along += step
+                continue
+            }
+            val tail = segment.subList(i, segment.size)
+            val head = if (distanceMeters(cutPoint, b) > MIN_POINT_STEP_METERS) listOf(cutPoint) + tail else tail
+            val rest = lines.subList(segIdx + 1, lines.size)
+            return if (head.size >= 2 && segmentLength(head) > MIN_POINT_STEP_METERS) {
+                listOf(head) + rest
+            } else {
+                rest
+            }
         }
     }
-    return result
+    return emptyList()
 }
 
-private data class StartTrim(
-    val points: List<GeoPoint>,
-    val leftover: Double,
-)
+private fun excludeCircle(
+    lines: List<List<GeoPoint>>,
+    center: GeoPoint,
+    radius: Double,
+): List<List<GeoPoint>> {
+    val out = mutableListOf<List<GeoPoint>>()
+    for (segment in lines) {
+        if (segment.size < 2) continue
+        var current = mutableListOf<GeoPoint>()
 
-private fun trimSegmentStart(
-    segment: List<GeoPoint>,
-    trimMeters: Double,
-): StartTrim {
-    var remaining = trimMeters
-    for (i in 1 until segment.size) {
-        val a = segment[i - 1]
-        val b = segment[i]
-        val step = distanceMeters(a, b)
-        if (step <= 0.0) continue
-        if (remaining < step) {
-            val fraction = (remaining / step).coerceIn(0.0, 1.0)
-            val cut = interpolatePoint(a, b, fraction)
-            val tail = segment.subList(i, segment.size)
-            val out = if (distanceMeters(cut, b) > 0.01) listOf(cut) + tail else tail
-            return StartTrim(out, leftover = 0.0)
+        fun flushCurrent() {
+            if (current.size >= 2 && segmentLength(current) > MIN_POINT_STEP_METERS) {
+                out += current
+            }
+            current = mutableListOf()
         }
-        remaining -= step
+
+        fun appendPoint(p: GeoPoint) {
+            val prev = current.lastOrNull()
+            if (prev == null || distanceMeters(prev, p) > MIN_POINT_STEP_METERS) {
+                current += p
+            }
+        }
+
+        for (i in 1 until segment.size) {
+            val a = segment[i - 1]
+            val b = segment[i]
+            val dA = distanceMeters(a, center)
+            val dB = distanceMeters(b, center)
+            val tMin = findClosestT(a, b, center)
+            val dMin = distanceMeters(interpolatePoint(a, b, tMin), center)
+            when {
+                dA > radius && dB > radius && dMin > radius -> {
+                    appendPoint(a)
+                    appendPoint(b)
+                }
+
+                dA <= radius && dB <= radius -> {
+                    flushCurrent()
+                }
+
+                dA > radius && dB <= radius -> {
+                    appendPoint(a)
+                    val tEnter = findEntryT(a, b, center, radius, 0.0, tMin)
+                    appendPoint(interpolatePoint(a, b, tEnter))
+                    flushCurrent()
+                }
+
+                dA <= radius && dB > radius -> {
+                    flushCurrent()
+                    val tExit = findExitT(a, b, center, radius, tMin, 1.0)
+                    appendPoint(interpolatePoint(a, b, tExit))
+                    appendPoint(b)
+                }
+
+                else -> {
+                    // Starts outside, passes inside (dMin <= radius), exits outside.
+                    appendPoint(a)
+                    val tEnter = findEntryT(a, b, center, radius, 0.0, tMin)
+                    appendPoint(interpolatePoint(a, b, tEnter))
+                    flushCurrent()
+                    val tExit = findExitT(a, b, center, radius, tMin, 1.0)
+                    appendPoint(interpolatePoint(a, b, tExit))
+                    appendPoint(b)
+                }
+            }
+        }
+        flushCurrent()
     }
-    return StartTrim(emptyList(), leftover = remaining)
+    return out
+}
+
+private fun findClosestT(
+    a: GeoPoint,
+    b: GeoPoint,
+    center: GeoPoint,
+): Double {
+    var lo = 0.0
+    var hi = 1.0
+    repeat(TERNARY_SEARCH_ITERATIONS) {
+        val m1 = lo + (hi - lo) / 3.0
+        val m2 = hi - (hi - lo) / 3.0
+        val d1 = distanceMeters(interpolatePoint(a, b, m1), center)
+        val d2 = distanceMeters(interpolatePoint(a, b, m2), center)
+        if (d1 < d2) hi = m2 else lo = m1
+    }
+    return (lo + hi) * 0.5
+}
+
+/** Finds the largest `t` in `[lo, hi]` (where `d(lo) > radius` and `d(hi) <= radius`) such that `d(t) > radius`. */
+private fun findEntryT(
+    a: GeoPoint,
+    b: GeoPoint,
+    center: GeoPoint,
+    radius: Double,
+    loStart: Double,
+    hiStart: Double,
+): Double {
+    var lo = loStart
+    var hi = hiStart
+    repeat(CIRCLE_BISECT_ITERATIONS) {
+        val mid = (lo + hi) * 0.5
+        if (distanceMeters(interpolatePoint(a, b, mid), center) > radius) lo = mid else hi = mid
+    }
+    return lo
+}
+
+/** Finds the smallest `t` in `[lo, hi]` (where `d(lo) <= radius` and `d(hi) > radius`) such that `d(t) > radius`. */
+private fun findExitT(
+    a: GeoPoint,
+    b: GeoPoint,
+    center: GeoPoint,
+    radius: Double,
+    loStart: Double,
+    hiStart: Double,
+): Double {
+    var lo = loStart
+    var hi = hiStart
+    repeat(CIRCLE_BISECT_ITERATIONS) {
+        val mid = (lo + hi) * 0.5
+        if (distanceMeters(interpolatePoint(a, b, mid), center) > radius) hi = mid else lo = mid
+    }
+    return hi
+}
+
+private fun segmentLength(segment: List<GeoPoint>): Double {
+    var sum = 0.0
+    for (i in 1 until segment.size) {
+        sum += distanceMeters(segment[i - 1], segment[i])
+    }
+    return sum
 }
 
 private fun interpolatePoint(
@@ -88,24 +230,30 @@ private fun interpolatePoint(
     fraction: Double,
 ): GeoPoint = GeoPoint(lat = a.lat + (b.lat - a.lat) * fraction, lon = a.lon + (b.lon - a.lon) * fraction)
 
-/** Filters [waypoints] to drop any within [trimMeters] of the original [start] or [end] points. */
+private fun trimCutoffMeters(trimMeters: Double): Double = trimMeters + minOf(0.15, trimMeters * 0.001)
+
+/** Filters [waypoints] to drop any within [trimMeters] (plus rounding margin) of the original [start] or [end] points. */
 fun filterWaypointsOutsideTrimmedEnds(
     waypoints: List<GpxWaypoint>,
     start: GeoPoint?,
     end: GeoPoint?,
     trimMeters: Double = GPX_SHARE_TRIM_METERS,
-): List<GpxWaypoint> =
-    waypoints.filter { wp ->
-        val nearStart = start != null && distanceMeters(wp.point, start) < trimMeters
-        val nearEnd = end != null && distanceMeters(wp.point, end) < trimMeters
+): List<GpxWaypoint> {
+    if (trimMeters <= 0.0) return waypoints
+    val cutoff = trimCutoffMeters(trimMeters)
+    return waypoints.filter { wp ->
+        val nearStart = start != null && distanceMeters(wp.point, start) <= cutoff
+        val nearEnd = end != null && distanceMeters(wp.point, end) <= cutoff
         !nearStart && !nearEnd
     }
+}
 
 /**
  * Prepares [rawGpx] for sharing. When [trimEnds] is false, returns [rawGpx] unchanged (keeping
  * all timestamps, heights, extensions and waypoints). When [trimEnds] is true, trims the first and
- * last 200 m of the line and removes waypoints within 200 m of the original endpoints; returns null
- * instead of falling back to untrimmed coordinates if the track is unreadable or too short.
+ * last 200 m of the line (and excludes points returning within 200 m of either endpoint) and removes
+ * waypoints within 200 m of the original endpoints; returns null instead of falling back to
+ * untrimmed coordinates if the track is unreadable or too short.
  */
 fun trimGpxForShare(
     rawGpx: String,
@@ -132,9 +280,9 @@ fun trimGpxForShare(
     )
 }
 
-/** Coordinates and waypoints of a planned route ready to serialize to GPX. */
+/** Coordinates (as one or more segments) and waypoints of a planned route ready to serialize to GPX. */
 data class TrimmedPlannedRoute(
-    val points: List<GeoPoint>,
+    val lines: List<List<GeoPoint>>,
     val waypoints: List<GpxWaypoint>,
 )
 
@@ -149,8 +297,9 @@ fun trimPlannedRouteForShare(
     trimMeters: Double = GPX_SHARE_TRIM_METERS,
 ): TrimmedPlannedRoute? {
     if (points.size < 2) return null
-    if (!trimEnds) return TrimmedPlannedRoute(points, waypoints)
-    val trimmed = trimLineEnds(listOf(points), trimMeters).firstOrNull() ?: return null
+    if (!trimEnds) return TrimmedPlannedRoute(listOf(points), waypoints)
+    val trimmed = trimLineEnds(listOf(points), trimMeters)
+    if (trimmed.isEmpty()) return null
     val keptWaypoints = filterWaypointsOutsideTrimmedEnds(waypoints, points.first(), points.last(), trimMeters)
     return TrimmedPlannedRoute(trimmed, keptWaypoints)
 }

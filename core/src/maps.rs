@@ -1172,7 +1172,9 @@ impl PubkyMapsCore {
             let id = own_private_route_target(&author, &uri)?;
             check_private_route_grant(&session).await?;
             let folder = OwnPrivateRoutes(session.storage());
-            let Some(current) = newest_private_route_version(&folder, &author, &id).await? else {
+            let ScannedPrivateRoute::Loaded(current) =
+                newest_private_route_version(&folder, &author, &id, None).await?
+            else {
                 return Err(CoreError::NotFound {
                     reason: "the route is gone".into(),
                 });
@@ -1253,12 +1255,24 @@ impl PubkyMapsCore {
     }
 
     /// The signed-in user's newest `limit` private `route` posts (at most 500), newest first.
-    pub async fn list_private_routes(&self, limit: u32) -> Result<PrivateRouteScan, CoreError> {
+    /// Routes whose newest file's `edit_id` already matches `known_edit_ids[id]` are returned in
+    /// `unchanged_ids` without re-reading their JSON file.
+    pub async fn list_private_routes(
+        &self,
+        limit: u32,
+        known_edit_ids: HashMap<String, String>,
+    ) -> Result<PrivateRouteScan, CoreError> {
         let inner = Arc::clone(&self.inner);
         self.run(async move {
             let session = inner.session()?;
             let author = session.public_key().z32();
-            scan_private_routes(OwnPrivateRoutes(session.storage()), &author, limit).await
+            scan_private_routes(
+                OwnPrivateRoutes(session.storage()),
+                &author,
+                limit,
+                &known_edit_ids,
+            )
+            .await
         })
         .await
     }
@@ -1379,10 +1393,12 @@ pub struct PrivateRoute {
     pub note: Option<String>,
 }
 
-/// The user's private routes, newest first, and how many `/priv/maps/v1/posts/` folders held no readable route.
+/// The user's private routes, newest first, route IDs whose newest `edit_id` already matched
+/// the phone's cache, and how many `/priv/maps/v1/posts/` folders held no readable route.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PrivateRouteScan {
     pub routes: Vec<PrivateRoute>,
+    pub unchanged_ids: Vec<String>,
     pub unreadable: u32,
 }
 
@@ -1586,14 +1602,22 @@ impl TypedPostFolder for OwnPrivateRoutes {
     }
 }
 
+enum ScannedPrivateRoute {
+    Loaded(Box<PrivateRoute>),
+    Unchanged(String),
+    Unreadable,
+}
+
 pub(crate) async fn scan_private_routes<F: TypedPostFolder>(
     folder: F,
     author: &str,
     limit: u32,
+    known_edit_ids: &HashMap<String, String>,
 ) -> Result<PrivateRouteScan, CoreError> {
     let limit = limit.clamp(1, MAX_PRIVATE_ROUTES) as usize;
     let ids = list_post_ids(&folder, PRIVATE_ROUTES_DIR, limit).await?;
     let mut routes = Vec::new();
+    let mut unchanged_ids = Vec::new();
     let mut unreadable = 0;
     for chunk in ids.chunks(PARALLEL_READS) {
         let mut reads = tokio::task::JoinSet::new();
@@ -1601,10 +1625,12 @@ pub(crate) async fn scan_private_routes<F: TypedPostFolder>(
             let folder = folder.clone();
             let id = id.clone();
             let author = author.to_string();
+            let known_edit_id = known_edit_ids.get(&id).cloned();
             reads.spawn(async move {
                 (
                     index,
-                    newest_private_route_version(&folder, &author, &id).await,
+                    newest_private_route_version(&folder, &author, &id, known_edit_id.as_deref())
+                        .await,
                 )
             });
         }
@@ -1615,26 +1641,34 @@ pub(crate) async fn scan_private_routes<F: TypedPostFolder>(
         done.sort_by_key(|(index, _)| *index);
         for (_, read) in done {
             match read? {
-                Some(route) => {
-                    routes.push(route);
-                    if routes.len() >= limit {
-                        routes.sort_by(|a, b| b.id.cmp(&a.id));
-                        return Ok(PrivateRouteScan { routes, unreadable });
-                    }
-                }
-                None => unreadable += 1,
+                ScannedPrivateRoute::Loaded(route) => routes.push(*route),
+                ScannedPrivateRoute::Unchanged(id) => unchanged_ids.push(id),
+                ScannedPrivateRoute::Unreadable => unreadable += 1,
+            }
+            if routes.len() + unchanged_ids.len() >= limit {
+                routes.sort_by(|a, b| b.id.cmp(&a.id));
+                return Ok(PrivateRouteScan {
+                    routes,
+                    unchanged_ids,
+                    unreadable,
+                });
             }
         }
     }
     routes.sort_by(|a, b| b.id.cmp(&a.id));
-    Ok(PrivateRouteScan { routes, unreadable })
+    Ok(PrivateRouteScan {
+        routes,
+        unchanged_ids,
+        unreadable,
+    })
 }
 
 async fn newest_private_route_version<F: TypedPostFolder>(
     folder: &F,
     author: &str,
     id: &str,
-) -> Result<Option<PrivateRoute>, CoreError> {
+    known_edit_id: Option<&str>,
+) -> Result<ScannedPrivateRoute, CoreError> {
     let dir = format!("{PRIVATE_ROUTES_DIR}{id}/");
     let options = ListOptions {
         cursor: None,
@@ -1644,23 +1678,33 @@ async fn newest_private_route_version<F: TypedPostFolder>(
     };
     let page = match folder.list(&dir, &options).await {
         Ok(page) => page,
-        Err(CoreError::NotFound { .. }) => return Ok(None),
+        Err(CoreError::NotFound { .. }) => return Ok(ScannedPrivateRoute::Unreadable),
         Err(other) => return Err(other),
     };
     for entry in &page.entries {
         if !entry.path.ends_with(".json") {
             continue;
         }
+        let uri = format!("pubky://{author}{}", entry.path);
+        if let Some(known) = known_edit_id
+            && let Some(parsed) = parse_private_route_version_uri(&uri)
+            && parsed.id == id
+            && parsed.edit_id == known
+        {
+            return Ok(ScannedPrivateRoute::Unchanged(id.to_string()));
+        }
         let bytes = match folder.read(&entry.path).await {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
-            Err(CoreError::Validation { .. }) => return Ok(None),
+            Err(CoreError::Validation { .. }) => return Ok(ScannedPrivateRoute::Unreadable),
             Err(other) => return Err(other),
         };
-        let uri = format!("pubky://{author}{}", entry.path);
-        return Ok(read_private_route(uri, bytes).ok());
+        return Ok(match read_private_route(uri, bytes).ok() {
+            Some(route) => ScannedPrivateRoute::Loaded(Box::new(route)),
+            None => ScannedPrivateRoute::Unreadable,
+        });
     }
-    Ok(None)
+    Ok(ScannedPrivateRoute::Unreadable)
 }
 
 #[cfg(test)]

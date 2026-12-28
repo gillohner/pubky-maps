@@ -14,6 +14,7 @@ import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.METERS_PER_MILE
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.tracks.canTrimGpxEnds
 import kotlin.math.round
 
 /** How the user travels: by car, by bike, on foot (Valhalla), or by public transport (MOTIS / Transitous). */
@@ -45,7 +46,10 @@ data class Route(
     val hasToll: Boolean = false,
     val hasHighway: Boolean = false,
     val hasFerry: Boolean = false,
-)
+) {
+    /** True when trimming 200 m from both ends still leaves a non-empty line outside the end circles. */
+    val canTrimEnds: Boolean by lazy { canTrimGpxEnds(listOf(points)) }
+}
 
 /**
  * One step of a route: what to do there ([instruction], the routing server's sentence, "Turn right
@@ -309,7 +313,7 @@ internal fun parseValhallaOptimizedRoute(
             hasToll = hasToll,
             hasHighway = hasHighway,
             hasFerry = hasFerry,
-        )
+        ).also { it.canTrimEnds }
     val indices = trip.locations.mapNotNull { it.originalIndex }
     return OptimizedValhallaRoute(route, indices)
 }

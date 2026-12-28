@@ -1029,6 +1029,7 @@ fun AppNavigation(
                 onDelete = { id -> savedController?.delete(id) },
                 messages = savedController?.screenMessages ?: emptyFlow(),
                 showStorageBadges = signedInActive && settings.typedPosts,
+                privateRoutesHidden = signedInActive && !settings.typedPosts && routesState.privateRoutesHidden,
             )
         }
         composable<SettingsDestination> {

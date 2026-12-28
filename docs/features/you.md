@@ -80,8 +80,13 @@ Sections appear in this order:
    offering to cut the first and last 200 m) or delete with **Undo**. When **Typed posts
    (experimental)** is switched on and your sign-in grants `/priv/maps/v1/posts/`, newly saved
    planned routes and tracks with a line save privately on your homeserver through the outbox and
-   cache in `no_backup/private-routes.json` (switching typed posts off hides them and clears that
-   cache while keeping phone-only items).
+   cache in `no_backup/private-routes.json`, while opened GPX tracks also keep their original file
+   beside the homeserver post on this phone (reopening and uncut sharing use it on this phone;
+   another phone reconstructs the line; renaming and deleting act on both; homeserver refreshes skip
+   routes whose newest `editId` is already cached). Switching typed posts off hides homeserver
+   routes, clears `private-routes.json` while keeping phone-only items, and shows `"Routes on your
+   homeserver are hidden while Experimental is off."` on **You** and **Routes** when the account
+   has private routes.
 6. **Tags (`N`):** your tags as a wrapping cloud, ordered by how many places carry each tag (with
    pending tags highlighted with a clock and higher-count tags emphasised); up to 12 tags show
    before **Show all `N` tags** expands inline. Tapping a tag opens a page of every place carrying

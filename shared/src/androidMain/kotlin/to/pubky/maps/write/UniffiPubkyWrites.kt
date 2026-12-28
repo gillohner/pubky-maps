@@ -192,9 +192,16 @@ class UniffiPubkyWrites(
 
     override suspend fun deletePrivateRoute(uri: String) = mapped { core().deletePrivateRoute(uri) }
 
-    override suspend fun privateRoutes(limit: Int): List<PrivateRouteRecord> =
+    override suspend fun privateRoutes(
+        limit: Int,
+        knownEditIds: Map<String, String>,
+    ): PrivateRouteScanResult =
         mapped {
-            core().listPrivateRoutes(limit.coerceIn(1, 500).toUInt()).routes.map { it.toRecord() }
+            val scan = core().listPrivateRoutes(limit.coerceIn(1, 500).toUInt(), knownEditIds)
+            PrivateRouteScanResult(
+                routes = scan.routes.map { it.toRecord() },
+                unchangedIds = scan.unchangedIds.toSet(),
+            )
         }
 
     override suspend fun put(

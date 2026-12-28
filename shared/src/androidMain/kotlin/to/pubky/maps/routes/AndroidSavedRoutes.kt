@@ -31,6 +31,10 @@ fun writeControllerPrivateRoutesBridge(
     object : PrivateRoutesBridge {
         override val routes: StateFlow<List<OwnPrivateRoute>> get() = writes().privateRoutes
 
+        override val privateRoutesHidden: StateFlow<Boolean> get() = writes().privateRoutesHidden
+
+        override val signedOut: StateFlow<Boolean> get() = writes().accountSignedOut
+
         override fun canSavePrivate(): Boolean {
             if (!settings().typedPosts) return false
             val signedIn = (accountState() as? AccountState.SignedIn)?.takeUnless { it.signingOut } ?: return false

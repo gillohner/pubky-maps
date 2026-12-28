@@ -139,8 +139,11 @@ interface PubkyWrites {
     /** Deletes a private `route` post at [uri] with every version of it; one that is gone is no error. */
     suspend fun deletePrivateRoute(uri: String) {}
 
-    /** Lists the signed-in user's private `route` posts under `/priv/maps/v1/posts/`, newest first. */
-    suspend fun privateRoutes(limit: Int = 500): List<PrivateRouteRecord> = emptyList()
+    /** Lists the signed-in user's private `route` posts under `/priv/maps/v1/posts/`, skipping unchanged [knownEditIds]. */
+    suspend fun privateRoutes(
+        limit: Int = 500,
+        knownEditIds: Map<String, String> = emptyMap(),
+    ): PrivateRouteScanResult = PrivateRouteScanResult(emptyList(), emptySet())
 
     /** Writes a built object to the user's homeserver. */
     suspend fun put(
@@ -249,6 +252,12 @@ data class BuiltPhoto(
 data class BuiltCoverFile(
     val path: String,
     val uri: String,
+)
+
+/** Result of scanning private `route` posts under `/priv/maps/v1/posts/`. */
+data class PrivateRouteScanResult(
+    val routes: List<PrivateRouteRecord>,
+    val unchangedIds: Set<String> = emptySet(),
 )
 
 /** The lists, place posts and place ratings found in one root, and the posts read that are none of them (pass as `skip`). */

@@ -35,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routes.HIDDEN_PRIVATE_ROUTES_LINE
 import to.pubky.maps.routes.MAX_SAVED_ROUTE_NAME
 import to.pubky.maps.routes.SAVED_ROUTES_EMPTY_HINT
 import to.pubky.maps.routes.SavedRoute
@@ -296,5 +297,65 @@ class SavedRoutesUiTest {
         compose.onNodeWithText("Hides where you started and finished.").assertIsDisplayed()
         compose.onNodeWithText("Share").performClick()
         assertEquals(listOf("r2" to true), shared)
+    }
+
+    @Test
+    fun canTrimEndsOnRowWinsOverShortPreviewAndHiddenNoticeAppearsWithoutButtons() {
+        val windingRoute =
+            samplePlanned.copy(
+                id = "r_winding",
+                name = "Switchbacks",
+                // Preview alone is under 200 m, while precomputed full-line canTrimEnds is true.
+                previewLines = listOf(listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.3710, 8.5400))),
+                canTrimEnds = true,
+            )
+        var routes by mutableStateOf(listOf(windingRoute))
+        val shared = mutableListOf<Pair<String, Boolean>>()
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedRoutesScreen(
+                    routes = routes,
+                    onBack = {},
+                    onOpen = {},
+                    onRename = { _, _ -> },
+                    onShare = { id, trim -> shared += id to trim },
+                    onDelete = {},
+                    privateRoutesHidden = true,
+                )
+            }
+        }
+        compose.onNodeWithText(HIDDEN_PRIVATE_ROUTES_LINE).assertIsDisplayed()
+        compose.onNodeWithContentDescription("More actions for Switchbacks").performClick()
+        compose.onNodeWithText("Share as GPX file").performClick()
+        compose.onNodeWithText("Hides where you started and finished.").assertIsDisplayed()
+        compose.onNodeWithText("Cut first and last 200 m").performClick()
+        compose.onNodeWithText("Share").performClick()
+        assertEquals(listOf("r_winding" to true), shared)
+
+        routes = emptyList()
+        compose.waitForIdle()
+        compose.onNodeWithText(HIDDEN_PRIVATE_ROUTES_LINE).assertIsDisplayed()
+        compose.onAllNodesWithText(SAVED_ROUTES_EMPTY_HINT).assertCountEquals(0)
+    }
+
+    @Test
+    fun youPageShowsHiddenHomeserverRoutesNoticeWhenExperimentalIsOff() {
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedOut(),
+                            own = OwnData(),
+                            placeLabel = { it },
+                            savedRoutes = emptyList(),
+                        ).copy(privateRoutesHidden = true),
+                    onBack = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(HIDDEN_PRIVATE_ROUTES_LINE))
+        compose.onNodeWithText(HIDDEN_PRIVATE_ROUTES_LINE).assertIsDisplayed()
     }
 }

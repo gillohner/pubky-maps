@@ -295,3 +295,18 @@ DELETE FROM pending_cover_delete WHERE uri = ?;
 
 deletePendingCoverDeletes:
 DELETE FROM pending_cover_delete;
+
+-- Per-account boolean flags kept across restarts (for example whether private routes exist while Experimental is off).
+CREATE TABLE account_flag (
+    name TEXT NOT NULL PRIMARY KEY,
+    enabled INTEGER NOT NULL
+);
+
+accountFlag:
+SELECT enabled FROM account_flag WHERE name = ?;
+
+putAccountFlag:
+INSERT OR REPLACE INTO account_flag(name, enabled) VALUES (?, ?);
+
+deleteAccountFlags:
+DELETE FROM account_flag;

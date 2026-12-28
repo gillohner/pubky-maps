@@ -43,7 +43,7 @@ import to.pubky.maps.routes.PrivateRouteDraft
 import to.pubky.maps.routes.PrivateRouteRecord
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.clipRouteName
-import to.pubky.maps.routes.privateRouteToSavedRoute
+import to.pubky.maps.routes.privateRouteQueuedSummary
 import to.pubky.maps.typed.GONE_TAG
 import to.pubky.maps.typed.STILL_THERE_TAG
 import to.pubky.maps.typed.canonicalConfirmPostUri
@@ -162,6 +162,16 @@ class WriteController(
     /** The signed-in user's private `route` posts (`/priv/maps/v1/posts/`) with outbox changes applied. */
     val privateRoutes: StateFlow<List<OwnPrivateRoute>> = mutablePrivateRoutes.asStateFlow()
 
+    private val mutablePrivateRoutesHidden = MutableStateFlow(false)
+
+    /** True when the user is signed in, Experimental is off, and this account has private routes on its homeserver. */
+    val privateRoutesHidden: StateFlow<Boolean> = mutablePrivateRoutesHidden.asStateFlow()
+
+    private val mutableAccountSignedOut = MutableStateFlow(false)
+
+    /** True only when the controller sees [AccountState.SignedOut] (stays false while loading). */
+    val accountSignedOut: StateFlow<Boolean> = mutableAccountSignedOut.asStateFlow()
+
     private val mutableMessages = MutableSharedFlow<WriteMessage>(extraBufferCapacity = 8)
 
     /**
@@ -218,6 +228,7 @@ class WriteController(
     private var cachedPosts: List<CachedOwnPost> = emptyList()
     private var ratings: List<OwnTypedPost> = emptyList()
     private var cachedPrivateRoutes: List<PrivateRouteRecord> = emptyList()
+    private var hasStoredPrivateRoutes = false
     private var privateRoutesJob: Job? = null
     private var privateRoutesTried = false
     private var privateRoutesLoading = false
@@ -678,7 +689,11 @@ class WriteController(
                         routeSignature = routeSignature,
                         gpxHash = gpxHash,
                     )
-                saved = privateRouteToSavedRoute(record, pending = true)
+                if (!hasStoredPrivateRoutes) {
+                    hasStoredPrivateRoutes = true
+                    ioOrNull { store.setHasPrivateRoutes(true) }
+                }
+                saved = privateRouteQueuedSummary(record)
             }
             send()
         } finally {
@@ -722,6 +737,10 @@ class WriteController(
                 publish()
             } else if (viewer != null) {
                 cachedPrivateRoutes = ioOrNull { privateRouteCache?.read() }.orEmpty()
+                if (cachedPrivateRoutes.isNotEmpty() && !hasStoredPrivateRoutes) {
+                    hasStoredPrivateRoutes = true
+                    ioOrNull { store.setHasPrivateRoutes(true) }
+                }
                 publish()
                 if (canSend() && !privateRoutesTried) loadPrivateRoutes()
             }
@@ -1887,7 +1906,8 @@ class WriteController(
 
     private suspend fun accountChanged(state: AccountState) {
         val user = (state as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user?.publicKey
-        if (user != viewer) {
+        val previousViewer = viewer
+        if (user != previousViewer) {
             generation++
             sendJob?.cancel()
             sendJob = null
@@ -1901,6 +1921,7 @@ class WriteController(
             privateRoutesLoading = false
             privateRoutesSinceScan = emptyMap()
             privateRouteDeletesSinceScan = emptySet()
+            hasStoredPrivateRoutes = false
             coverFetchJob?.cancel()
             coverFetchJob = null
             coverFiles = emptyMap()
@@ -1935,6 +1956,10 @@ class WriteController(
             toldOffline = false
             viewer = user
             if (user != null) {
+                if (previousViewer != null) {
+                    ioOrNull { privateRouteCache?.clear() }
+                    ioOrNull { store.setHasPrivateRoutes(false) }
+                }
                 val loaded = io { store.queue() }
                 val retired = loaded.filter { it.op is WriteOp.RetiredTypedPost }
                 if (retired.isNotEmpty()) {
@@ -1948,8 +1973,13 @@ class WriteController(
                 lists = io { store.lists() }
                 cachedPosts = io { store.posts() }
                 ratings = io { store.ratings() }
+                hasStoredPrivateRoutes = ioOrNull { store.hasPrivateRoutes() } == true
                 cachedPrivateRoutes =
                     if (privateRoutesEnabled()) ioOrNull { privateRouteCache?.read() }.orEmpty() else emptyList()
+                if (!hasStoredPrivateRoutes && (cachedPrivateRoutes.isNotEmpty() || queue.any { it.op is WriteOp.SavePrivateRoute })) {
+                    hasStoredPrivateRoutes = true
+                    ioOrNull { store.setHasPrivateRoutes(true) }
+                }
                 labels = io { store.labels() }
                 points = io { store.points() }
                 summaries = io { store.summaries() }
@@ -1978,13 +2008,19 @@ class WriteController(
                 extraTypedPlaces = emptyList()
             }
         }
-        // Signed out, the account's cache and the outbox in it are gone (sign-out, or a start with no
-        // stored session); the outbox's photos go too. Loading at start is not signed out.
-        if (state is AccountState.SignedOut) {
+        val noAccount =
+            state is AccountState.SignedOut ||
+                state is AccountState.SigningIn ||
+                state is AccountState.Unavailable
+        // Signed out (even if conflated straight into SigningIn or Unavailable), the account's cache
+        // and the outbox in it are gone; the outbox's photos and companion private routes go too.
+        if (noAccount) {
             io { files.deleteAllBut(emptySet()) }
             ioOrNull { covers.clearAccountCovers() }
             ioOrNull { privateRouteCache?.clear() }
+            hasStoredPrivateRoutes = false
         }
+        mutableAccountSignedOut.value = noAccount
         accountKnown = state != AccountState.Loading
         publish()
         if (canSend()) {
@@ -2430,12 +2466,18 @@ class WriteController(
 
             is WriteOp.SavePrivateRoute -> {
                 val record = result as? PrivateRouteRecord
-                if (record != null && privateRoutesEnabled()) {
-                    ioOrNull { privateRouteCache?.put(record) }
-                    cachedPrivateRoutes =
-                        (listOf(record) + cachedPrivateRoutes.filterNot { it.uri == record.uri })
-                            .sortedByDescending { it.createdAtMs }
-                    if (privateRoutesLoading) privateRoutesSinceScan = privateRoutesSinceScan + (record.uri to record)
+                if (record != null) {
+                    if (!hasStoredPrivateRoutes) {
+                        hasStoredPrivateRoutes = true
+                        ioOrNull { store.setHasPrivateRoutes(true) }
+                    }
+                    if (privateRoutesEnabled()) {
+                        ioOrNull { privateRouteCache?.put(record) }
+                        cachedPrivateRoutes =
+                            (listOf(record) + cachedPrivateRoutes.filterNot { it.uri == record.uri })
+                                .sortedByDescending { it.createdAtMs }
+                        if (privateRoutesLoading) privateRoutesSinceScan = privateRoutesSinceScan + (record.uri to record)
+                    }
                 }
             }
 
@@ -2456,6 +2498,16 @@ class WriteController(
                 if (privateRoutesLoading) {
                     privateRoutesSinceScan = privateRoutesSinceScan - op.uri
                     privateRouteDeletesSinceScan = privateRouteDeletesSinceScan + op.uri
+                }
+                if (
+                    privateRoutesEnabled() &&
+                    cachedPrivateRoutes.isEmpty() &&
+                    !privateRoutesLoading &&
+                    queue.none { it.seq != inFlight && it.op is WriteOp.SavePrivateRoute } &&
+                    hasStoredPrivateRoutes
+                ) {
+                    hasStoredPrivateRoutes = false
+                    ioOrNull { store.setHasPrivateRoutes(false) }
                 }
             }
 
@@ -2608,29 +2660,35 @@ class WriteController(
         if (!privateRoutesEnabled() || privateRoutesJob?.isActive == true || !canSend()) return
         if (signedIn?.privateRoutesGranted == false) return
         val made = generation
+        val knownEditIds = cachedPrivateRoutes.associate { it.id to it.editId }
         privateRoutesTried = true
         privateRoutesLoading = true
         privateRoutesSinceScan = emptyMap()
         privateRouteDeletesSinceScan = emptySet()
         privateRoutesJob =
             scope.launch {
-                val scanned = attempt { coreWrites().privateRoutes(MAX_SAVED_ROUTES) }
+                val scanned = attempt { coreWrites().privateRoutes(MAX_SAVED_ROUTES, knownEditIds) }
                 enqueue { privateRoutesLoaded(scanned, made) }
             }
     }
 
     private suspend fun privateRoutesLoaded(
-        scanned: Result<List<PrivateRouteRecord>>,
+        scanned: Result<PrivateRouteScanResult>,
         made: Int,
     ) {
         if (made != generation) return
         privateRoutesJob = null
         privateRoutesLoading = false
-        val remote = scanned.getOrNull()
-        if (remote != null && privateRoutesEnabled()) {
+        val scan = scanned.getOrNull()
+        if (scan != null && privateRoutesEnabled()) {
             val previousByUri = cachedPrivateRoutes.associateBy { it.uri }
-            val enriched =
-                remote
+            val previousById = cachedPrivateRoutes.associateBy { it.id }
+            val unchanged =
+                scan.unchangedIds
+                    .mapNotNull { id -> previousById[id] }
+                    .filterNot { it.uri in privateRouteDeletesSinceScan }
+            val refreshed =
+                scan.routes
                     .filterNot { it.uri in privateRouteDeletesSinceScan }
                     .map { rec ->
                         val prev = previousByUri[rec.uri]
@@ -2644,9 +2702,16 @@ class WriteController(
                         }
                     }
             val written = privateRoutesSinceScan.values.filterNot { it.uri in privateRouteDeletesSinceScan }
-            val merged =
-                (enriched.filterNot { r -> written.any { it.uri == r.uri } } + written)
-                    .sortedByDescending { it.createdAtMs }
+            val byUri = linkedMapOf<String, PrivateRouteRecord>()
+            unchanged.forEach { byUri[it.uri] = it }
+            refreshed.forEach { byUri[it.uri] = it }
+            written.forEach { byUri[it.uri] = it }
+            val merged = byUri.values.sortedByDescending { it.createdAtMs }
+            val nowHasPrivate = merged.isNotEmpty() || queue.any { it.op is WriteOp.SavePrivateRoute }
+            if (hasStoredPrivateRoutes != nowHasPrivate) {
+                hasStoredPrivateRoutes = nowHasPrivate
+                ioOrNull { store.setHasPrivateRoutes(nowHasPrivate) }
+            }
             ioOrNull { privateRouteCache?.replace(merged) }
             cachedPrivateRoutes = merged
             publish()
@@ -2983,6 +3048,11 @@ class WriteController(
             } else {
                 emptyList()
             }
+        mutablePrivateRoutesHidden.value =
+            accountKnown &&
+            viewer != null &&
+            !privateRoutesEnabled() &&
+            (hasStoredPrivateRoutes || queue.any { it.op is WriteOp.SavePrivateRoute })
         val cached = signedIn?.cached
         mutableOwn.value =
             ownData(

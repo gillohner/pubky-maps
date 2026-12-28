@@ -230,8 +230,9 @@ missing.
 ### Share as a GPX file
 
 **More** → **Share as GPX file** asks first (**Share as GPX file?**, offering **Cut first and last
-200 m** whenever long enough) and hands a found route to another app through the phone's share
-sheet, as OsmAnd shares a route as a track.
+200 m** whenever trimming leaves a line outside both 200 m end circles, omitting middle parts inside
+either circle as gaps between segments) and hands a found route to another app through the phone's
+share sheet, as OsmAnd shares a route as a track.
 
 - The file is one GPX 1.1 track of the route's line, as the map draws it, from its start to its end,
   with each intermediate stop written before `<trk>` as a `<wpt>` waypoint (name, coordinates, and

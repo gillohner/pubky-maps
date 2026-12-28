@@ -97,7 +97,6 @@ import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.ShareGpxDialog
 import to.pubky.maps.tracks.SharedFile
-import to.pubky.maps.tracks.canTrimGpxEnds
 import to.pubky.maps.tracks.rememberShareCooldown
 import to.pubky.maps.ui.ActionTooltip
 import to.pubky.maps.ui.AppDropdownMenu
@@ -1064,7 +1063,7 @@ private fun RouteMore(
         }
     }
     if (askShareGpx && shareGpx != null) {
-        val canTrim = foundRoute != null && canTrimGpxEnds(listOf(foundRoute.points))
+        val canTrim = foundRoute?.canTrimEnds == true
         ShareGpxDialog(
             defaultTrimEnds = false,
             canTrimEnds = canTrim,
