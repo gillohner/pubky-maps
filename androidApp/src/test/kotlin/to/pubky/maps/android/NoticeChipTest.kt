@@ -42,6 +42,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.map.BUSY_TRYING_SHORTLY
 import to.pubky.maps.map.MapControlsUi
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapRegionsUi
@@ -77,6 +78,7 @@ class NoticeChipTest {
     private var regions by mutableStateOf<MapRegionsUi?>(null)
     private var offered by mutableStateOf(false)
     private var retrying by mutableStateOf(emptySet<ServicePart>())
+    private var busyServices by mutableStateOf(emptySet<ServicePart>())
 
     /** What Try again does: by default only counts; a test can have it mark the parts it asks. */
     private var onTryAgain: () -> Unit = { tries++ }
@@ -104,6 +106,7 @@ class NoticeChipTest {
                         missing = missing,
                         onTryAgain = { onTryAgain() },
                         retrying = retrying,
+                        busyServices = busyServices,
                         update = if (offered) UpdateNotice(onInstall = { installs++ }, onDismiss = { offered = false }) else null,
                         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                         layers = MapLayersUi(MapLayerChoice.atStart()),
@@ -281,6 +284,49 @@ class NoticeChipTest {
         compose.waitForIdle()
         assertFalse(exists("Try again"))
         assertFalse(exists(STILL_NO_ANSWER))
+    }
+
+    @Test
+    fun tryAgainWhilePinakesIsBusyShowsWaitingMessageInsteadOfStillNoAnswer() {
+        missing = setOf(ServicePart.Pinakes)
+        onTryAgain = {
+            tries++
+            retrying = emptySet()
+            busyServices = setOf(ServicePart.Pinakes)
+        }
+        show()
+        compose.onNodeWithText(PubkyPlaces).performClick()
+        compose.onNodeWithText("Try again").performClick()
+        compose.waitForIdle()
+        assertEquals(1, tries)
+        compose
+            .onNodeWithText(BUSY_TRYING_SHORTLY)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assertFalse(exists(STILL_NO_ANSWER))
+        compose.onNodeWithText("Try again").assertIsEnabled()
+
+        // Once the server answers on the scheduled retry, the panel and notice clear by themselves.
+        change {
+            missing = emptySet()
+            busyServices = emptySet()
+        }
+        assertFalse(exists(BUSY_TRYING_SHORTLY))
+        assertFalse(exists("Try again"))
+    }
+
+    @Test
+    fun atTheLargestFontBusyWaitingMessageFitsWithoutClipping() {
+        missing = setOf(ServicePart.Pinakes)
+        onTryAgain = {
+            retrying = emptySet()
+            busyServices = setOf(ServicePart.Pinakes)
+        }
+        show(fontScale = 2f)
+        compose.onNodeWithText(PubkyPlaces).performClick()
+        compose.onNodeWithText("Try again").performClick()
+        compose.waitForIdle()
+        assertWhole(BUSY_TRYING_SHORTLY)
     }
 
     @Test

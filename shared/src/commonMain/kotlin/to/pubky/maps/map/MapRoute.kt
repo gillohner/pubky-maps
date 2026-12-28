@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -309,6 +310,7 @@ data class MapMissingServices(
     val missing: Set<ServicePart> = emptySet(),
     val onTryAgain: () -> Unit = {},
     val retrying: Set<ServicePart> = emptySet(),
+    val busy: Set<ServicePart> = emptySet(),
 )
 
 /** Incoming map-link state and place/file sharing callbacks for [MapRoute]. */
@@ -824,6 +826,18 @@ fun MapRoute(
     // Held while the page of typed coordinates or a dropped pin is open and the user has not moved the map (see layerMayAsk).
     val layerHeld = remember { mutableStateOf(false) }
     val heldDetailsPendingMove = remember { mutableStateOf<Set<MapDetail>>(emptySet()) }
+    val pinakesServers = remember(servers) { servers[Service.Pinakes].map { it.url } }
+    val usableNow by rememberUpdatedState(layerChoice.usable)
+    val pinakesServersNow by rememberUpdatedState(pinakesServers)
+    LaunchedEffect(places, pubkyPlacesOn) {
+        if (places != null && !pubkyPlacesOn) places.layer.hide()
+    }
+    LaunchedEffect(places, layerChoice.usable) {
+        places?.layer?.setOnline(layerChoice.usable)
+    }
+    LaunchedEffect(places, pinakesServers) {
+        places?.layer?.setServers(pinakesServers)
+    }
     if (places != null && pubkyPlacesOn) {
         LaunchedEffect(mapState, places) {
             collectRestingViews(
@@ -839,8 +853,24 @@ fun MapRoute(
                         viewport.visibleBounds.north,
                     )
                 // A view across the antimeridian is left out (no box can say it to Pinakes).
-                if (view != null) places.layer.onCameraIdle(view, viewport.cameraPosition.zoom)
+                if (view != null) {
+                    places.layer.onCameraIdle(
+                        view = view,
+                        zoom = viewport.cameraPosition.zoom,
+                        online = usableNow,
+                        servers = pinakesServersNow,
+                    )
+                }
             }
+        }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(places, lifecycle) {
+            retryUnavailablePinakes(
+                layer = places.layer,
+                online = snapshotFlow { usableNow },
+                started = lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) },
+                pinakesRetryAt = places.data::pinakesRetryAt,
+            )
         }
     }
 

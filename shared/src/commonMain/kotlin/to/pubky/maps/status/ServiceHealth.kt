@@ -62,6 +62,7 @@ enum class ServicePart(
 class ServiceHealth {
     private val state = MutableStateFlow<Set<ServicePart>>(emptySet())
     private val asking = MutableStateFlow<Set<ServicePart>>(emptySet())
+    private val cooling = MutableStateFlow<Set<ServicePart>>(emptySet())
 
     // Who reports each missing part; [state] is its keys. Updated atomically: owners report from any thread.
     private val reporters = MutableStateFlow<Map<ServicePart, Set<Any>>>(emptyMap())
@@ -74,6 +75,9 @@ class ServiceHealth {
     /** The parts [tryAgain] asked again that have not answered (failed or recovered) since. */
     val retrying: StateFlow<Set<ServicePart>> = asking.asStateFlow()
 
+    /** The missing parts currently waiting out a `429 Retry-After` cooldown before they can ask again. */
+    val busy: StateFlow<Set<ServicePart>> = cooling.asStateFlow()
+
     /** [reporter] found no server of [part]'s list; a part's only reporter can leave the key out. */
     fun failed(
         part: ServicePart,
@@ -81,6 +85,16 @@ class ServiceHealth {
     ) {
         reporters.update { it + (part to (it[part].orEmpty() + reporter)) }
         settle()
+        cooling.update { it - part }
+        asking.update { it - part }
+    }
+
+    /**
+     * Marks a currently missing [part] as waiting on a `Retry-After` cooldown and ends [retrying] so
+     * Try again can say it is waiting instead of claiming "Still no answer".
+     */
+    fun busy(part: ServicePart) {
+        if (part in reporters.value) cooling.update { it + part }
         asking.update { it - part }
     }
 
@@ -97,7 +111,10 @@ class ServiceHealth {
             if (left.isEmpty()) all - part else all + (part to left)
         }
         settle()
-        if (part !in reporters.value) asking.update { it - part }
+        if (part !in reporters.value) {
+            cooling.update { it - part }
+            asking.update { it - part }
+        }
     }
 
     /**
@@ -134,12 +151,14 @@ class ServiceHealth {
         val owners = retries.value
         for (part in state.value) {
             // Waiting from before the first ask: an answer can come before the owners return.
+            cooling.update { it - part }
             asking.update { it + part }
             // Every owner asks: one that has something to ask does not stop the next.
             val asked = owners[part].orEmpty().map { it() }.any { it }
             if (!asked) {
                 reporters.update { it - part }
                 settle()
+                cooling.update { it - part }
                 asking.update { it - part }
             }
         }

@@ -408,6 +408,11 @@ class MapLayerStatusTest {
             assertTrue(placesLayer.state.value.loading)
             placeGate.complete(SourceAnswer.Unreachable)
             runCurrent()
+            // First failure waits for the short grace retry before flagging unreachable.
+            assertTrue(placesLayer.state.value.loading)
+            assertFalse(placesLayer.state.value.unreachable)
+            advanceTimeBy(2_000L)
+            runCurrent()
             assertFalse(placesLayer.state.value.loading)
             assertTrue(placesLayer.state.value.unreachable)
         }

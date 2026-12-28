@@ -140,4 +140,28 @@ class ServiceHealthTest {
         assertEquals(emptySet(), health.missing.value)
         assertEquals(emptySet(), health.retrying.value)
     }
+
+    @Test
+    fun busyMarksRateLimitedPartWithoutClaimingRetryingAndClearsOnRecoveryOrFailure() {
+        val health = ServiceHealth()
+        health.whenTriedAgain(ServicePart.Pinakes) {
+            health.busy(ServicePart.Pinakes)
+            true
+        }
+        health.failed(ServicePart.Pinakes)
+        health.tryAgain()
+        assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+        assertEquals(emptySet(), health.retrying.value)
+        assertEquals(setOf(ServicePart.Pinakes), health.busy.value)
+
+        // A real retry that actually failed clears busy so the panel can report "Still no answer".
+        health.failed(ServicePart.Pinakes)
+        assertEquals(emptySet(), health.busy.value)
+
+        health.tryAgain()
+        assertEquals(setOf(ServicePart.Pinakes), health.busy.value)
+        health.recovered(ServicePart.Pinakes)
+        assertEquals(emptySet(), health.missing.value)
+        assertEquals(emptySet(), health.busy.value)
+    }
 }
