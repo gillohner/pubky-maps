@@ -696,6 +696,10 @@ decisions or section headings in `docs/decisions/*.md` are checked by
 `.agents/skills/verify/check-links.py` in the build job (self-checked by
 `scripts/ci/check-links-check.py`).
 
+The `build` job's `check, screenshots, debug APK` step times out its Gradle command at 30 minutes
+inside a 33-minute step limit (45-minute job limit). On timeout it prints `jstack -l` for any
+running `GradleWorkerMain` before stopping Gradle so `if: failure()` still uploads reports.
+
 ### Libraries and Maven Central
 
 Maven Central answers GitHub's runners with "429 Too Many Requests" at times. So CI downloads the
