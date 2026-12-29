@@ -285,6 +285,59 @@ class SearchPinsTest {
         assertEquals(false, pins.getValue(deStation.place.uri).isCheapest)
     }
 
+    @Test
+    fun resolveFuelPricePinsHandlesGenericItemsMissingGradesAndStaleEntries() {
+        val nowEpochSec = 1_797_000_000L
+        val staleEpochSec = nowEpochSec + 40L * 3600L
+        val dkMeta =
+            FuelCountryMeta(
+                country = "dk",
+                sourceName = "OK, Shell & Q8/F24",
+                sourceUrl = "https://mobility-prices.ok.dk/",
+                currency = "DKK",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = nowEpochSec - 3_600L,
+                file = "dk.json.gz",
+            )
+        val cheap =
+            FuelStationPrices(
+                FuelStation("dk1", "dk", 55.68, 12.57, prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 13.49, currency = "DKK"))),
+                dkMeta,
+            )
+        val pricey =
+            FuelStationPrices(
+                FuelStation("dk2", "dk", 55.69, 12.58, prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 14.19, currency = "DKK"))),
+                dkMeta,
+            )
+        val dieselOnly =
+            FuelStationPrices(
+                FuelStation("dk3", "dk", 55.70, 12.59, prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 12.99, currency = "DKK"))),
+                dkMeta,
+            )
+        val items = listOf("cheap" to cheap, "pricey" to pricey, "dieselOnly" to dieselOnly)
+        val fresh =
+            resolveFuelPricePins(
+                items = items,
+                preferredGrade = FuelGrade.Petrol95,
+                nowEpochSec = nowEpochSec,
+                pricesOf = { it.second },
+            ).associateBy { it.item.first }
+        assertEquals(setOf("cheap", "pricey"), fresh.keys)
+        assertTrue(fresh.getValue("cheap").isCheapest)
+        assertEquals("13.49 kr", fresh.getValue("cheap").label)
+        assertEquals(false, fresh.getValue("pricey").isCheapest)
+
+        val stale =
+            resolveFuelPricePins(
+                items = items,
+                preferredGrade = FuelGrade.Petrol95,
+                nowEpochSec = staleEpochSec,
+                pricesOf = { it.second },
+            )
+        assertTrue(stale.isEmpty())
+    }
+
     private fun Int.toDpForTest() =
         toFloat().let {
             androidx.compose.ui.unit

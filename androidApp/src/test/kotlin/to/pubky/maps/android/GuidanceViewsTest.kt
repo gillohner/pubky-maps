@@ -33,6 +33,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -775,6 +780,90 @@ class GuidanceViewsTest {
         compose.onNodeWithText("+4 min · 800 m").assertIsDisplayed()
         compose.onNodeWithText("Café · Limmatquai 2").assertDoesNotExist()
         compose.onNodeWithText("On route", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun alongRouteFuelRowNamesFallbackGradeWhenStationLacksActiveGrade() {
+        val meta =
+            FuelCountryMeta(
+                country = "it",
+                sourceName = "MIMIT",
+                sourceUrl = "https://carburanti.mise.gov.it/",
+                rhythmHours = 60,
+                priceRhythmHours = 168,
+                fetchedAt = 1_796_996_400L,
+                file = "it.json.gz",
+            )
+        val dieselOnlyPrices =
+            FuelStationPrices(
+                FuelStation(
+                    "it1",
+                    "it",
+                    45.46,
+                    9.19,
+                    brand = "Eni",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.549)),
+                ),
+                meta,
+            )
+        val petrol95Prices =
+            FuelStationPrices(
+                FuelStation(
+                    "it2",
+                    "it",
+                    45.47,
+                    9.20,
+                    brand = "Q8",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 1.829)),
+                ),
+                meta,
+            )
+        val dieselOnly =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place = PlaceRef("osm:node/1", "Eni Diesel", GeoPoint(45.46, 9.19), null, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        fuelPrices = dieselOnlyPrices,
+                    ),
+                detourMeters = 20.0,
+                alongMeters = 500.0,
+                detourSeconds = 60.0,
+                fuelPrices = dieselOnlyPrices,
+            )
+        val petrolStation =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place = PlaceRef("osm:node/2", "Q8 Petrol", GeoPoint(45.47, 9.20), null, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        fuelPrices = petrol95Prices,
+                    ),
+                detourMeters = 20.0,
+                alongMeters = 800.0,
+                detourSeconds = 90.0,
+                fuelPrices = petrol95Prices,
+            )
+        val searchUi =
+            GuidanceSearchUi(
+                state =
+                    AlongRouteState(
+                        open = true,
+                        query = "Fuel",
+                        activeTile = AlongRouteTile.Fuel,
+                        availableFuelGrades = listOf(to.pubky.maps.fuel.FuelGrade.Diesel, to.pubky.maps.fuel.FuelGrade.Petrol95),
+                        activeFuelGrade = to.pubky.maps.fuel.FuelGrade.Petrol95,
+                        results = listOf(dieselOnly, petrolStation),
+                    ),
+                onClose = {},
+                onBackToTiles = {},
+                onPickTile = {},
+                onSubmitQuery = {},
+                onPickPlace = {},
+            )
+        guiding(GuidanceFixtures.ui(alongRouteSearch = searchUi))
+        compose.onNodeWithText("Diesel €1.549").assertIsDisplayed()
+        compose.onNodeWithText("€1.829").assertIsDisplayed()
     }
 
     @Test

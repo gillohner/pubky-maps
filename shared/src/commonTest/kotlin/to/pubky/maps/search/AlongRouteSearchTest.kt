@@ -1013,7 +1013,10 @@ class AlongRouteSearchTest {
 
         val fuelStop =
             AlongRoutePlace(unnamedBrand, detourMeters = 120.0, alongMeters = 1_300.0, detourSeconds = 120.0, fuelPrices = prices)
-        assertEquals("€1.679", alongRoutePinLabel(fuelStop, FuelGrade.Diesel))
+        assertEquals("€1.679", alongRoutePinLabel(fuelStop, FuelGrade.Diesel, nowEpochSec = 1_700_003_600L))
+        assertEquals("+2 min", alongRoutePinLabel(fuelStop, FuelGrade.Diesel, nowEpochSec = 1_700_000_000L + 37L * 3600L))
+        assertEquals("+2 min", alongRoutePinLabel(fuelStop, FuelGrade.Petrol95, nowEpochSec = 1_700_003_600L))
+        assertEquals("+2 min", alongRoutePinLabel(fuelStop, null, nowEpochSec = 1_700_003_600L))
         assertEquals("+2 min · 1.3 km", alongRouteDetourLabel(fuelStop, DistanceUnit.Kilometres))
 
         val onRouteNonFuel = AlongRoutePlace(whollyUnnamed, detourMeters = 12.0, alongMeters = 600.0, detourSeconds = 10.0)
@@ -1751,5 +1754,228 @@ class AlongRouteSearchTest {
             controller.pickTile(AlongRouteTile.Fuel, fuelDirections, preserveFuelFilter = true)
             advanceUntilIdle()
             assertFalse(controller.state.value.sortByCheapest)
+        }
+
+    @Test
+    fun alongRouteFuelSearchUsesVehicleFuelAndUpdatesOnVehicleChangeUnlessUserPickedGrade() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val start = GeoPoint(48.8566, 2.3522)
+            val mid = GeoPoint(48.8580, 2.3522)
+            val end = GeoPoint(48.8600, 2.3522)
+            val route = Route(listOf(start, mid, end), meters = 400.0, seconds = 60.0, steps = emptyList())
+            val directions =
+                Directions(
+                    placeUri = "osm:node/901",
+                    place = end,
+                    mode = TravelMode.Car,
+                    position = start,
+                    status = RouteStatus.Found(route, "https://valhalla.example"),
+                )
+            val stationA =
+                OfflinePlace(
+                    name = "Station Alpha",
+                    osm = OsmId(OsmType.Node, 6601),
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                    point = mid,
+                )
+            val stationB =
+                OfflinePlace(
+                    name = "Station Beta",
+                    osm = OsmId(OsmType.Node, 6602),
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                    point = GeoPoint(48.8584, 2.3522),
+                )
+            val frMeta =
+                FuelCountryMeta(
+                    country = "fr",
+                    sourceName = "Ministry of Economy",
+                    sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                    rhythmHours = 24,
+                    priceRhythmHours = 720,
+                    fetchedAt = 1_796_996_400L,
+                    file = "fr.json.gz",
+                )
+            var fuelCountries =
+                mapOf(
+                    "fr" to
+                        LoadedFuelCountry(
+                            frMeta,
+                            listOf(
+                                FuelStation(
+                                    "fr1",
+                                    "fr",
+                                    mid.lat,
+                                    mid.lon,
+                                    name = "Station Alpha",
+                                    prices =
+                                        listOf(
+                                            FuelPriceEntry(FuelGrade.Diesel, 1.599),
+                                            FuelPriceEntry(FuelGrade.Petrol95, 1.849),
+                                            FuelPriceEntry(FuelGrade.Lpg, 0.999),
+                                        ),
+                                ),
+                                FuelStation(
+                                    "fr2",
+                                    "fr",
+                                    48.8584,
+                                    2.3522,
+                                    name = "Station Beta",
+                                    prices =
+                                        listOf(
+                                            FuelPriceEntry(FuelGrade.Diesel, 1.649),
+                                            FuelPriceEntry(FuelGrade.Petrol95, 1.789),
+                                        ),
+                                ),
+                            ),
+                        ),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(stationA, stationB), "overpass")
+                }
+            val fuelLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea) = listOf("fr")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("fr")
+
+                    override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(fuelCountries)
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+                }
+            var vehicleFuel: String? = "fuel:octane_95"
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            fuelPrices = fuelLookup,
+                            io = dispatcher,
+                            preferredFuel = { vehicleFuel },
+                        ),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                )
+
+            // Fuel tile adopts My vehicle's fuel (Petrol 95) instead of Diesel.
+            controller.pickTile(AlongRouteTile.Fuel, directions)
+            advanceUntilIdle()
+            assertEquals(FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+
+            // Explicit fuel query overrides My vehicle.
+            controller.searchText("lpg", directions)
+            advanceUntilIdle()
+            assertEquals(FuelGrade.Lpg, controller.state.value.activeFuelGrade)
+
+            // Re-open Fuel tile and toggle Cheapest, then switch My vehicle to Diesel and unsupported Hydrogen.
+            controller.pickTile(AlongRouteTile.Fuel, directions)
+            advanceUntilIdle()
+            controller.toggleCheapestFuel()
+            assertEquals(FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+            assertEquals(
+                "Station Beta",
+                controller.state.value.results
+                    .first()
+                    .result.place.name,
+            )
+
+            vehicleFuel = "fuel:diesel"
+            controller.onVehicleChanged()
+            assertEquals(FuelGrade.Diesel, controller.state.value.activeFuelGrade)
+            assertEquals(
+                "Station Alpha",
+                controller.state.value.results
+                    .first()
+                    .result.place.name,
+            )
+
+            vehicleFuel = "fuel:hydrogen"
+            controller.onVehicleChanged()
+            assertNull(controller.state.value.activeFuelGrade)
+            assertFalse(controller.state.value.sortByCheapest)
+            controller.toggleCheapestFuel()
+            assertTrue(controller.state.value.sortByCheapest)
+            assertEquals(FuelGrade.Diesel, controller.state.value.activeFuelGrade)
+
+            // Once the user explicitly picks a grade from the dropdown, My vehicle changes keep it.
+            controller.setFuelGrade(FuelGrade.Lpg)
+            vehicleFuel = "fuel:diesel"
+            controller.onVehicleChanged()
+            assertEquals(FuelGrade.Lpg, controller.state.value.activeFuelGrade)
+
+            // Rerouting (preserveFuelFilter = true) keeps the manual grade when present on the new corridor.
+            controller.pickTile(AlongRouteTile.Fuel, directions, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertEquals(FuelGrade.Lpg, controller.state.value.activeFuelGrade)
+            vehicleFuel = "fuel:octane_95"
+            controller.onVehicleChanged()
+            assertEquals(FuelGrade.Lpg, controller.state.value.activeFuelGrade)
+
+            // When the manually picked grade is absent from the new corridor, reroute falls back to My vehicle
+            // and resumes tracking My vehicle changes.
+            fuelCountries =
+                mapOf(
+                    "fr" to
+                        LoadedFuelCountry(
+                            meta = frMeta,
+                            stations =
+                                listOf(
+                                    FuelStation(
+                                        id = "s-a",
+                                        country = "fr",
+                                        lat = mid.lat,
+                                        lon = mid.lon,
+                                        brand = "Alpha",
+                                        prices =
+                                            listOf(
+                                                FuelPriceEntry(FuelGrade.Diesel, 1.599),
+                                                FuelPriceEntry(FuelGrade.Petrol95, 1.799),
+                                            ),
+                                    ),
+                                    FuelStation(
+                                        id = "s-b",
+                                        country = "fr",
+                                        lat = 48.8584,
+                                        lon = 2.3522,
+                                        brand = "Beta",
+                                        prices =
+                                            listOf(
+                                                FuelPriceEntry(FuelGrade.Diesel, 1.699),
+                                                FuelPriceEntry(FuelGrade.Petrol95, 1.749),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                )
+            controller.pickTile(AlongRouteTile.Fuel, directions, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertEquals(FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+            vehicleFuel = "fuel:diesel"
+            controller.onVehicleChanged()
+            assertEquals(FuelGrade.Diesel, controller.state.value.activeFuelGrade)
         }
 }

@@ -16,6 +16,9 @@ import to.pubky.maps.place.ChargerConnectorAvailability
 import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.GeoInput
 import to.pubky.maps.search.PhotonPlace
 import to.pubky.maps.search.PinakesPlace
@@ -427,5 +430,35 @@ class SearchCreditsTest {
                 photon = SourceState.Answered,
             )
         assertTrue(esCredit in mapSearchCredits(servers, resultsWithElsewhereFuel))
+    }
+
+    @Test
+    fun alongRouteCreditsIncludeFuelFeedAndOsmWhileResultsShow() {
+        val esCredit = AttributionLink("Ministerio para la Transición Ecológica", "https://geoportalgasolineras.es/")
+        val priced =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place = PlaceRef(OsmId(OsmType.Node, 88).url, "Repsol", berlin, OsmId(OsmType.Node, 88), PlaceSource.Map),
+                        fuelPrices = FuelStationPrices(madridStation, spainFeed()),
+                    ),
+                detourMeters = 40.0,
+                alongMeters = 500.0,
+                detourSeconds = 60.0,
+                fuelPrices = FuelStationPrices(madridStation, spainFeed()),
+            )
+        assertEquals(emptyList(), alongRouteCredits(servers, AlongRouteState(open = true)))
+        assertEquals(
+            listOf(ServerDefaults.openStreetMap, esCredit),
+            alongRouteCredits(
+                servers,
+                AlongRouteState(
+                    open = true,
+                    query = "Fuel",
+                    activeTile = AlongRouteTile.Fuel,
+                    results = listOf(priced),
+                ),
+            ),
+        )
     }
 }

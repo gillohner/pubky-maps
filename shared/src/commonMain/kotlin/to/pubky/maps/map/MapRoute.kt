@@ -196,6 +196,7 @@ import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitMapFocus
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.VoiceQueryInput
+import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchArea
@@ -285,6 +286,13 @@ internal fun searchCredits(
         val offlineOnly = state.offlineMaps == SourceState.Answered && state.photon == SourceState.Unreachable
         return if (offlineOnly) servers.mapAttribution() else servers.searchAttribution()
     }
+    return rowCredits(servers, rows)
+}
+
+internal fun rowCredits(
+    servers: ServerLists,
+    rows: List<SearchResult>,
+): List<AttributionLink> {
     val chargerStatuses = rows.mapNotNull { it.chargerStatus }
     val fromPhoton: (SearchResult) -> Boolean = { it.photonRank != null || it.place.source == PlaceSource.Photon }
     return buildList {
@@ -303,6 +311,20 @@ internal fun searchCredits(
             )
         }
     }.distinct()
+}
+
+/** Credits for **Map data** while along-route stop pins show on the map during guidance. */
+internal fun alongRouteCredits(
+    servers: ServerLists,
+    state: AlongRouteState,
+): List<AttributionLink> {
+    if (!state.open || !state.showingResults || state.results.isEmpty()) return emptyList()
+    val rows =
+        state.results.map { item ->
+            val prices = item.fuelPrices ?: item.result.fuelPrices
+            if (prices != null && item.result.fuelPrices == null) item.result.copy(fuelPrices = prices) else item.result
+        }
+    return rowCredits(servers, rows)
 }
 
 internal fun fuelCreditsOf(

@@ -620,6 +620,9 @@ private fun AlongRouteResultRow(
                         {
                             val priceText =
                                 buildAnnotatedString {
+                                    if (preferredFuelGrade == null || entry.grade != preferredFuelGrade) {
+                                        append("${entry.grade.label} ")
+                                    }
                                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
                                         append(entry.formattedPrice(includeLiterUnit = false))
                                     }

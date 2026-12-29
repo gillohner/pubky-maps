@@ -29,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.fuel.FuelCountriesAnswer
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
@@ -43,6 +44,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.AlongRouteCameraEffects
 import to.pubky.maps.map.AlongRouteFocusTarget
 import to.pubky.maps.map.AlongRouteSearchLifecycleEffect
+import to.pubky.maps.map.AlongRouteVehicleSyncEffect
 import to.pubky.maps.map.GuidanceFollowingState
 import to.pubky.maps.map.GuidanceOverlay
 import to.pubky.maps.map.GuidedCamera
@@ -932,5 +934,144 @@ class AlongRouteGuidanceEffectsTest {
         assertTrue(latestState.following)
         assertFalse(latestState.followsNow)
         assertEquals(0, driverFollowMoves)
+    }
+
+    @Test
+    fun changingVehicleFuelViaDirectionsUpdatesAlongRouteActiveFuelGrade() {
+        val origin = GeoPoint(47.3700, 8.5400)
+        val dest = GeoPoint(47.3800, 8.5400)
+        val route = Route(points = listOf(origin, dest), meters = 1100.0, seconds = 120.0, steps = emptyList())
+        var configuredFuel: String? = "fuel:diesel"
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+
+                override suspend fun overpassCorridor(
+                    category: SearchCategory,
+                    bands: List<CorridorBand>,
+                    box: GeoBox,
+                    centre: GeoPoint,
+                ) = SourceAnswer.Answered(
+                    listOf(
+                        OfflinePlace(
+                            osm = OsmId(OsmType.Node, 201),
+                            name = "Fuel Stop",
+                            point = GeoPoint(47.3730, 8.5405),
+                            category = "Petrol station",
+                            key = "amenity",
+                            value = "fuel",
+                        ),
+                    ),
+                    "overpass",
+                )
+            }
+        val chMeta =
+            FuelCountryMeta(
+                country = "ch",
+                sourceName = "Test Fuel",
+                sourceUrl = "https://fuel.test/",
+                rhythmHours = 6,
+                priceRhythmHours = 24,
+                fetchedAt = 1_798_326_000L,
+                file = "ch.json.gz",
+            )
+        val fuelLookup =
+            object : FuelPriceLookup {
+                override suspend fun countriesForArea(area: SearchArea): List<String> = emptyList()
+
+                override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = listOf("ch")
+
+                override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer =
+                    FuelCountriesAnswer(
+                        mapOf(
+                            "ch" to
+                                LoadedFuelCountry(
+                                    chMeta,
+                                    listOf(
+                                        FuelStation(
+                                            "s1",
+                                            "ch",
+                                            47.3730,
+                                            8.5405,
+                                            brand = "Fuel Stop",
+                                            prices =
+                                                listOf(
+                                                    FuelPriceEntry(FuelGrade.Petrol95, 1.799, selfServe = true),
+                                                    FuelPriceEntry(FuelGrade.Diesel, 1.899, selfServe = true),
+                                                ),
+                                        ),
+                                    ),
+                                ),
+                        ),
+                    )
+
+                override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+            }
+        lateinit var directions: DirectionsController
+        lateinit var alongController: AlongRouteController
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            directions =
+                remember {
+                    DirectionsController(
+                        Routing { _, _ -> RouteAnswer.Found(route, "valhalla") },
+                        scope,
+                    )
+                }
+            alongController =
+                remember {
+                    AlongRouteController(
+                        AlongRouteSearch(
+                            placeSearch = search,
+                            fuelPrices = fuelLookup,
+                            preferredFuel = { configuredFuel },
+                            io = Dispatchers.Unconfined,
+                        ),
+                        { pts -> pts.map { 60.0 } },
+                        scope,
+                    )
+                }
+            val open by directions.directions.collectAsState()
+            val alongState by alongController.state.collectAsState()
+            LaunchedEffect(Unit) {
+                directions.start("osm:node/99", dest, origin, mode = TravelMode.Car)
+            }
+            AlongRouteVehicleSyncEffect(alongController, directions)
+            AlongRouteSearchLifecycleEffect(
+                guiding = open?.guiding == true,
+                isTransit = open?.mode == TravelMode.Transit,
+                arrived = open?.progress?.arrived == true,
+                open = open,
+                alongController = alongController,
+                alongState = alongState,
+                onClearGuidedTappedPlace = {},
+            )
+        }
+        compose.waitUntil(5_000) { directions.directions.value?.status is RouteStatus.Found }
+        compose.runOnIdle {
+            directions.startGuidance(origin)
+            alongController.open()
+            alongController.pickTile(AlongRouteTile.Fuel, directions.directions.value!!)
+        }
+        compose.waitUntil(5_000) { alongController.state.value.activeFuelGrade == FuelGrade.Diesel }
+
+        compose.runOnIdle {
+            configuredFuel = "fuel:octane_95"
+            directions.onVehicleChanged(VehicleProfile(fuelOrPlug = configuredFuel))
+        }
+        compose.waitUntil(5_000) { alongController.state.value.activeFuelGrade == FuelGrade.Petrol95 }
     }
 }

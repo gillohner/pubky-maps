@@ -1609,9 +1609,14 @@ private fun MapRouteScreen(
             MapDataUi(
                 map = slots.mapCredits,
                 search =
-                    session.searchState
-                        ?.let { mapSearchCredits(servers, it) }
-                        .orEmpty(),
+                    slots.guidance
+                        ?.alongRouteSearch
+                        ?.takeIf { it.state.showingResults }
+                        ?.state
+                        ?.let { alongRouteCredits(servers, it) }
+                        ?: session.searchState
+                            ?.let { mapSearchCredits(servers, it) }
+                            .orEmpty(),
                 routing =
                     when {
                         foundRoute != null -> routeCredits(servers, foundRoute.server)

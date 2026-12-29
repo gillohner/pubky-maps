@@ -116,6 +116,7 @@ fun androidSearchServices(
                 fuelPrices = fuelPrices,
                 chargerStatus = chargerStatus,
                 vehicleLengthMeters = { (settings.value ?: AppSettings()).vehicle.lengthMeters },
+                preferredFuel = { (settings.value ?: AppSettings()).vehicle.fuelKey() },
             ),
         geocodeStop = { query, area ->
             val top = (search.photon(query, area) as? SourceAnswer.Answered)?.value?.firstOrNull()

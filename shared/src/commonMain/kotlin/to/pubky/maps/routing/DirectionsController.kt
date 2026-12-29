@@ -455,6 +455,9 @@ class DirectionsController(
     private val vehicleLengthFlow = MutableStateFlow<Double?>(null)
     internal val vehicleLengthMeters: StateFlow<Double?> = vehicleLengthFlow.asStateFlow()
 
+    private val vehicleFuelFlow = MutableStateFlow(vehicle().fuelKey())
+    internal val vehicleFuelKey: StateFlow<String?> = vehicleFuelFlow.asStateFlow()
+
     init {
         health?.whenTriedAgain(ServicePart.Routing) { retryMissing() }
     }
@@ -1909,6 +1912,7 @@ class DirectionsController(
     /** Re-asks an open Car route when routing options change, or re-evaluates LEZs locally when only emissions/stickers/fuel change. */
     fun onVehicleChanged(next: VehicleProfile) {
         vehicleLengthFlow.value = next.lengthMeters
+        vehicleFuelFlow.value = next.fuelKey()
         val current = state.value ?: return
         if (current.mode != TravelMode.Car || current.origin == null) return
         val expected = next.routingOnly().takeIf { it.hasRoutingOptions }
