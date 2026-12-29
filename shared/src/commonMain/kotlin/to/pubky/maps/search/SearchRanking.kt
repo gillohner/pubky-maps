@@ -97,8 +97,8 @@ data class SearchResult(
     /** True once a loaded live charger feed was evaluated 1-to-1 against this row in search. */
     val chargerStatusResolved: Boolean = false,
     /**
-     * True when the row's place or details come from the map's own data on the phone (a downloaded
-     * region, the kept map tiles, a mark on the map): the results credit the map for it.
+     * True when the row's place, or the place merged into it, comes from the map's own data (a
+     * downloaded region, the kept map tiles, a mark of the base map): the results credit the map for it.
      */
     val fromMapData: Boolean = false,
 ) {

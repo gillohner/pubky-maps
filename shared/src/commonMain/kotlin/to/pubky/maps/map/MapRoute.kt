@@ -266,11 +266,11 @@ internal const val NO_CONNECTION_TEXT = "No connection. The map shows what this 
 
 /**
  * The sources of the rows [state] lists, for Map data and the line under the results: Photon for
- * its rows, the map's credits for rows from the map's own data on the phone, OpenStreetMap for
- * other rows of an OpenStreetMap element (Overpass, Pinakes), Overture and live charger feeds for
- * theirs. Each row names its own source, so rows from a downloaded region listed while Photon still
- * loads credit the map, not the search server. With no row yet: the search server, or the map's
- * credits when only the downloaded maps answered.
+ * its rows (also a recent Photon place), the map's credits for rows from the map's own data
+ * ([SearchResult.fromMapData]), OpenStreetMap for other OpenStreetMap rows (Overpass, Pinakes, a
+ * recent map place), Overture, the fuel price feeds and live charger feeds for theirs. Rows from a
+ * downloaded region listed while Photon still loads so credit the map, not the search server. With
+ * no row yet: the search server, or the map's credits when only the downloaded maps answered.
  */
 internal fun searchCredits(
     servers: ServerLists,
@@ -282,11 +282,15 @@ internal fun searchCredits(
         return if (offlineOnly) servers.mapAttribution() else servers.searchAttribution()
     }
     val chargerStatuses = rows.mapNotNull { it.chargerStatus }
+    val fromPhoton: (SearchResult) -> Boolean = { it.photonRank != null || it.place.source == PlaceSource.Photon }
     return buildList {
-        if (rows.any { it.photonRank != null }) addAll(servers.searchAttribution())
+        if (rows.any(fromPhoton)) addAll(servers.searchAttribution())
         if (rows.any { it.fromMapData }) addAll(servers.mapAttribution())
-        if (rows.any { it.place.osm != null && it.photonRank == null && !it.fromMapData }) add(ServerDefaults.openStreetMap)
+        if (rows.any { !fromPhoton(it) && !it.fromMapData && (it.place.osm != null || it.place.source == PlaceSource.Map) }) {
+            add(ServerDefaults.openStreetMap)
+        }
         if (rows.any { it.place.source == PlaceSource.Overture }) addAll(ServerDefaults.overtureAttribution)
+        rows.mapNotNullTo(this) { row -> row.fuelPrices?.meta?.let { AttributionLink(it.sourceName, it.sourceUrl) } }
         if (chargerStatuses.isNotEmpty()) {
             addAll(
                 servers.chargerStatusAttribution().ifEmpty {

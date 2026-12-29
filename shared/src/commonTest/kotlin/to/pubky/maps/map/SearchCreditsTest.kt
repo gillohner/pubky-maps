@@ -1,16 +1,24 @@
 package to.pubky.maps.map
 
+import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.GeoInput
 import to.pubky.maps.search.PhotonPlace
 import to.pubky.maps.search.PinakesPlace
 import to.pubky.maps.search.SearchRanking
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
+import to.pubky.maps.search.coordinateResult
 import to.pubky.maps.search.parseOverpassCategory
 import to.pubky.maps.search.searchCategoryOf
 import kotlin.test.Test
@@ -24,8 +32,8 @@ class SearchCreditsTest {
     private val servers = ServerDefaults.lists
     private val photonCredits = servers.searchAttribution()
     private val mapCredits = servers.mapAttribution()
-    private val photonOnly = photonCredits - ServerDefaults.openStreetMap.let(::setOf)
-    private val tilesOnly = mapCredits - ServerDefaults.openStreetMap.let(::setOf)
+    private val photonOnly = photonCredits - ServerDefaults.openStreetMap
+    private val tilesOnly = mapCredits - ServerDefaults.openStreetMap
 
     private val berlin = GeoPoint(52.5200, 13.4050)
     private val tokyo = GeoPoint(35.6762, 139.6503)
@@ -190,5 +198,37 @@ class SearchCreditsTest {
     fun withNoRowYetTheSearchServerIsNamedUnlessOnlyTheDownloadedMapsAnswered() {
         assertEquals(photonCredits, searchCredits(servers, listing(emptyList(), SourceState.Loading, SourceState.Answered)))
         assertEquals(mapCredits, searchCredits(servers, listing(emptyList(), SourceState.Unreachable, SourceState.Answered)))
+    }
+
+    @Test
+    fun aRecentPlaceIsCreditedByWhereItCameFrom() {
+        // A recent search reopened is a row of its place alone (SearchController.selectRecent).
+        val recentPhoton = SearchResult(PlaceRef("geo:-23.5505,-46.6333", "Avenida Paulista", saoPaulo, null, PlaceSource.Photon))
+        val recentMapPlace = SearchResult(PlaceRef("geo:35.6762,139.6503", "交番", tokyo, null, PlaceSource.Map))
+
+        assertEquals(photonCredits, searchCredits(servers, listing(listOf(recentPhoton))))
+        assertEquals(listOf(ServerDefaults.openStreetMap), searchCredits(servers, listing(listOf(recentMapPlace))))
+        assertEquals(emptyList(), searchCredits(servers, listing(listOf(coordinateResult(GeoInput.Point(tokyo))))))
+    }
+
+    @Test
+    fun aFuelStationFromAPriceFeedCreditsItsCountrysFeed() {
+        val meta =
+            FuelCountryMeta(
+                country = "es",
+                sourceName = "Ministerio para la Transición Ecológica",
+                sourceUrl = "https://geoportalgasolineras.es/",
+                rhythmHours = 24,
+                priceRhythmHours = 24,
+                fetchedAt = 1_798_326_000L,
+                file = "es.json.gz",
+            )
+        val station = FuelStation(id = "es-1", country = "es", lat = 40.4168, lon = -3.7038, brand = "Repsol", prices = emptyList())
+        val row = SearchResult(place = station.toPlaceRef(), fuelPrices = FuelStationPrices(station, meta))
+
+        assertEquals(
+            listOf(AttributionLink("Ministerio para la Transición Ecológica", "https://geoportalgasolineras.es/")),
+            searchCredits(servers, listing(listOf(row))),
+        )
     }
 }
