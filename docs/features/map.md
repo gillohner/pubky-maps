@@ -87,8 +87,9 @@ a collection. They come from Pinakes, from zoom 12, clustered.
 - A single Pinakes refusal waits (`Retry-After` on HTTP 429, or 2 s on another error) and asks once
   more automatically while keeping places already on the map; only when the second try fails too
   does the map's notice say "Can't reach Pubky places" (and `Pubky places` become unreachable when no
-  fallback shows). Offline, off-screen or in Offline mode, it asks nothing, cancels pending waits
-  and raises no notice (resuming once back on the map). Once reachable again, an automatic retry
+  fallback shows). Offline or in Offline mode, it asks nothing, cancels pending waits and raises
+  no notice (resuming once back online); off-screen it skips background asks and waits while an
+  explicit **Try again** still asks once right away. Once reachable again, an automatic retry
   (`Retry-After`, or 5 s, 15 s, 30 s, 60 s while online with the map open) updates the map and
   clears the notice by itself without moving the map.
 - When no Pinakes server answers after the retry, the map's notice says "Can't reach Pubky places". When signed in,

@@ -188,4 +188,29 @@ class ServiceHealthTest {
         assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
         assertEquals(setOf(ServicePart.Pinakes), health.busy.value)
     }
+
+    @Test
+    fun cancelRetryClearsRetryingWithoutChangingMissingOrBusy() {
+        val health = ServiceHealth()
+        val layer = Any()
+        val link = Any()
+        health.whenTriedAgain(ServicePart.Pinakes) { true }
+        health.failed(ServicePart.Pinakes, reporter = layer)
+        health.failed(ServicePart.Pinakes, reporter = link)
+        health.tryAgain()
+        assertEquals(setOf(ServicePart.Pinakes), health.retrying.value)
+
+        // Ending a retry early drops Pinakes from retrying while preserving missing.
+        health.cancelRetry(ServicePart.Pinakes)
+        assertEquals(emptySet(), health.retrying.value)
+        assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+        assertEquals(emptySet(), health.busy.value)
+
+        // Does not disturb busy when called while a reporter already marked the part busy.
+        health.busy(ServicePart.Pinakes, reporter = link)
+        health.cancelRetry(ServicePart.Pinakes)
+        assertEquals(emptySet(), health.retrying.value)
+        assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+        assertEquals(setOf(ServicePart.Pinakes), health.busy.value)
+    }
 }
