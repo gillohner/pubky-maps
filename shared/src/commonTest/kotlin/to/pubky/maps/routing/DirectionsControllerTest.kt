@@ -127,6 +127,88 @@ class DirectionsControllerTest {
         }
 
     @Test
+    fun detoursWithMismatchedRouteLegsOrLegEndAtZeroKeepTheNextWaypoint() =
+        runTest {
+            val milan = GeoPoint(here.lat - 1.26, here.lon)
+            val line = (0..28).map { GeoPoint(here.lat - it * 0.045, here.lon) }
+            val stopAt10Km = RouteStop("osm:node/10", line[2], "Stop 10 km")
+            val stationAt5Km = line[1]
+
+            // 1 stop but only 1 leg in the route: legs do not match stops, so detours target the stop directly.
+            val singleLegRouting =
+                FakeMatrixRouting(
+                    Route(
+                        line,
+                        seconds = 5_400.0,
+                        meters = 140_000.0,
+                        legs = listOf(RouteLeg(5_400.0, 140_000.0, endPointIndex = line.lastIndex)),
+                    ),
+                )
+            val singleLegController = controller(singleLegRouting)
+            singleLegController.start("osm:node/1", milan, here)
+            advanceUntilIdle()
+            singleLegController.addStop(stopAt10Km)
+            advanceUntilIdle()
+            singleLegController.startGuidance(here)
+            singleLegController.detourSeconds(listOf(stationAt5Km))
+            assertEquals(listOf(stopAt10Km.point), singleLegRouting.targets)
+
+            // 1 stop with 0 legs in the route: legs do not match stops, so detours target the stop directly.
+            val emptyLegsRouting = FakeMatrixRouting(Route(line, seconds = 5_400.0, meters = 140_000.0))
+            val emptyLegsController = controller(emptyLegsRouting)
+            emptyLegsController.start("osm:node/1", milan, here)
+            advanceUntilIdle()
+            emptyLegsController.addStop(stopAt10Km)
+            advanceUntilIdle()
+            emptyLegsController.startGuidance(here)
+            emptyLegsController.detourSeconds(listOf(stationAt5Km))
+            assertEquals(listOf(stopAt10Km.point), emptyLegsRouting.targets)
+
+            // 0 stops but 2 legs in the route: legs do not match stops, so detours target the destination directly.
+            val twoLegRouting =
+                FakeMatrixRouting(
+                    Route(
+                        line,
+                        seconds = 5_400.0,
+                        meters = 140_000.0,
+                        legs =
+                            listOf(
+                                RouteLeg(2_700.0, 70_000.0, endPointIndex = 14),
+                                RouteLeg(2_700.0, 70_000.0, endPointIndex = line.lastIndex),
+                            ),
+                    ),
+                )
+            val twoLegController = controller(twoLegRouting)
+            twoLegController.start("osm:node/1", milan, here)
+            advanceUntilIdle()
+            twoLegController.startGuidance(here)
+            twoLegController.detourSeconds(listOf(stationAt5Km))
+            assertEquals(listOf(milan), twoLegRouting.targets)
+
+            // Matching 2 legs where leg 0 ends at point 0: detours target stop 0 directly instead of skipping to leg 1.
+            // Keep stop 0 > 50 m from `here` so guidance does not mark it reached at startGuidance(here).
+            val stopAtStart = RouteStop("osm:node/11", GeoPoint(here.lat, here.lon + 0.003), "Stop at start")
+            val zeroLegEndRouting =
+                FakeMatrixRouting(
+                    Route(
+                        line,
+                        seconds = 5_400.0,
+                        meters = 140_000.0,
+                        legs = listOf(RouteLeg(0.0, 0.0, endPointIndex = 0), RouteLeg(5_400.0, 140_000.0, endPointIndex = line.lastIndex)),
+                    ),
+                )
+            val zeroLegEndController = controller(zeroLegEndRouting)
+            zeroLegEndController.start("osm:node/1", milan, here)
+            advanceUntilIdle()
+            zeroLegEndController.addStop(stopAtStart)
+            advanceUntilIdle()
+            zeroLegEndController.startGuidance(here)
+            assertEquals(0, zeroLegEndController.directions.value?.reachedStops)
+            zeroLegEndController.detourSeconds(listOf(stationAt5Km))
+            assertEquals(listOf(stopAtStart.point), zeroLegEndRouting.targets)
+        }
+
+    @Test
     fun aKnownPositionAsksForTheRouteByCarAtOnce() =
         runTest {
             val routing = FakeRouting { RouteAnswer.Found(route, "https://v.test") }

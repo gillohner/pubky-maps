@@ -98,4 +98,34 @@ class DetourRejoinTest {
         assertNull(detourRejoinPoint(Route(listOf(start), 0.0, 0.0), 0.0, listOf(at(1.0))))
         assertNull(detourRejoinPoint(northRoute(140), 0.0, emptyList()))
     }
+
+    @Test
+    fun aLegEndAtPointZeroReturnsNullInsteadOfSkippingToALaterLeg() {
+        val route = northRoute(300, legEndsKm = listOf(0))
+        // Stop 0 sits at point 0: neither currentLeg = 0 nor an inferred leg at startAlong = 0 may skip to leg 1.
+        assertNull(detourRejoinPoint(route, 0.0, listOf(at(20.0)), currentLeg = 0))
+        assertNull(detourRejoinPoint(route, 0.0, listOf(at(20.0))))
+        // Once past stop 0, leg 1 becomes active and computes a rejoin point.
+        val leg1Rejoin = assertNotNull(detourRejoinPoint(route, 0.0, listOf(at(20.0)), currentLeg = 1))
+        assertEquals(35_000.0, alongOf(route, leg1Rejoin), 5.0)
+        val afterStartRejoin = assertNotNull(detourRejoinPoint(route, 5_000.0, listOf(at(20.0))))
+        assertEquals(35_000.0, alongOf(route, afterStartRejoin), 5.0)
+    }
+
+    @Test
+    fun anOutOfRangeLegOrNegativeLegEndIndexReturnsNullInsteadOfFallingBack() {
+        val route = northRoute(300, legEndsKm = listOf(30))
+        assertNull(detourRejoinPoint(route, 0.0, listOf(at(10.0)), currentLeg = 2))
+        assertNull(detourRejoinPoint(route, 0.0, listOf(at(10.0)), currentLeg = -1))
+
+        val malformed =
+            Route(
+                route.points,
+                seconds = route.seconds,
+                meters = route.meters,
+                legs = listOf(RouteLeg(0.0, 0.0, endPointIndex = -1), RouteLeg(0.0, 0.0, endPointIndex = route.points.lastIndex)),
+            )
+        assertNull(detourRejoinPoint(malformed, 0.0, listOf(at(40.0)), currentLeg = 0))
+        assertNull(detourRejoinPoint(malformed, 0.0, listOf(at(40.0))))
+    }
 }
