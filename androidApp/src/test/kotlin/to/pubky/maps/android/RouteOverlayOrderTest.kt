@@ -45,7 +45,10 @@ import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
 import java.lang.reflect.Proxy
 
-/** Verifies route lines stay under pins while route start, numbered stops, and step marks stay above search and saved pins. */
+/**
+ * Verifies route lines stay under pins while route start, numbered stops, and step marks stay above search and saved pins,
+ * and that the route line keeps drawing in across a stop edit.
+ */
 @RunWith(RobolectricTestRunner::class)
 class RouteOverlayOrderTest {
     @get:Rule
@@ -79,6 +82,7 @@ class RouteOverlayOrderTest {
             composeOrderedLayers {
                 MapPinAndRouteOverlays(
                     routePoints = listOf(origin, stopPoint, destination),
+                    routeKey = "1/${destinationPlace.uri}",
                     routeDrawn = true,
                     onRouteDrawn = {},
                     routeStart = origin,
@@ -114,6 +118,58 @@ class RouteOverlayOrderTest {
         assertTrue("route start must sit above search and saved pins: $order", routeStartIndex > highestUnderMarker)
         assertTrue("numbered stop pin 1 must sit above search and saved pins: $order", stop1Index > highestUnderMarker)
         assertTrue("route step mark must sit above search and saved pins: $order", routeStepIndex > highestUnderMarker)
+    }
+
+    /**
+     * A stop added while the open route's line still draws in (a second answer for the same route,
+     * new points, before 600 ms): the line goes on from where it was and has drawn in when the first
+     * drawing would have, never cut back to its start. (The stub style keeps no gradient to read, so
+     * the end of the drawing is what the test sees.)
+     */
+    @Test
+    fun aStopEditedWhileTheLineDrawsInGoesOnFromWhereItWas() {
+        val pointsState = mutableStateOf(listOf(origin, destination))
+        var drawnCalls = 0
+        // The clock moves only when the test says, from the first frame of the line on.
+        compose.mainClock.autoAdvance = false
+        composeOrderedLayers(
+            waitFor = { it.any { (id, _) -> id == ROUTE_LAYER_ID } },
+            afterSet = {
+                compose.mainClock.advanceTimeByFrame()
+                assertEquals("still drawing in", 0, drawnCalls)
+                compose.mainClock.advanceTimeBy(320)
+                compose.runOnUiThread {
+                    pointsState.value = listOf(origin, stopPoint, destination)
+                    Snapshot.sendApplyNotifications()
+                }
+                // 720 ms after the first answer: its 600 ms drawing has ended; drawing again from the
+                // start for the second answer would end only after 920 ms.
+                compose.mainClock.advanceTimeBy(400)
+                assertEquals("drawn in on the first answer's time", 1, drawnCalls)
+                compose.mainClock.advanceTimeBy(1_000)
+                assertEquals("told once", 1, drawnCalls)
+            },
+        ) {
+            MapPinAndRouteOverlays(
+                routePoints = pointsState.value,
+                routeKey = "1/${destinationPlace.uri}",
+                routeDrawn = false,
+                onRouteDrawn = { drawnCalls++ },
+                routeStart = null,
+                visibleStops = emptyList<RouteStop>() to 1,
+                onSelectStop = null,
+                markedStep = null,
+                savedPins = emptyList(),
+                onSelectSavedPin = {},
+                pinnedPoint = null,
+                grownPin = null,
+                onGrownPinChange = {},
+                searchResults = null,
+                selectedSearchResult = null,
+                pinsUnderPage = false,
+                onSelectSearchResult = {},
+            )
+        }
     }
 
     @Test
