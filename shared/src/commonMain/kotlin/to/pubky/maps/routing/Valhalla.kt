@@ -35,7 +35,7 @@ data class RouteLeg(
     val hasToll: Boolean = false,
 )
 
-/** A route: its line from start to end, how long it takes and how long it is, its [steps] in order, its [legs], and whether any part is tolled. */
+/** A route: its line from start to end, how long it takes and how long it is, its [steps] in order, its [legs], and whether any part uses tolled roads, motorways, or ferries. */
 data class Route(
     val points: List<GeoPoint>,
     val seconds: Double,
@@ -43,6 +43,8 @@ data class Route(
     val steps: List<RouteStep> = emptyList(),
     val legs: List<RouteLeg> = emptyList(),
     val hasToll: Boolean = false,
+    val hasHighway: Boolean = false,
+    val hasFerry: Boolean = false,
 )
 
 /**
@@ -295,6 +297,8 @@ internal fun parseValhallaOptimizedRoute(
     }
     require(points.size >= 2) { "A route needs two points" }
     val hasToll = trip.summary.hasToll || legs.any { it.hasToll } || steps.any { it.toll }
+    val hasHighway = trip.summary.hasHighway || trip.legs.any { it.summary?.hasHighway == true }
+    val hasFerry = trip.summary.hasFerry || trip.legs.any { it.summary?.hasFerry == true } || steps.any { it.turn == Turn.Ferry }
     val route =
         Route(
             points = points,
@@ -303,6 +307,8 @@ internal fun parseValhallaOptimizedRoute(
             steps = steps,
             legs = legs,
             hasToll = hasToll,
+            hasHighway = hasHighway,
+            hasFerry = hasFerry,
         )
     val indices = trip.locations.mapNotNull { it.originalIndex }
     return OptimizedValhallaRoute(route, indices)
@@ -631,6 +637,8 @@ private data class ValhallaSummary(
     val time: Double,
     val length: Double,
     @SerialName("has_toll") val hasToll: Boolean = false,
+    @SerialName("has_highway") val hasHighway: Boolean = false,
+    @SerialName("has_ferry") val hasFerry: Boolean = false,
 )
 
 @Serializable

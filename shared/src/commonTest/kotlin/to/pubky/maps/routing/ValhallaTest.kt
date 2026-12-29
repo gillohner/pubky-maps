@@ -412,6 +412,30 @@ class ValhallaTest {
     }
 
     @Test
+    fun routeParsesHasHighwayAndHasFerryFromSummaryAndSteps() {
+        val leg0Shape = encode(GeoPoint(47.3779, 8.5403), GeoPoint(47.3748, 8.5435))
+        val leg1Shape = encode(GeoPoint(47.3748, 8.5435), GeoPoint(47.3702, 8.5486))
+        val summaryFlagsJson =
+            """{"trip":{"legs":[""" +
+                """{"shape":"$leg0Shape","summary":{"time":120.0,"length":0.8,"has_highway":true},"maneuvers":[""" +
+                """{"type":1,"instruction":"Merge onto motorway.","length":0.8,"time":120.0,"begin_shape_index":0}]},""" +
+                """{"shape":"$leg1Shape","summary":{"time":180.0,"length":1.2,"has_ferry":true},"maneuvers":[""" +
+                """{"type":4,"instruction":"Arrive.","length":0.0,"time":0.0,"begin_shape_index":1}]}],""" +
+                """"summary":{"time":300.0,"length":2.0,"has_highway":false,"has_ferry":false}}}"""
+        val summaryFlagsRoute = parseValhallaRoute(summaryFlagsJson)
+        assertEquals(true, summaryFlagsRoute.hasHighway)
+        assertEquals(true, summaryFlagsRoute.hasFerry)
+
+        val ferryManeuverJson =
+            """{"trip":{"legs":[{"shape":"$leg0Shape","maneuvers":[""" +
+                """{"type":28,"instruction":"Take ferry.","length":0.8,"time":120.0,"begin_shape_index":0}]}],""" +
+                """"summary":{"time":120.0,"length":0.8,"has_highway":true}}}"""
+        val ferryManeuverRoute = parseValhallaRoute(ferryManeuverJson)
+        assertEquals(true, ferryManeuverRoute.hasHighway)
+        assertEquals(true, ferryManeuverRoute.hasFerry)
+    }
+
+    @Test
     fun traceAttributesBodyRequestsEdgeWalkKilometersAndRequiredFilters() {
         val body = Json.parseToJsonElement(valhallaTraceAttributesBody("abc~def")).jsonObject
         assertEquals("abc~def", body["encoded_polyline"]!!.jsonPrimitive.content)

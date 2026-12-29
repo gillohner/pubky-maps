@@ -713,6 +713,22 @@ class RoutePlanningTest {
         compose.waitForIdle()
         compose.onNodeWithText("+2 h 33 min without tolls").assertDoesNotExist()
         compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertIsDisplayed()
+
+        // While /trace_attributes is pending or when an avoided road type remains on the route, omit the cost line.
+        ui = RouteFixtures.ui(costDirections.copy(tollsPending = true))
+        compose.waitForIdle()
+        compose.onNodeWithText("+2 h 33 min without tolls").assertDoesNotExist()
+        compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertIsDisplayed()
+
+        val unavoidedTolledRoute = tolledRoute.copy(hasToll = true)
+        ui =
+            RouteFixtures.ui(
+                costDirections.copy(status = RouteStatus.Found(unavoidedTolledRoute, "https://valhalla1.openstreetmap.de")),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Tolls on route — could not avoid").assertIsDisplayed()
+        compose.onNodeWithText("+2 h 33 min without tolls").assertDoesNotExist()
+        compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertIsDisplayed()
     }
 }
 

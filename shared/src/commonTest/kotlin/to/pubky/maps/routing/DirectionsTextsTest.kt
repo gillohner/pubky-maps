@@ -390,4 +390,58 @@ class DirectionsTextsTest {
             routeVehicleSummary(VehicleProfile(heightMeters = 3.2, avoidTolls = true), includeAvoids = false),
         )
     }
+
+    @Test
+    fun avoidCostLineIsHiddenWhileTracePendingOrWhenAvoidedRoadRemainsOnRoute() {
+        val baseRoute = Route(listOf(GeoPoint(45.76, 4.83), GeoPoint(43.61, 3.87)), seconds = 21_486.0, meters = 426_000.0)
+
+        fun carDirections(
+            route: Route,
+            vehicle: VehicleProfile,
+            tollsPending: Boolean = false,
+            tolledCountries: Set<String> = emptySet(),
+        ) = Directions(
+            placeUri = "osm:node/1",
+            place = route.points.last(),
+            mode = TravelMode.Car,
+            position = route.points.first(),
+            status = RouteStatus.Found(route, "https://valhalla1.openstreetmap.de"),
+            vehicle = vehicle,
+            tollsPending = tollsPending,
+            tolledCountries = tolledCountries,
+            avoidBaselineSeconds = 12_276.0,
+        )
+
+        val tolledRoute = baseRoute.copy(hasToll = true)
+        assertNull(routeAvoidCostLine(carDirections(tolledRoute, VehicleProfile(avoidTolls = true)), tolledRoute))
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(tolledRoute, VehicleProfile(avoidTolls = true, avoidMotorways = true)),
+                tolledRoute,
+            ),
+        )
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(baseRoute, VehicleProfile(avoidTolls = true), tolledCountries = setOf("CH")),
+                baseRoute,
+            ),
+        )
+        assertNull(routeAvoidCostLine(carDirections(baseRoute, VehicleProfile(avoidTolls = true), tollsPending = true), baseRoute))
+
+        val ferryStep = RouteStep("Board ferry", Turn.Ferry, 1_000.0, baseRoute.points.first())
+        val ferryStepRoute = baseRoute.copy(steps = listOf(ferryStep))
+        assertNull(routeAvoidCostLine(carDirections(ferryStepRoute, VehicleProfile(avoidFerries = true)), ferryStepRoute))
+
+        val ferryFlagRoute = baseRoute.copy(hasFerry = true)
+        assertNull(routeAvoidCostLine(carDirections(ferryFlagRoute, VehicleProfile(avoidFerries = true)), ferryFlagRoute))
+
+        val highwayRoute = baseRoute.copy(hasHighway = true)
+        assertNull(routeAvoidCostLine(carDirections(highwayRoute, VehicleProfile(avoidMotorways = true)), highwayRoute))
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(highwayRoute, VehicleProfile(avoidTolls = true, avoidMotorways = true)),
+                highwayRoute,
+            ),
+        )
+    }
 }

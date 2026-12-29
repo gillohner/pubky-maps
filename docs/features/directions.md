@@ -117,12 +117,14 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
       **· Toll**).
   - When any avoid option (**Avoid tolls**, **Avoid ferries**, **Avoid motorways**) is active on a
     non-guiding **Car** route, Pubky Maps compares the route's displayed travel time against the
-    matching un-avoided route (reusing the cached duration when already loaded or asking `/route`
-    with avoids cleared after any `/trace_attributes` check) and shows one muted line when avoiding
-    adds at least a minute (for example `+2 h 33 min without tolls` or `+19 min without tolls or
-    motorways`), omitting the redundant `Avoids …` wording from the vehicle summary while keeping
-    active vehicle sizes (`Checked for 3.2 m`). Starting guidance or failing to reach the baseline
-    leaves routing status unaffected and omits the cost line.
+    matching un-avoided route on the same routing server (reusing the cached duration when already
+    loaded or asking `/route` with avoids cleared after any `/trace_attributes` check) and shows one
+    muted line when avoiding adds at least a minute (for example `+2 h 33 min without tolls` or
+    `+19 min without tolls or motorways`), omitting the redundant `Avoids …` wording from the
+    vehicle summary while keeping active vehicle sizes (`Checked for 3.2 m`). No cost line shows
+    while `/trace_attributes` is pending, when an avoided toll, vignette, motorway or ferry still
+    remains on the route, during guidance, or when the baseline cannot be reached (without touching
+    routing health).
   - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
     only and sent to Valhalla in `costing_options.auto`), one line under the arrival time names what
     was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;

@@ -73,10 +73,11 @@ sealed interface RouteStatus {
     /** Asking the routing servers. */
     data object Finding : RouteStatus
 
-    /** [server] found [route]. */
+    /** [server] found [route] for [askedPoints]. */
     data class Found(
         val route: Route,
         val server: String,
+        val askedPoints: List<GeoPoint> = emptyList(),
     ) : RouteStatus
 
     /** Public transport planner found [plan]; [selectedIndex] is drawn on the map. */
@@ -748,11 +749,12 @@ class DirectionsController(
                             applyCarRouteExtras(
                                 base =
                                     now.copy(
-                                        status = RouteStatus.Found(answer.route, answer.server),
+                                        status = RouteStatus.Found(answer.route, answer.server, optimizedPoints),
                                         stops = reordered,
                                         reachedStops = 0,
                                     ),
                                 route = answer.route,
+                                server = answer.server,
                                 points = optimizedPoints,
                                 activeVehicle = activeVehicle,
                                 allowBaseline = true,
@@ -1371,15 +1373,14 @@ class DirectionsController(
         val endedFound = endedStatus as? RouteStatus.Found
         val activeVehicle = current.vehicle
         val endedPoints =
-            if (endedFound != null && current.mode == TravelMode.Car && !current.reversed) {
-                val startPoint = endedFound.route.points.firstOrNull()
-                startPoint?.let { listOf(it) + current.stops.drop(current.reachedStops).map { stop -> stop.point } + current.place }
+            if (endedFound != null && current.mode == TravelMode.Car) {
+                endedFound.askedPoints.takeIf { it.size >= 2 }
             } else {
                 null
             }
         val cachedBaseline =
             if (endedFound != null && endedPoints != null && activeVehicle?.hasAvoids == true) {
-                current.avoidBaselineSeconds ?: avoidBaselineCache[baselineKeyFor(endedPoints, activeVehicle)]
+                current.avoidBaselineSeconds ?: avoidBaselineCache[baselineKeyFor(endedPoints, activeVehicle, endedFound.server)]
             } else {
                 current.avoidBaselineSeconds
             }
@@ -1820,7 +1821,7 @@ class DirectionsController(
                     val answer = routeWithVehicle(points, asked.mode, activeVehicle)
                     val now = state.value
                     if (asking !== asked || now == null) return@launch
-                    val status = statusOf(answer)
+                    val status = statusOf(answer, points = points)
                     if (status is RouteStatus.Found) {
                         val updated =
                             applyCarRouteExtras(
@@ -1831,6 +1832,7 @@ class DirectionsController(
                                         reachedStops = 0,
                                     ),
                                 route = status.route,
+                                server = status.server,
                                 points = points,
                                 activeVehicle = activeVehicle,
                                 allowBaseline = true,
@@ -1854,7 +1856,8 @@ class DirectionsController(
     private fun baselineKeyFor(
         points: List<GeoPoint>,
         activeVehicle: VehicleProfile?,
-    ): BaselineKey = BaselineKey(points, activeVehicle?.withoutAvoidsForRouting() ?: VehicleProfile.Default)
+        server: String,
+    ): BaselineKey = BaselineKey(points, activeVehicle?.withoutAvoidsForRouting() ?: VehicleProfile.Default, server)
 
     private fun cacheAvoidBaseline(
         key: BaselineKey,
@@ -1872,6 +1875,7 @@ class DirectionsController(
     private fun applyCarRouteExtras(
         base: Directions,
         route: Route,
+        server: String,
         points: List<GeoPoint>,
         activeVehicle: VehicleProfile?,
         allowBaseline: Boolean,
@@ -1886,7 +1890,7 @@ class DirectionsController(
             )
         }
         val needsTrace = shouldTraceTolls(TravelMode.Car, activeVehicle, route) && routing is TollTraceRouting
-        val key = baselineKeyFor(points, activeVehicle)
+        val key = baselineKeyFor(points, activeVehicle, server)
         val hasAvoids = activeVehicle?.hasAvoids == true
         val cachedBaseline =
             when {
@@ -1974,7 +1978,6 @@ class DirectionsController(
     ) {
         val baselineClient = routing as? AvoidBaselineRouting ?: return
         val baselineVehicle = activeVehicle.withoutAvoidsForRouting()
-        val key = BaselineKey(points, baselineVehicle)
         baselineJob?.cancel()
         baselineJob =
             scope.launch {
@@ -1984,19 +1987,21 @@ class DirectionsController(
                 if ((before.status as? RouteStatus.Found)?.route != route) return@launch
                 if (before.vehicle?.hasAvoids != true) return@launch
                 val answer = baselineClient.baselineRoute(points, baselineVehicle, server)
-                val baseRoute = (answer as? RouteAnswer.Found)?.route ?: return@launch
-                cacheAvoidBaseline(key, baseRoute.seconds)
+                val foundBase = answer as? RouteAnswer.Found ?: return@launch
+                cacheAvoidBaseline(BaselineKey(points, baselineVehicle, foundBase.server), foundBase.route.seconds)
+                if (foundBase.server != server) return@launch
                 val current = state.value ?: return@launch
                 if (current.guiding || current.mode != TravelMode.Car) return@launch
                 if ((current.status as? RouteStatus.Found)?.route != route) return@launch
                 if (current.vehicle?.hasAvoids != true) return@launch
-                state.value = current.copy(avoidBaselineSeconds = baseRoute.seconds)
+                state.value = current.copy(avoidBaselineSeconds = foundBase.route.seconds)
             }
     }
 
     private data class BaselineKey(
         val points: List<GeoPoint>,
         val vehicle: VehicleProfile,
+        val server: String,
     )
 
     private suspend fun routeWithVehicle(
@@ -2049,7 +2054,7 @@ class DirectionsController(
                 val now = state.value
                 if (asking !== asked || now == null) return@launch
                 val reportOutage = !(now.guiding && forStopChange)
-                val status = statusOf(answer, reportFailure = reportOutage)
+                val status = statusOf(answer, reportFailure = reportOutage, points = points)
                 val reachedMeanwhile =
                     if (now.guiding && now.reachedStops > asked.reachedStops) {
                         now.stops.subList(asked.reachedStops, now.reachedStops.coerceAtMost(now.stops.size))
@@ -2092,6 +2097,7 @@ class DirectionsController(
                                             reachedStops = 0,
                                         ),
                                     route = foundStatus.route,
+                                    server = foundStatus.server,
                                     points = points,
                                     activeVehicle = activeVehicle,
                                     allowBaseline = true,
@@ -2132,6 +2138,7 @@ class DirectionsController(
                                         stopNotice = null,
                                     ),
                                 route = foundStatus.route,
+                                server = foundStatus.server,
                                 points = points,
                                 activeVehicle = activeVehicle,
                                 allowBaseline = false,
@@ -2170,10 +2177,11 @@ class DirectionsController(
     private fun statusOf(
         answer: RouteAnswer,
         reportFailure: Boolean = true,
+        points: List<GeoPoint> = emptyList(),
     ): RouteStatus {
         val status =
             when (answer) {
-                is RouteAnswer.Found -> RouteStatus.Found(answer.route, answer.server)
+                is RouteAnswer.Found -> RouteStatus.Found(answer.route, answer.server, points)
                 is RouteAnswer.NoRoute -> RouteStatus.NoRoute(answer.reason)
                 RouteAnswer.Unreachable -> RouteStatus.Unreachable
             }
