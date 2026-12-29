@@ -330,6 +330,61 @@ class SearchRankingTest {
     }
 
     @Test
+    fun overnightListsOnlyTheCarParksThatSayMotorhomesMayParkFromEverySource() {
+        val bangkok =
+            SearchArea(
+                GeoPoint(13.7563, 100.5018),
+                zoom = 13.0,
+                halfDiagonalMeters = 4_000.0,
+                view = GeoBox(100.48, 13.74, 100.52, 13.77),
+            )
+
+        fun offline(
+            id: Long,
+            name: String,
+            key: String,
+            value: String,
+            facts: Map<String, String> = emptyMap(),
+        ) = OfflinePlace(
+            name = name,
+            osm = OsmId(OsmType.Way, id),
+            key = key,
+            value = value,
+            category = null,
+            point = GeoPoint(13.7560 + id * 0.0001, 100.5020),
+            facts = facts,
+        )
+        val ranked =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = bangkok,
+                photon =
+                    listOf(
+                        photonPlace(11, "ลานจอดรถ Photon", 13.7570, 100.5010, 0, key = "amenity", value = "parking"),
+                        photonPlace(12, "Kept Van Parking", 13.7571, 100.5011, 1, key = "amenity", value = "parking"),
+                    ),
+                pinakes = emptyList(),
+                offline =
+                    listOf(
+                        offline(1, "ลานจอดรถ Region", "amenity", "parking"),
+                        offline(2, "Tents Only", "tourism", "camp_site", mapOf("caravans" to "no")),
+                    ),
+                category = OVERNIGHT_CATEGORY,
+                overpass =
+                    listOf(
+                        offline(3, "RV Park Riverside", "tourism", "caravan_site"),
+                        offline(4, "Riverside Camp", "tourism", "camp_site"),
+                        offline(5, "Night Market Parking", "amenity", "parking", mapOf("motorhome" to "yes")),
+                    ),
+                keptFacts = mapOf(OsmId(OsmType.Node, 12) to mapOf("amenity" to "parking", "motorhome" to "designated")),
+            )
+        assertEquals(
+            setOf("RV Park Riverside", "Riverside Camp", "Night Market Parking", "Kept Van Parking"),
+            ranked.results.map { it.place.title }.toSet(),
+        )
+    }
+
+    @Test
     fun unnamedCategoryResultsAndFamousAddressesRankCorrectly() {
         val tokyo =
             SearchArea(
