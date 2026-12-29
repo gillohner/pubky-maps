@@ -24,6 +24,6 @@ runs:
     - name: cargo-ndk and the NDK
       shell: bash
       run: |
-        command -v cargo-ndk > /dev/null || cargo install cargo-ndk --locked --version ^4
+        [ "$(cargo-ndk --version 2>/dev/null || true)" = "cargo-ndk 4.1.2" ] || cargo install cargo-ndk --locked --force --version 4.1.2
         echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
         echo "NDK: $ANDROID_NDK_LATEST_HOME"

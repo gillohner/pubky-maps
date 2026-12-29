@@ -106,6 +106,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
@@ -908,7 +909,8 @@ private fun PlaceIntro(
     val start = actions.routeStart?.chosen == true
     val localEdit = page.localOsmEdit
     val localCreated = page.localCreatedOsmPlace
-    if (detail == null && !page.offline && !overture && !start && localEdit == null && localCreated == null) return
+    val shortLinkUnfollowed = page.place.shortLinkUnfollowed
+    if (detail == null && !page.offline && !overture && !start && localEdit == null && localCreated == null && !shortLinkUnfollowed) return
     Column(Modifier.padding(horizontal = Space.lg).padding(bottom = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         detail?.let { DetailLine(it, page.streetAddress) }
         if (overture) NoteWithIcon(AppIcons.Info, OVERTURE_NOTE)
@@ -929,12 +931,14 @@ private fun PlaceIntro(
                 }
             NoteWithIcon(AppIcons.Schedule, createdNote)
         }
-        OfflineNote(page, context)
+        if (shortLinkUnfollowed) NoteWithIcon(AppIcons.CloudOff, SHORT_LINK_OFFLINE_NOTE)
+        if (!shortLinkUnfollowed || page.shownAt != null) OfflineNote(page, context)
         if (start) SmallText("Directions to other places start here.")
     }
 }
 
 internal const val OVERTURE_NOTE = "From Overture, may be out of date"
+internal const val SHORT_LINK_OFFLINE_NOTE = "Short links need a connection"
 
 /** A small line with its icon: the offline note. */
 @Composable
@@ -2861,21 +2865,79 @@ private fun MangroveReviewPhotos(
     images: List<MangroveReviewImage>,
     actions: PlacePageActions,
 ) {
-    val failed = remember(images) { mutableStateListOf<String>() }
+    var failed by remember(images) { mutableStateOf(emptySet<String>()) }
+    var loaded by remember(images) { mutableStateOf(emptySet<String>()) }
     val shown = images.distinctBy { it.url }.filterNot { it.url in failed }
     if (shown.isEmpty()) return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
         items(shown, key = { it.url }) { image ->
-            RemoteImage(
-                image.url,
-                contentDescription = image.label ?: "Review photo",
-                modifier =
-                    Modifier
-                        .size(96.dp)
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable(onClickLabel = "Open the photo", role = Role.Button) { actions.onOpenLink(image.url) },
-                onFailed = { failed += image.url },
+            if (isAutoLoadedMangrovePhotoUrl(image.url) || image.url in loaded) {
+                RemoteImage(
+                    image.url,
+                    contentDescription = image.label ?: "Review photo",
+                    modifier =
+                        Modifier
+                            .size(96.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(onClickLabel = "Open the photo", role = Role.Button) { actions.onOpenLink(image.url) },
+                    onFailed = { failed = failed + image.url },
+                )
+            } else {
+                ExternalReviewPhotoTile(
+                    image = image,
+                    onLoad = { loaded = loaded + image.url },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExternalReviewPhotoTile(
+    image: MangroveReviewImage,
+    onLoad: () -> Unit,
+) {
+    val host = mangrovePhotoHost(image.url)
+    val clickLabel = host?.let { "Show photo from $it" } ?: "Show this photo"
+    Box(
+        modifier =
+            Modifier
+                .widthIn(min = 96.dp, max = 220.dp)
+                .heightIn(min = 96.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .clickable(onClickLabel = clickLabel, role = Role.Button, onClick = onLoad)
+                .padding(Space.sm),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                AppIcons.Gallery,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(Space.xs))
+            Text(
+                "Load photo",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (host != null) {
+                Text(
+                    host,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

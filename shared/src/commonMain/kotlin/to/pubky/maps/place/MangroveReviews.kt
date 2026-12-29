@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.net.ResponseLimits
@@ -233,6 +234,36 @@ private fun MangroveReviewItemDto.toReview(placeOsm: OsmId?): MangroveReview? {
         affiliated = meta?.isAffiliated == true,
         generated = meta?.isGenerated == true,
     )
+}
+
+/** Host used by Mangrove's own uploaded review photos; only photos here auto-load without a tap. */
+internal const val MANGROVE_PHOTO_HOST = "files.mangrove.reviews"
+
+/** Host of [url] when it is a valid `https://` address; null otherwise. */
+internal fun mangrovePhotoHost(url: String): String? {
+    if (!url.startsWith("https://", ignoreCase = true)) return null
+    val parsed = ServerUrl.parse(url.substringBefore('#')) as? ServerUrl.Valid
+    if (parsed != null) return parsed.host
+    val authority =
+        url
+            .substringAfter("://", "")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+    if ('@' in authority || '\\' in authority) return null
+    val host =
+        if (authority.startsWith('[')) {
+            authority.substringBefore(']') + ']'
+        } else {
+            authority.substringBefore(':')
+        }
+    return host.lowercase().ifEmpty { null }
+}
+
+/** Whether [url] is hosted by Mangrove itself on standard HTTPS and may auto-load without user tap. */
+internal fun isAutoLoadedMangrovePhotoUrl(url: String): Boolean {
+    val parsed = ServerUrl.parse(url.substringBefore('#')) as? ServerUrl.Valid ?: return false
+    return parsed.origin == "https://$MANGROVE_PHOTO_HOST"
 }
 
 @Serializable

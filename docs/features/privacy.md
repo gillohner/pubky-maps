@@ -33,12 +33,15 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 - what you chose to keep on the phone only (`phone-data.db`, kept at sign-out);
 - the GPX file of the track shown, until you close it (`open-track.txt`; see [Tracks](tracks.md));
 - planned routes and GPX tracks you saved on the phone (`saved-routes/`, kept at sign-out; see [You](you.md#what-you-shows));
-- the names, points and summaries of your Bookmarked places (never sent);
-- your **My vehicle** profile (kind, dimensions, weight, fuel or EV plug, and avoid toggles in `settings.preferences_pb`, never synced online).
+- the names, points and summaries of your Bookmarked places (never sent).
 
-A file you share (a route's GPX, your Bookmarks, a Collection, the track shown) is copied to the app's
-cache (`shared/`, not in an Android backup) for the app you picked to read; copies over a day old are
-deleted at the next share.
+Your settings, custom server lists and **My vehicle** profile (kind, dimensions, weight, fuel or EV
+plug, and avoid toggles) are stored in `filesDir` (`datastore/settings.json`, never synced online)
+and excluded from Android backups and device transfers by the manifest's backup rules.
+
+A file you share (a route's GPX, your Bookmarks, a Collection, the track shown) is copied to its
+own random subfolder in the app's cache (`shared/<id>/<filename>`, not in an Android backup) for
+the app you picked to read; copies over a day old are deleted at the next share.
 
 Typed coordinates, dropped pins and a GPX file's waypoints open a page without any request; a
 waypoint linked to an OpenStreetMap place opens as that place ([Tracks](tracks.md)). See
@@ -58,12 +61,12 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | --- | --- |
 | Map style servers | The tiles the map shows |
 | Satellite imagery servers | Tiles for the view while Satellite is on; national and regional aerial sources (IGN France, Flanders, Geoportal Berlin, Geobasis NRW, Bavaria, basemap.at, swisstopo, PDOK, PNOA, Poland GUGiK, Japan GSI, New South Wales, USGS) are asked only inside their region bounds from zoom 12, never outside (most sources also ask a strip beyond their border: Swiss border towns such as Geneva, Lausanne and Basel sit inside IGN France's border box so IGN is asked there too, eastern Swiss border towns near Austria can ask basemap.at, and Flanders, Berlin, NRW, Bavaria and Poland ask a strip past their borders; New South Wales follows its border in stepped boxes) |
-| Photon, Pinakes | What you search, near the map's view; Photon also learns the 0.1° grid cell centre (~11 km) of a foraging cell you tap (never your exact point or view) |
+| Photon, Pinakes | What you search, near the map's view; Photon also learns the 0.1° grid cell centre (~11 km) of a foraging cell you tap (never your exact point or view); when signed in, Pinakes search requests also send your public key (`viewer`) with `boost=following` so results from people you follow can rank higher |
 | Pinakes | The map's view (widened to a 1/16° grid); which areas are downloaded (the area widened to a 1/16° grid); the links of your Bookmarked and Tagged web pages and of places it names for you; a place's own website URL when its Details section comes into view online (for its preview card; generic image URLs are skipped before loading and decoded tiny or banner images are discarded, off in Offline mode) |
 | Wikipedia and Wikivoyage (and Wikidata when resolving a place's Wikidata link) | Which Wikipedia article, Wikivoyage guide or Wikidata item a place you open has, when fetched (off in Offline mode; cached texts stay on the phone) |
-| Mangrove | Which publicly known named place (OpenStreetMap, Photon, Pinakes, Overture with a stored `place.uri`, or a web link with a Pinakes card) you open, when fetched (off in Offline mode; cached reviews stay on the phone; dropped pins, typed coordinates, foraging grid cells, uncarded `geo:` links, uncarded web links and Overture places without a stored `place.uri` never ask) |
+| Mangrove | Which publicly known named place (OpenStreetMap, Photon, Pinakes, Overture with a stored `place.uri`, or a web link with a Pinakes card) you open, when fetched (off in Offline mode; cached reviews stay on the phone; attached review thumbnails auto-load only from `files.mangrove.reviews`, while photos on other HTTPS hosts load only when tapped; dropped pins, typed coordinates, foraging grid cells, uncarded `geo:` links, uncarded web links and Overture places without a stored `place.uri` never ask) |
 | Booking.com, Tripadvisor, Google Maps (**Look it up on**) | Nothing before a tap; tapping opens the place's link or a search for its name and town in your browser or installed app, with no affiliate codes |
-| Nexus | The places you open; which places are in your downloaded areas |
+| Nexus | The places you open; which places are in your downloaded areas; and, when signed in, your public key (`viewer_id`) on resource and user profile reads |
 | Overpass | Which areas you keep; the kind of place you search for and the part of the map around it; online, from zoom 14, with the Wheelchair access, Vegan, Hiking (`sac_scale` trail conditions) or Foraging (forest leaf types) layer on, the map's view (widened to a 1/64° grid), and from zoom 11 with the Motorhomes layer on, the map's view (widened to a 1/8° grid) |
 | Offline regions (and the servers its list names) | That you opened Offline maps, at most once a day, and which regions you download and update |
 | Valhalla | The start and end of each route, travel mode, unit preference, and — for car routes when set in **My vehicle** — vehicle height, width, length, weight and road avoid flags (`use_tolls`, `use_ferry`, `use_highways`); when a car route has tolls (`has_toll`) or weight > 3.5 t, the same server also receives the route's encoded shape (or tolled stretches) on `/trace_attributes` (`edge_walk`) without vehicle sizes |

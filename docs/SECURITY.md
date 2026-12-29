@@ -30,7 +30,7 @@ in [Privacy](features/privacy.md#what-servers-learn). Paths are under
 | Pubky Ring sign-in leaves the app | Outgoing `pubkyauth://` links resolve and launch only `to.pubky.ring` by package (`<queries>` and `Intent.setPackage`), falling back to the QR code when Ring is absent or cannot open them | `shared/src/androidMain/.../account/AndroidPubkyRing.kt`, `androidApp/src/main/AndroidManifest.xml` |
 | Traffic is read or changed | HTTPS only; plain HTTP only to `localhost` and `127.0.0.1` | `androidApp/src/main/res/xml/network_security_config.xml`, `config/ServerUrl.kt` |
 | A forged update | Ed25519 signature over the feed, for this package and channel and a newer version; size, SHA-256, package and version of the APK, checked again before the installer; Android checks the signing key | `update/UpdateFeed.kt`, `update/UpdateChecker.kt`, `androidApp/src/direct/.../update/ApkUpdater.kt` |
-| A forged or older offline region list | The same signature check; a list older than the kept one is refused; each file must match its SHA-256, and its name cannot leave the folder or replace the app's own files | `offline/regions/RegionManifest.kt`, `RegionCatalog.kt`, `RegionDownloads.kt` |
+| A forged or older offline region list | The same signature check; a list older than the kept one is refused; downloaded files must match their SHA-256, online streamed transit range reads check the signed byte size, `Content-Range`, consistent `ETag` and PMTiles structure, and names cannot leave the folder or replace the app's own files | `offline/regions/RegionManifest.kt`, `RegionCatalog.kt`, `RegionDownloads.kt`, `RegionHttp.kt` |
 | An update feed, region list or pack, a map tile kept for offline use, an opened link's card or another user's typed post is made too big to hold | Each has a fixed size limit | `androidApp/src/direct/.../update/UpdateDownloads.kt`, `offline/regions/RegionHttp.kt`, `RegionManifest.kt`, `PmtilesArchive.kt`, `offline/MapLibreTiles.kt`, `core/src/links.rs`, `core/src/maps.rs` |
 | A map, search, place, Overpass, routing, note, edit, metadata or image server sends an oversized answer | Every HTTP client and streaming reader enforces a size cap per kind of answer before buffering; route and public transport line decoding caps decoded points across each answer | `net/ResponseLimit.kt`, `search/SearchSources.kt`, `place/PlaceData.kt`, `routing/Routing.kt`, `routing/Valhalla.kt`, `routing/Transit.kt`, `osm/OsmNotes.kt`, `osm/OsmEdits.kt`, `offline/OfflinePlaceDetails.kt`, `offline/OfflineMapResources.kt` |
 | A link in someone else's data starts another app | Card, credit, review and website links open only as `http(s)` | `place/PlaceTexts.kt` (`httpLink`), `place/OsmDetails.kt` (`webLink`) |
@@ -73,8 +73,7 @@ in [Privacy](features/privacy.md#what-servers-learn). Paths are under
 - `MainActivity` is exported: that is how map links and GPX files open.
 - `BenchmarkSetupReceiver` is exported without a permission: it exists only in the benchmark build, which
   is never published.
-- `android:allowBackup` is on: private data is in the no-backup folder. The backup holds the settings
-  and the updater's state.
+- `android:allowBackup` is on: private data is in the no-backup folder, and settings (`datastore/`) are excluded by `fullBackupContent` and `dataExtractionRules`. The backup holds only the updater's state.
 - Plain HTTP to `localhost`: it does not leave the phone.
 - Test keys, sessions and recorded answers in the fixtures: made for the tests, valid nowhere.
 - Map hosts without `autoVerify`: the project does not own them.

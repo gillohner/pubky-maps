@@ -54,7 +54,8 @@ Sections appear in this order:
    shows why). When another app edited the same post since your last scan, your saved text or
    caption and kept or removed photos win for those fields, while `parent`, `embed`, `lock`, unknown
    fields, kept attachment metadata, and photos added concurrently by the other app are preserved
-   from the newest version on the homeserver. **Delete** asks `"Delete this post?"` before removing
+   from the newest version on the homeserver. **Delete** asks `"Delete this post?"` (noting for
+   photo posts that attached photos stay public in your files) before removing
    every version under `/pub/social/v1/posts/<id>/` while leaving shared `/pub/social/v1/files/`
    media intact. Both edits and deletes queue through the outbox when offline, update **You**,
    **Posts** and the place page right away with `Not sent yet` until confirmed, and hide stale

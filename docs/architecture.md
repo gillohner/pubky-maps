@@ -77,7 +77,7 @@ in an Android backup.
 
 | File | What it keeps | At sign-out |
 | --- | --- | --- |
-| `datastore/settings.json` (in `filesDir`) | Settings: one JSON file with a schema version, written by AndroidX DataStore; only the user's own changes | Kept |
+| `datastore/settings.json` (in `filesDir`, excluded from Android backups) | Settings: one JSON file with a schema version, written by AndroidX DataStore; only the user's own changes | Kept |
 | `map-view.json` | The map's last view | Kept |
 | `recent-searches.json` | Recent searches | Kept |
 | `secrets/` | The Pubky session, OpenStreetMap OAuth token, and running sign-ins, encrypted with an Android Keystore key | Session removed |

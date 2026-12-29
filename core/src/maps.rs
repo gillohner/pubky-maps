@@ -21,7 +21,7 @@ use pubky_social_specs::{
     canonicalize_universal, frozen_trim, mint_timestamp_micros, validate_timestamp_id_format,
 };
 
-use crate::core::{ListOptions, PubkyMapsCore};
+use crate::core::{ListOptions, ListPage, PubkyMapsCore};
 use crate::error::CoreError;
 use crate::objects::BuiltObject;
 use crate::place::{OsmElement, may_be_map_place, normalize_place_uri};
@@ -996,22 +996,12 @@ impl PubkyMapsCore {
                 reverse: false,
                 shallow: false,
             };
-            loop {
-                let page =
-                    match crate::core::list_own_dir(storage.clone(), dir.clone(), options.clone())
-                        .await
-                    {
-                        Ok(page) => page,
-                        Err(CoreError::NotFound { .. }) => return Ok(()),
-                        Err(other) => return Err(other),
-                    };
-                if page.entries.is_empty() {
-                    return Ok(());
-                }
-                for entry in page.entries {
-                    crate::core::delete_idempotent_owned(storage.clone(), entry.path).await?;
-                }
-            }
+            delete_dir_entries(
+                || crate::core::list_own_dir(storage.clone(), dir.clone(), options.clone()),
+                |path| crate::core::delete_idempotent_owned(storage.clone(), path),
+                &id,
+            )
+            .await
         })
         .await
     }
@@ -1135,6 +1125,38 @@ async fn check_grant(session: &pubky::PubkySession, folder: PostFolder) -> Resul
         PostFolder::Social => Err(CoreError::validation(
             "this sign-in does not allow writing posts",
         )),
+    }
+}
+
+async fn delete_dir_entries<FL, LFut, FD, DFut>(
+    mut list: FL,
+    mut delete: FD,
+    id: &str,
+) -> Result<(), CoreError>
+where
+    FL: FnMut() -> LFut,
+    LFut: Future<Output = Result<ListPage, CoreError>>,
+    FD: FnMut(String) -> DFut,
+    DFut: Future<Output = Result<(), CoreError>>,
+{
+    let mut prev = Vec::new();
+    loop {
+        let page = match list().await {
+            Ok(page) => page,
+            Err(CoreError::NotFound { .. }) => return Ok(()),
+            Err(other) => return Err(other),
+        };
+        let paths: Vec<String> = page.entries.into_iter().map(|entry| entry.path).collect();
+        if paths.is_empty() {
+            return Ok(());
+        }
+        if paths == prev {
+            return Err(CoreError::internal(format!("could not delete post {id}")));
+        }
+        prev = paths.clone();
+        for path in paths {
+            delete(path).await?;
+        }
     }
 }
 

@@ -990,8 +990,56 @@ class MyPostsUiTest {
         compose.onNodeWithContentDescription("Post options").performClick()
         compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithText("Delete this post?").assertIsDisplayed()
+        compose.onAllNodesWithText("Attached photos stay public in your files.", substring = true).assertCountEquals(0)
         compose.onNodeWithText("Delete").performClick()
         assertEquals(listOf(noteUri), deleted.map { it.uri })
+    }
+
+    @Test
+    fun deletingPhotoPostNotesPublicPhotosRemain() {
+        val pk = user.publicKey
+        val photoUri = "pubky://$pk/pub/social/v1/posts/i1"
+        val fileUri = "pubky://$pk/pub/social/v1/files/espresso.jpg"
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                posts =
+                    listOf(
+                        OwnPost(
+                            place = cafe,
+                            text = "Espresso outside",
+                            at = 200L,
+                            uri = photoUri,
+                            photoFiles = listOf(fileUri),
+                            attachments = listOf(fileUri),
+                            kind = "image",
+                        ),
+                    ),
+                names = mapOf(cafe to "Café Example"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        val state =
+            youUiState(
+                account = AccountState.SignedIn(user, cached, Connection.Online),
+                own = own,
+                placeLabel = { own.names[it] ?: it },
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MyPostsScreen(
+                    state = state,
+                    onBack = {},
+                    onEditPost = { _, _ -> },
+                    onDeletePost = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete this post?").assertIsDisplayed()
+        compose.onNodeWithText("Attached photos stay public in your files.", substring = true).assertIsDisplayed()
     }
 
     @Test

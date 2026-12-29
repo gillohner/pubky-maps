@@ -19,6 +19,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.MangroveReview
+import to.pubky.maps.place.MangroveReviewImage
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -106,6 +107,7 @@ class PlaceMangroveScreenshotTest {
                         opinion = "Great espresso and friendly staff.",
                         writtenAtMillis = 1_797_700_000_000L,
                         license = "CC-BY-4.0",
+                        images = listOf(MangroveReviewImage("https://photos.example/espresso.jpg", "Espresso")),
                     ),
                 ),
             loading = emptySet(),

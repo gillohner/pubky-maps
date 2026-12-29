@@ -88,7 +88,8 @@ jobs:
           shared-key: core-android
           cache-bin: true
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked --version ^4
+        run: |
+          [ "$(cargo-ndk --version 2>/dev/null || true)" = "cargo-ndk 4.1.2" ] || cargo install cargo-ndk --locked --force --version 4.1.2
       - name: Build with the runner's NDK
         env:
           ANDROID_API_LEVEL: "26"

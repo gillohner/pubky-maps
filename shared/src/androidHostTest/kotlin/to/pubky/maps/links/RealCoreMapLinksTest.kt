@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import to.pubky.maps.account.SharedCore
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.defaultCoreConfig
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.toPlaceRef
 import kotlin.test.Test
@@ -151,5 +152,27 @@ class RealCoreMapLinksTest {
             assertEquals(listOf(GeoPoint(47.370216, 8.548155)), openedWithData.waypoints.map { it.point })
             assertEquals(GeoPoint(47.367093, 8.545096), openedWithData.point)
             assertEquals("Bellevue", openedWithData.name)
+        }
+
+    @Test
+    fun offlineModeSkipsCoreAndMarksShortLinksUnfollowed() =
+        runBlocking {
+            val noCore = CoreMapLinks { error("offline mode must not build core or reach network") }
+            OfflineMode.set(true)
+            try {
+                val short = noCore.open("https://maps.app.goo.gl/AbCdEf123", noPinakes)!!
+                assertTrue(short.shortLinkUnfollowed)
+                assertTrue(short.offline)
+                assertNull(short.point)
+
+                val link =
+                    "https://www.google.com/maps/place/Z%C3%BCrich+HB/@47.3721439,8.5351212,17z/data=!3m1!4b1!8m2!3d47.3778579!4d8.5403226"
+                val opened = noCore.open("Zürich HB\n$link", noPinakes)!!
+                assertFalse(opened.shortLinkUnfollowed)
+                assertFalse(opened.fromPinakes)
+                assertEquals(GeoPoint(47.3778579, 8.5403226), opened.point)
+            } finally {
+                OfflineMode.set(false)
+            }
         }
 }
