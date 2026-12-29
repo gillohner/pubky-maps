@@ -667,4 +667,50 @@ class HttpRoutingTest {
             )
             assertTrue(postedHosts.isEmpty())
         }
+
+    @Test
+    fun routeWithAlternativesRequestsAlternatesForTwoPointsAndOmitsForStops() =
+        runTest {
+            val postedBodies = ArrayList<String>()
+            val bodyWithAlternates =
+                """{"trip":{"legs":[{"shape":"_p~iF~ps|U_ulLnnqC","summary":{"time":2700.0,"length":35.0,"has_highway":true}}],""" +
+                    """"summary":{"time":2700.0,"length":35.0,"has_highway":true}},""" +
+                    """"alternates":[{"trip":{"legs":[{"shape":"_p~iF~ps|U~abL_caG",""" +
+                    """"summary":{"time":3300.0,"length":39.0,"has_highway":false}}],""" +
+                    """"summary":{"time":3300.0,"length":39.0,"has_highway":false}}}]}"""
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        postedBodies += (request.body as TextContent).text
+                        respond(bodyWithAlternates, HttpStatusCode.OK, json)
+                    },
+                )
+            val routing = HttpRouting(client, { listOf("https://v.test") }, timeSource = testScheduler.timeSource)
+            val altClient = assertIs<AlternativeRouting>(routing)
+
+            val twoPoints =
+                assertIs<RouteAnswer.Found>(
+                    altClient.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+                )
+            assertEquals(1, twoPoints.alternatives.size)
+            assertEquals(
+                2,
+                Json
+                    .parseToJsonElement(postedBodies[0])
+                    .jsonObject["alternates"]!!
+                    .jsonPrimitive.content
+                    .toInt(),
+            )
+
+            val threePoints =
+                assertIs<RouteAnswer.Found>(
+                    altClient.routeWithAlternatives(
+                        listOf(from, GeoPoint(47.374, 8.544), to),
+                        TravelMode.Car,
+                        VehicleProfile.Default,
+                    ),
+                )
+            assertEquals(emptyList(), threePoints.alternatives)
+            assertNull(Json.parseToJsonElement(postedBodies[1]).jsonObject["alternates"])
+        }
 }

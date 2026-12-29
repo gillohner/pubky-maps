@@ -46,6 +46,7 @@ data class Route(
     val hasToll: Boolean = false,
     val hasHighway: Boolean = false,
     val hasFerry: Boolean = false,
+    val hasHighwayKnown: Boolean = false,
 ) {
     /** True when trimming 200 m from both ends still leaves a non-empty line outside the end circles. */
     val canTrimEnds: Boolean by lazy { canTrimGpxEnds(listOf(points)) }
@@ -168,6 +169,7 @@ fun valhallaRouteBody(
     mode: TravelMode,
     units: DistanceUnit = DistanceUnit.Kilometres,
     vehicle: VehicleProfile = VehicleProfile.Default,
+    alternates: Int = 0,
 ): String {
     require(points.size >= 2) { "A route needs at least two points" }
     return buildJsonObject {
@@ -186,6 +188,9 @@ fun valhallaRouteBody(
         put("directions_type", "instructions")
         put("language", "en-US")
         put("shape_format", "polyline6")
+        if (alternates > 0 && points.size == 2 && mode != TravelMode.Transit) {
+            put("alternates", alternates)
+        }
     }.toString()
 }
 
@@ -243,15 +248,55 @@ fun parseValhallaOptimizedRoute(
     units: DistanceUnit = DistanceUnit.Kilometres,
 ): OptimizedValhallaRoute = parseValhallaOptimizedRoute(json, units, MAX_ROUTE_POLYLINE_POINTS)
 
+/**
+ * Reads Valhalla's route answer alongside any usable alternative routes (`alternates`), filtering
+ * out alternatives that exceed 1.5x travel time or share over 80% of the way. All decoded lines
+ * share [MAX_ROUTE_POLYLINE_POINTS].
+ */
+fun parseValhallaRouteWithAlternatives(
+    json: String,
+    units: DistanceUnit = DistanceUnit.Kilometres,
+): ValhallaRouteWithAlternatives = parseValhallaRouteWithAlternatives(json, units, MAX_ROUTE_POLYLINE_POINTS)
+
+internal fun parseValhallaRouteWithAlternatives(
+    json: String,
+    units: DistanceUnit = DistanceUnit.Kilometres,
+    maxPoints: Int = MAX_ROUTE_POLYLINE_POINTS,
+): ValhallaRouteWithAlternatives {
+    val response = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json)
+    val budget = PolylinePointBudget(maxPoints)
+    val primary = parseValhallaTrip(response.trip, units, response.units, budget).route
+    val rawAlternatives =
+        response.alternates.mapNotNull { alt ->
+            val altTrip = alt.trip
+            val altHasShape = altTrip.legs.any { it.shape.isNotEmpty() }
+            if (!altHasShape) return@mapNotNull null
+            parseValhallaTrip(altTrip, units, alt.units ?: response.units, budget).route
+        }
+    return ValhallaRouteWithAlternatives(
+        route = primary,
+        alternatives = filterRouteAlternatives(primary, rawAlternatives),
+    )
+}
+
 internal fun parseValhallaOptimizedRoute(
     json: String,
     units: DistanceUnit = DistanceUnit.Kilometres,
     maxPoints: Int = MAX_ROUTE_POLYLINE_POINTS,
 ): OptimizedValhallaRoute {
     val response = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json)
-    val trip = response.trip
+    val budget = PolylinePointBudget(maxPoints)
+    return parseValhallaTrip(response.trip, units, response.units, budget)
+}
+
+private fun parseValhallaTrip(
+    trip: ValhallaTrip,
+    units: DistanceUnit,
+    responseUnits: String?,
+    budget: PolylinePointBudget,
+): OptimizedValhallaRoute {
     val metersPerUnit =
-        when (trip.units ?: response.units) {
+        when (trip.units ?: responseUnits) {
             "miles" -> METERS_PER_MILE
             "kilometers" -> 1_000.0
             else -> units.valhallaMetersPerUnit
@@ -259,7 +304,6 @@ internal fun parseValhallaOptimizedRoute(
     val points = ArrayList<GeoPoint>()
     val steps = ArrayList<RouteStep>()
     val legs = ArrayList<RouteLeg>()
-    val budget = PolylinePointBudget(maxPoints)
     for (leg in trip.legs) {
         val line = decodePolyline(leg.shape, precision = 6, budget = budget)
         if (line.isEmpty()) continue
@@ -301,7 +345,8 @@ internal fun parseValhallaOptimizedRoute(
     }
     require(points.size >= 2) { "A route needs two points" }
     val hasToll = trip.summary.hasToll || legs.any { it.hasToll } || steps.any { it.toll }
-    val hasHighway = trip.summary.hasHighway || trip.legs.any { it.summary?.hasHighway == true }
+    val hasHighway = (trip.summary.hasHighway == true) || trip.legs.any { it.summary?.hasHighway == true }
+    val hasHighwayKnown = trip.summary.hasHighway != null || trip.legs.any { it.summary?.hasHighway != null }
     val hasFerry = trip.summary.hasFerry || trip.legs.any { it.summary?.hasFerry == true } || steps.any { it.turn == Turn.Ferry }
     val route =
         Route(
@@ -313,6 +358,7 @@ internal fun parseValhallaOptimizedRoute(
             hasToll = hasToll,
             hasHighway = hasHighway,
             hasFerry = hasFerry,
+            hasHighwayKnown = hasHighwayKnown,
         ).also { it.canTrimEnds }
     val indices = trip.locations.mapNotNull { it.originalIndex }
     return OptimizedValhallaRoute(route, indices)
@@ -591,6 +637,13 @@ private data class ValhallaMatrixCell(
 private data class ValhallaRouteResponse(
     val trip: ValhallaTrip,
     val units: String? = null,
+    val alternates: List<ValhallaAlternate> = emptyList(),
+)
+
+@Serializable
+private data class ValhallaAlternate(
+    val trip: ValhallaTrip,
+    val units: String? = null,
 )
 
 @Serializable
@@ -641,7 +694,7 @@ private data class ValhallaSummary(
     val time: Double,
     val length: Double,
     @SerialName("has_toll") val hasToll: Boolean = false,
-    @SerialName("has_highway") val hasHighway: Boolean = false,
+    @SerialName("has_highway") val hasHighway: Boolean? = null,
     @SerialName("has_ferry") val hasFerry: Boolean = false,
 )
 

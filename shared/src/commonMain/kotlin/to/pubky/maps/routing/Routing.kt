@@ -43,6 +43,7 @@ sealed interface RouteAnswer {
     data class Found(
         val route: Route,
         val server: String,
+        val alternatives: List<Route> = emptyList(),
     ) : RouteAnswer
 
     /** A server answered that it has no route between the two points. */
@@ -90,6 +91,16 @@ interface VehicleRouting {
         points: List<GeoPoint>,
         mode: TravelMode,
         vehicle: VehicleProfile,
+    ): RouteAnswer
+}
+
+/** Routes through two [points] while requesting up to [maxAlternatives] alternative routes when supported. */
+interface AlternativeRouting {
+    suspend fun routeWithAlternatives(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
+        maxAlternatives: Int = DEFAULT_ROUTE_ALTERNATIVES,
     ): RouteAnswer
 }
 
@@ -196,6 +207,7 @@ class HttpRouting(
     private val vehicle: () -> VehicleProfile = { VehicleProfile.Default },
 ) : Routing,
     VehicleRouting,
+    AlternativeRouting,
     MatrixRouting,
     OptimizedRouting,
     TollTraceRouting,
@@ -226,6 +238,33 @@ class HttpRouting(
             onRefusal = { RouteAnswer.NoRoute(it) },
             onUnreachable = { RouteAnswer.Unreachable },
         )
+
+    override suspend fun routeWithAlternatives(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
+        maxAlternatives: Int,
+    ): RouteAnswer {
+        val askAlternatives = if (points.size == 2 && mode != TravelMode.Transit) maxAlternatives.coerceAtLeast(0) else 0
+        return executeRouteRequest(
+            points = points,
+            mode = mode,
+            vehicle = vehicle,
+            alternates = askAlternatives,
+            urlFor = ::valhallaRouteUrl,
+            onSuccess = { text, routeUnits, server ->
+                if (askAlternatives > 0) {
+                    val parsed = withContext(Dispatchers.Default) { parseValhallaRouteWithAlternatives(text, routeUnits) }
+                    RouteAnswer.Found(parsed.route, server, parsed.alternatives)
+                } else {
+                    val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
+                    RouteAnswer.Found(route, server)
+                }
+            },
+            onRefusal = { RouteAnswer.NoRoute(it) },
+            onUnreachable = { RouteAnswer.Unreachable },
+        )
+    }
 
     override suspend fun baselineRoute(
         points: List<GeoPoint>,
@@ -285,12 +324,13 @@ class HttpRouting(
         vehicle: VehicleProfile,
         urlFor: (String) -> String,
         serverList: List<String> = servers(),
+        alternates: Int = 0,
         onSuccess: suspend (text: String, routeUnits: DistanceUnit, server: String) -> T,
         onRefusal: (NoRouteReason) -> T,
         onUnreachable: () -> T,
     ): T {
         val routeUnits = units()
-        val body = valhallaRouteBody(points, mode, routeUnits, vehicle)
+        val body = valhallaRouteBody(points, mode, routeUnits, vehicle, alternates = alternates)
         var refusal: NoRouteReason? = null
         val answer =
             fallback.first(serverList) { server ->

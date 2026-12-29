@@ -11,13 +11,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The route line's draw-in, stop pin features, and what the guidance screen leaves to its banner. */
 class RouteLineTest {
     private val hb = GeoPoint(47.3779, 8.5403)
     private val middle = GeoPoint(47.3740, 8.5440)
+    private val middleAlt = GeoPoint(47.3710, 8.5320)
     private val kunsthaus = GeoPoint(47.3702, 8.5486)
     private val route = Route(listOf(hb, kunsthaus), 289.0, 1401.0)
+    private val altRoute = Route(listOf(hb, middleAlt, kunsthaus), 649.0, 2100.0)
     private val stopRoute = Route(listOf(hb, middle, kunsthaus), 320.0, 1550.0)
 
     private fun directions(
@@ -104,5 +107,42 @@ class RouteLineTest {
         // A stale feature from an earlier stop count is ignored instead of opening the wrong stop.
         val staleProps = routeStopPinFeatures(listOf(first), firstNumber = 1).features.first().properties
         assertNull(routeStopOfPin(listOf(staleProps), listOf(repeat), firstNumber = 1))
+    }
+
+    @Test
+    fun alternativeRoutesShowInPlanningHideDuringFindingAndGuidanceAndCarryFeatureKeys() {
+        val found = RouteStatus.Found(route, "s", routes = listOf(route, altRoute), selectedIndex = 0)
+        val planning = routeLineDisplay(directions(found), previous = null)
+        assertEquals(1, planning?.alternatives?.size)
+        val altOption = planning!!.alternatives.single()
+        assertEquals(1, altOption.routeIndex)
+        assertEquals("+6 min", altOption.timeText)
+
+        // While recalculating, kept geometry stays without stale alternatives.
+        val finding = routeLineDisplay(directions(RouteStatus.Finding, request = 2), planning)
+        assertEquals(emptyList(), finding?.alternatives)
+
+        // During guidance, alternatives are suppressed.
+        val guiding = routeLineDisplay(directions(found).copy(guiding = true), planning)
+        assertEquals(emptyList(), guiding?.alternatives)
+
+        val lineFeatures = alternativeRouteLineFeatures(listOf(altOption))
+        val labelFeatures = alternativeRouteLabelFeatures(listOf(altOption))
+        assertEquals(1, lineFeatures.features.size)
+        assertEquals(1, labelFeatures.features.size)
+        assertTrue(
+            lineFeatures.features
+                .single()
+                .properties
+                .toString()
+                .contains("\"altIdx\":\"1\""),
+        )
+        assertTrue(
+            labelFeatures.features
+                .single()
+                .properties
+                .toString()
+                .contains("\"altIdx\":\"1\""),
+        )
     }
 }

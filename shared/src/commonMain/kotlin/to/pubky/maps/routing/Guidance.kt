@@ -180,13 +180,14 @@ private fun offSegment(
     return sqrt(dx * dx + dy * dy) to t
 }
 
-/** [p] in metres east and north of [origin]. */
+/** [p] in metres east and north of [origin], wrapping across the antimeridian. */
 private fun planar(
     p: GeoPoint,
     origin: GeoPoint,
 ): Pair<Double, Double> {
     val radians = PI / 180
-    val x = (p.lon - origin.lon) * radians * EARTH_RADIUS_METERS * cos(origin.lat * radians)
+    val dLon = ((p.lon - origin.lon + 540.0) % 360.0) - 180.0
+    val x = dLon * radians * EARTH_RADIUS_METERS * cos(origin.lat * radians)
     val y = (p.lat - origin.lat) * radians * EARTH_RADIUS_METERS
     return x to y
 }

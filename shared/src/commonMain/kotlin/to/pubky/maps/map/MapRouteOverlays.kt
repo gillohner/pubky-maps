@@ -89,6 +89,7 @@ import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.title
 import to.pubky.maps.routes.showSavedRouteMessage
+import to.pubky.maps.routing.AlternativeRouteOption
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
@@ -234,6 +235,8 @@ internal class MapStyleRouteState(
     val drawnRoute: String?,
     val onDrawnRouteChange: (String?) -> Unit,
     val routeKey: String?,
+    val alternativeRoutes: List<AlternativeRouteOption> = emptyList(),
+    val onSelectAlternative: ((Int) -> Unit)? = null,
     val selectedTransit: TransitItinerary?,
     val focusedTransitStop: GeoPoint?,
     val departureRun: DepartureRunState? = null,
@@ -388,6 +391,9 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         routeKey = routeKey,
         routeDrawn = routeLineDrawn(routes.drawnRoute, routeKey),
         onRouteDrawn = { routes.onDrawnRouteChange(routeKey) },
+        alternativeRoutes = if (input.guiding) emptyList() else routes.alternativeRoutes,
+        onSelectAlternative = if (input.guiding) null else routes.onSelectAlternative,
+        alternativesDark = input.dark || detailLayers.satelliteActive,
         routeStart = routes.routeStart,
         visibleStops = routes.visibleStops,
         onSelectStop = if (input.guiding) null else openTapped,
@@ -572,15 +578,32 @@ fun MapPinAndRouteOverlays(
     poiAndDetailLayers: @Composable () -> Unit = {},
     collectionPins: @Composable () -> Unit = {},
     categoryPins: @Composable () -> Unit = {},
+    alternativeRoutes: List<AlternativeRouteOption> = emptyList(),
+    onSelectAlternative: ((Int) -> Unit)? = null,
+    alternativesDark: Boolean = false,
 ) {
-    // Under the location dot and every pin.
+    // Under the chosen route line, location dot and every pin.
     if (routePoints != null && routeKey != null) {
+        if (alternativeRoutes.isNotEmpty()) {
+            RouteAlternativeLines(
+                alternatives = alternativeRoutes,
+                selectedPoints = routePoints,
+                onSelect = onSelectAlternative,
+            )
+        }
         RouteLine(
             routePoints,
             route = routeKey,
             drawn = routeDrawn,
             onDrawn = onRouteDrawn,
         )
+        if (alternativeRoutes.isNotEmpty()) {
+            RouteAlternativeLabels(
+                alternatives = alternativeRoutes,
+                dark = alternativesDark,
+                onSelect = onSelectAlternative,
+            )
+        }
     }
     transitLine()
     locationIndicator()

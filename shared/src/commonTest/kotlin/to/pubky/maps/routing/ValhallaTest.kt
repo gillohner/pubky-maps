@@ -582,4 +582,51 @@ class ValhallaTest {
             parseValhallaOptimizedRoute(overLimit)
         }
     }
+
+    @Test
+    fun routeBodyIncludesAlternatesOnlyForTwoPointRoadRoutes() {
+        val withAlternates =
+            Json
+                .parseToJsonElement(
+                    valhallaRouteBody(
+                        listOf(GeoPoint(52.52, 13.405), GeoPoint(52.39, 13.064)),
+                        TravelMode.Walk,
+                        alternates = 2,
+                    ),
+                ).jsonObject
+        assertEquals(2, withAlternates["alternates"]!!.jsonPrimitive.content.toInt())
+
+        val withStop =
+            Json
+                .parseToJsonElement(
+                    valhallaRouteBody(
+                        listOf(GeoPoint(52.52, 13.405), GeoPoint(52.45, 13.20), GeoPoint(52.39, 13.064)),
+                        TravelMode.Car,
+                        alternates = 2,
+                    ),
+                ).jsonObject
+        assertNull(withStop["alternates"])
+    }
+
+    @Test
+    fun routeWithAlternativesSharesPolylinePointBudgetAcrossPrimaryAndAlternates() {
+        val mainShape = encode(GeoPoint(52.52, 13.405), GeoPoint(52.49, 13.24), GeoPoint(52.39, 13.064))
+        val altShape = encode(GeoPoint(52.52, 13.405), GeoPoint(52.41, 13.26), GeoPoint(52.39, 13.064))
+        val json =
+            """{"trip":{"legs":[{"shape":"$mainShape","summary":{"time":2700.0,"length":35.1,"has_highway":true}}],""" +
+                """"summary":{"time":2700.0,"length":35.1,"has_highway":true}},""" +
+                """"alternates":[{"trip":{"legs":[{"shape":"$altShape","summary":{"time":3420.0,"length":40.3,"has_highway":false}}],""" +
+                """"summary":{"time":3420.0,"length":40.3,"has_highway":false}}}]}"""
+        val parsed = parseValhallaRouteWithAlternatives(json)
+        assertEquals(true, parsed.route.hasHighway)
+        assertEquals(true, parsed.route.hasHighwayKnown)
+        assertEquals(1, parsed.alternatives.size)
+        assertEquals(false, parsed.alternatives.single().hasHighway)
+        assertEquals(true, parsed.alternatives.single().hasHighwayKnown)
+
+        // 3 points in primary + 3 points in alternate = 6 total; cap 5 must reject the combined response.
+        assertFailsWith<IllegalArgumentException> {
+            parseValhallaRouteWithAlternatives(json, maxPoints = 5)
+        }
+    }
 }

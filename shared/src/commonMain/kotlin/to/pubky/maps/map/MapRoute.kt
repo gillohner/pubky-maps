@@ -626,6 +626,7 @@ fun MapRoute(
     val foundTransit = directionsState?.status as? RouteStatus.TransitFound
     val routeDisplay = rememberRouteLineDisplay(directionsState)
     val routePoints by rememberUpdatedState(routeDisplay?.points)
+    val routeAlternatives by rememberUpdatedState(routeDisplay?.alternatives.orEmpty())
     val selectedTransit by rememberUpdatedState(directionsState?.shownTransitLine)
     val focusedTransitStop by rememberUpdatedState(directionsState?.focusedTransitStop)
     val departureRun by rememberUpdatedState(
@@ -792,6 +793,13 @@ fun MapRoute(
                     drawnRoute = drawnRoute,
                     onDrawnRouteChange = { drawnRoute = it },
                     routeKey = routeKey,
+                    alternativeRoutes = if (guiding) emptyList() else routeAlternatives,
+                    onSelectAlternative =
+                        if (guiding || pickingArea || onMapRoutePick != null) {
+                            null
+                        } else {
+                            { index -> directions?.selectAlternative(index) }
+                        },
                     selectedTransit = selectedTransit,
                     focusedTransitStop = focusedTransitStop,
                     departureRun = departureRun,
@@ -3731,7 +3739,8 @@ private fun rememberMapDirections(
     LaunchedEffect(foundRoute) {
         val dir = directions ?: return@LaunchedEffect
         val open = directionsState ?: return@LaunchedEffect
-        val route = open.routeToFit?.route ?: return@LaunchedEffect
+        val found = open.routeToFit ?: return@LaunchedEffect
+        val route = found.route
         val room = routeRoom(pageRoomsOf(open.placeUri))
         // A step tapped during the wait is what the map shows (DirectionsController.showStep).
         if (dir.directions.value
@@ -3741,7 +3750,7 @@ private fun rememberMapDirections(
             return@LaunchedEffect
         }
         dir.routeFitted(route)
-        routeBounds(route.points)?.let { bounds ->
+        routeBounds(found.routes.flatMap { it.points })?.let { bounds ->
             moves.toFit(
                 bounds,
                 CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)),

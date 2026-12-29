@@ -26,6 +26,9 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.LINKED_PLACE_LAYER_ID
 import to.pubky.maps.map.MapPinAndRouteOverlays
+import to.pubky.maps.map.ROUTE_ALT_CASING_LAYER_ID
+import to.pubky.maps.map.ROUTE_ALT_LABEL_LAYER_PREFIX
+import to.pubky.maps.map.ROUTE_ALT_LAYER_ID
 import to.pubky.maps.map.ROUTE_CASING_LAYER_ID
 import to.pubky.maps.map.ROUTE_LAYER_ID
 import to.pubky.maps.map.ROUTE_START_LAYER_ID
@@ -38,6 +41,8 @@ import to.pubky.maps.map.SEARCH_SELECTED_LAYER_ID
 import to.pubky.maps.map.SEARCH_SELECTED_RING_LAYER_ID
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.AlternativeRouteOption
+import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
@@ -118,6 +123,63 @@ class RouteOverlayOrderTest {
         assertTrue("route start must sit above search and saved pins: $order", routeStartIndex > highestUnderMarker)
         assertTrue("numbered stop pin 1 must sit above search and saved pins: $order", stop1Index > highestUnderMarker)
         assertTrue("route step mark must sit above search and saved pins: $order", routeStepIndex > highestUnderMarker)
+    }
+
+    @Test
+    fun alternativeLinesComposeUnderChosenRouteAndLabelsComposeAboveLinesUnderPins() {
+        val altPoint = GeoPoint(35.6620, 139.6980)
+        val altRoute = Route(listOf(origin, altPoint, destination), seconds = 900.0, meters = 1_800.0)
+        val altOption =
+            AlternativeRouteOption(
+                routeIndex = 1,
+                route = altRoute,
+                labelPoint = altPoint,
+                timeText = "+12 min",
+                noMotorway = true,
+            )
+        val layers =
+            composeOrderedLayers(
+                waitFor = {
+                    it.any { (id, _) -> id == "${ROUTE_ALT_LABEL_LAYER_PREFIX}1" } &&
+                        it.any { (id, _) -> id == LINKED_PLACE_LAYER_ID }
+                },
+            ) {
+                MapPinAndRouteOverlays(
+                    routePoints = listOf(origin, destination),
+                    routeKey = "1/${destinationPlace.uri}",
+                    routeDrawn = true,
+                    onRouteDrawn = {},
+                    routeStart = origin,
+                    visibleStops = emptyList<RouteStop>() to 1,
+                    onSelectStop = null,
+                    markedStep = null,
+                    savedPins = emptyList(),
+                    onSelectSavedPin = {},
+                    pinnedPoint = destination,
+                    grownPin = null,
+                    onGrownPinChange = {},
+                    searchResults = null,
+                    selectedSearchResult = null,
+                    pinsUnderPage = false,
+                    onSelectSearchResult = {},
+                    alternativeRoutes = listOf(altOption),
+                    onSelectAlternative = {},
+                    alternativesDark = false,
+                )
+            }
+        val order = layers.map { it.first }
+        val altCasingIdx = order.indexOf(ROUTE_ALT_CASING_LAYER_ID)
+        val altLineIdx = order.indexOf(ROUTE_ALT_LAYER_ID)
+        val mainCasingIdx = order.indexOf(ROUTE_CASING_LAYER_ID)
+        val mainLineIdx = order.indexOf(ROUTE_LAYER_ID)
+        val altLabelIdx = order.indexOf("${ROUTE_ALT_LABEL_LAYER_PREFIX}1")
+        val pinIdx = order.indexOf(LINKED_PLACE_LAYER_ID)
+        val startIdx = order.indexOf(ROUTE_START_LAYER_ID)
+
+        assertTrue("alt casing < alt line < chosen casing < chosen line in $order", altCasingIdx in 0 until altLineIdx)
+        assertTrue("alt line must sit under chosen route casing in $order", altLineIdx < mainCasingIdx)
+        assertTrue("chosen line must sit under alt label in $order", mainLineIdx < altLabelIdx)
+        assertTrue("alt label must sit under place pin and start mark in $order", altLabelIdx < pinIdx && pinIdx < startIdx)
     }
 
     /**

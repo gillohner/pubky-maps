@@ -8,17 +8,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -50,10 +54,15 @@ import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.AlternativeRouteOption
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.buildAlternativeOptions
+import to.pubky.maps.routing.isTapCloserToAlternative
+import to.pubky.maps.routing.minDistanceToPolylineMeters
+import to.pubky.maps.routing.wrapLongitude
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.Motion
 
@@ -71,16 +80,18 @@ internal fun routeLineKey(directions: Directions): String? =
 
 private fun routeLineSessionKey(directions: Directions): String = "${directions.opening}/${directions.placeUri}"
 
-/** The road route geometry and session key currently shown on the map. */
+/** The road route geometry, session key, and unselected alternative options currently shown on the map. */
 internal data class RouteLineDisplay(
     val key: String,
     val points: List<GeoPoint>,
+    val alternatives: List<AlternativeRouteOption> = emptyList(),
 )
 
 /**
- * Resolves which road route line to show for [directions]: keeps [previous] on screen while
- * recalculating ([RouteStatus.Finding]) within the same open route (`opening` and `placeUri`),
- * updates on [RouteStatus.Found], and clears on close, Transit mode, or failed routing states.
+ * Resolves which road route line and alternatives to show for [directions]: keeps [previous] on
+ * screen while recalculating ([RouteStatus.Finding]) within the same open route (`opening` and
+ * `placeUri`) without stale alternatives, updates on [RouteStatus.Found], and clears on close,
+ * Transit mode, or failed routing states.
  */
 internal fun routeLineDisplay(
     directions: Directions?,
@@ -89,9 +100,23 @@ internal fun routeLineDisplay(
     if (directions == null || directions.mode == TravelMode.Transit) return null
     val sessionKey = routeLineSessionKey(directions)
     return when (val status = directions.status) {
-        is RouteStatus.Found -> RouteLineDisplay(key = sessionKey, points = status.route.points)
-        RouteStatus.Finding -> previous?.takeIf { it.key == sessionKey }
-        else -> null
+        is RouteStatus.Found -> {
+            val alternatives =
+                if (directions.guiding) {
+                    emptyList()
+                } else {
+                    buildAlternativeOptions(directions.mode, status.routes, status.selectedIndex)
+                }
+            RouteLineDisplay(key = sessionKey, points = status.route.points, alternatives = alternatives)
+        }
+
+        RouteStatus.Finding -> {
+            previous?.takeIf { it.key == sessionKey }?.copy(alternatives = emptyList())
+        }
+
+        else -> {
+            null
+        }
     }
 }
 
@@ -103,7 +128,20 @@ private class RouteLineHolder {
 @Composable
 internal fun rememberRouteLineDisplay(directions: Directions?): RouteLineDisplay? {
     val holder = remember { RouteLineHolder() }
-    val display = routeLineDisplay(directions, holder.current)
+    val keyFields =
+        directions?.let {
+            listOf(
+                it.opening,
+                it.placeUri,
+                it.mode,
+                it.guiding,
+                (it.status as? RouteStatus.Found)?.routes,
+                (it.status as? RouteStatus.Found)?.selectedIndex,
+                it.status is RouteStatus.Finding,
+                it.status is RouteStatus.Found,
+            )
+        }
+    val display = remember(keyFields) { routeLineDisplay(directions, holder.current) }
     SideEffect { holder.current = display }
     return display
 }
@@ -144,12 +182,16 @@ fun rememberRouteLineStop(
     return routeLineStop(progress.value)
 }
 
+const val ROUTE_ALT_CASING_LAYER_ID = "route-alt-casing"
+const val ROUTE_ALT_LAYER_ID = "route-alt"
+const val ROUTE_ALT_LABEL_LAYER_PREFIX = "route-alt-label-"
 const val ROUTE_CASING_LAYER_ID = "route-casing"
 const val ROUTE_LAYER_ID = "route"
 const val ROUTE_STEP_LAYER_ID = "route-step"
 const val ROUTE_START_LAYER_ID = "route-start"
 const val ROUTE_STOP_LAYER_PREFIX = "route-stop-"
 
+private const val ALT_INDEX_KEY = "altIdx"
 private val STOP_PIN_SIZE = DpSize(28.dp, 28.dp)
 
 /**
@@ -367,6 +409,239 @@ fun RouteStopPins(
                     }
                 },
             )
+        }
+    }
+}
+
+/** GeoJSON lines for all unselected [alternatives], keyed by [AlternativeRouteOption.routeIndex]. */
+internal fun alternativeRouteLineFeatures(alternatives: List<AlternativeRouteOption>): FeatureCollection<LineString, JsonObject> =
+    FeatureCollection(
+        alternatives.map { alt ->
+            Feature(
+                geometry = LineString(alt.route.points.map { Position(longitude = it.lon, latitude = it.lat) }),
+                properties = JsonObject(mapOf(ALT_INDEX_KEY to JsonPrimitive(alt.routeIndex.toString()))),
+            )
+        },
+    )
+
+/** GeoJSON points for [alternatives]' callout labels, keyed by [AlternativeRouteOption.routeIndex]. */
+internal fun alternativeRouteLabelFeatures(alternatives: List<AlternativeRouteOption>): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        alternatives.map { alt ->
+            Feature(
+                geometry = Point(Position(longitude = alt.labelPoint.lon, latitude = alt.labelPoint.lat)),
+                properties = JsonObject(mapOf(ALT_INDEX_KEY to JsonPrimitive(alt.routeIndex.toString()))),
+            )
+        },
+    )
+
+/**
+ * Thinner grey lines drawn under the chosen route for [alternatives]. Tapping the divergent part of
+ * an alternative selects it; taps along the shared trunk pass through so the chosen route stays active.
+ */
+@Composable
+internal fun RouteAlternativeLines(
+    alternatives: List<AlternativeRouteOption>,
+    selectedPoints: List<GeoPoint>,
+    onSelect: ((Int) -> Unit)? = null,
+) {
+    if (alternatives.isEmpty()) return
+    val currentAlternatives by rememberUpdatedState(alternatives)
+    val currentSelectedPoints by rememberUpdatedState(selectedPoints)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val features = remember(alternatives) { alternativeRouteLineFeatures(alternatives) }
+    val source = rememberGeoJsonSource(GeoJsonData.Features(features))
+    LineLayer(
+        id = ROUTE_ALT_CASING_LAYER_ID,
+        source = source,
+        color = const(MapColors.RouteAlternativeCasing),
+        width = const(6.5.dp),
+        cap = const(LineCap.Round),
+        join = const(LineJoin.Round),
+    )
+    LineLayer(
+        id = ROUTE_ALT_LAYER_ID,
+        source = source,
+        color = const(MapColors.RouteAlternative),
+        width = const(4.dp),
+        cap = const(LineCap.Round),
+        join = const(LineJoin.Round),
+        hitPadding = 8.dp,
+        onClick = { clicked ->
+            val select = currentOnSelect ?: return@LineLayer ClickResult.Pass
+            val tapPoint =
+                position
+                    ?.takeIf { it.latitude in -90.0..90.0 && it.longitude.isFinite() }
+                    ?.let { GeoPoint(it.latitude, wrapLongitude(it.longitude)) }
+            val candidates =
+                clicked.mapNotNull { feat ->
+                    val idx =
+                        (feat.properties?.get(ALT_INDEX_KEY) as? JsonPrimitive)
+                            ?.content
+                            ?.toIntOrNull()
+                            ?: return@mapNotNull null
+                    currentAlternatives.firstOrNull { it.routeIndex == idx }
+                }
+            val chosen =
+                if (tapPoint != null) {
+                    candidates
+                        .filter { isTapCloserToAlternative(tapPoint, currentSelectedPoints, it.route.points) }
+                        .minByOrNull { option -> minDistanceToPolylineMeters(tapPoint, option.route.points) }
+                } else {
+                    candidates.firstOrNull()
+                }
+            if (chosen != null) {
+                select(chosen.routeIndex)
+                ClickResult.Consume
+            } else {
+                ClickResult.Pass
+            }
+        },
+    )
+}
+
+/**
+ * Compact bitmap callout pills (`"+12 min"`, `"No motorway"`) placed over [alternatives] above the
+ * route lines; tapping a label picks that alternative route.
+ */
+@Composable
+internal fun RouteAlternativeLabels(
+    alternatives: List<AlternativeRouteOption>,
+    dark: Boolean,
+    onSelect: ((Int) -> Unit)? = null,
+) {
+    if (alternatives.isEmpty()) return
+    val currentAlternatives by rememberUpdatedState(alternatives)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val features = remember(alternatives) { alternativeRouteLabelFeatures(alternatives) }
+    val source = rememberGeoJsonSource(GeoJsonData.Features(features))
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val clampedFontScale = density.fontScale.coerceIn(1f, 1.3f)
+    alternatives.forEach { option ->
+        key(option.routeIndex) {
+            val spec =
+                remember(option.timeText, option.noMotorway, dark, clampedFontScale, textMeasurer, density) {
+                    buildAlternativeLabelSpec(option, dark, textMeasurer, density, clampedFontScale)
+                }
+            SymbolLayer(
+                id = "$ROUTE_ALT_LABEL_LAYER_PREFIX${option.routeIndex}",
+                source = source,
+                filter = feature[ALT_INDEX_KEY].asString() eq const(option.routeIndex.toString()),
+                iconImage = image(spec.painter, spec.size),
+                iconAllowOverlap = const(true),
+                iconIgnorePlacement = const(true),
+                hitPadding = 8.dp,
+                onClick = {
+                    val select = currentOnSelect ?: return@SymbolLayer ClickResult.Pass
+                    if (currentAlternatives.any { it.routeIndex == option.routeIndex }) {
+                        select(option.routeIndex)
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
+            )
+        }
+    }
+}
+
+private data class AlternativeLabelSpec(
+    val painter: Painter,
+    val size: DpSize,
+)
+
+private fun buildAlternativeLabelSpec(
+    option: AlternativeRouteOption,
+    dark: Boolean,
+    textMeasurer: TextMeasurer,
+    density: Density,
+    fontScale: Float,
+): AlternativeLabelSpec {
+    val primaryColor = if (dark) MapColors.RouteAlternativeLabelTextDark else MapColors.RouteAlternativeLabelTextLight
+    val secondaryColor = if (dark) MapColors.RouteAlternativeLabelSubtextDark else MapColors.RouteAlternativeLabelSubtextLight
+    val fillColor = if (dark) MapColors.RouteAlternativeLabelDark else MapColors.RouteAlternativeLabelLight
+    val borderColor = if (dark) MapColors.RouteAlternativeLabelBorderDark else MapColors.RouteAlternativeLabelBorderLight
+    val primaryText = option.timeText.ifEmpty { if (option.noMotorway) "No motorway" else "" }
+    val secondaryText = if (option.timeText.isNotEmpty() && option.noMotorway) "No motorway" else null
+    val primarySize = with(density) { (12.dp * fontScale).toSp() }
+    val secondarySize = with(density) { (10.5.dp * fontScale).toSp() }
+    val line1 =
+        primaryText.takeIf { it.isNotEmpty() }?.let { text ->
+            textMeasurer.measure(
+                text = text,
+                style = TextStyle(color = primaryColor, fontSize = primarySize, fontWeight = FontWeight.Bold),
+            )
+        }
+    val line2 =
+        secondaryText?.let { text ->
+            textMeasurer.measure(
+                text = text,
+                style = TextStyle(color = secondaryColor, fontSize = secondarySize, fontWeight = FontWeight.Medium),
+            )
+        }
+    val padX = with(density) { (8.dp * fontScale).toPx() }
+    val padY = with(density) { (4.dp * fontScale).toPx() }
+    val gapY = if (line1 != null && line2 != null) with(density) { (1.dp * fontScale).toPx() } else 0f
+    val cornerRadius = with(density) { (8.dp * fontScale).toPx() }
+    val strokeWidth = with(density) { 1.dp.toPx() }
+    val contentWidth = maxOf(line1?.size?.width ?: 0, line2?.size?.width ?: 0).toFloat()
+    val contentHeight = (line1?.size?.height ?: 0) + (line2?.size?.height ?: 0) + gapY
+    val totalWidth = contentWidth + padX * 2f + strokeWidth
+    val totalHeight = contentHeight + padY * 2f + strokeWidth
+    val sizeDp = with(density) { DpSize(totalWidth.toDp(), totalHeight.toDp()) }
+    val painter =
+        RouteAlternativeLabelPainter(
+            line1 = line1,
+            line2 = line2,
+            padY = padY + strokeWidth * 0.5f,
+            gapY = gapY,
+            cornerRadius = cornerRadius,
+            strokeWidth = strokeWidth,
+            fillColor = fillColor,
+            borderColor = borderColor,
+        )
+    return AlternativeLabelSpec(painter = painter, size = sizeDp)
+}
+
+private class RouteAlternativeLabelPainter(
+    private val line1: TextLayoutResult?,
+    private val line2: TextLayoutResult?,
+    private val padY: Float,
+    private val gapY: Float,
+    private val cornerRadius: Float,
+    private val strokeWidth: Float,
+    private val fillColor: Color,
+    private val borderColor: Color,
+) : Painter() {
+    override val intrinsicSize get() = Size.Unspecified
+
+    override fun DrawScope.onDraw() {
+        val inset = strokeWidth / 2f
+        val rectSize = Size((size.width - strokeWidth).coerceAtLeast(1f), (size.height - strokeWidth).coerceAtLeast(1f))
+        val corner = CornerRadius(cornerRadius, cornerRadius)
+        drawRoundRect(
+            color = fillColor,
+            topLeft = Offset(inset, inset),
+            size = rectSize,
+            cornerRadius = corner,
+        )
+        drawRoundRect(
+            color = borderColor,
+            topLeft = Offset(inset, inset),
+            size = rectSize,
+            cornerRadius = corner,
+            style = Stroke(width = strokeWidth),
+        )
+        var y = padY
+        line1?.let { layout ->
+            val x = (size.width - layout.size.width) / 2f
+            drawText(layout, topLeft = Offset(x, y))
+            y += layout.size.height + gapY
+        }
+        line2?.let { layout ->
+            val x = (size.width - layout.size.width) / 2f
+            drawText(layout, topLeft = Offset(x, y))
         }
     }
 }
