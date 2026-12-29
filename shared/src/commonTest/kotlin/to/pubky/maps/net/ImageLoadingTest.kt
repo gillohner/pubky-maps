@@ -487,6 +487,22 @@ class ImageLoadingTest {
                             respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://192.168.1.1/secret.jpg"))
                         }
 
+                        "http://127.0.0.1:18492/to-public-then-local.jpg" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://cdn.example/public-bounce.jpg"))
+                        }
+
+                        "https://cdn.example/public-bounce.jpg" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://127.0.0.1:18492/secret.jpg"))
+                        }
+
+                        "http://127.0.0.1:18492/to-public-ok.jpg" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://cdn.example/public-ok.jpg"))
+                        }
+
+                        "https://cdn.example/public-to-local.jpg" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://127.0.0.1:18492/secret.jpg"))
+                        }
+
                         else -> {
                             respond(PNG_1X1, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
                         }
@@ -497,6 +513,10 @@ class ImageLoadingTest {
                     val ok = client.get("http://127.0.0.1:18492/thumb.jpg")
                     assertEquals(HttpStatusCode.OK, ok.status)
                     assertContentEquals(PNG_1X1, ok.readRawBytes())
+
+                    val publicOk = client.get("http://127.0.0.1:18492/to-public-ok.jpg")
+                    assertEquals(HttpStatusCode.OK, publicOk.status)
+                    assertContentEquals(PNG_1X1, publicOk.readRawBytes())
 
                     visited.clear()
                     assertFailsWith<UnsafePhotoRedirectException> {
@@ -509,8 +529,87 @@ class ImageLoadingTest {
                         client.get("http://127.0.0.1:18492/to-lan.jpg")
                     }
                     assertEquals(listOf("http://127.0.0.1:18492/to-lan.jpg"), visited)
+
+                    visited.clear()
+                    assertFailsWith<UnsafePhotoRedirectException> {
+                        client.get("http://127.0.0.1:18492/to-public-then-local.jpg")
+                    }
+                    assertEquals(
+                        listOf("http://127.0.0.1:18492/to-public-then-local.jpg", "https://cdn.example/public-bounce.jpg"),
+                        visited,
+                    )
+
+                    visited.clear()
+                    assertFailsWith<UnsafePhotoRedirectException> {
+                        client.get("https://cdn.example/public-to-local.jpg")
+                    }
+                    assertEquals(listOf("https://cdn.example/public-to-local.jpg"), visited)
                 }
             }
+        }
+
+    @Test
+    fun publicPhotoRedirectsAllowSingleTrailingDotOnPublicHostAndRejectDoubleDot() =
+        runTest {
+            val visited = mutableListOf<String>()
+            val engine =
+                MockEngine { request ->
+                    visited += request.url.toString()
+                    when (request.url.toString()) {
+                        "https://example.org./photo.jpg" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://cdn.example./next.jpg"))
+                        }
+
+                        "https://cdn.example./next.jpg" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "/final.jpg"))
+                        }
+
+                        else -> {
+                            respond(PNG_1X1, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+                        }
+                    }
+                }
+            publicPhotoImageHttpClient("test", engine).use { client ->
+                val ok = client.get("https://example.org./photo.jpg")
+                assertEquals(HttpStatusCode.OK, ok.status)
+                assertContentEquals(PNG_1X1, ok.readRawBytes())
+                assertEquals(
+                    listOf(
+                        "https://example.org./photo.jpg",
+                        "https://cdn.example./next.jpg",
+                        "https://cdn.example./final.jpg",
+                    ),
+                    visited,
+                )
+
+                for (badInitial in listOf(
+                    "https://example.org../bad.jpg",
+                    "https://localhost./bad.jpg",
+                    "https://127.0.0.1./bad.jpg",
+                )) {
+                    assertFailsWith<UnsafePhotoRedirectException>("Expected initial refusal for $badInitial") {
+                        client.get(badInitial)
+                    }
+                }
+            }
+            assertEquals(
+                "https://example.org./b.jpg",
+                resolvePublicPhotoRedirectUrl("https://example.org./a.jpg", "/b.jpg"),
+            )
+            assertEquals(
+                "https://cdn.example./b.jpg",
+                resolvePublicPhotoRedirectUrl("https://example.org./a.jpg", "https://cdn.example./b.jpg"),
+            )
+            assertNull(resolvePublicPhotoRedirectUrl("https://example.org./a.jpg", "https://example.org../b.jpg"))
+            assertNull(resolvePublicPhotoRedirectUrl("https://example.org./a.jpg", "https://localhost./b.jpg"))
+            assertNull(resolvePublicPhotoRedirectUrl("https://example.org./a.jpg", "https://127.0.0.1./b.jpg"))
+            assertNull(
+                resolvePublicPhotoRedirectUrl(
+                    "https://cdn.example/a.jpg",
+                    "http://127.0.0.1:18492/secret.jpg",
+                    "http://127.0.0.1:18492",
+                ),
+            )
         }
 
     @Test

@@ -531,6 +531,156 @@ class PlacePhotoRedirectTest {
         assertFalse("Unexpected redirect leak in visited=$visited", visited.any { "leaked.png" in it })
     }
 
+    @Test
+    fun preloadedPhotoUsesItsOwnOriginRatherThanCurrentPhotoOrigin() {
+        val localOrigin = "http://127.0.0.1:18492"
+        val visited = Collections.synchronizedList(mutableListOf<String>())
+        val engine =
+            MockEngine { request ->
+                val url = request.url.toString()
+                visited += url
+                when (url) {
+                    "$localOrigin/step-next-sd.png" -> {
+                        respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "/step-next-sd-v2.png"))
+                    }
+
+                    "https://api.panoramax.example/step-public-sd.jpg" -> {
+                        respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "$localOrigin/leaked-preload.png"))
+                    }
+
+                    else -> {
+                        respond(PNG_1X1, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+                    }
+                }
+            }
+        val diskCache =
+            DiskCache.Builder().directory(cacheFolder.newFolder("coil-preload-origin").toOkioPath()).build().also {
+                activeDiskCache = it
+            }
+        val loader =
+            appImageLoader(context, "1.0-test", engine)
+                .newBuilder()
+                .diskCache { diskCache }
+                .imageDecoderEnabled(false)
+                .build()
+                .also { activeLoader = it }
+        SingletonImageLoader.setUnsafe(loader)
+
+        // Scenario 1: Public photo on screen preloads a next photo from the local Panoramax server.
+        val publicId = "00000000-0000-4000-8000-000000000030"
+        val localNextId = "00000000-0000-4000-8000-000000000031"
+        val publicCurrent =
+            StreetPhoto(
+                id = publicId,
+                thumbnailUrl = "https://api.panoramax.example/step-current-thumb.jpg",
+                viewerUrl = "https://api.panoramax.example/#focus=pic&pic=$publicId",
+                author = "Alice",
+                taken = "Jul 2025",
+                licence = null,
+                licenceUrl = null,
+                photoUrl = "https://api.panoramax.example/step-current-sd.jpg",
+                links = listOf(StreetLink(localNextId, GeoPoint(47.37, 8.54), StreetLinkKind.Next)),
+                sourceOrigin = null,
+            )
+        val localNext =
+            StreetPhoto(
+                id = localNextId,
+                thumbnailUrl = "$localOrigin/step-next-thumb.png",
+                viewerUrl = "$localOrigin/#focus=pic&pic=$localNextId",
+                author = "Fixtures",
+                taken = "Jul 2025",
+                licence = null,
+                licenceUrl = null,
+                photoUrl = "$localOrigin/step-next-sd.png",
+                sourceOrigin = localOrigin,
+            )
+        // Scenario 2: Local Panoramax photo on screen preloads a public photo that redirects to localOrigin.
+        val localCurrentId = "00000000-0000-4000-8000-000000000032"
+        val publicNextId = "00000000-0000-4000-8000-000000000033"
+        val localCurrent =
+            StreetPhoto(
+                id = localCurrentId,
+                thumbnailUrl = "$localOrigin/step-local-thumb.png",
+                viewerUrl = "$localOrigin/#focus=pic&pic=$localCurrentId",
+                author = "Fixtures",
+                taken = "Jul 2025",
+                licence = null,
+                licenceUrl = null,
+                photoUrl = "$localOrigin/step-local-sd.png",
+                links = listOf(StreetLink(publicNextId, GeoPoint(47.38, 8.55), StreetLinkKind.Next)),
+                sourceOrigin = localOrigin,
+            )
+        val publicNext =
+            StreetPhoto(
+                id = publicNextId,
+                thumbnailUrl = "https://api.panoramax.example/step-public-thumb.jpg",
+                viewerUrl = "https://api.panoramax.example/#focus=pic&pic=$publicNextId",
+                author = "Bob",
+                taken = "Jul 2025",
+                licence = null,
+                licenceUrl = null,
+                photoUrl = "https://api.panoramax.example/step-public-sd.jpg",
+                sourceOrigin = null,
+            )
+
+        val walkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main).also { activeWalkScope = it }
+        val walk1 =
+            StreetWalk(
+                source =
+                    object : StreetWalkSource {
+                        override suspend fun photo(id: String): SourceAnswer<StreetPhoto?> =
+                            SourceAnswer.Answered(
+                                if (id ==
+                                    localNextId
+                                ) {
+                                    localNext
+                                } else {
+                                    publicCurrent
+                                },
+                                server = "https://api.panoramax.example",
+                            )
+
+                        override suspend fun around(
+                            point: GeoPoint,
+                            radiusM: Double,
+                            sequence: String?,
+                        ): SourceAnswer<List<StreetPhoto>> = SourceAnswer.Answered(emptyList(), server = "https://api.panoramax.example")
+                    },
+                scope = walkScope,
+            )
+        walk1.open(publicId, known = publicCurrent)
+        val walk2 =
+            StreetWalk(
+                source =
+                    object : StreetWalkSource {
+                        override suspend fun photo(id: String): SourceAnswer<StreetPhoto?> =
+                            SourceAnswer.Answered(if (id == publicNextId) publicNext else localCurrent, server = localOrigin)
+
+                        override suspend fun around(
+                            point: GeoPoint,
+                            radiusM: Double,
+                            sequence: String?,
+                        ): SourceAnswer<List<StreetPhoto>> = SourceAnswer.Answered(emptyList(), server = localOrigin)
+                    },
+                scope = walkScope,
+            )
+        walk2.open(localCurrentId, known = localCurrent)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                StreetViewRoute(walk1, onOpenLink = {}, onBack = {}, minimap = { _, modifier -> Box(modifier) })
+                StreetViewRoute(walk2, onOpenLink = {}, onBack = {}, minimap = { _, modifier -> Box(modifier) })
+            }
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            "$localOrigin/step-next-sd-v2.png" in visited &&
+                "https://api.panoramax.example/step-public-sd.jpg" in visited
+        }
+        compose.waitForIdle()
+        assertFalse("Unexpected preload redirect leak in visited=$visited", visited.any { "leaked-preload.png" in it })
+    }
+
     private companion object {
         val PNG_1X1 =
             byteArrayOf(

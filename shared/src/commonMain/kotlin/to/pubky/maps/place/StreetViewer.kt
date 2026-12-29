@@ -760,25 +760,24 @@ private fun StageText(
 }
 
 /**
- * Hands a picture's address to the image loader ahead of a step, so the step finds it loaded. The
- * app uses Coil's loader (the one [LocalRemoteImage] draws with); tests provide their own.
+ * Hands a photo to the image loader ahead of a step, so the step finds it loaded. The app uses
+ * Coil's loader (the one [LocalRemoteImage] draws with); tests provide their own.
  */
 val LocalImagePreload =
-    staticCompositionLocalOf<@Composable () -> (String) -> Unit> {
+    staticCompositionLocalOf<@Composable () -> (StreetPhoto) -> Unit> {
         {
             val context = LocalPlatformContext.current
-            val allowedOrigin = LocalAllowedPhotoOrigin.current
-            remember(context, allowedOrigin) {
+            remember(context) {
                 val loader = SingletonImageLoader.get(context)
-                val preload: (String) -> Unit = { url ->
+                val preload: (StreetPhoto) -> Unit = { photo ->
                     loader.enqueue(
                         ImageRequest
                             .Builder(context)
-                            .data(url)
+                            .data(photo.photoUrl)
                             .apply {
                                 extras.set(PublicPhotoRedirectsKey, true)
-                                if (allowedOrigin != null) {
-                                    extras.set(AllowedPhotoOriginKey, allowedOrigin)
+                                photo.sourceOrigin?.let { origin ->
+                                    extras.set(AllowedPhotoOriginKey, origin)
                                 }
                             }.build(),
                     )
@@ -803,13 +802,11 @@ fun StreetViewRoute(
     var yaw by remember { mutableDoubleStateOf(walk.yaw) }
     // The walk sets the first photo's view (facing the place, or where the camera looked).
     LaunchedEffect(state?.photo == null) { yaw = walk.yaw }
-    CompositionLocalProvider(LocalAllowedPhotoOrigin provides state?.photo?.sourceOrigin) {
-        val preload = LocalImagePreload.current()
-        // The walk holds the screen's loader only while the screen is there.
-        DisposableEffect(walk, preload) {
-            walk.attach(preload)
-            onDispose { walk.detach() }
-        }
+    val preload = LocalImagePreload.current()
+    // The walk holds the screen's loader only while the screen is there.
+    DisposableEffect(walk, preload) {
+        walk.attach(preload)
+        onDispose { walk.detach() }
     }
     // Leaving street view stops what it asks; a turn of the phone does not.
     val close = {

@@ -89,7 +89,7 @@ class StreetWalkTest {
             runCurrent()
             // The screen came after the photo: the steps asked ahead meanwhile are handed to it at once.
             val preloaded = ArrayList<String>()
-            walk.attach { preloaded += it }
+            walk.attach { preloaded += it.photoUrl }
             assertEquals(setOf("https://x.test/p4.jpg", "https://x.test/p6.jpg"), preloaded.toSet())
             walk.detach()
             walk.step(
@@ -161,7 +161,7 @@ class StreetWalkTest {
             val source = FakeSource()
             val walk = StreetWalk(source, backgroundScope)
             val preloaded = ArrayList<String>()
-            walk.attach { preloaded += it }
+            walk.attach { preloaded += it.photoUrl }
             val place = source.start.point!!.moved(east = 20.0)
             walk.open(source.start.id, face = place, known = source.start)
             // Known from the place page: shown at once, turned to the place (east).
@@ -196,7 +196,7 @@ class StreetWalkTest {
             val source = FakeSource(withSide = true)
             val walk = StreetWalk(source, backgroundScope)
             val preloaded = ArrayList<String>()
-            walk.attach { preloaded += it }
+            walk.attach { preloaded += it.photoUrl }
             walk.open(source.start.id, known = source.start)
             runCurrent()
             val turn =

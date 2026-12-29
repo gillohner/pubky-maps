@@ -100,6 +100,7 @@ private sealed interface ImageRedirectPolicy {
 }
 
 private fun imageRedirectPolicyOf(
+    url: String,
     sameOrigin: Boolean,
     publicPhoto: Boolean,
     allowedOrigin: String?,
@@ -110,7 +111,11 @@ private fun imageRedirectPolicyOf(
         }
 
         publicPhoto -> {
-            val localOrigin = allowedOrigin?.let(::originOf)?.takeIf { photoLink(it) == null }
+            val requestOrigin = originOf(url.substringBefore('#'))
+            val localOrigin =
+                allowedOrigin
+                    ?.let(::originOf)
+                    ?.takeIf { photoLink(it) == null && requestOrigin == it }
             ImageRedirectPolicy.PublicPhoto(localOrigin)
         }
 
@@ -121,13 +126,15 @@ private fun imageRedirectPolicyOf(
 
 private fun ImageRequest.redirectPolicy(): ImageRedirectPolicy =
     imageRedirectPolicyOf(
+        url = data.toString(),
         sameOrigin = getExtra(SameOriginImageRedirectsKey),
         publicPhoto = getExtra(PublicPhotoRedirectsKey),
         allowedOrigin = getExtra(AllowedPhotoOriginKey),
     )
 
-private fun coil3.request.Options.redirectPolicy(): ImageRedirectPolicy =
+private fun coil3.request.Options.redirectPolicy(url: String): ImageRedirectPolicy =
     imageRedirectPolicyOf(
+        url = url,
         sameOrigin = getExtra(SameOriginImageRedirectsKey),
         publicPhoto = getExtra(PublicPhotoRedirectsKey),
         allowedOrigin = getExtra(AllowedPhotoOriginKey),
@@ -200,6 +207,12 @@ private object ImagePolicyCacheKeyInterceptor : Interceptor {
     }
 }
 
+private data class RedirectStep<State>(
+    val nextUrl: String,
+    val nextHost: String,
+    val nextState: State,
+)
+
 private val SameOriginRedirects =
     redirectCheckPlugin(
         name = "SameOriginRedirects",
@@ -221,7 +234,7 @@ private val SameOriginRedirects =
             if (nextParsed.origin != initialOrigin) {
                 throw CrossOriginRedirectException("Refused redirect to another origin")
             }
-            nextUrl to nextParsed.host
+            RedirectStep(nextUrl, nextParsed.host, initialOrigin)
         },
     )
 
@@ -231,10 +244,10 @@ private val PublicPhotoRedirects =
         createTooManyRedirects = { UnsafePhotoRedirectException("Too many redirects for photo") },
         createInvalidLocationCount = { UnsafePhotoRedirectException("Refused photo redirect without a single Location header") },
         validateInitial = { initialUrl ->
-            val localOrigin = currentLocalPhotoOrigin()
             val clean = initialUrl.substringBefore('#')
             val origin = originOf(clean)
-            if (origin == null || ServerUrl.parse(origin) !is ServerUrl.Valid || photoLink(clean, localOrigin) == null) {
+            val localOrigin = currentLocalPhotoOrigin()?.takeIf { origin == it }
+            if (origin == null || !isValidPhotoOrigin(origin) || photoLink(clean, localOrigin) == null) {
                 throw UnsafePhotoRedirectException("Refused unsafe photo address")
             }
             localOrigin
@@ -243,10 +256,13 @@ private val PublicPhotoRedirects =
             val nextUrl =
                 resolvePublicPhotoRedirectUrl(currentUrl, location, localOrigin)
                     ?: throw UnsafePhotoRedirectException("Refused unsafe photo redirect target")
-            val nextHost =
-                originOf(nextUrl)?.let { ServerUrl.hostOf(it) }
+            val nextOrigin =
+                originOf(nextUrl)
                     ?: throw UnsafePhotoRedirectException("Refused invalid photo redirect target")
-            nextUrl to nextHost
+            val nextHost =
+                photoHostOf(nextOrigin)
+                    ?: throw UnsafePhotoRedirectException("Refused invalid photo redirect target")
+            RedirectStep(nextUrl, nextHost, localOrigin?.takeIf { nextOrigin == it })
         },
     )
 
@@ -258,12 +274,12 @@ private fun <State> redirectCheckPlugin(
     createTooManyRedirects: () -> IOException,
     createInvalidLocationCount: () -> IOException,
     validateInitial: suspend (initialUrl: String) -> State,
-    resolveNext: (state: State, currentUrl: String, location: String) -> Pair<String, String>,
+    resolveNext: (state: State, currentUrl: String, location: String) -> RedirectStep<State>,
 ): ClientPlugin<Unit> =
     createClientPlugin(name) {
         client.plugin(HttpSend).intercept { request ->
             val initialUrl = request.url.buildString()
-            val state = validateInitial(initialUrl)
+            var state = validateInitial(initialUrl)
             var call = execute(request)
             var currentRequest = request
             var currentUrl = initialUrl.substringBefore('#')
@@ -285,21 +301,22 @@ private fun <State> redirectCheckPlugin(
                     cancelRedirectCall(call)
                     throw createInvalidLocationCount()
                 }
-                val (nextUrl, nextHost) =
+                val step =
                     try {
                         resolveNext(state, currentUrl, locations.single())
                     } catch (e: Throwable) {
                         cancelRedirectCall(call)
                         throw e
                     }
-                if (OfflineMode.on && nextHost !in PHONE_LOOPBACK_HOSTS) {
+                if (OfflineMode.on && step.nextHost !in PHONE_LOOPBACK_HOSTS) {
                     cancelRedirectCall(call)
-                    throw OfflineModeException(nextHost)
+                    throw OfflineModeException(step.nextHost)
                 }
                 cancelRedirectCall(call)
                 hops++
-                currentUrl = nextUrl
-                currentRequest = buildRedirectRequest(currentRequest, nextUrl)
+                state = step.nextState
+                currentUrl = step.nextUrl
+                currentRequest = buildRedirectRequest(currentRequest, step.nextUrl)
                 call = execute(currentRequest)
             }
             call
@@ -360,7 +377,7 @@ fun appImageLoader(
     val defaultFactory = KtorNetworkFetcherFactory(httpClient = { defaultClient })
     val gatedFactory =
         Fetcher.Factory<Uri> { data, options, imageLoader ->
-            when (val policy = options.redirectPolicy()) {
+            when (val policy = options.redirectPolicy(data.toString())) {
                 ImageRedirectPolicy.SameOrigin -> {
                     if (!isHttpOrHttpsScheme(data.scheme)) {
                         RefusedImageFetcher { CrossOriginRedirectException("Refused non-network URI for same-origin image load") }
@@ -462,22 +479,46 @@ fun resolveSameOriginRedirectUrl(
 
 /**
  * Resolves a single `Location` header value against [baseUrl], returning the resolved URL only when
- * its host passes [ServerUrl.parse] and the full URL passes `photoLink` (with optional [allowedOrigin]).
+ * its host passes [ServerUrl.parse] (allowing a single trailing dot on a public host) and the full
+ * URL passes `photoLink` (allowing [allowedOrigin] only while [baseUrl] is on that origin).
  */
 internal fun resolvePublicPhotoRedirectUrl(
     baseUrl: String,
     location: String,
     allowedOrigin: String? = null,
 ): String? {
-    val (_, candidate) = resolveRedirectCandidate(baseUrl, location) ?: return null
+    val (baseOrigin, candidate) = resolveRedirectCandidate(baseUrl, location, allowTrailingHostDot = true) ?: return null
     val candidateOrigin = originOf(candidate) ?: return null
-    if (ServerUrl.parse(candidateOrigin) !is ServerUrl.Valid) return null
-    return photoLink(candidate, allowedOrigin)
+    if (!isValidPhotoOrigin(candidateOrigin)) return null
+    val activeLocalOrigin = allowedOrigin?.let(::originOf)?.takeIf { photoLink(it) == null && it == baseOrigin }
+    return photoLink(candidate, activeLocalOrigin)
 }
+
+private fun parsePhotoOrigin(origin: String): ServerUrl.Valid? {
+    val schemeEnd = origin.indexOf("://")
+    if (schemeEnd < 0) return null
+    val scheme = origin.substring(0, schemeEnd)
+    val authority = origin.substring(schemeEnd + 3)
+    val normalized =
+        if (authority.startsWith('[')) {
+            origin
+        } else {
+            val colon = authority.indexOf(':')
+            val host = if (colon < 0) authority else authority.substring(0, colon)
+            val port = if (colon < 0) "" else authority.substring(colon)
+            "$scheme://${host.removeSuffix(".")}$port"
+        }
+    return ServerUrl.parse(normalized) as? ServerUrl.Valid
+}
+
+private fun isValidPhotoOrigin(origin: String): Boolean = parsePhotoOrigin(origin) != null
+
+private fun photoHostOf(origin: String): String? = parsePhotoOrigin(origin)?.host
 
 private fun resolveRedirectCandidate(
     baseUrl: String,
     location: String,
+    allowTrailingHostDot: Boolean = false,
 ): Pair<String, String>? {
     val trimmed = location.trim()
     if (trimmed.isEmpty()) return null
@@ -485,7 +526,9 @@ private fun resolveRedirectCandidate(
 
     val cleanBase = baseUrl.substringBefore('#')
     val baseOrigin = originOf(cleanBase) ?: return null
-    val parsedBase = ServerUrl.parse(baseOrigin) as? ServerUrl.Valid ?: return null
+    val parsedBase =
+        (if (allowTrailingHostDot) parsePhotoOrigin(baseOrigin) else ServerUrl.parse(baseOrigin) as? ServerUrl.Valid)
+            ?: return null
     val locationTarget = trimmed.substringBefore('#')
     if (locationTarget.isEmpty()) return null
 
@@ -501,20 +544,20 @@ private fun resolveRedirectCandidate(
             }
 
             locationTarget.startsWith("/") -> {
-                "${parsedBase.origin}${normalizeRelativePathAndQuery(locationTarget)}"
+                "$baseOrigin${normalizeRelativePathAndQuery(locationTarget)}"
             }
 
             locationTarget.startsWith("?") -> {
-                "${parsedBase.origin}${extractBasePath(cleanBase)}$locationTarget"
+                "$baseOrigin${extractBasePath(cleanBase)}$locationTarget"
             }
 
             else -> {
                 val basePath = extractBasePath(cleanBase)
                 val baseDir = basePath.substringBeforeLast('/', "") + "/"
-                "${parsedBase.origin}${normalizeRelativePathAndQuery(baseDir + locationTarget)}"
+                "$baseOrigin${normalizeRelativePathAndQuery(baseDir + locationTarget)}"
             }
         }
-    return parsedBase.origin to candidate
+    return baseOrigin to candidate
 }
 
 private fun HttpStatusCode.isRedirectStatus(): Boolean =

@@ -186,8 +186,8 @@ class StreetWalk(
     private val mutableState = MutableStateFlow<StreetWalkState?>(null)
     val state: StateFlow<StreetWalkState?> = mutableState.asStateFlow()
 
-    /** Hands a picture's address to the image loader ahead of a step; the screen's while it shows ([attach]). */
-    private var preloadImage: (String) -> Unit = {}
+    /** Hands a photo to the image loader ahead of a step; the screen's while it shows ([attach]). */
+    private var preloadImage: (StreetPhoto) -> Unit = {}
 
     /** Where the user looks, in degrees from north: kept across steps, a trip to another app and a turn of the phone. */
     var yaw: Double = 0.0
@@ -276,13 +276,13 @@ class StreetWalk(
      * the photo shown (known before the screen was there). [detach] when it leaves, so the walk
      * holds nothing of the screen.
      */
-    fun attach(preload: (String) -> Unit) {
+    fun attach(preload: (StreetPhoto) -> Unit) {
         preloadImage = preload
         for (link in mutableState.value
             ?.photo
             ?.links
             .orEmpty()) {
-            photos.peek(link.id)?.let { preload(it.photoUrl) }
+            photos.peek(link.id)?.let(preload)
         }
     }
 
@@ -347,7 +347,7 @@ class StreetWalk(
         for (link in photo.links) {
             val known = photos.get(link.id)
             if (known != null) {
-                preloadImage(known.photoUrl)
+                preloadImage(known)
                 continue
             }
             if (!asking.add(link.id)) continue
@@ -355,7 +355,7 @@ class StreetWalk(
                 try {
                     val next = (safely { source.photo(link.id) } as? SourceAnswer.Answered)?.value ?: return@launchAhead
                     photos.put(next.id, next)
-                    preloadImage(next.photoUrl)
+                    preloadImage(next)
                 } finally {
                     asking.remove(link.id)
                 }
@@ -373,7 +373,7 @@ class StreetWalk(
                 for (other in around) {
                     if (other.id !in turns) continue
                     if (other.links.isNotEmpty()) photos.put(other.id, other)
-                    preloadImage(other.photoUrl)
+                    preloadImage(other)
                 }
                 val shown = mutableState.value
                 if (shown?.photo?.id == photo.id) mutableState.value = shown.copy(links = photo.links + found)

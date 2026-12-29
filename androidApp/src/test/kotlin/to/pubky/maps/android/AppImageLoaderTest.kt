@@ -413,6 +413,18 @@ class AppImageLoaderTest {
                             respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://127.0.0.1/secret.png"))
                         }
 
+                        "https://public.example/to-local.png" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://127.0.0.1:18492/secret.png"))
+                        }
+
+                        "http://127.0.0.1:18492/bounce.png" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://public.example/bounce-mid.png"))
+                        }
+
+                        "https://public.example/bounce-mid.png" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://127.0.0.1:18492/secret.png"))
+                        }
+
                         else -> {
                             respond(PNG_1X1, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
                         }
@@ -555,6 +567,55 @@ class AppImageLoaderTest {
                 assertTrue(unScopedLocalDiskRejected is ErrorResult)
                 assertTrue((unScopedLocalDiskRejected as ErrorResult).throwable is UnsafePhotoRedirectException)
 
+                // A public photo while AllowedPhotoOriginKey is set does not get the local exception
+                // and shares the public cache bucket rather than an origin-scoped bucket.
+                visited.clear()
+                val publicWithLocalKeyRefused =
+                    loader.execute(
+                        ImageRequest
+                            .Builder(context)
+                            .data("https://public.example/to-local.png")
+                            .apply {
+                                extras.set(PublicPhotoRedirectsKey, true)
+                                extras.set(AllowedPhotoOriginKey, "http://127.0.0.1:18492")
+                            }.build(),
+                    )
+                assertTrue(publicWithLocalKeyRefused is ErrorResult)
+                assertTrue((publicWithLocalKeyRefused as ErrorResult).throwable is UnsafePhotoRedirectException)
+                assertEquals(listOf("https://public.example/to-local.png"), visited)
+
+                visited.clear()
+                val bounceRefused =
+                    loader.execute(
+                        ImageRequest
+                            .Builder(context)
+                            .data("http://127.0.0.1:18492/bounce.png")
+                            .apply {
+                                extras.set(PublicPhotoRedirectsKey, true)
+                                extras.set(AllowedPhotoOriginKey, "http://127.0.0.1:18492")
+                            }.build(),
+                    )
+                assertTrue(bounceRefused is ErrorResult)
+                assertTrue((bounceRefused as ErrorResult).throwable is UnsafePhotoRedirectException)
+                assertEquals(
+                    listOf("http://127.0.0.1:18492/bounce.png", "https://public.example/bounce-mid.png"),
+                    visited,
+                )
+
+                visited.clear()
+                val publicMemoryHitWithLocalKey =
+                    loader.execute(
+                        ImageRequest
+                            .Builder(context)
+                            .data("https://commons.example/redirect.png")
+                            .apply {
+                                extras.set(PublicPhotoRedirectsKey, true)
+                                extras.set(AllowedPhotoOriginKey, "http://127.0.0.1:18492")
+                            }.build(),
+                    )
+                assertTrue(publicMemoryHitWithLocalKey is SuccessResult)
+                assertEquals(emptyList<String>(), visited)
+
                 // Non-network URIs are rejected before Coil's local fetchers.
                 for (blockedUri in listOf("file:///data/local/tmp/secret.png", "content://media/external/1")) {
                     val refused =
@@ -594,6 +655,17 @@ class AppImageLoaderTest {
                                 .build(),
                         )
                     assertTrue(diskHit is SuccessResult)
+                    val diskHitWithLocalKey =
+                        freshLoader.execute(
+                            ImageRequest
+                                .Builder(context)
+                                .data("https://commons.example/redirect.png")
+                                .apply {
+                                    extras.set(PublicPhotoRedirectsKey, true)
+                                    extras.set(AllowedPhotoOriginKey, "http://127.0.0.1:18492")
+                                }.build(),
+                        )
+                    assertTrue(diskHitWithLocalKey is SuccessResult)
                     assertEquals(0, freshPublicClientsCreated)
                 } finally {
                     freshLoader.shutdown()

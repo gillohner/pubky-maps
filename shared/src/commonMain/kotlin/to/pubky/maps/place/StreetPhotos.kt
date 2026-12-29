@@ -399,9 +399,10 @@ internal fun photoLink(
     val link = httpLink(href) ?: return null
     if (origin != null && originOf(link) == origin) return link
     if (!link.startsWith("https://")) return null
-    val host = runCatching { Url(link).host }.getOrNull()?.trimEnd('.')?.lowercase() ?: return null
+    val host = runCatching { Url(link).host }.getOrNull()?.removeSuffix(".")?.lowercase() ?: return null
     // Written in plain ASCII: a browser reads other dots ("a。localhost") and letters as these.
     if (!host.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '.' }) return null
+    if (host.split('.').any { it.isEmpty() }) return null
     val end = host.substringAfterLast('.', "")
     // The end of a public name is never a number; that of an IPv4 address always is, however it is written.
     return link.takeIf { end.firstOrNull()?.isLetter() == true && end !in LOCAL_NAMES }

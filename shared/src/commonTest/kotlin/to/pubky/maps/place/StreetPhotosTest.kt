@@ -200,6 +200,7 @@ class StreetPhotosTest {
 
         assertEquals("https://x.test/t.jpg", thumbnail("https://x.test/t.jpg"))
         assertEquals("https://x.test:8443/t.jpg", thumbnail("https://x.test:8443/t.jpg"))
+        assertEquals("https://example.org./t.jpg", thumbnail("https://example.org./t.jpg"))
         for (host in listOf(
             "localhost",
             "LOCALHOST",
@@ -207,6 +208,8 @@ class StreetPhotosTest {
             "a.localhost",
             "router",
             "nas.local",
+            "example.org..",
+            "a..b.com",
             "a.b\u3002localhost",
             "a.b\uFF0Elocalhost",
             "a.b\uFF61localhost",
