@@ -1519,6 +1519,11 @@ class SearchController(
     )
 
     private class PublishCandidate(
+        val state: SearchState,
+        val length: Double?,
+        val preferredFuel: String?,
+        val marked: List<SearchResult>,
+        val markedTooShort: List<SearchResult>,
         val preFuel: SearchRanking.PrecomputedFuelMatches?,
         val preCharger: SearchRanking.PrecomputedChargerMatches?,
         val outcome: RankedAndReconciled,
@@ -2146,20 +2151,84 @@ class SearchController(
             }
         }
 
+        fun syncShown(candidateShown: Shown): Shown {
+            val liveResults = _state.value.results
+            return if (candidateShown.results !== liveResults && candidateShown.results == liveResults) {
+                candidateShown.copy(results = liveResults)
+            } else {
+                candidateShown
+            }
+        }
+
         suspend fun publish(a: Answers) {
             publishMutex.withLock {
                 val hidesTooShort = category?.hidesTooShortForVehicle() == true
                 val tracksPreferredFuel =
                     category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true ||
                         a.fuelCountries.isNotEmpty()
-                var lastSnapshot: SearchState? = null
-                var lastLength: Double? = null
-                var lastPreferredFuel: String? = null
-                var lastMarked: List<SearchResult> = emptyList()
-                var lastMarkedTooShort: List<SearchResult> = emptyList()
-                var lastAttemptPreFuel: SearchRanking.PrecomputedFuelMatches? = null
-                var lastAttemptPreCharger: SearchRanking.PrecomputedChargerMatches? = null
-                var lastOutcome: RankedAndReconciled? = null
+
+                fun buildCandidate(
+                    base: SearchState,
+                    length: Double?,
+                    prefFuel: String?,
+                    baseMarked: List<SearchResult>,
+                    baseMarkedTooShort: List<SearchResult>,
+                    prev: PublishCandidate?,
+                ): PublishCandidate {
+                    val samePrecomputeType = prev != null && base.filters.type == prev.state.filters.type
+                    val preFuel = if (samePrecomputeType) prev.preFuel else precomputeFuelIfNeeded(a, base.filters)
+                    val preCharger =
+                        if (samePrecomputeType) prev.preCharger else precomputeChargerIfNeeded(a, base.filters)
+                    val cachedRanked =
+                        if (prev != null &&
+                            base.filters == prev.state.filters &&
+                            base.scope == prev.state.scope &&
+                            base.showUnknownChargers == prev.state.showUnknownChargers &&
+                            base.fittedElsewhere == prev.state.fittedElsewhere &&
+                            base.scopePickedFor == prev.state.scopePickedFor &&
+                            baseMarked == prev.marked &&
+                            baseMarkedTooShort == prev.markedTooShort &&
+                            length == prev.length &&
+                            prefFuel == prev.preferredFuel
+                        ) {
+                            prev.outcome.ranked
+                        } else {
+                            null
+                        }
+                    val outcome =
+                        rankAndReconcile(
+                            state = base,
+                            prevResults = base.results,
+                            currentMarked = baseMarked,
+                            currentMarkedTooShort = baseMarkedTooShort,
+                            markedArea = base.markedArea ?: area,
+                            query = query,
+                            text = text,
+                            area = area,
+                            answers = a,
+                            category = category,
+                            precomputedFuel = preFuel,
+                            precomputedCharger = preCharger,
+                            vehicleLength = length,
+                            cachedRanked = cachedRanked,
+                        )
+                    val now = Shown(text, area, a, outcome.stableResults, category, preFuel, preCharger)
+                    val next = publishedState(base, a, outcome, now, query, area, category, pinakesOnly)
+                    return PublishCandidate(
+                        state = base,
+                        length = length,
+                        preferredFuel = prefFuel,
+                        marked = baseMarked,
+                        markedTooShort = baseMarkedTooShort,
+                        preFuel = preFuel,
+                        preCharger = preCharger,
+                        outcome = outcome,
+                        shown = now,
+                        next = next,
+                    )
+                }
+
+                var lastCandidate: PublishCandidate? = null
                 var committed = false
 
                 for (attempt in 0 until MAX_PUBLISH_ATTEMPTS) {
@@ -2168,42 +2237,24 @@ class SearchController(
                     val snapshotLength = if (hidesTooShort) currentVehicleLengthMeters() else null
                     val snapshotPreferredFuel = if (tracksPreferredFuel) preferredFuel() else null
                     val (snapshotMarked, snapshotMarkedTooShort) = marksForPublish(snapshotState, query, pinakesOnly)
+                    val prev = lastCandidate
                     val candidate =
                         withContext(io) {
-                            val preFuel = precomputeFuelIfNeeded(a, snapshotState.filters)
-                            val preCharger = precomputeChargerIfNeeded(a, snapshotState.filters)
-                            val outcome =
-                                rankAndReconcile(
-                                    state = snapshotState,
-                                    prevResults = snapshotState.results,
-                                    currentMarked = snapshotMarked,
-                                    currentMarkedTooShort = snapshotMarkedTooShort,
-                                    markedArea = snapshotState.markedArea ?: area,
-                                    query = query,
-                                    text = text,
-                                    area = area,
-                                    answers = a,
-                                    category = category,
-                                    precomputedFuel = preFuel,
-                                    precomputedCharger = preCharger,
-                                    vehicleLength = snapshotLength,
-                                )
-                            val now = Shown(text, area, a, outcome.stableResults, category, preFuel, preCharger)
-                            val next = publishedState(snapshotState, a, outcome, now, query, area, category, pinakesOnly)
-                            PublishCandidate(preFuel, preCharger, outcome, now, next)
+                            buildCandidate(
+                                snapshotState,
+                                snapshotLength,
+                                snapshotPreferredFuel,
+                                snapshotMarked,
+                                snapshotMarkedTooShort,
+                                prev,
+                            )
                         }
-                    lastSnapshot = snapshotState
-                    lastLength = snapshotLength
-                    lastPreferredFuel = snapshotPreferredFuel
-                    lastMarked = snapshotMarked
-                    lastMarkedTooShort = snapshotMarkedTooShort
-                    lastAttemptPreFuel = candidate.preFuel
-                    lastAttemptPreCharger = candidate.preCharger
-                    lastOutcome = candidate.outcome
+                    lastCandidate = candidate
                     if (hidesTooShort && currentVehicleLengthMeters() != snapshotLength) continue
                     if (tracksPreferredFuel && preferredFuel() != snapshotPreferredFuel) continue
+                    if (_state.value !== snapshotState) continue
                     if (_state.compareAndSet(snapshotState, candidate.next)) {
-                        shown = candidate.shown
+                        shown = syncShown(candidate.shown)
                         committed = true
                         break
                     }
@@ -2219,49 +2270,20 @@ class SearchController(
                         val currentLength = if (hidesTooShort) currentVehicleLengthMeters() else null
                         val currentPreferredFuel = if (tracksPreferredFuel) preferredFuel() else null
                         val (baseMarked, baseMarkedTooShort) = marksForPublish(it, query, pinakesOnly)
-                        val samePrecomputeType = it.filters.type == lastSnapshot?.filters?.type
-                        val fallbackPreFuel = if (samePrecomputeType) lastAttemptPreFuel else null
-                        val fallbackPreCharger = if (samePrecomputeType) lastAttemptPreCharger else null
-                        val cachedRanked =
-                            if (lastSnapshot != null &&
-                                lastOutcome != null &&
-                                it.filters == lastSnapshot.filters &&
-                                it.scope == lastSnapshot.scope &&
-                                it.showUnknownChargers == lastSnapshot.showUnknownChargers &&
-                                it.fittedElsewhere == lastSnapshot.fittedElsewhere &&
-                                it.scopePickedFor == lastSnapshot.scopePickedFor &&
-                                baseMarked == lastMarked &&
-                                baseMarkedTooShort == lastMarkedTooShort &&
-                                currentLength == lastLength &&
-                                currentPreferredFuel == lastPreferredFuel
-                            ) {
-                                lastOutcome.ranked
-                            } else {
-                                null
-                            }
-                        val outcome =
-                            rankAndReconcile(
-                                state = it,
-                                prevResults = it.results,
-                                currentMarked = baseMarked,
-                                currentMarkedTooShort = baseMarkedTooShort,
-                                markedArea = it.markedArea ?: area,
-                                query = query,
-                                text = text,
-                                area = area,
-                                answers = a,
-                                category = category,
-                                precomputedFuel = fallbackPreFuel,
-                                precomputedCharger = fallbackPreCharger,
-                                vehicleLength = currentLength,
-                                cachedRanked = cachedRanked,
+                        val candidate =
+                            buildCandidate(
+                                it,
+                                currentLength,
+                                currentPreferredFuel,
+                                baseMarked,
+                                baseMarkedTooShort,
+                                lastCandidate,
                             )
-                        val now = Shown(text, area, a, outcome.stableResults, category, fallbackPreFuel, fallbackPreCharger)
-                        listed = now
-                        publishedState(it, a, outcome, now, query, area, category, pinakesOnly)
+                        listed = candidate.shown
+                        candidate.next
                     }
                     val committedShown = listed ?: return@withLock
-                    shown = committedShown
+                    shown = syncShown(committedShown)
                 }
                 val allOnlineDown =
                     a.photon.state == SourceState.Unreachable &&

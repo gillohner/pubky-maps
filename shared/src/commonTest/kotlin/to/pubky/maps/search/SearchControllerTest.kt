@@ -27,9 +27,13 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.categoryUnmarkedIds
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.place.ChargerStatusIndex
+import to.pubky.maps.place.ChargerStatusLoadResult
+import to.pubky.maps.place.ChargerStatusLookup
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
+import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.status.ServiceHealth
@@ -6375,6 +6379,8 @@ class SearchControllerTest {
     ) : CoroutineDispatcher() {
         var holdDispatches = false
         var inIo = false
+        var dispatches = 0
+        var onAfterBlock: (() -> Unit)? = null
         val pending = ArrayDeque<Runnable>()
 
         override fun isDispatchNeeded(context: CoroutineContext): Boolean = holdDispatches || delegate.isDispatchNeeded(context)
@@ -6383,6 +6389,7 @@ class SearchControllerTest {
             context: CoroutineContext,
             block: Runnable,
         ) {
+            dispatches++
             val wrapped =
                 Runnable {
                     val prev = inIo
@@ -6392,6 +6399,7 @@ class SearchControllerTest {
                     } finally {
                         inIo = prev
                     }
+                    onAfterBlock?.invoke()
                 }
             if (holdDispatches) {
                 pending.addLast(wrapped)
@@ -6729,6 +6737,122 @@ class SearchControllerTest {
         }
 
     @Test
+    fun publishRefusesAbaStateAndKeepsShownResultsSyncedWithLiveState() =
+        runTest {
+            CategoryPresets.ensureLoaded()
+            CountryLanguages.ensureLoaded()
+            val io = GateIoDispatcher(StandardTestDispatcher(testScheduler))
+            val type2Bay =
+                OfflinePlace(
+                    name = "Type2 Only Bay",
+                    osm = OsmId(OsmType.Node, 88025L),
+                    key = "amenity",
+                    value = "charging_station",
+                    category = "Charging station",
+                    point = GeoPoint(47.371, 8.541),
+                    facts = mapOf("amenity" to "charging_station", "socket:type2" to "2"),
+                )
+            val ccsBay =
+                OfflinePlace(
+                    name = "CCS Bay",
+                    osm = OsmId(OsmType.Node, 88026L),
+                    key = "amenity",
+                    value = "charging_station",
+                    category = "Charging station",
+                    point = GeoPoint(47.372, 8.542),
+                    facts = mapOf("amenity" to "charging_station", "socket:type2_combo" to "2"),
+                )
+            val chargerGate = CompletableDeferred<Unit>()
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "p")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "k")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(listOf(type2Bay, ccsBay), "overpass")
+                }
+            val chargerLookup =
+                object : ChargerStatusLookup {
+                    override suspend fun touchesSupportedCountry(area: SearchArea) = true
+
+                    override suspend fun touchesSupportedCountry(points: List<GeoPoint>) = true
+
+                    override suspend fun loadIndexForArea(area: SearchArea): ChargerStatusLoadResult {
+                        chargerGate.await()
+                        return ChargerStatusLoadResult(
+                            index =
+                                ChargerStatusIndex(
+                                    stations = emptyList(),
+                                    fetchedAtMs = 0L,
+                                    sourceName = "NDW",
+                                    sourceUrl = "https://ndw.example",
+                                ),
+                        )
+                    }
+
+                    override suspend fun loadIndexForPoints(points: List<GeoPoint>) = ChargerStatusLoadResult()
+
+                    override suspend fun lookupForPlace(
+                        place: PlaceRef,
+                        facts: Map<String, String>?,
+                    ): LiveChargerStatus? = null
+                }
+            val c =
+                SearchController(
+                    search = search,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    chargerStatus = chargerLookup,
+                    io = io,
+                )
+
+            c.searchKind(SearchGridKind("Charging stations"), area)
+            runCurrent()
+            // Establish fittedQuery on state so an ABA plug toggle returns to an equal SearchState with a new List instance.
+            c.setChargerPlug("type2_combo")
+            c.setChargerPlug(null)
+            val beforeAbaState = c.state.value
+            val beforeAbaResults = beforeAbaState.results
+            assertEquals(setOf("Type2 Only Bay", "CCS Bay"), beforeAbaState.listed.map { it.place.title }.toSet())
+
+            io.holdDispatches = true
+            chargerGate.complete(Unit)
+            runCurrent()
+            assertTrue(io.pending.isNotEmpty())
+
+            // Toggle charger plug away and back while io runs: state equals beforeAbaState, but results is a fresh List.
+            c.setChargerPlug("type2_combo")
+            c.setChargerPlug(null)
+            val afterAbaState = c.state.value
+            assertEquals(beforeAbaState, afterAbaState)
+            assertTrue(afterAbaState.results !== beforeAbaResults)
+
+            io.drainAll()
+            advanceUntilIdle()
+
+            // Filtering immediately after publish must still re-rank because shown.results === state.value.results.
+            c.setChargerPlug("type2_combo")
+            assertEquals(
+                listOf("CCS Bay"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+        }
+
+    @Test
     fun publishCommitsAfterRepeatedCasContentionAndIgnoresChangedQuery() =
         runTest {
             CategoryPresets.ensureLoaded()
@@ -6773,6 +6897,22 @@ class SearchControllerTest {
                     country = "Switzerland",
                     rank = 0,
                 )
+            val nearFuel =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 88035L),
+                    name = "Near Fuel",
+                    point = GeoPoint(47.370, 8.540),
+                    osmKey = "amenity",
+                    osmValue = "fuel",
+                    type = null,
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Zürich",
+                    state = null,
+                    country = "Switzerland",
+                    rank = 0,
+                )
             val nearBakery =
                 PhotonPlace(
                     osm = OsmId(OsmType.Node, 88033L),
@@ -6812,10 +6952,15 @@ class SearchControllerTest {
                         area: SearchArea,
                         within: GeoBox?,
                     ): SourceAnswer<List<PhotonPlace>> {
+                        if (within != null) delay(500)
                         val rows =
                             when {
                                 query.contains("bakery", ignoreCase = true) -> {
                                     if (within != null) listOf(nearBakery) else listOf(nearBakery, farBakery)
+                                }
+
+                                query.contains("fuel", ignoreCase = true) -> {
+                                    listOf(nearFuel)
                                 }
 
                                 else -> {
@@ -6823,6 +6968,14 @@ class SearchControllerTest {
                                 }
                             }
                         return SourceAnswer.Answered(rows, "p")
+                    }
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        delay(500)
+                        return SourceAnswer.Unreachable
                     }
 
                     override suspend fun pinakes(
@@ -6838,16 +6991,29 @@ class SearchControllerTest {
                 }
             var contentionLeft = SearchController.MAX_PUBLISH_ATTEMPTS
             var moves = 0
+            var rankedCalls = 0
+            var mainCallsAfterAllRetries = 0
+            var changeQueryOnFallback = false
             lateinit var c: SearchController
+            io.onAfterBlock = {
+                if (contentionLeft > 0) {
+                    contentionLeft--
+                    c.mapMoved(++moves)
+                }
+            }
             c =
                 SearchController(
                     search = search,
                     recents = InMemoryRecentSearchStore(),
                     scope = this,
                     preferredFuel = {
-                        if (io.inIo && contentionLeft > 0) {
-                            contentionLeft--
-                            c.mapMoved(++moves)
+                        if (io.inIo) {
+                            rankedCalls++
+                        } else if (changeQueryOnFallback && io.dispatches >= SearchController.MAX_PUBLISH_ATTEMPTS) {
+                            mainCallsAfterAllRetries++
+                            if (mainCallsAfterAllRetries == 2) {
+                                c.onQueryChange("bakery", viewedArea)
+                            }
                         }
                         null
                     },
@@ -6862,7 +7028,12 @@ class SearchControllerTest {
             runCurrent()
 
             assertEquals(0, contentionLeft)
-            assertEquals(SourceState.Answered, c.state.value.photon)
+            assertEquals(SearchController.MAX_PUBLISH_ATTEMPTS, io.dispatches)
+            assertEquals(SearchController.MAX_PUBLISH_ATTEMPTS, moves)
+            assertEquals(SearchController.MAX_PUBLISH_ATTEMPTS, c.state.value.mapMovedFor)
+            // Only the first attempt ranks; non-ranking CAS retries and the fallback reuse cachedRanked.
+            assertEquals(2, rankedCalls)
+            assertEquals(SourceState.Loading, c.state.value.photon)
             assertEquals(
                 listOf("Near Cafe"),
                 c.state.value.listed
@@ -6880,20 +7051,20 @@ class SearchControllerTest {
             )
             advanceUntilIdle()
 
-            // Replacing the query while io is paused never commits stale results or Shown.
+            // Query change occurring during the fallback _state.update retry resets listed = null and ignores stale Shown.
             c.setScope(SearchScope.AreaFirst)
-            io.holdDispatches = true
-            c.onQueryChange("cafe", viewedArea)
+            io.dispatches = 0
+            contentionLeft = SearchController.MAX_PUBLISH_ATTEMPTS
+            changeQueryOnFallback = true
+            c.onQueryChange("fuel", viewedArea)
             c.submit(viewedArea)
             advanceTimeBy(SearchController.DEBOUNCE)
             runCurrent()
-            assertTrue(io.pending.isNotEmpty())
-
-            c.onQueryChange("bakery", viewedArea)
-            c.submit(viewedArea)
-            io.drainAll()
+            changeQueryOnFallback = false
             advanceUntilIdle()
 
+            assertEquals(0, contentionLeft)
+            assertTrue(mainCallsAfterAllRetries >= 2)
             assertEquals("bakery", c.state.value.resultsQuery)
             assertEquals(
                 listOf("Fresh Bakery"),
