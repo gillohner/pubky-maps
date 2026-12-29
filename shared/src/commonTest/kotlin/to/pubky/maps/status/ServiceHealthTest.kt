@@ -164,4 +164,28 @@ class ServiceHealthTest {
         assertEquals(emptySet(), health.missing.value)
         assertEquals(emptySet(), health.busy.value)
     }
+
+    @Test
+    fun busyClearsWhenItsReportingOwnerRecoversEvenIfAnotherReporterRemains() {
+        val health = ServiceHealth()
+        val layer = Any()
+        val link = Any()
+        health.failed(ServicePart.Pinakes, reporter = layer)
+        health.failed(ServicePart.Pinakes, reporter = link)
+        health.busy(ServicePart.Pinakes, reporter = layer)
+        assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+        assertEquals(setOf(ServicePart.Pinakes), health.busy.value)
+
+        // The layer turns off while the link outage stays: busy clears with its owner.
+        health.recovered(ServicePart.Pinakes, reporter = layer)
+        assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+        assertEquals(emptySet(), health.busy.value)
+
+        // Clearing the link reporter leaves busy intact when the layer still owns the cooldown.
+        health.failed(ServicePart.Pinakes, reporter = layer)
+        health.busy(ServicePart.Pinakes, reporter = layer)
+        health.recovered(ServicePart.Pinakes, reporter = link)
+        assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+        assertEquals(setOf(ServicePart.Pinakes), health.busy.value)
+    }
 }

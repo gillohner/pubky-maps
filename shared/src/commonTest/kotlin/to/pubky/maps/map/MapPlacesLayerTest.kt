@@ -1321,4 +1321,381 @@ class MapPlacesLayerTest {
 
             assertEquals(0, followedCalls.size, "offline mode / disconnected must not query followed homeservers")
         }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun backgroundOutageRetriesKeepFollowedCooldownWhileUserTryAgainForcesScan() =
+        runTest {
+            val clock = schedulerClock()
+            val data = AreaData().apply { down = true }
+            val health = ServiceHealth()
+            val forceFlags = mutableListOf<Boolean>()
+            val followedPlace = MapPlace("geo:47.375,8.542?q=Spot", "Spot", 47.375, 8.542, null, null)
+            val followed =
+                object : FollowedPlaceSource {
+                    override suspend fun socialOf(
+                        links: List<String>,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<FollowedPlaceSocial> = error("not used")
+
+                    override suspend fun placesIn(
+                        area: GeoBox,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<List<MapPlace>> {
+                        forceFlags += force
+                        return SourceAnswer.Answered(listOf(followedPlace), "homeservers")
+                    }
+                }
+            val layer = MapPlacesLayer(data, this, clock, health = health, followed = followed, viewer = { "me" })
+            backgroundScope.launch {
+                retryUnavailablePinakes(
+                    layer = layer,
+                    online = MutableStateFlow(true),
+                    started = MutableStateFlow(true),
+                    pinakesRetryAt = data::pinakesRetryAt,
+                    clock = clock,
+                )
+            }
+
+            // Initial outage (attempt 1 + 2 s grace retry) reads followed places with force=false.
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            runCurrent()
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+            assertEquals(listOf(false), forceFlags)
+
+            // Scheduled background retries at +5 s and +15 s re-ask Pinakes but keep force=false for followed homeservers.
+            val askedBeforeBg = data.asked.size
+            advanceTimeBy(5.seconds)
+            runCurrent()
+            assertEquals(askedBeforeBg + 1, data.asked.size)
+            assertEquals(listOf(false, false), forceFlags)
+
+            advanceTimeBy(15.seconds)
+            runCurrent()
+            assertEquals(askedBeforeBg + 2, data.asked.size)
+            assertEquals(listOf(false, false, false), forceFlags)
+
+            // Explicit user Try again forces a fresh followed-homeserver scan (force=true).
+            health.tryAgain()
+            runCurrent()
+            assertEquals(askedBeforeBg + 3, data.asked.size)
+            assertEquals(listOf(false, false, false, true), forceFlags)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun leavingScreenCancelsPendingGraceAndRateLimitWaitsAndResumesOnReturn() =
+        runTest {
+            val clock = schedulerClock()
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            val fixture = FileSystem.SYSTEM.read("src/commonTest/fixtures/place/pinakes-bbox-zurich.json".toPath()) { readUtf8() }
+            var mode = "io_fail"
+            var calls = 0
+            val client =
+                mockHttpClient {
+                    calls++
+                    when (mode) {
+                        "io_fail" -> throw IOException("timed out")
+                        "429" -> respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "10"))
+                        else -> respond(fixture, HttpStatusCode.OK, json)
+                    }
+                }
+            val data =
+                HttpPlaceData(
+                    client = client,
+                    pinakesServers = { listOf("https://pinakes.example.org") },
+                    nexusServers = { emptyList() },
+                    clock = clock,
+                    decodeDispatcher = testDispatcher(),
+                )
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, clock, health = health)
+            val started = MutableStateFlow(true)
+            backgroundScope.launch {
+                retryUnavailablePinakes(
+                    layer = layer,
+                    online = MutableStateFlow(true),
+                    started = started,
+                    pinakesRetryAt = data::pinakesRetryAt,
+                    clock = clock,
+                )
+            }
+
+            // Part A: first failure schedules 2 s grace retry; leaving the screen before 2 s cancels it.
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            runCurrent()
+            assertEquals(1, calls)
+            started.value = false
+            runCurrent()
+            advanceTimeBy(120.seconds)
+            runCurrent()
+            assertEquals(1, calls, "2 s grace retry must not fire after leaving the map")
+            assertEquals(emptySet(), health.missing.value)
+
+            // Returning to the map resumes cleanly (here hitting a 429 cooldown).
+            mode = "429"
+            started.value = true
+            runCurrent()
+            assertEquals(2, calls)
+
+            // Part B: leaving during a 429 Retry-After wait cancels the post-cooldown retry while off-screen.
+            started.value = false
+            runCurrent()
+            advanceTimeBy(30.seconds)
+            runCurrent()
+            assertEquals(2, calls, "Retry-After delayed retry must not fire after leaving the map")
+
+            // Returning to the map after cooldown expired fetches immediately.
+            mode = "ok"
+            started.value = true
+            runCurrent()
+            assertEquals(3, calls)
+            assertEquals(11, layer.state.value.places.size)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun setServersWhileLayerIsHiddenDoesNotProbePinakes() =
+        runTest {
+            val data = AreaData()
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, TestClock(), health = health)
+
+            layer.onCameraIdle(oldTown, zoom = 15.0, servers = listOf("https://old.example.org"))
+            advanceUntilIdle()
+            assertEquals(1, data.asked.size)
+
+            layer.hide()
+            // External Pinakes outage (e.g. from an opened link) while Pubky places layer is switched off.
+            health.failed(ServicePart.Pinakes)
+
+            layer.setServers(listOf("https://fresh.example.org"))
+            advanceUntilIdle()
+            assertEquals(1, data.asked.size, "editing servers while Pubky places is off must not probe Pinakes")
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+
+            // Explicit user Try again while hidden still probes Pinakes and clears the outage on success.
+            health.tryAgain()
+            advanceUntilIdle()
+            assertEquals(2, data.asked.size)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun hidingLayerClearsBusyCooldownEvenWhenExternalPinakesOutageRemains() =
+        runTest {
+            val clock = schedulerClock()
+            val client =
+                mockHttpClient {
+                    respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "30"))
+                }
+            val data =
+                HttpPlaceData(
+                    client = client,
+                    pinakesServers = { listOf("https://pinakes.example.org") },
+                    nexusServers = { emptyList() },
+                    clock = clock,
+                    decodeDispatcher = testDispatcher(),
+                )
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, clock, health = health)
+
+            // Map layer hits 429 outage (still cooling down).
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            runCurrent()
+            advanceTimeBy(30.seconds)
+            runCurrent()
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+
+            // An opened link also reports Pinakes missing, and user taps Try again -> busy set.
+            health.failed(ServicePart.Pinakes)
+            health.tryAgain()
+            runCurrent()
+            assertEquals(setOf(ServicePart.Pinakes), health.busy.value)
+
+            // Switching off the Pubky places layer keeps the link outage but clears the layer's busy flag.
+            layer.hide()
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+            assertEquals(emptySet(), health.busy.value)
+
+            // Try again while hidden does not mark Pinakes busy when no layer retry loop is running.
+            health.tryAgain()
+            runCurrent()
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+            assertEquals(emptySet(), health.busy.value)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun setServersWhileOffScreenDefersRefreshUntilMapReturns() =
+        runTest {
+            val clock = schedulerClock()
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            val fixture = FileSystem.SYSTEM.read("src/commonTest/fixtures/place/pinakes-bbox-zurich.json".toPath()) { readUtf8() }
+            var servers = listOf("https://old.example.org")
+            val hits = mutableListOf<String>()
+            val client =
+                mockHttpClient { request ->
+                    hits += request.url.host
+                    if (request.url.host == "old.example.org") {
+                        respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "60"))
+                    } else {
+                        respond(fixture, HttpStatusCode.OK, json)
+                    }
+                }
+            val data =
+                HttpPlaceData(
+                    client = client,
+                    pinakesServers = { servers },
+                    nexusServers = { emptyList() },
+                    clock = clock,
+                    decodeDispatcher = testDispatcher(),
+                )
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, clock, health = health)
+
+            layer.onCameraIdle(oldTown, zoom = 15.0, servers = servers)
+            runCurrent()
+            advanceTimeBy(60.seconds)
+            runCurrent()
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+            assertEquals(listOf("old.example.org", "old.example.org"), hits)
+
+            // User leaves the map for Settings and edits the Pinakes list: no request goes out off-screen.
+            layer.setOnScreen(false)
+            servers = listOf("https://fresh.example.org")
+            layer.setServers(servers)
+            runCurrent()
+            assertEquals(listOf("old.example.org", "old.example.org"), hits)
+
+            // Returning to the map immediately asks the new server and recovers.
+            layer.setOnScreen(true)
+            runCurrent()
+            assertEquals(listOf("old.example.org", "old.example.org", "fresh.example.org"), hits)
+            assertEquals(emptySet(), health.missing.value)
+            assertEquals(11, layer.state.value.places.size)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun tryAgainDuringExternal429WhileZoomedOutStartsBackgroundRecoveryAndClearsBusyAfterCooldown() =
+        runTest {
+            val clock = schedulerClock()
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            val fixture = FileSystem.SYSTEM.read("src/commonTest/fixtures/place/pinakes-bbox-zurich.json".toPath()) { readUtf8() }
+            var calls = 0
+            var return429 = true
+            val client =
+                mockHttpClient {
+                    calls++
+                    if (return429) {
+                        respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "30"))
+                    } else {
+                        respond(fixture, HttpStatusCode.OK, json)
+                    }
+                }
+            val data =
+                HttpPlaceData(
+                    client = client,
+                    pinakesServers = { listOf("https://pinakes.example.org") },
+                    nexusServers = { emptyList() },
+                    clock = clock,
+                    decodeDispatcher = testDispatcher(),
+                )
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, clock, health = health)
+            backgroundScope.launch {
+                retryUnavailablePinakes(
+                    layer = layer,
+                    online = MutableStateFlow(true),
+                    started = MutableStateFlow(true),
+                    pinakesRetryAt = data::pinakesRetryAt,
+                    clock = clock,
+                )
+            }
+
+            // Map rests zoomed out so layer itself has not flagged pinakesMissing yet.
+            layer.onCameraIdle(oldTown, zoom = 8.0)
+            runCurrent()
+            assertEquals(0, calls)
+
+            // Another Pinakes caller (e.g. a place card) hits 429 and an opened link reports Pinakes missing.
+            assertEquals(SourceAnswer.Unreachable, data.card(listOf("https://www.openstreetmap.org/node/1")))
+            assertEquals(1, calls)
+            health.failed(ServicePart.Pinakes)
+
+            // User taps Try again during the 30 s cooldown: marked busy without calling the cooling server.
+            health.tryAgain()
+            runCurrent()
+            assertEquals(1, calls)
+            assertEquals(setOf(ServicePart.Pinakes), health.busy.value)
+            assertTrue(layer.pinakesMissing.value, "Try again hitting 429 cooldown must start background recovery")
+
+            // Once Retry-After finishes and Pinakes answers, background recovery clears missing and busy.
+            return429 = false
+            advanceTimeBy(30.seconds)
+            runCurrent()
+            assertEquals(2, calls)
+            assertEquals(emptySet(), health.missing.value)
+            assertEquals(emptySet(), health.busy.value)
+            assertFalse(layer.pinakesMissing.value)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun setServersWhileOffScreenAtLowZoomDefersProbeUntilMapReturns() =
+        runTest {
+            val clock = schedulerClock()
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            val fixture = FileSystem.SYSTEM.read("src/commonTest/fixtures/place/pinakes-bbox-zurich.json".toPath()) { readUtf8() }
+            var servers = listOf("https://old.example.org")
+            val hits = mutableListOf<String>()
+            val client =
+                mockHttpClient { request ->
+                    hits += request.url.host
+                    if (request.url.host == "old.example.org") {
+                        respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "60"))
+                    } else {
+                        respond(fixture, HttpStatusCode.OK, json)
+                    }
+                }
+            val data =
+                HttpPlaceData(
+                    client = client,
+                    pinakesServers = { servers },
+                    nexusServers = { emptyList() },
+                    clock = clock,
+                    decodeDispatcher = testDispatcher(),
+                )
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, clock, health = health)
+
+            layer.onCameraIdle(oldTown, zoom = 15.0, servers = servers)
+            runCurrent()
+            advanceTimeBy(60.seconds)
+            runCurrent()
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+            assertEquals(listOf("old.example.org", "old.example.org"), hits)
+
+            // User zooms out, goes to Settings, and switches to a working server while off-screen.
+            layer.onCameraIdle(oldTown, zoom = 8.0, servers = servers)
+            runCurrent()
+            layer.setOnScreen(false)
+            servers = listOf("https://fresh.example.org")
+            layer.setServers(servers)
+            runCurrent()
+            assertEquals(listOf("old.example.org", "old.example.org"), hits)
+
+            // Returning to the map probes the new server even at low zoom and clears the outage.
+            layer.setOnScreen(true)
+            runCurrent()
+            assertEquals(listOf("old.example.org", "old.example.org", "fresh.example.org"), hits)
+            assertEquals(emptySet(), health.missing.value)
+        }
 }
