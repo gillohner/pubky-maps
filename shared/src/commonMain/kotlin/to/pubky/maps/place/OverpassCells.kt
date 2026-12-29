@@ -167,7 +167,7 @@ internal suspend fun <T> fetchOverpassWithFallback(
     box: GeoBox,
     query: String,
     timeoutSeconds: Int,
-    onAllUnmapped: () -> T,
+    onAllUnmapped: (() -> T)? = null,
     parseOrThrowUnmapped: (String) -> T?,
 ): SourceAnswer<T> {
     CountryLanguages.ensureLoaded()
@@ -201,7 +201,7 @@ internal suspend fun <T> fetchOverpassWithFallback(
                 } ?: throw OverpassCellCutOff()
             parsed
         }
-    if (answer == SourceAnswer.Unreachable && orderedServers.isNotEmpty() && unmapped == orderedServers.size) {
+    if (onAllUnmapped != null && answer == SourceAnswer.Unreachable && orderedServers.isNotEmpty() && unmapped == orderedServers.size) {
         return SourceAnswer.Answered(onAllUnmapped(), orderedServers.last())
     }
     return answer

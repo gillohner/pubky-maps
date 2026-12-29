@@ -128,6 +128,8 @@ internal fun parseOverpassTransit(
         } catch (_: IllegalArgumentException) {
             return null
         }
+    if (!dto.remark.isNullOrBlank()) return null
+    val elements = dto.elements ?: return null
     val rawRoutes = LinkedHashMap<Long, RawTransitRoute>()
     val memberWays = HashMap<Long, MutableList<Long>>()
     val memberNodes = HashMap<Long, MutableList<Long>>()
@@ -136,7 +138,7 @@ internal fun parseOverpassTransit(
     var roads: Long? = null
     var complete = false
 
-    for (element in dto.elements) {
+    for (element in elements) {
         when (element.type) {
             END_TYPE -> {
                 complete = true
@@ -285,10 +287,11 @@ internal fun parseOverpassTransitRelation(
             return null
         }
     if (!dto.remark.isNullOrBlank()) return null
+    val elements = dto.elements ?: return null
 
     var relation: OverpassTransitElementDto? = null
     val nodesById = HashMap<Long, OverpassTransitElementDto>()
-    for (element in dto.elements) {
+    for (element in elements) {
         when (element.type) {
             "relation" -> if (element.id == relId && relation == null) relation = element
             "node" -> element.id?.takeIf { it > 0L }?.let { id -> if (id !in nodesById) nodesById[id] = element }
@@ -373,7 +376,7 @@ class OverpassTransit(
             box = nearBox,
             query = overpassTransitRelationQuery(relId),
             timeoutSeconds = QUERY_TIMEOUT_S,
-            onAllUnmapped = { TransitOverpassRouteStops(relId) },
+            onAllUnmapped = null,
         ) { text ->
             val parsed = parseOverpassTransitRelation(relId, text) ?: return@fetchOverpassWithFallback null
             if (!parsed.found) throw OverpassCellUnmapped()
@@ -676,7 +679,7 @@ private fun parseTransitStopElement(
                 amenity == "bus_station" -> {
                 val m =
                     when {
-                        amenity == "ferry_terminal" -> "ferry"
+                        amenity == "ferry_terminal" || (tags["ferry"] == "yes" && railway == null && amenity != "bus_station") -> "ferry"
                         station == "subway" || tags["subway"] == "yes" -> "subway"
                         station == "tram" || tags["tram"] == "yes" -> "tram"
                         amenity == "bus_station" -> "bus"
@@ -790,7 +793,7 @@ internal const val MAX_TRANSIT_TAG_LEN = 160
 
 @Serializable
 private data class OverpassTransitEnvelopeDto(
-    val elements: List<OverpassTransitElementDto> = emptyList(),
+    val elements: List<OverpassTransitElementDto>? = null,
     val remark: String? = null,
 )
 

@@ -478,4 +478,24 @@ class TransitVectorLayerTest {
         stopNameTextField(minLabelZoom = 15, hasFont = true)
         stopNameTextField(minLabelZoom = 15, hasFont = false)
     }
+
+    @Test
+    fun nightBusRefDetectionAndCorridorLabelSortKeyPrioritizeHigherModesAndDayBuses() {
+        assertTrue(isNightBusRef("N82"))
+        assertTrue(isNightBusRef("n1"))
+        assertTrue(isNightBusRef("N 82"))
+        assertTrue(!isNightBusRef("N"))
+        assertTrue(!isNightBusRef("North"))
+        assertTrue(!isNightBusRef("NE1"))
+        assertTrue(!isNightBusRef("52"))
+        assertTrue(!isNightBusRef(null))
+
+        val sortExpr = refLabelSortKeyExpr().toString()
+        assertTrue(sortExpr.startsWith("[\"match\",[\"get\",\"mode\"]"))
+        assertTrue(sortExpr.contains("\"train\",0"))
+        assertTrue(sortExpr.contains("\"subway\",1"))
+        assertTrue(sortExpr.contains("\"ferry\",3"))
+        assertTrue(sortExpr.contains("\"tram\",4"))
+        assertTrue(sortExpr.contains("6,5"))
+    }
 }
