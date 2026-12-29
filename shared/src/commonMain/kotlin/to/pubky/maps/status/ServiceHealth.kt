@@ -138,6 +138,14 @@ class ServiceHealth {
     }
 
     /**
+     * Stops waiting for [part]'s current retry attempt without changing [missing] or [busy], when
+     * the owner ended its retry early without reaching a server answer.
+     */
+    fun cancelRetry(part: ServicePart) {
+        asking.update { it - part }
+    }
+
+    /**
      * Sets [missing] and [busy] from [statuses]. Each caller checks after its own write, so a write
      * from a stale read (another thread reported in between) is set right by whichever thread wrote
      * last.

@@ -146,6 +146,22 @@ class MapPlacesLayer(
         if (rateLimited) health?.busy(ServicePart.Pinakes, reporter = this)
     }
 
+    private fun cancelPendingAsk(
+        clearLoading: Boolean = false,
+        stopRetry: Boolean = false,
+    ) {
+        job?.cancel()
+        job = null
+        askToken++
+        askingArea = null
+        if (clearLoading && _state.value.loading) {
+            _state.value = _state.value.copy(loading = false)
+        }
+        if (stopRetry) {
+            health?.cancelRetry(ServicePart.Pinakes)
+        }
+    }
+
     private fun startRetry(fromUser: Boolean): Boolean {
         val last = lastView
         val now = clock.now()
@@ -159,6 +175,7 @@ class MapPlacesLayer(
             }
             rateLimitedUntil = null
         }
+        pendingRefreshOnReturn = false
         if (active && last != null && last.second reaches MIN_ZOOM) {
             val area = last.first.expandedBy(0.5).snappedOutward(GRID_DEGREES)
             startAsk(area, last.second, forceFollowed = fromUser, immediateRetry = true, fromUser = fromUser)
@@ -168,16 +185,20 @@ class MapPlacesLayer(
         return true
     }
 
+    private fun needsAreaRefresh(
+        view: GeoBox,
+        zoom: Double,
+    ): Boolean =
+        _state.value.fallback != null ||
+            (job?.isActive == true && askingArea == null) ||
+            freshCacheFor(view, zoom, clock.now()) == null
+
     /** Updates whether the map is on screen, cancelling pending waits off-screen and resuming on return. */
     fun setOnScreen(onScreen: Boolean) {
         if (this.onScreen == onScreen) return
         this.onScreen = onScreen
         if (!onScreen) {
-            job?.cancel()
-            job = null
-            askToken++
-            askingArea = null
-            _state.value = _state.value.copy(loading = false)
+            cancelPendingAsk(clearLoading = true, stopRetry = true)
             return
         }
         val refreshServers = pendingRefreshOnReturn
@@ -191,7 +212,7 @@ class MapPlacesLayer(
             return
         }
         if (last.second reaches MIN_ZOOM) {
-            if (refreshServers || (!_pinakesMissing.value && freshCacheFor(last.first, last.second, clock.now()) == null)) {
+            if (refreshServers || (!_pinakesMissing.value && needsAreaRefresh(last.first, last.second))) {
                 onCameraIdle(last.first, last.second, online = true)
             }
         } else if (refreshServers && (_pinakesMissing.value || health?.missing?.value?.contains(ServicePart.Pinakes) == true)) {
@@ -210,8 +231,7 @@ class MapPlacesLayer(
         if (!active || !onScreen) return
         val last = lastView ?: return
         if (last.second reaches MIN_ZOOM) {
-            val staleOrMissing = _pinakesMissing.value || freshCacheFor(last.first, last.second, clock.now()) == null
-            if (staleOrMissing) {
+            if (_pinakesMissing.value || needsAreaRefresh(last.first, last.second)) {
                 onCameraIdle(last.first, last.second, online = true)
             }
         }
@@ -224,11 +244,8 @@ class MapPlacesLayer(
         if (previous == null || previous == servers) return
         cachedAreas.clear()
         rateLimitedUntil = null
-        askingArea = null
         pendingRefreshOnReturn = false
-        job?.cancel()
-        job = null
-        askToken++
+        cancelPendingAsk(clearLoading = true, stopRetry = true)
         if (!online || !active) return
         val last = lastView ?: return
         if (!onScreen) {
@@ -246,10 +263,7 @@ class MapPlacesLayer(
     fun hide() {
         active = false
         pendingRefreshOnReturn = false
-        job?.cancel()
-        job = null
-        askToken++
-        askingArea = null
+        cancelPendingAsk(stopRetry = true)
         rateLimitedUntil = null
         _pinakesMissing.value = false
         // Only withdraw this layer's outage so an open link's Pinakes outage remains reported.
@@ -300,10 +314,7 @@ class MapPlacesLayer(
     }
 
     private fun goOffline() {
-        job?.cancel()
-        job = null
-        askToken++
-        askingArea = null
+        cancelPendingAsk(stopRetry = true)
         rateLimitedUntil = null
         _pinakesMissing.value = false
         health?.recovered(ServicePart.Pinakes, reporter = this)
@@ -338,31 +349,54 @@ class MapPlacesLayer(
         job?.cancel()
         job =
             scope.launch {
-                if (askToken != probeToken || (reportingActive && !onScreen)) return@launch
-                if (activeRateLimit() != null) {
-                    if (askToken != probeToken || (reportingActive && !onScreen)) return@launch
-                    if (fromUser) {
-                        if (reportingActive) reportOutage(rateLimited = true) else health?.failed(ServicePart.Pinakes)
+                var settled = false
+                try {
+                    if (askToken != probeToken || !this@MapPlacesLayer.online || (!fromUser && reportingActive && !onScreen)) {
+                        return@launch
                     }
-                    return@launch
-                }
-                if (askToken != probeToken || (reportingActive && !onScreen)) return@launch
-                val answer = data.placesIn(cell, cursor = null)
-                if (askToken != probeToken || (reportingActive && !onScreen)) return@launch
-                when (answer) {
-                    is SourceAnswer.Answered -> {
-                        rateLimitedUntil = null
-                        _pinakesMissing.value = false
-                        health?.recovered(ServicePart.Pinakes, reporter = this@MapPlacesLayer)
-                        health?.recovered(ServicePart.Pinakes)
+                    if (activeRateLimit() != null) {
+                        if (askToken != probeToken || !this@MapPlacesLayer.online || (!fromUser && reportingActive && !onScreen)) {
+                            return@launch
+                        }
+                        if (fromUser) {
+                            if (reportingActive) reportOutage(rateLimited = true) else health?.failed(ServicePart.Pinakes)
+                            settled = true
+                        }
+                        return@launch
                     }
+                    if (askToken != probeToken || !this@MapPlacesLayer.online || (!fromUser && reportingActive && !onScreen)) {
+                        return@launch
+                    }
+                    val answer = data.placesIn(cell, cursor = null)
+                    if (askToken != probeToken || !this@MapPlacesLayer.online || (!fromUser && reportingActive && !onScreen)) {
+                        return@launch
+                    }
+                    when (answer) {
+                        is SourceAnswer.Answered -> {
+                            rateLimitedUntil = null
+                            _pinakesMissing.value = false
+                            health?.recovered(ServicePart.Pinakes, reporter = this@MapPlacesLayer)
+                            health?.recovered(ServicePart.Pinakes)
+                            settled = true
+                        }
 
-                    SourceAnswer.Unreachable -> {
-                        val retryAt = activeRateLimit()
-                        if (reportingActive) {
-                            reportOutage(rateLimited = retryAt != null)
-                        } else {
-                            health?.failed(ServicePart.Pinakes)
+                        SourceAnswer.Unreachable -> {
+                            val retryAt = activeRateLimit()
+                            if (reportingActive) {
+                                reportOutage(rateLimited = retryAt != null)
+                            } else {
+                                health?.failed(ServicePart.Pinakes)
+                            }
+                            settled = true
+                        }
+                    }
+                } finally {
+                    if (askToken == probeToken) {
+                        if (_state.value.loading) {
+                            _state.value = _state.value.copy(loading = false)
+                        }
+                        if (!settled) {
+                            health?.cancelRetry(ServicePart.Pinakes)
                         }
                     }
                 }
@@ -383,11 +417,8 @@ class MapPlacesLayer(
         if (serverListChanged) {
             cachedAreas.clear()
             rateLimitedUntil = null
-            askingArea = null
             pendingRefreshOnReturn = false
-            job?.cancel()
-            job = null
-            askToken++
+            cancelPendingAsk(stopRetry = true)
         }
         val wasOnline = this.online
         this.online = online
@@ -396,10 +427,7 @@ class MapPlacesLayer(
             if (wasOnline && !online) {
                 goOffline()
             } else {
-                job?.cancel()
-                job = null
-                askingArea = null
-                askToken++
+                cancelPendingAsk(stopRetry = true)
                 _state.value = _state.value.copy(hidden = true, loading = false, unreachable = false)
             }
             return
@@ -411,17 +439,14 @@ class MapPlacesLayer(
         if (!forceFollowed) {
             val cached = freshCacheFor(view, zoom, clock.now())
             if (cached != null) {
-                job?.cancel()
-                job = null
-                askToken++
-                askingArea = null
+                cancelPendingAsk(stopRetry = true)
                 _state.value = MapPlacesState(cached.places, cached.area, cached.truncated, hidden = false)
                 return
             }
         }
         if (!onScreen) {
             if (serverListChanged) pendingRefreshOnReturn = true
-            _state.value = _state.value.copy(hidden = false, loading = false)
+            _state.value = _state.value.copy(hidden = false, loading = askingArea != null && job?.isActive == true)
             return
         }
         pendingRefreshOnReturn = false
@@ -447,57 +472,101 @@ class MapPlacesLayer(
         _state.value = _state.value.copy(hidden = false, loading = true)
         job =
             scope.launch {
-                if (askToken != token || !this@MapPlacesLayer.online || !active || !onScreen) return@launch
-                val coolingUntil = activeRateLimit()
-                if (askToken != token || !this@MapPlacesLayer.online || !active || !onScreen) return@launch
-                var waitedCooling = false
-                if (coolingUntil != null) {
-                    if (immediateRetry) {
-                        if (fromUser) reportOutage(rateLimited = true)
-                        _state.value = _state.value.copy(loading = false)
+                var settled = false
+                try {
+                    if (askToken != token || !this@MapPlacesLayer.online || !active || (!fromUser && !onScreen)) {
+                        return@launch
+                    }
+                    val coolingUntil = activeRateLimit()
+                    if (askToken != token || !this@MapPlacesLayer.online || !active || (!fromUser && !onScreen)) {
+                        return@launch
+                    }
+                    var waitedCooling = false
+                    if (coolingUntil != null) {
+                        if (immediateRetry) {
+                            if (fromUser) {
+                                reportOutage(rateLimited = true)
+                                settled = true
+                            }
+                            return@launch
+                        }
+                        if (_pinakesMissing.value) {
+                            askingArea = null
+                            applyFallbackPlaces(
+                                area,
+                                token,
+                                forceFollowed,
+                                reportOutage = true,
+                                useFollowed = this@MapPlacesLayer.online,
+                            )
+                            settled = true
+                            return@launch
+                        }
+                        if (!onScreen) return@launch
+                        val waitMs = (coolingUntil - clock.now()).inWholeMilliseconds.coerceAtLeast(1L)
+                        delay(waitMs)
+                        if (askToken != token || !this@MapPlacesLayer.online || !active || !onScreen) {
+                            return@launch
+                        }
+                        waitedCooling = true
+                    }
+
+                    val firstAt = clock.now()
+                    val first = fetchPinakesArea(area)
+                    if (askToken != token || !this@MapPlacesLayer.online || !active || (!fromUser && !onScreen)) {
+                        return@launch
+                    }
+                    if (first != null) {
+                        onPinakesSuccess(area, zoom, firstAt, first)
+                        settled = true
+                        return@launch
+                    }
+
+                    val rateRetryAt = activeRateLimit()
+                    if (!immediateRetry && !waitedCooling && !_pinakesMissing.value) {
+                        if (!onScreen) return@launch
+                        val waitMs =
+                            rateRetryAt
+                                ?.let { (it - clock.now()).inWholeMilliseconds.coerceAtLeast(1L) }
+                                ?: GRACE_RETRY_MS
+                        delay(waitMs)
+                        if (askToken != token || !this@MapPlacesLayer.online || !active || !onScreen) {
+                            return@launch
+                        }
+
+                        val retryAt = clock.now()
+                        val second = fetchPinakesArea(area)
+                        if (askToken != token || !this@MapPlacesLayer.online || !active || !onScreen) {
+                            return@launch
+                        }
+                        if (second != null) {
+                            onPinakesSuccess(area, zoom, retryAt, second)
+                            settled = true
+                            return@launch
+                        }
+                        activeRateLimit()
+                    }
+
+                    askingArea = null
+                    applyFallbackPlaces(
+                        area,
+                        token,
+                        forceFollowed,
+                        reportOutage = true,
+                        useFollowed = this@MapPlacesLayer.online,
+                    )
+                    settled = true
+                } finally {
+                    if (askToken == token) {
                         askingArea = null
-                        return@launch
+                        if (_state.value.loading) {
+                            _state.value = _state.value.copy(loading = false)
+                        }
+                        if (!settled) {
+                            health?.cancelRetry(ServicePart.Pinakes)
+                        }
                     }
-                    if (_pinakesMissing.value) {
-                        askingArea = null
-                        applyFallbackPlaces(area, token, forceFollowed, reportOutage = true, useFollowed = this@MapPlacesLayer.online)
-                        return@launch
-                    }
-                    val waitMs = (coolingUntil - clock.now()).inWholeMilliseconds.coerceAtLeast(1L)
-                    delay(waitMs)
-                    if (askToken != token || !this@MapPlacesLayer.online || !active || !onScreen) return@launch
-                    waitedCooling = true
                 }
-
-                val firstAt = clock.now()
-                val first = fetchPinakesArea(area)
-                if (askToken != token || !this@MapPlacesLayer.online || !active || !onScreen) return@launch
-                if (first != null) {
-                    onPinakesSuccess(area, zoom, firstAt, first)
-                    return@launch
-                }
-
-                val rateRetryAt = activeRateLimit()
-                if (!immediateRetry && !waitedCooling && !_pinakesMissing.value) {
-                    val waitMs =
-                        rateRetryAt
-                            ?.let { (it - clock.now()).inWholeMilliseconds.coerceAtLeast(1L) }
-                            ?: GRACE_RETRY_MS
-                    delay(waitMs)
-                    if (askToken != token || !this@MapPlacesLayer.online || !active || !onScreen) return@launch
-
-                    val retryAt = clock.now()
-                    val second = fetchPinakesArea(area)
-                    if (askToken != token || !this@MapPlacesLayer.online || !active || !onScreen) return@launch
-                    if (second != null) {
-                        onPinakesSuccess(area, zoom, retryAt, second)
-                        return@launch
-                    }
-                    activeRateLimit()
-                }
-
-                askingArea = null
-                applyFallbackPlaces(area, token, forceFollowed, reportOutage = true, useFollowed = this@MapPlacesLayer.online)
             }
     }
 
@@ -650,27 +719,31 @@ internal suspend fun retryUnavailablePinakes(
     delays: List<Duration> = PINAKES_OUTAGE_RETRY_DELAYS,
 ) {
     var attempt = 0
-    combine(layer.pinakesMissing, online, started, ::Triple)
-        .distinctUntilChanged()
-        .collectLatest { (missing, isOnline, onScreen) ->
-            layer.setOnScreen(onScreen)
-            if (!missing || !isOnline || !onScreen) {
-                attempt = 0
-                return@collectLatest
+    try {
+        combine(layer.pinakesMissing, online, started, ::Triple)
+            .distinctUntilChanged()
+            .collectLatest { (missing, isOnline, onScreen) ->
+                layer.setOnScreen(onScreen)
+                if (!missing || !isOnline || !onScreen) {
+                    attempt = 0
+                    return@collectLatest
+                }
+                while (true) {
+                    val backoff = delays[attempt.coerceAtMost(delays.lastIndex)]
+                    val rateWait =
+                        pinakesRetryAt()?.let { until ->
+                            (until - clock.now()).takeIf { it > Duration.ZERO }
+                        }
+                    val wait = rateWait ?: backoff
+                    delay(wait)
+                    attempt++
+                    layer.retryInBackground()
+                    layer.awaitIdleRetry()
+                }
             }
-            while (true) {
-                val backoff = delays[attempt.coerceAtMost(delays.lastIndex)]
-                val rateWait =
-                    pinakesRetryAt()?.let { until ->
-                        (until - clock.now()).takeIf { it > Duration.ZERO }
-                    }
-                val wait = rateWait ?: backoff
-                delay(wait)
-                attempt++
-                layer.retryInBackground()
-                layer.awaitIdleRetry()
-            }
-        }
+    } finally {
+        layer.setOnScreen(false)
+    }
 }
 
 /**

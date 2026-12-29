@@ -1698,4 +1698,344 @@ class MapPlacesLayerTest {
             assertEquals(listOf("old.example.org", "old.example.org", "fresh.example.org"), hits)
             assertEquals(emptySet(), health.missing.value)
         }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun tryAgainWhileOffScreenAtZoom10AndZoom14SendsOneRequestAndClearsLoadingAndAsking() =
+        runTest {
+            val clock = schedulerClock()
+            val fixture = FileSystem.SYSTEM.read("src/commonTest/fixtures/place/pinakes-bbox-zurich.json".toPath()) { readUtf8() }
+            val zurichPage = parseMapPlaces(fixture)
+            val asked = mutableListOf<GeoBox>()
+            var pendingAnswer: kotlinx.coroutines.CompletableDeferred<SourceAnswer<MapPlacesPage>>? = null
+            val data =
+                object : PlaceData {
+                    override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                    override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> = error("not used")
+
+                    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                    override suspend fun placesIn(
+                        bbox: GeoBox,
+                        cursor: String?,
+                    ): SourceAnswer<MapPlacesPage> {
+                        asked += bbox
+                        return pendingAnswer?.await() ?: SourceAnswer.Unreachable
+                    }
+
+                    override suspend fun views(
+                        uris: List<String>,
+                        viewer: String?,
+                    ): SourceAnswer<List<ResourceView>> = error("not used")
+
+                    override suspend fun posts(
+                        resourceId: String,
+                        embeds: Boolean,
+                        skip: Int,
+                        limit: Int,
+                    ): SourceAnswer<List<PlacePost>> = error("not used")
+
+                    override suspend fun people(
+                        ids: List<String>,
+                        viewer: String?,
+                    ): SourceAnswer<List<PlacePerson>> = error("not used")
+                }
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, clock, health = health)
+            val started = MutableStateFlow(true)
+            backgroundScope.launch {
+                retryUnavailablePinakes(
+                    layer = layer,
+                    online = MutableStateFlow(true),
+                    started = started,
+                    pinakesRetryAt = data::pinakesRetryAt,
+                    clock = clock,
+                )
+            }
+
+            // Zoom 10, active layer, off-screen, Pinakes marked missing: Try again probes once and settles.
+            layer.onCameraIdle(oldTown, zoom = 10.0)
+            runCurrent()
+            started.value = false
+            runCurrent()
+            health.failed(ServicePart.Pinakes)
+
+            pendingAnswer = kotlinx.coroutines.CompletableDeferred()
+            health.tryAgain()
+            runCurrent()
+            assertEquals(1, asked.size, "off-screen Try again at zoom 10 must still probe Pinakes")
+            assertEquals(setOf(ServicePart.Pinakes), health.retrying.value)
+
+            pendingAnswer.complete(SourceAnswer.Unreachable)
+            advanceUntilIdle()
+            assertEquals(1, asked.size)
+            assertFalse(layer.state.value.loading)
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+
+            // Retry again off-screen at zoom 10 and succeed: clears missing and asking.
+            pendingAnswer = kotlinx.coroutines.CompletableDeferred()
+            health.tryAgain()
+            runCurrent()
+            assertEquals(2, asked.size)
+            pendingAnswer.complete(SourceAnswer.Answered(zurichPage, "p"))
+            advanceUntilIdle()
+            assertFalse(layer.state.value.loading)
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(emptySet(), health.missing.value)
+
+            // Zoom 14, active layer, off-screen, Pinakes marked missing: Try again sends one request and settles.
+            pendingAnswer = null
+            started.value = true
+            runCurrent()
+            layer.onCameraIdle(oldTown, zoom = 14.0)
+            runCurrent()
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            assertEquals(4, asked.size)
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+
+            started.value = false
+            runCurrent()
+            pendingAnswer = kotlinx.coroutines.CompletableDeferred()
+            health.tryAgain()
+            runCurrent()
+            assertEquals(5, asked.size, "off-screen Try again at zoom 14 must ask Pinakes immediately")
+            assertTrue(layer.state.value.loading)
+            assertEquals(setOf(ServicePart.Pinakes), health.retrying.value)
+
+            pendingAnswer.complete(SourceAnswer.Unreachable)
+            advanceUntilIdle()
+            assertEquals(5, asked.size, "user Try again must not run a 2 s grace retry")
+            assertFalse(layer.state.value.loading)
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+
+            // A follow-up off-screen Try again at zoom 14 that succeeds recovers places and clears loading/asking.
+            pendingAnswer = kotlinx.coroutines.CompletableDeferred()
+            health.tryAgain()
+            runCurrent()
+            assertEquals(6, asked.size)
+            pendingAnswer.complete(SourceAnswer.Answered(zurichPage, "p"))
+            advanceUntilIdle()
+            assertFalse(layer.state.value.loading)
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(emptySet(), health.missing.value)
+            assertEquals(11, layer.state.value.places.size)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun earlyCancelledTryAgainClearsLoadingAndAsking() =
+        runTest {
+            val clock = schedulerClock()
+            val gate = kotlinx.coroutines.CompletableDeferred<SourceAnswer<MapPlacesPage>>()
+            val data =
+                object : PlaceData {
+                    override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                    override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> = error("not used")
+
+                    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                    override suspend fun placesIn(
+                        bbox: GeoBox,
+                        cursor: String?,
+                    ): SourceAnswer<MapPlacesPage> = gate.await()
+
+                    override suspend fun views(
+                        uris: List<String>,
+                        viewer: String?,
+                    ): SourceAnswer<List<ResourceView>> = error("not used")
+
+                    override suspend fun posts(
+                        resourceId: String,
+                        embeds: Boolean,
+                        skip: Int,
+                        limit: Int,
+                    ): SourceAnswer<List<PlacePost>> = error("not used")
+
+                    override suspend fun people(
+                        ids: List<String>,
+                        viewer: String?,
+                    ): SourceAnswer<List<PlacePerson>> = error("not used")
+                }
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, clock, health = health)
+            layer.onCameraIdle(oldTown, zoom = 14.0)
+            runCurrent()
+
+            // External Pinakes outage while a request is not cooling down -> Try again starts loading and asking.
+            health.failed(ServicePart.Pinakes)
+            health.tryAgain()
+            runCurrent()
+            assertTrue(layer.state.value.loading)
+            assertEquals(setOf(ServicePart.Pinakes), health.retrying.value)
+
+            // Leaving the map mid-retry cancels the job early: neither loading nor asking stays on.
+            layer.setOnScreen(false)
+            runCurrent()
+            assertFalse(layer.state.value.loading)
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+
+            // Hiding the layer mid-retry while an external reporter remains also clears loading and asking.
+            layer.setOnScreen(true)
+            runCurrent()
+            health.tryAgain()
+            runCurrent()
+            assertTrue(layer.state.value.loading)
+            assertEquals(setOf(ServicePart.Pinakes), health.retrying.value)
+            layer.hide()
+            runCurrent()
+            assertFalse(layer.state.value.loading)
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun cancellingRetryUnavailablePinakesSetsOffScreenAndStopsPendingGraceWait() =
+        runTest {
+            val clock = schedulerClock()
+            val data = AreaData().apply { down = true }
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, clock, health = health)
+            val retryJob =
+                launch {
+                    retryUnavailablePinakes(
+                        layer = layer,
+                        online = MutableStateFlow(true),
+                        started = MutableStateFlow(true),
+                        pinakesRetryAt = data::pinakesRetryAt,
+                        clock = clock,
+                    )
+                }
+
+            layer.onCameraIdle(oldTown, zoom = 14.0)
+            runCurrent()
+            assertEquals(1, data.asked.size)
+
+            // Simulates the map leaving composition without started emitting false.
+            retryJob.cancel()
+            runCurrent()
+            advanceTimeBy(120.seconds)
+            runCurrent()
+            assertEquals(1, data.asked.size, "cancelling retryUnavailablePinakes must stop pending 2 s grace wait")
+            assertFalse(layer.state.value.loading)
+            assertEquals(emptySet(), health.retrying.value)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun offScreenCameraIdleAtZoom14DuringZoom10ProbeDoesNotLeaveLoadingStuck() =
+        runTest {
+            val clock = schedulerClock()
+            val gate = kotlinx.coroutines.CompletableDeferred<SourceAnswer<MapPlacesPage>>()
+            var calls = 0
+            val data =
+                object : PlaceData {
+                    override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                    override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> = error("not used")
+
+                    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("not used")
+
+                    override suspend fun placesIn(
+                        bbox: GeoBox,
+                        cursor: String?,
+                    ): SourceAnswer<MapPlacesPage> {
+                        calls++
+                        return gate.await()
+                    }
+
+                    override suspend fun views(
+                        uris: List<String>,
+                        viewer: String?,
+                    ): SourceAnswer<List<ResourceView>> = error("not used")
+
+                    override suspend fun posts(
+                        resourceId: String,
+                        embeds: Boolean,
+                        skip: Int,
+                        limit: Int,
+                    ): SourceAnswer<List<PlacePost>> = error("not used")
+
+                    override suspend fun people(
+                        ids: List<String>,
+                        viewer: String?,
+                    ): SourceAnswer<List<PlacePerson>> = error("not used")
+                }
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, clock, health = health)
+            layer.onCameraIdle(oldTown, zoom = 10.0)
+            runCurrent()
+            layer.setOnScreen(false)
+            health.failed(ServicePart.Pinakes)
+
+            // User taps Try again off-screen at zoom 10 -> starts probe (askingArea = null).
+            health.tryAgain()
+            runCurrent()
+            assertEquals(1, calls)
+            assertFalse(layer.state.value.loading)
+            assertEquals(setOf(ServicePart.Pinakes), health.retrying.value)
+
+            // Off-screen onCameraIdle at zoom 14 arrives mid-probe: must not flip loading=true.
+            layer.onCameraIdle(oldTown, zoom = 14.0)
+            runCurrent()
+            assertFalse(layer.state.value.loading, "in-flight zoom-10 probe must not set loading=true")
+
+            gate.complete(SourceAnswer.Unreachable)
+            advanceUntilIdle()
+            assertFalse(layer.state.value.loading)
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun returningOnlineOrToMapWithinMaxAgeRestoresCachedPinakesPlacesOverOfflineFallback() =
+        runTest {
+            val clock = schedulerClock()
+            val data = AreaData()
+            val offlineOnly = MapPlace("geo:47.37,8.54?q=Offline", "Offline", 47.37, 8.54, null, null)
+            val kept = KeptArea(GeoBox(8.5, 47.3125, 8.5625, 47.4375), listOf(offlineOnly))
+            val layer = MapPlacesLayer(data, this, clock, offline = kept, io = StandardTestDispatcher(testScheduler))
+
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            advanceUntilIdle()
+            assertEquals(1, data.asked.size)
+            assertEquals(11, layer.state.value.places.size)
+            assertNull(layer.state.value.fallback)
+
+            // Switch offline -> offline fallback replaces map places; return online within maxAge -> cached places restored cleanly.
+            layer.setOnline(false)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("geo:47.37,8.54?q=Offline"),
+                layer.state.value.places
+                    .map { it.uri },
+            )
+            assertEquals(MapPlacesFallback.OfflineAreas, layer.state.value.fallback)
+
+            layer.setOnline(true)
+            advanceUntilIdle()
+            assertEquals(1, data.asked.size, "restoring fresh area cache must not re-query Pinakes")
+            assertEquals(11, layer.state.value.places.size)
+            assertNull(layer.state.value.fallback)
+
+            // Same when toggled online off-screen and returning to the map.
+            layer.setOnline(false)
+            advanceUntilIdle()
+            assertEquals(MapPlacesFallback.OfflineAreas, layer.state.value.fallback)
+            layer.setOnScreen(false)
+            layer.setOnline(true)
+            advanceUntilIdle()
+            layer.setOnScreen(true)
+            advanceUntilIdle()
+            assertEquals(1, data.asked.size)
+            assertEquals(11, layer.state.value.places.size)
+            assertNull(layer.state.value.fallback)
+        }
 }
