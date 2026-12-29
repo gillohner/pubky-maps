@@ -137,7 +137,7 @@ look at light, dark and satellite.
 | `build` | 12 min | Unit tests, lint, screenshots, the APK builds | Anything about the real map |
 | `emulator-smoke` | ~16 min per part (3 parts) | The app starts, draws a map, and its main paths work on Android 15 | That the map looks right, speed on a phone, other Android versions |
 | `synonym-blocked` | 10 min | The app works with every Synonym host blocked | Other servers failing, except the map styles |
-| `frame-timing` | ~26 min per part (2 parts) | No main path got clearly slower | The speed of the map's own drawing |
+| `frame-timing` | ~26 min per part (2 parts; branches: map, theme, benchmark, Gradle, workflow changes; nightly on `main`) | No main path got clearly slower | The speed of the map's own drawing |
 | `region-pack` | Only when the region code or what it hangs on changed | Regions download, draw and are searched in flight mode | Every country's pack |
 | `update-probe` | 5 min | A signed update installs, a tampered one is refused | The release itself: `release.yml` checks what it published |
 

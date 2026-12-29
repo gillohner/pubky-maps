@@ -22,27 +22,37 @@ name: android
 # When the region packs' reader, its test or the MapLibre version changed, region-pack cuts a pack
 # of Liechtenstein from VersaTiles' planet file and has the emulator draw it without a network at
 # zoom 8, 12, 14, 17 and 20, read by the app and by MapLibre (scripts/ci/emulator-region-pack.sh).
-# When the app, the core, CI or the benchmark changed, frame-timing starts after changes (reading
-# main's Gradle cache, with restore-keys fallback and 5 download retries) and runs the shrunk build
-# through the app's main paths on the emulator as two parallel parts (FrameTimingBenchmark in
-# :baselineprofile, scripts/ci/frame-timing.sh --part): baselined keeps all six baselined paths
-# together on one runner so runner-speed scaling works, and reported runs the paths without a
-# baseline; each part fails when a gated path is slower than its gate or when any of its paths gave
-# no result (scripts/ci/frame_timing.py; the numbers are in the job summary).
-# When the updater or the release changed (and on every push to main), update-apks builds two signed
-# release APKs N and N+1 with a throwaway key and checks that the .aab has no updater, and
-# update-probe has the emulator update N to N+1 from inside the app and refuse tampered ones
-# (scripts/ci/update-probe.py).
+# On a branch, frame-timing runs when the map, theme files, baselineprofile/, the benchmark's
+# scripts, fixture servers or recorded answers, benchmarkRelease, Gradle files or versions, this workflow or
+# .github/actions/ changed (Kotlin in *Test/ excluded); on main it runs when a push is not reused
+# and at night. It starts after changes (reading main's Gradle cache, with restore-keys fallback and
+# 5 download retries) and runs the shrunk build through the app's main paths on the emulator as two
+# parallel parts (FrameTimingBenchmark in :baselineprofile, scripts/ci/frame-timing.sh --part): baselined
+# keeps all six baselined paths together on one runner so runner-speed scaling works, and reported
+# runs the paths without a baseline; each part fails when a gated path is slower than its gate or
+# when any of its paths gave no result (scripts/ci/frame_timing.py; the numbers are in the job summary).
+# When the updater or the release changed (and on every push to main that is not reused, and at
+# night), update-apks builds two signed release APKs N and N+1 with a throwaway key and checks that
+# the .aab has no updater, and update-probe has the emulator update N to N+1 from inside the app and
+# refuse tampered ones (scripts/ci/update-probe.py).
 # Every push to a branch of this repository runs it once (the result shows on its pull request);
 # pull requests from forks run it through the pull_request event. A branch is tested merged with
 # main as the run's changes job found it (scripts/ci/merge-main.py, named in its "merge main"
 # notice): a run of a branch that main has moved under goes red, "Re-run all jobs" after a merge to
 # main tests it against the new main ("Re-run failed jobs" keeps the first attempt's main), and a
 # branch that conflicts with main fails until it is rebased.
+# A push to main skips all jobs after changes (scripts/ci/already-tested.py) when one of the 100
+# newest green runs already tested the exact same tree as its own head with changes, build and all
+# emulator-smoke parts green and no failed job. A nightly schedule (01:30 UTC, 02:30 in Switzerland
+# in winter) runs every job unless main's tree already passed a full schedule or workflow_dispatch run.
+# changes gets actions: read alongside contents: read for this check; no other job gets new rights.
 on:
   push:
     branches: ["**"]
   pull_request:
+  schedule:
+    # 02:30 in Switzerland in winter.
+    - cron: "30 1 * * *"
   workflow_dispatch:
 concurrency:
   group: android-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
@@ -62,7 +72,7 @@ env:
 jobs:
   build:
     needs: changes
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) && needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -82,8 +92,11 @@ jobs:
       - uses: ./.github/actions/rust-android
         with:
           cache-key: android-app
-      # Only this job saves the Gradle cache; the release builds read it. A key is saved once, by the
-      # first job to finish, and this job resolves more (ktlint, lint, test libraries) than they do.
+      # Only this job saves the Gradle and cargo caches; the release builds and other jobs read them.
+      # A key is saved once, by the first job to finish, and this job resolves more (ktlint, lint,
+      # test libraries) than they do. A branch can only read its own and main's caches; when a push
+      # to main skips this job, a changed library version reaches main's cache at night when the
+      # scheduled run builds it.
       # Robolectric downloads its Android jars into ~/.m2 at test time. Both otherwise come from
       # Maven Central on every run, which answers GitHub's runners with 429
       # (scripts/ci/cache-keys-check.py). The Robolectric key hashes its version and the Android
@@ -152,6 +165,7 @@ jobs:
           python3 -I scripts/ci/synonym-blocked-check.py
           python3 -I scripts/ci/gradle-advisories-check.py
           python3 -I scripts/ci/merge-main-check.py
+          python3 -I scripts/ci/already-tested-check.py
           python3 -I scripts/ci/emulator-lib-check.py
           python3 -I scripts/ci/emulator-check.py
           python3 -I scripts/ci/fixture-passport-check.py
@@ -659,14 +673,20 @@ jobs:
 
   # Whether the updater or the release changed against main (a pull request: against its base), so
   # the probe also runs on later pushes of a branch whose earlier pushes changed the updater; whether
-  # the app changed (synonym-blocked), or the app or the benchmark (frame-timing); whether the region
-  # packs' reader, its test or a library version changed (region-pack; on main: in the pushed
-  # commit); and main's commit that the other jobs merge into a branch.
+  # the app changed (synonym-blocked), or the benchmark/map/theme/Gradle setup changed
+  # (frame-timing); whether the region packs' reader, its test or a library version changed
+  # (region-pack; on main: in the pushed commit); whether a push to main or nightly schedule can
+  # skip because its tree already passed (already-tested.py); and main's commit that the other jobs
+  # merge into a branch.
   changes:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      tested: ${{ steps.already.outputs.tested }}
       update: ${{ steps.pick.outputs.update }}
       app: ${{ steps.pick.outputs.app }}
       regions: ${{ steps.pick.outputs.regions }}
@@ -677,14 +697,27 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - id: already
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/already-tested.py
       - id: pick
         shell: bash
         env:
+          TESTED: ${{ steps.already.outputs.tested }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
         run: |
+          if [ "$TESTED" = true ]; then
+            echo "update=false" | tee -a "$GITHUB_OUTPUT"
+            echo "app=false" | tee -a "$GITHUB_OUTPUT"
+            echo "regions=false" | tee -a "$GITHUB_OUTPUT"
+            echo "frames=false" | tee -a "$GITHUB_OUTPUT"
+            echo "main=" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           paths='^(androidApp/(build\.gradle\.kts|proguard-rules\.pro)$|androidApp/src/(direct|directRelease|store|updateProbe|main)/'
           paths+='|shared/build\.gradle\.kts$|shared/src/commonMain/kotlin/to/pubky/maps/(update/|config/|settings/SettingsScreen\.kt$|App\.kt$)'
           paths+='|scripts/release/|scripts/ci/update-probe\.py$|release/|gradle/|gradle\.properties$|\.github/workflows/(android|release)\.yml$)'
@@ -695,6 +728,15 @@ jobs:
           # The app, the core or CI: what the Synonym-blocked test covers.
           app_paths='^(androidApp/|shared/|core/|Cargo\.(toml|lock)$|scripts/(ci/|build-android\.sh$|gen-kotlin-bindings\.sh$)'
           app_paths+='|gradle/|gradle\.properties$|[^/]*\.gradle\.kts$|\.github/(workflows/android\.yml$|actions/))'
+          # Map, theme, benchmark, Gradle setup and workflow paths that frame-timing measures on branches (Kotlin in *Test/ excluded).
+          frame_paths='^(shared/src/[^/]+/kotlin/to/pubky/maps/map/'
+          frame_paths+='|shared/src/[^/]+/kotlin/to/pubky/maps/ui/(Theme|Tokens|MapColors|Motion|MapSheet)(\.[^./]+)*\.kt$'
+          frame_paths+='|baselineprofile/'
+          frame_paths+='|scripts/ci/(frame[-_]timing[^/]*|anr-lib\.sh|app_log\.py|offline_fixture_server\.py|search_fixture_server\.py|place_fixture_server\.py)$'
+          frame_paths+='|shared/src/commonTest/fixtures/(search|place|panoramax|transport|overpass)/'
+          frame_paths+='|androidApp/src/benchmarkRelease/'
+          frame_paths+='|gradle/|gradle\.properties$|([^/]+/)*[^/]+\.gradle\.kts$|androidApp/proguard-rules\.pro$'
+          frame_paths+='|\.github/workflows/android\.yml$|\.github/actions/)'
           # The region packs' reader and its probe, their emulator test, and the libraries' versions
           # (MapLibre's own PMTiles reader comes with maplibre-compose).
           region_paths='^(shared/src/[A-Za-z]+/kotlin/to/pubky/maps/offline/(regions/|LocalMapFiles\.kt$|OfflineMapResources\.kt$|AndroidOfflineMaps\.kt$|AndroidOfflinePlaces\.kt$|WordSearch\.kt$|OfflinePlaceIndex\.kt$|OfflinePlaces\.kt$)'
@@ -703,7 +745,7 @@ jobs:
           region_paths+='|shared/src/commonMain/kotlin/to/pubky/maps/(map/(MapRoute|MapScreen|MapRegions)\.kt|search/(SearchController|SearchViews|SearchRanking)\.kt|net/)|androidApp/src/main/assets/regions/'
           region_paths+='|androidApp/src/[A-Za-z]+/kotlin/to/pubky/maps/android/RegionsTestKey\.kt$'
           region_paths+='|gradle/libs\.versions\.toml$|\.github/workflows/android\.yml$)'
-          if [ "$EVENT" = workflow_dispatch ] || [ "$REF" = refs/heads/main ] || [ -z "$base" ]; then
+          if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ] || [ "$REF" = refs/heads/main ] || [ -z "$base" ]; then
             update=true
             app=true
             frames=true
@@ -711,12 +753,12 @@ jobs:
             files=$(git diff --name-only "$base" "$GITHUB_SHA")
             if grep -Eq "$paths" <<< "$files"; then update=true; else update=false; fi
             if grep -Eq "$app_paths" <<< "$files"; then app=true; else app=false; fi
-            # Frame timing: what the Synonym-blocked test covers, and the benchmark itself.
-            if [ "$app" = true ] || grep -Eq '^baselineprofile/' <<< "$files"; then frames=true; else frames=false; fi
+            frame_files=$(grep -Ev '^[^/]+/src/([^/]*Test|test[^/]*)/kotlin/' <<< "$files" || true)
+            if grep -Eq "$frame_paths" <<< "$frame_files"; then frames=true; else frames=false; fi
           fi
           # The region-pack test downloads from servers of others, so main runs it for a push that
           # changed its paths (from the commit main was at before the push), not for every push.
-          if [ "$EVENT" = workflow_dispatch ]; then
+          if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ]; then
             regions=true
           else
             region_base=$base

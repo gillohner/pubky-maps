@@ -496,9 +496,14 @@ and fails on one that blames our code.
 ## Frame timing in CI
 
 The `frame-timing` job of `.github/workflows/android.yml` measures how long the app's frames take
-on its main paths, and fails when a path got slower than its gate. It starts after `changes` (when
-the app, the core, CI or `baselineprofile/` changed) without waiting for `build`, restoring
-`main`'s Gradle cache (which holds `downloadDependencies`), and runs as two parallel parts:
+on its main paths, and fails when a path got slower than its gate. On a branch it runs when the map
+(`shared/src/*/kotlin/to/pubky/maps/map/`), the theme (`Theme`, `Tokens`, `MapColors`, `Motion`,
+`MapSheet` in `shared/src/*/kotlin/to/pubky/maps/ui/`), `baselineprofile/`, the benchmark's scripts
+and fixture servers, `androidApp/src/benchmarkRelease/`, Gradle files and versions, `android.yml`, or
+`.github/actions/` changed (excluding `*Test/` source sets); on `main` it runs on unskipped pushes,
+nightly runs (when not skipped), and manual runs. It starts after `changes` without waiting for
+`build`, restoring `main`'s Gradle cache (which holds `downloadDependencies`), and runs as two parallel
+parts:
 `baselined` (all six baselined paths together on one runner so runner-speed scaling has the other
 baselined paths) and `reported` (the paths without a baseline). Running
 `bash scripts/ci/frame-timing.sh <out dir>` locally runs every path.
@@ -644,7 +649,7 @@ not in `baselined`.
 
 | Workflow | Runs | Checks |
 | --- | --- | --- |
-| `android.yml` | Every branch push and pull requests from forks | Build, `check`, screenshots, emulator tests, frame timing |
+| `android.yml` | Every branch push, pull requests from forks, `main` pushes (unless already tested on a branch), nightly at 01:30 UTC on `main` (unless it already passed a full run), and manual runs | Build, `check`, screenshots, emulator tests, frame timing |
 | `core.yml` | Changes to `core/`, `Cargo.*`, the core scripts or the workflow | `cargo fmt`, `clippy`, `cargo test` |
 | `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories, and one Pubky SDK in the app |
 | `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
@@ -657,9 +662,16 @@ conflicts with main fails. A run says nothing about a main that moved on after i
 only on a run that tested main's current head. Use "Re-run all jobs" otherwise; "Re-run failed
 jobs" keeps the old main.
 
-The `changes` job also picks which jobs a change needs: the Synonym-blocked test runs when the app,
-the core or CI changed, frame timing then or when `baselineprofile/` changed, and the update probe
-when the updater or the release changed.
+The `changes` job also checks (`scripts/ci/already-tested.py`) whether a push to `main` can skip all
+downstream jobs because one of the latest 100 green runs already tested the exact same tree as its
+own head (`changes`, `build`, and every `emulator-smoke` part green, no failed job), or whether a
+nightly run (`schedule`, `30 1 * * *`) can skip because `main`'s tree already passed a full
+`schedule` or `workflow_dispatch` run (every job and matrix part green). When a run is
+not skipped, a nightly or manual run runs all jobs, and on a branch `changes` picks which jobs a
+change needs: the Synonym-blocked test runs when the app, the core or CI changed, `frame-timing`
+when the map, theme, benchmark, its recorded answers, Gradle setup, `android.yml` or `.github/actions/` changed (excluding
+Kotlin in `*Test/`), `region-pack` when the region-pack reader, test or MapLibre version changed, and the
+update probe when the updater or the release changed.
 
 Every workflow and composite action pins external actions to 40-character commit SHAs, enforced by
 `scripts/ci/action-pins-check.py` in the build job. Markdown links, `#anchors`, and duplicate
