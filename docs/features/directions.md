@@ -160,6 +160,25 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     in France** (`>= 3.0 m` or `> 3.5 t`, on French tolled stretches, Décret art. 25.2); Germany and
     Belgium for **Van** `> 3.5 t` **Over 3.5 t van: German/Belgian truck toll may apply** (at least
     `0.5 km` on any road; private motorhomes and cars are exempt).
+  - **Low emission zones and urban tolls:** the app checks the route's interior crossing locally on the phone
+    against a bundled boundary file (`routing/lez.tsv.gz`, built from Germany's Umweltbundesamt,
+    France's `transport.data.gouv.fr` ZFE dataset including `vp`/`vul`/`pl` thresholds and future phases,
+    the Netherlands' NDW `emissiezones.xml.gz` with transitional exemption end dates, and
+    OpenStreetMap) using your vehicle's fuel, **Emission class**, **Stickers**, kind, weight and
+    each zone's local clock (`PlaceTimeZones`) across the drive up to reaching or leaving the zone. A
+    route proven blocked under current rules, dates and active hours (`24/7` or a schedule active
+    across the drive) shows a red error line (`Munich: diesel below Euro 5 not allowed`); a missing
+    sticker, urban toll (`charge applies`, without stale OpenStreetMap prices; small toll plazas and
+    car parks are omitted), Stuttgart inner-zone Euro 5 diesel note, or zone consistently outside
+    active hours for the drive shows a muted note (`Berlin: green sticker needed`,
+    `Milan Area B: outside active hours (...)`); permit-based zones (`Brussels: pass needed, check`),
+    zones without stated active hours (`Grand Paris: check hours`), zones without structured rules,
+    hours/validity boundaries crossed during the drive, public or school holidays (`PH`/`SH`) that
+    could change the answer, or missing weight/emission class show a neutral `Check` line instead of
+    a ban. Tapping any zone line shows whether the route crosses or ends inside the zone, the rule,
+    active hours, official link, source, check date and a road-sign disclaimer. Changing only fuel,
+    emission class or stickers re-evaluates the route locally without asking the routing server
+    again. The app never says a route is allowed or clear of zones.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps

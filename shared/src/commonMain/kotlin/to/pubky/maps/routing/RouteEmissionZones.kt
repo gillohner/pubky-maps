@@ -1,0 +1,1317 @@
+package to.pubky.maps.routing
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.config.VehicleKind
+import to.pubky.maps.config.VehicleProfile
+import to.pubky.maps.config.VehicleSticker
+import to.pubky.maps.config.readBundledAssetText
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.BoundaryPolygon
+import to.pubky.maps.place.BoundaryRing
+import to.pubky.maps.place.OpeningSchedule
+import to.pubky.maps.place.OpeningStatus
+import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.place.parseBoundaryBounds
+import to.pubky.maps.place.parseBoundaryRing
+import to.pubky.maps.place.placeTimeZone
+import to.pubky.maps.search.distanceMeters
+import kotlin.concurrent.Volatile
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
+
+/** Transitional Euro-class exemption window on an emission zone (e.g. Dutch NDW `vac_end`). */
+data class EuroExemption(
+    val minEuro: Int,
+    val validFrom: String = "",
+    val validTo: String = "",
+)
+
+/** One bundled low emission zone or urban congestion/toll boundary with official or OSM rules. */
+class EmissionZone internal constructor(
+    val id: String,
+    val country: String,
+    val name: String,
+    val isToll: Boolean,
+    val unknownRule: Boolean,
+    val vanOnly: Boolean,
+    val zeroEmissionOnly: Boolean,
+    val chargeNonCompliantOnly: Boolean,
+    val permitNonCompliantOnly: Boolean,
+    val dieselMinEuro: Int?,
+    val petrolMinEuro: Int?,
+    val otherMinEuro: Int?,
+    val sticker: String,
+    val weightMinTonnes: Double?,
+    val charge: String,
+    val hours: String,
+    val validFrom: String,
+    val validTo: String,
+    val source: String,
+    val checkedDate: String,
+    val url: String,
+    val ruleNote: String,
+    val exemptions: List<EuroExemption>,
+    internal val polygons: List<BoundaryPolygon>,
+) {
+    constructor(
+        id: String,
+        country: String,
+        name: String,
+        isToll: Boolean = false,
+        unknownRule: Boolean = false,
+        vanOnly: Boolean = false,
+        zeroEmissionOnly: Boolean = false,
+        chargeNonCompliantOnly: Boolean = false,
+        permitNonCompliantOnly: Boolean = false,
+        dieselMinEuro: Int? = null,
+        petrolMinEuro: Int? = null,
+        otherMinEuro: Int? = null,
+        sticker: String = "",
+        weightMinTonnes: Double? = null,
+        charge: String = "",
+        hours: String = "",
+        validFrom: String = "",
+        validTo: String = "",
+        source: String = "",
+        checkedDate: String = "",
+        url: String = "",
+        ruleNote: String = "",
+        exemptions: List<EuroExemption> = emptyList(),
+    ) : this(
+        id = id,
+        country = country,
+        name = name,
+        isToll = isToll,
+        unknownRule = unknownRule,
+        vanOnly = vanOnly,
+        zeroEmissionOnly = zeroEmissionOnly,
+        chargeNonCompliantOnly = chargeNonCompliantOnly,
+        permitNonCompliantOnly = permitNonCompliantOnly,
+        dieselMinEuro = dieselMinEuro,
+        petrolMinEuro = petrolMinEuro,
+        otherMinEuro = otherMinEuro,
+        sticker = sticker,
+        weightMinTonnes = weightMinTonnes,
+        charge = charge,
+        hours = hours,
+        validFrom = validFrom,
+        validTo = validTo,
+        source = source,
+        checkedDate = checkedDate,
+        url = url,
+        ruleNote = ruleNote,
+        exemptions = exemptions,
+        polygons = emptyList(),
+    )
+
+    /** Approximate centre of the zone's first polygon for local timezone / hours checks. */
+    val center: GeoPoint?
+        get() =
+            polygons.firstOrNull()?.let { p ->
+                GeoPoint((p.south + p.north) * 0.5, (p.west + p.east) * 0.5)
+            }
+}
+
+/** Severity of a route emission zone notice on the Car route sheet. */
+enum class EmissionZoneSeverity {
+    /** Vehicle is banned from entering under current rules/hours (shown in error colour). */
+    Blocked,
+
+    /** Sticker, toll, out-of-hours, or inner-zone advisory (shown in muted note colour). */
+    Note,
+
+    /** Zone lacks structured rules in data or vehicle emission class is unknown (never shown as allowed). */
+    Check,
+}
+
+/** How the planned route interacts spatially with the zone boundary. */
+enum class ZoneCrossing {
+    Crosses,
+    EndsInZone,
+    StartsInZone,
+}
+
+/** Detail record for one matched [EmissionZone], displayed when the user taps a route warning line. */
+data class RouteEmissionZoneDetail(
+    val zone: EmissionZone,
+    val shortName: String,
+    val crossing: ZoneCrossing,
+    val severity: EmissionZoneSeverity,
+    val ruleText: String,
+    val hoursText: String?,
+    val outOfHours: Boolean,
+    val needsEmissionClassAction: Boolean,
+)
+
+/** One clickable line displayed on the Car route summary for matched low emission or urban-toll zones. */
+data class RouteEmissionZoneWarning(
+    val severity: EmissionZoneSeverity,
+    val line: String,
+    val details: List<RouteEmissionZoneDetail>,
+    val needsEmissionClassAction: Boolean,
+)
+
+/**
+ * Loads and caches the bundled offline low emission zone boundaries (`routing/lez.tsv.gz`) off the
+ * main thread, matching [PlaceTimeZones]'s loading pattern.
+ */
+object EmissionZoneStore {
+    private const val ASSET_PATH = "routing/lez.tsv.gz"
+
+    private val loadMutex = Mutex()
+
+    @Volatile
+    private var loaded: List<EmissionZone>? = null
+
+    /** Returns already-loaded zones without blocking, or empty list while loading. */
+    fun currentZones(): List<EmissionZone> = loaded.orEmpty()
+
+    suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) {
+        if (loaded != null) return
+        loadMutex.withLock {
+            if (loaded != null) return
+            val parsed = withContext(io) { readBundledAssetText(ASSET_PATH)?.let(::parse) }
+            if (parsed != null) {
+                loaded = parsed
+            }
+        }
+    }
+
+    /** Parses the TSV format written by `scripts/lez/build-lez.py`. */
+    internal fun parse(text: String): List<EmissionZone> {
+        val result = ArrayList<EmissionZone>(240)
+        var meta: List<String>? = null
+        var curOuter: BoundaryRing? = null
+        var curBounds: FloatArray? = null
+        var curHoles = ArrayList<BoundaryRing>()
+        var curPolygons = ArrayList<BoundaryPolygon>()
+
+        fun flushPolygon() {
+            val outer = curOuter
+            val b = curBounds
+            val holes = curHoles
+            curOuter = null
+            curBounds = null
+            curHoles = ArrayList()
+            if (outer != null && b != null) {
+                curPolygons += BoundaryPolygon(b[0], b[1], b[2], b[3], outer, holes)
+            }
+        }
+
+        fun flushZone() {
+            flushPolygon()
+            val m = meta
+            val polys = curPolygons
+            meta = null
+            curPolygons = ArrayList()
+            if (m == null || polys.isEmpty() || m.size < 18) return
+            val flags =
+                m[5]
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+            result +=
+                EmissionZone(
+                    id = m[1],
+                    country = m[2],
+                    name = m[3],
+                    isToll = m[4] == "toll",
+                    unknownRule = "unknown" in flags,
+                    vanOnly = "van_only" in flags,
+                    zeroEmissionOnly = "zero_emission" in flags,
+                    chargeNonCompliantOnly = "charge_non_compliant" in flags,
+                    permitNonCompliantOnly = "permit_non_compliant" in flags,
+                    dieselMinEuro = m[6].toIntOrNull(),
+                    petrolMinEuro = m[7].toIntOrNull(),
+                    otherMinEuro = m[8].toIntOrNull(),
+                    sticker = m[9],
+                    weightMinTonnes = m[10].toDoubleOrNull(),
+                    charge = m[11],
+                    hours = m[12],
+                    validFrom = m[13],
+                    validTo = m[14],
+                    source = m[15],
+                    checkedDate = m[16],
+                    url = m[17],
+                    ruleNote = m.getOrElse(18) { "" },
+                    exemptions = parseEuroExemptions(m.getOrElse(19) { "" }),
+                    polygons = polys,
+                )
+        }
+
+        for (line in text.lineSequence()) {
+            if (line.isEmpty() || line.startsWith("#")) continue
+            when {
+                line.startsWith("Z\t") -> {
+                    flushZone()
+                    meta = line.split('\t')
+                }
+
+                line.startsWith("P\t") -> {
+                    flushPolygon()
+                    val secondTab = line.indexOf('\t', 2)
+                    if (secondTab > 2) {
+                        val b = parseBoundaryBounds(line.substring(2, secondTab))
+                        val ring = parseBoundaryRing(line.substring(secondTab + 1))
+                        if (b != null && ring != null) {
+                            curBounds = b
+                            curOuter = ring
+                        }
+                    }
+                }
+
+                line.startsWith("H\t") -> {
+                    parseBoundaryRing(line.substring(2))?.let { curHoles += it }
+                }
+            }
+        }
+        flushZone()
+        return result
+    }
+}
+
+/**
+ * Checks [route] locally against [zones] for [vehicle] using [nowAtPoint] and the route's estimated
+ * travel time at each zone for active hours and date windows. Returns warnings ordered by severity
+ * (blocked first when proven for the vehicle and drive window, otherwise Check or Note) without
+ * any network request.
+ */
+fun evaluateRouteEmissionZones(
+    route: Route,
+    vehicle: VehicleProfile,
+    zones: List<EmissionZone>,
+    nowAtPoint: (GeoPoint) -> LocalDateTime = { pt ->
+        PlaceClock(Clock.System.now(), TimeZone.currentSystemDefault()).at(pt)
+    },
+): List<RouteEmissionZoneWarning> {
+    if (zones.isEmpty() || route.points.size < 2) return emptyList()
+    val pts = route.points
+    var minLon = Double.POSITIVE_INFINITY
+    var maxLon = Double.NEGATIVE_INFINITY
+    var minLat = Double.POSITIVE_INFINITY
+    var maxLat = Double.NEGATIVE_INFINITY
+    for (p in pts) {
+        if (p.lon < minLon) minLon = p.lon
+        if (p.lon > maxLon) maxLon = p.lon
+        if (p.lat < minLat) minLat = p.lat
+        if (p.lat > maxLat) maxLat = p.lat
+    }
+
+    val timeAtPoint = timeAtRoutePoints(route)
+    val hits = ArrayList<ZoneHit>()
+    for (zone in zones) {
+        if (!appliesToVehicleKindAndWeight(zone, vehicle)) continue
+        if (!zoneOverlapsBox(zone, minLon, minLat, maxLon, maxLat)) continue
+        val crossingInfo = routeCrossingInfo(pts, timeAtPoint, zone) ?: continue
+        val center = zone.center ?: pts.last()
+        val nowLocal = nowAtPoint(center)
+        val tz = placeTimeZone(center) ?: TimeZone.currentSystemDefault()
+        val nowInstant = nowLocal.toInstant(tz)
+        val endLocal = (nowInstant + crossingInfo.endSeconds.seconds).toLocalDateTime(tz)
+        val startIso = nowLocal.date.toString()
+        val endIso = endLocal.date.toString()
+        if (zone.validTo.isNotEmpty() && startIso > zone.validTo) continue
+        if (zone.validFrom.isNotEmpty() && endIso < zone.validFrom) continue
+        val dateValidityChanges =
+            (zone.validFrom.isNotEmpty() && startIso < zone.validFrom && endIso >= zone.validFrom) ||
+                (zone.validTo.isNotEmpty() && startIso <= zone.validTo && endIso > zone.validTo)
+        hits +=
+            ZoneHit(
+                zone = zone,
+                crossing = crossingInfo.crossing,
+                nowLocal = nowLocal,
+                endLocal = endLocal,
+                dateValidityChanges = dateValidityChanges,
+            )
+    }
+    if (hits.isEmpty()) return emptyList()
+
+    val warnings = ArrayList<RouteEmissionZoneWarning>()
+    val pendingUnknownClassDetails = ArrayList<RouteEmissionZoneDetail>()
+
+    for (hit in hits) {
+        val zone = hit.zone
+        val crossing = hit.crossing
+        val shortName = shortZoneDisplayName(zone)
+        val hoursEval = evaluateZoneHours(zone.hours, hit.nowLocal, hit.endLocal)
+        val outOfHours = hoursEval == HoursEvaluation.OutOfHours
+
+        if (zone.isToll) {
+            warnings += evaluateTollZone(zone, shortName, crossing, hoursEval, hit.dateValidityChanges)
+            continue
+        }
+        if (zone.unknownRule) {
+            val detail =
+                RouteEmissionZoneDetail(
+                    zone = zone,
+                    shortName = shortName,
+                    crossing = crossing,
+                    severity = EmissionZoneSeverity.Check,
+                    ruleText = "No detailed rules in data — check local regulations before entering.",
+                    hoursText = zone.hours.takeIf { it.isNotEmpty() },
+                    outOfHours = outOfHours,
+                    needsEmissionClassAction = false,
+                )
+            val line =
+                if (outOfHours && zone.hours.isNotEmpty()) {
+                    "$shortName: outside active hours (${zone.hours})"
+                } else {
+                    "Check the rules for $shortName"
+                }
+            warnings += RouteEmissionZoneWarning(EmissionZoneSeverity.Check, line, listOf(detail), false)
+            continue
+        }
+
+        val critReq =
+            if (zone.sticker.startsWith("crit_air:")) {
+                resolveCritAirRequirement(zone.sticker, vehicle)
+            } else {
+                null
+            }
+        if (critReq is CritAirRequirement.NotApplicable &&
+            zone.dieselMinEuro == null &&
+            zone.petrolMinEuro == null &&
+            zone.otherMinEuro == null &&
+            !zone.zeroEmissionOnly
+        ) {
+            continue
+        }
+        if (critReq is CritAirRequirement.NeedsWeightCheck) {
+            val bestHeld = vehicle.bestCritAirLevel()
+            val satisfiesAll = bestHeld != null && critReq.maxStrictestLevel != null && bestHeld <= critReq.maxStrictestLevel
+            if (!satisfiesAll) {
+                warnings +=
+                    buildWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        severity = EmissionZoneSeverity.Check,
+                        line = "Check the rules for $shortName — set weight in My vehicle",
+                        ruleText = zone.ruleNote.ifEmpty { "Set your vehicle weight in My vehicle to check this zone." },
+                        outOfHours = outOfHours,
+                        needsEmissionClassAction = true,
+                    )
+            }
+            continue
+        }
+
+        val stickerOnlyZone =
+            zone.dieselMinEuro == null &&
+                zone.petrolMinEuro == null &&
+                zone.otherMinEuro == null &&
+                !zone.zeroEmissionOnly &&
+                zone.sticker.isNotEmpty()
+        val hasRelevantSticker =
+            (zone.sticker == "de_green" && VehicleSticker.GermanGreen in vehicle.stickers) ||
+                (zone.sticker.startsWith("crit_air:") && vehicle.bestCritAirLevel() != null)
+        if (vehicle.emissionClass == null && !vehicle.isElectricOrHydrogen() && !(stickerOnlyZone && hasRelevantSticker)) {
+            val ruleDesc = zone.ruleNote.ifEmpty { "Emission rules apply." }
+            pendingUnknownClassDetails +=
+                RouteEmissionZoneDetail(
+                    zone = zone,
+                    shortName = shortName,
+                    crossing = crossing,
+                    severity = EmissionZoneSeverity.Check,
+                    ruleText = ruleDesc,
+                    hoursText = zone.hours.takeIf { it.isNotEmpty() },
+                    outOfHours = outOfHours,
+                    needsEmissionClassAction = true,
+                )
+            continue
+        }
+
+        warnings +=
+            evaluateCompliantOrWarning(
+                zone = zone,
+                shortName = shortName,
+                crossing = crossing,
+                vehicle = vehicle,
+                nowDateIso = hit.nowLocal.date.toString(),
+                endDateIso = hit.endLocal.date.toString(),
+                hoursEval = hoursEval,
+                dateValidityChanges = hit.dateValidityChanges,
+                critReq = (critReq as? CritAirRequirement.Required)?.level,
+            )
+    }
+
+    if (pendingUnknownClassDetails.isNotEmpty()) {
+        val endsZone = pendingUnknownClassDetails.firstOrNull { it.crossing == ZoneCrossing.EndsInZone }
+        val line =
+            when {
+                pendingUnknownClassDetails.size == 1 && endsZone != null -> {
+                    "Ends in ${endsZone.shortName} — set emission class to check"
+                }
+
+                pendingUnknownClassDetails.size == 1 -> {
+                    "Crosses ${pendingUnknownClassDetails.first().shortName} — set emission class to check"
+                }
+
+                endsZone != null -> {
+                    "Ends in ${endsZone.shortName} — set emission class to check (${pendingUnknownClassDetails.size} zones)"
+                }
+
+                else -> {
+                    "Crosses ${pendingUnknownClassDetails.size} emission zones — set emission class to check"
+                }
+            }
+        warnings +=
+            RouteEmissionZoneWarning(
+                severity = EmissionZoneSeverity.Check,
+                line = line,
+                details = pendingUnknownClassDetails,
+                needsEmissionClassAction = true,
+            )
+    }
+
+    return warnings.sortedWith(
+        compareBy<RouteEmissionZoneWarning> { it.severity.ordinal }
+            .thenBy { it.details.firstOrNull()?.crossing != ZoneCrossing.EndsInZone }
+            .thenBy { it.line },
+    )
+}
+
+private enum class HoursEvaluation {
+    Active,
+    OutOfHours,
+    Check,
+}
+
+private data class ZoneCrossingInfo(
+    val crossing: ZoneCrossing,
+    val endSeconds: Double,
+)
+
+private data class ZoneHit(
+    val zone: EmissionZone,
+    val crossing: ZoneCrossing,
+    val nowLocal: LocalDateTime,
+    val endLocal: LocalDateTime,
+    val dateValidityChanges: Boolean,
+)
+
+private fun parseEuroExemptions(encoded: String): List<EuroExemption> {
+    if (encoded.isEmpty()) return emptyList()
+    return encoded.split(',').mapNotNull { part ->
+        val fields = part.split(':')
+        val minEuro = fields.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
+        EuroExemption(
+            minEuro = minEuro,
+            validFrom = fields.getOrNull(1).orEmpty(),
+            validTo = fields.getOrNull(2).orEmpty(),
+        )
+    }
+}
+
+private fun appliesToVehicleKindAndWeight(
+    zone: EmissionZone,
+    vehicle: VehicleProfile,
+): Boolean {
+    val minWeight = zone.weightMinTonnes
+    if (minWeight != null && (vehicle.weightTonnes ?: 0.0) <= minWeight) return false
+    if (zone.vanOnly && vehicle.kind != VehicleKind.Van) return false
+    return true
+}
+
+private fun zoneOverlapsBox(
+    zone: EmissionZone,
+    minLon: Double,
+    minLat: Double,
+    maxLon: Double,
+    maxLat: Double,
+): Boolean =
+    zone.polygons.any { poly ->
+        maxLon >= poly.west && minLon <= poly.east && maxLat >= poly.south && minLat <= poly.north
+    }
+
+private fun timeAtRoutePoints(route: Route): DoubleArray {
+    val pts = route.points
+    val n = pts.size
+    val times = DoubleArray(n)
+    if (n < 2 || route.seconds <= 0.0) return times
+
+    val cumDist = DoubleArray(n)
+    for (i in 1 until n) {
+        cumDist[i] = cumDist[i - 1] + distanceMeters(pts[i - 1], pts[i])
+    }
+
+    val steps = route.steps
+    if (steps.isNotEmpty()) {
+        val totalStepSeconds = steps.sumOf { it.seconds.coerceAtLeast(0.0) }
+        if (totalStepSeconds > 0.0) {
+            val scale = route.seconds / totalStepSeconds
+            var elapsed = 0.0
+            for (k in steps.indices) {
+                val startIdx = steps[k].shapeIndex.coerceIn(0, n - 1)
+                val endIdx =
+                    if (k + 1 < steps.size) {
+                        steps[k + 1].shapeIndex.coerceIn(startIdx, n - 1)
+                    } else {
+                        n - 1
+                    }
+                val stepSec = steps[k].seconds.coerceAtLeast(0.0) * scale
+                if (endIdx > startIdx) {
+                    val segSpanDist = cumDist[endIdx] - cumDist[startIdx]
+                    for (i in startIdx..endIdx) {
+                        val frac =
+                            if (segSpanDist > 0.0) {
+                                (cumDist[i] - cumDist[startIdx]) / segSpanDist
+                            } else {
+                                (i - startIdx).toDouble() / (endIdx - startIdx).toDouble()
+                            }
+                        times[i] = elapsed + stepSec * frac
+                    }
+                }
+                elapsed += stepSec
+            }
+            for (i in 1 until n) {
+                if (times[i] < times[i - 1]) times[i] = times[i - 1]
+            }
+            times[n - 1] = route.seconds
+            return times
+        }
+    }
+
+    val totalDist = cumDist.last()
+    for (i in 1 until n) {
+        times[i] =
+            if (totalDist > 0.0) {
+                route.seconds * (cumDist[i] / totalDist)
+            } else {
+                route.seconds * (i.toDouble() / (n - 1).toDouble())
+            }
+    }
+    return times
+}
+
+private fun routeCrossingInfo(
+    pts: List<GeoPoint>,
+    timeAtPoint: DoubleArray,
+    zone: EmissionZone,
+): ZoneCrossingInfo? {
+    val end = pts.last()
+    val endsIn = zone.polygons.any { it.strictlyContains(end.lon, end.lat) }
+    val start = pts.first()
+    val startsIn = zone.polygons.any { it.strictlyContains(start.lon, start.lat) }
+
+    var maxSec = Double.NEGATIVE_INFINITY
+    var hasCrossing = false
+    for (i in 0 until pts.size - 1) {
+        val a = pts[i]
+        val b = pts[i + 1]
+        val segDur = timeAtPoint[i + 1] - timeAtPoint[i]
+        for (poly in zone.polygons) {
+            val overlap = poly.segmentOverlapRange(a.lon, a.lat, b.lon, b.lat) ?: continue
+            hasCrossing = true
+            val exitSec = timeAtPoint[i] + overlap.second * segDur
+            if (exitSec > maxSec) maxSec = exitSec
+        }
+    }
+
+    return when {
+        endsIn -> {
+            ZoneCrossingInfo(
+                crossing = ZoneCrossing.EndsInZone,
+                endSeconds = timeAtPoint.last(),
+            )
+        }
+
+        startsIn -> {
+            ZoneCrossingInfo(
+                crossing = ZoneCrossing.StartsInZone,
+                endSeconds = if (hasCrossing) maxSec else 0.0,
+            )
+        }
+
+        hasCrossing -> {
+            ZoneCrossingInfo(
+                crossing = ZoneCrossing.Crosses,
+                endSeconds = maxSec,
+            )
+        }
+
+        else -> {
+            null
+        }
+    }
+}
+
+private fun evaluateHoursInterval(
+    schedule: OpeningSchedule,
+    now: LocalDateTime,
+    arrival: LocalDateTime,
+    assumeHoliday: Boolean,
+): HoursEvaluation {
+    val nowStatus = schedule.status(now, assumeHoliday)
+    val arrStatus = schedule.status(arrival, assumeHoliday)
+    if (nowStatus is OpeningStatus.Unknown || arrStatus is OpeningStatus.Unknown) return HoursEvaluation.Check
+    val nowOpen = nowStatus is OpeningStatus.Open
+    val arrOpen = arrStatus is OpeningStatus.Open
+    if (nowOpen != arrOpen) return HoursEvaluation.Check
+    if (nowStatus is OpeningStatus.Open && nowStatus.closesAt != null && nowStatus.closesAt <= arrival) {
+        return HoursEvaluation.Check
+    }
+    if (nowStatus is OpeningStatus.Closed && nowStatus.opensAt != null && nowStatus.opensAt <= arrival) {
+        return HoursEvaluation.Check
+    }
+    return if (nowOpen) HoursEvaluation.Active else HoursEvaluation.OutOfHours
+}
+
+private fun evaluateZoneHours(
+    hours: String,
+    now: LocalDateTime,
+    arrival: LocalDateTime,
+): HoursEvaluation {
+    val trimmed = hours.trim()
+    if (trimmed.isEmpty()) return HoursEvaluation.Check
+    if (trimmed == "24/7") return HoursEvaluation.Active
+    val schedule = OpeningSchedule.parse(trimmed) ?: return HoursEvaluation.Check
+    if (arrival.toInstant(TimeZone.UTC) - now.toInstant(TimeZone.UTC) > 7.days) return HoursEvaluation.Check
+    val nonHoliday = evaluateHoursInterval(schedule, now, arrival, assumeHoliday = false)
+    if (nonHoliday == HoursEvaluation.Check || !schedule.mentionsHolidays) return nonHoliday
+    val holiday = evaluateHoursInterval(schedule, now, arrival, assumeHoliday = true)
+    return if (holiday == nonHoliday) nonHoliday else HoursEvaluation.Check
+}
+
+private fun trustChargeText(zone: EmissionZone): String? =
+    zone.charge.takeIf { it.isNotEmpty() && !zone.source.equals("OpenStreetMap", ignoreCase = true) }
+
+private fun evaluateTollZone(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    hoursEval: HoursEvaluation,
+    dateValidityChanges: Boolean,
+): RouteEmissionZoneWarning {
+    val chargeText = trustChargeText(zone) ?: "charge applies"
+    val outOfHours = hoursEval == HoursEvaluation.OutOfHours
+    val severity =
+        if (hoursEval == HoursEvaluation.Check || dateValidityChanges) {
+            EmissionZoneSeverity.Check
+        } else {
+            EmissionZoneSeverity.Note
+        }
+    val line =
+        when {
+            dateValidityChanges -> "$shortName: check rules for this drive"
+            hoursEval == HoursEvaluation.Check && zone.hours.isNotEmpty() -> "$shortName: check charge hours (${zone.hours})"
+            hoursEval == HoursEvaluation.Check -> "$shortName: $chargeText — check hours"
+            outOfHours && zone.hours.isNotEmpty() -> "$shortName: outside charge hours (${zone.hours})"
+            else -> "$shortName: $chargeText"
+        }
+    val ruleText =
+        if (zone.source.equals("OpenStreetMap", ignoreCase = true)) {
+            if (zone.hours.isEmpty()) {
+                "${chargeText.replaceFirstChar { it.uppercaseChar() }} — active hours not in data."
+            } else {
+                chargeText.replaceFirstChar { it.uppercaseChar() }
+            }
+        } else {
+            zone.ruleNote.ifEmpty { chargeText }
+        }
+    val detail =
+        RouteEmissionZoneDetail(
+            zone = zone,
+            shortName = shortName,
+            crossing = crossing,
+            severity = severity,
+            ruleText = ruleText,
+            hoursText = zone.hours.takeIf { it.isNotEmpty() },
+            outOfHours = outOfHours,
+            needsEmissionClassAction = false,
+        )
+    return RouteEmissionZoneWarning(severity, line, listOf(detail), false)
+}
+
+private sealed interface CritAirRequirement {
+    data class Required(
+        val level: Int,
+    ) : CritAirRequirement
+
+    data object NotApplicable : CritAirRequirement
+
+    data class NeedsWeightCheck(
+        val maxStrictestLevel: Int?,
+    ) : CritAirRequirement
+}
+
+private fun resolveCritAirRequirement(
+    sticker: String,
+    vehicle: VehicleProfile,
+): CritAirRequirement {
+    val spec = sticker.substringAfter(':', "")
+    spec.toIntOrNull()?.let { return CritAirRequirement.Required(it) }
+    var vp: Int? = null
+    var vul: Int? = null
+    var pl: Int? = null
+    var parsedAny = false
+    for (part in spec.split(',')) {
+        val eq = part.indexOf('=')
+        if (eq <= 0) continue
+        val key = part.substring(0, eq)
+        val valInt = part.substring(eq + 1).toIntOrNull()
+        when (key) {
+            "vp" -> {
+                vp = valInt
+                parsedAny = true
+            }
+
+            "vul" -> {
+                vul = valInt
+                parsedAny = true
+            }
+
+            "pl" -> {
+                pl = valInt
+                parsedAny = true
+            }
+        }
+    }
+    if (!parsedAny) return CritAirRequirement.NotApplicable
+    val w = vehicle.weightTonnes
+    return when (vehicle.kind) {
+        VehicleKind.Car -> {
+            val req = if (w != null && w > 3.5) pl else vp
+            if (req != null) CritAirRequirement.Required(req) else CritAirRequirement.NotApplicable
+        }
+
+        VehicleKind.Motorhome -> {
+            when {
+                w != null && w > 3.5 -> if (pl != null) CritAirRequirement.Required(pl) else CritAirRequirement.NotApplicable
+                w != null -> if (vp != null) CritAirRequirement.Required(vp) else CritAirRequirement.NotApplicable
+                vp == pl -> if (vp != null) CritAirRequirement.Required(vp) else CritAirRequirement.NotApplicable
+                else -> CritAirRequirement.NeedsWeightCheck(listOfNotNull(vp, pl).minOrNull())
+            }
+        }
+
+        VehicleKind.Van -> {
+            when {
+                w != null && w > 3.5 -> if (pl != null) CritAirRequirement.Required(pl) else CritAirRequirement.NotApplicable
+                w != null -> if (vul != null) CritAirRequirement.Required(vul) else CritAirRequirement.NotApplicable
+                vul == pl -> if (vul != null) CritAirRequirement.Required(vul) else CritAirRequirement.NotApplicable
+                else -> CritAirRequirement.NeedsWeightCheck(listOfNotNull(vul, pl).minOrNull())
+            }
+        }
+    }
+}
+
+private enum class ExemptionStatus {
+    Exempt,
+    ChangesDuringDrive,
+    NotExempt,
+}
+
+private fun EuroExemption.isActiveOn(dateIso: String): Boolean =
+    (validFrom.isEmpty() || dateIso >= validFrom) &&
+        (validTo.isEmpty() || dateIso <= validTo)
+
+private fun activeMinEuro(
+    zone: EmissionZone,
+    dateIso: String,
+): Int? = zone.exemptions.filter { it.isActiveOn(dateIso) }.minOfOrNull { it.minEuro }
+
+private fun euroExemptionStatus(
+    zone: EmissionZone,
+    euro: Int,
+    startDateIso: String,
+    endDateIso: String,
+): ExemptionStatus {
+    if (zone.exemptions.isEmpty()) {
+        return if (zone.dieselMinEuro != null && euro >= zone.dieselMinEuro) {
+            ExemptionStatus.Exempt
+        } else {
+            ExemptionStatus.NotExempt
+        }
+    }
+
+    fun activeOn(dateIso: String): Boolean = zone.exemptions.any { ex -> euro >= ex.minEuro && ex.isActiveOn(dateIso) }
+    val atStart = activeOn(startDateIso)
+    val atEnd = activeOn(endDateIso)
+    return when {
+        atStart && atEnd -> ExemptionStatus.Exempt
+        atStart != atEnd -> ExemptionStatus.ChangesDuringDrive
+        else -> ExemptionStatus.NotExempt
+    }
+}
+
+private fun exemptionChangesDuringDriveWarning(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    outOfHours: Boolean,
+): RouteEmissionZoneWarning =
+    buildWarning(
+        zone = zone,
+        shortName = shortName,
+        crossing = crossing,
+        severity = EmissionZoneSeverity.Check,
+        line = "$shortName: check transitional exemption for this drive",
+        ruleText = zone.ruleNote.ifEmpty { "Transitional exemption dates change during this drive." },
+        outOfHours = outOfHours,
+    )
+
+private fun evaluateCompliantOrWarning(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    vehicle: VehicleProfile,
+    nowDateIso: String,
+    endDateIso: String,
+    hoursEval: HoursEvaluation,
+    dateValidityChanges: Boolean,
+    critReq: Int?,
+): List<RouteEmissionZoneWarning> {
+    val results = ArrayList<RouteEmissionZoneWarning>(2)
+    val electric = vehicle.isElectricOrHydrogen()
+    val euro = vehicle.emissionClass?.euroNumber
+    val outOfHours = hoursEval == HoursEvaluation.OutOfHours
+
+    if (!electric && euro != null) {
+        if (zone.zeroEmissionOnly) {
+            when (euroExemptionStatus(zone, euro, nowDateIso, endDateIso)) {
+                ExemptionStatus.Exempt -> {}
+
+                ExemptionStatus.ChangesDuringDrive -> {
+                    return listOf(exemptionChangesDuringDriveWarning(zone, shortName, crossing, outOfHours))
+                }
+
+                ExemptionStatus.NotExempt -> {
+                    val ruleText =
+                        if (zone.exemptions.isNotEmpty()) {
+                            "Only zero-emission vehicles allowed."
+                        } else {
+                            zone.ruleNote.ifEmpty { "Only zero-emission vehicles allowed." }
+                        }
+                    val (sev, line) =
+                        when {
+                            dateValidityChanges -> {
+                                EmissionZoneSeverity.Check to "$shortName: check rules for this drive"
+                            }
+
+                            outOfHours && zone.hours.isNotEmpty() -> {
+                                EmissionZoneSeverity.Note to "$shortName: outside active hours (${zone.hours})"
+                            }
+
+                            hoursEval == HoursEvaluation.Check && zone.hours.isNotEmpty() -> {
+                                EmissionZoneSeverity.Check to "$shortName: check active hours (${zone.hours})"
+                            }
+
+                            hoursEval == HoursEvaluation.Check -> {
+                                EmissionZoneSeverity.Check to "$shortName: check hours"
+                            }
+
+                            else -> {
+                                EmissionZoneSeverity.Blocked to "$shortName: zero-emission vehicles only"
+                            }
+                        }
+                    return listOf(
+                        buildWarning(
+                            zone = zone,
+                            shortName = shortName,
+                            crossing = crossing,
+                            severity = sev,
+                            line = line,
+                            ruleText = ruleText,
+                            outOfHours = outOfHours,
+                        ),
+                    )
+                }
+            }
+        }
+
+        if (vehicle.isDiesel()) {
+            if (!zone.zeroEmissionOnly && zone.exemptions.isNotEmpty()) {
+                val otherMin = zone.otherMinEuro
+                if (otherMin != null && euro < otherMin) {
+                    val activeMin = maxOfNullable(activeMinEuro(zone, endDateIso) ?: activeMinEuro(zone, nowDateIso), otherMin)
+                    return listOf(
+                        emissionBanWarning(
+                            zone = zone,
+                            shortName = shortName,
+                            crossing = crossing,
+                            banPhrase = "diesel below Euro $activeMin not allowed",
+                            hoursEval = hoursEval,
+                            dateValidityChanges = dateValidityChanges,
+                        ),
+                    )
+                }
+                when (euroExemptionStatus(zone, euro, nowDateIso, endDateIso)) {
+                    ExemptionStatus.Exempt -> {}
+
+                    ExemptionStatus.ChangesDuringDrive -> {
+                        return listOf(exemptionChangesDuringDriveWarning(zone, shortName, crossing, outOfHours))
+                    }
+
+                    ExemptionStatus.NotExempt -> {
+                        val activeMin = activeMinEuro(zone, endDateIso) ?: activeMinEuro(zone, nowDateIso)
+                        val banPhrase =
+                            if (activeMin != null) {
+                                "diesel below Euro $activeMin not allowed"
+                            } else {
+                                "diesel not allowed"
+                            }
+                        return listOf(
+                            emissionBanWarning(
+                                zone = zone,
+                                shortName = shortName,
+                                crossing = crossing,
+                                banPhrase = banPhrase,
+                                hoursEval = hoursEval,
+                                dateValidityChanges = dateValidityChanges,
+                            ),
+                        )
+                    }
+                }
+            } else {
+                val minEuro = maxOfNullable(zone.dieselMinEuro, zone.otherMinEuro)
+                if (minEuro != null && euro < minEuro) {
+                    return listOf(
+                        emissionBanWarning(
+                            zone = zone,
+                            shortName = shortName,
+                            crossing = crossing,
+                            banPhrase = "diesel below Euro $minEuro not allowed",
+                            hoursEval = hoursEval,
+                            dateValidityChanges = dateValidityChanges,
+                        ),
+                    )
+                }
+            }
+            if (zone.id == STUTTGART_RELATION_ID && euro == 5) {
+                results +=
+                    buildWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        severity = EmissionZoneSeverity.Note,
+                        line = "Stuttgart (inner zone): diesel below Euro 6 not allowed",
+                        ruleText = "Stuttgart inner basin (kleine Umweltzone) bans Euro 5 diesels.",
+                        outOfHours = outOfHours,
+                    )
+            }
+        } else if (vehicle.isPetrol() || vehicle.isGas()) {
+            val minEuro = maxOfNullable(zone.petrolMinEuro, zone.otherMinEuro)
+            if (minEuro != null && euro < minEuro) {
+                val fuelWord = if (vehicle.isPetrol()) "petrol" else "vehicle"
+                return listOf(
+                    emissionBanWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        banPhrase = "$fuelWord below Euro $minEuro not allowed",
+                        hoursEval = hoursEval,
+                        dateValidityChanges = dateValidityChanges,
+                    ),
+                )
+            }
+        } else {
+            val otherMin = zone.otherMinEuro
+            if (otherMin != null && euro < otherMin) {
+                return listOf(
+                    emissionBanWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        banPhrase = "below Euro $otherMin not allowed",
+                        hoursEval = hoursEval,
+                        dateValidityChanges = dateValidityChanges,
+                    ),
+                )
+            }
+            val dieselMin = zone.dieselMinEuro
+            val petrolMin = zone.petrolMinEuro
+            val dieselExemptionStatus =
+                if (!zone.zeroEmissionOnly && zone.exemptions.isNotEmpty()) {
+                    euroExemptionStatus(zone, euro, nowDateIso, endDateIso)
+                } else {
+                    null
+                }
+            val dieselNotExempt = dieselExemptionStatus == ExemptionStatus.NotExempt
+            val dieselChanges = dieselExemptionStatus == ExemptionStatus.ChangesDuringDrive
+            val dieselBlocked =
+                if (dieselExemptionStatus != null) dieselNotExempt else (dieselMin != null && euro < dieselMin)
+            val petrolBlocked = petrolMin != null && euro < petrolMin
+            if (dieselBlocked && petrolBlocked) {
+                val activeDieselMin =
+                    if (dieselNotExempt) {
+                        activeMinEuro(zone, endDateIso) ?: activeMinEuro(zone, nowDateIso)
+                    } else {
+                        dieselMin
+                    }
+                val dieselPhrase =
+                    if (activeDieselMin != null) "Euro $activeDieselMin diesel" else "diesel"
+                return listOf(
+                    emissionBanWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        banPhrase = "below $dieselPhrase / Euro $petrolMin petrol not allowed",
+                        hoursEval = hoursEval,
+                        dateValidityChanges = dateValidityChanges,
+                    ),
+                )
+            }
+            if (dieselBlocked || petrolBlocked || dieselChanges) {
+                return listOf(
+                    buildWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        severity = EmissionZoneSeverity.Check,
+                        line = "Check the rules for $shortName — set fuel in My vehicle",
+                        ruleText = zone.ruleNote.ifEmpty { "Set your vehicle fuel to check this zone." },
+                        outOfHours = outOfHours,
+                        needsEmissionClassAction = true,
+                    ),
+                )
+            }
+        }
+    }
+
+    // Check required windscreen sticker (German green sticker or French Crit'Air)
+    if (zone.sticker == "de_green" && VehicleSticker.GermanGreen !in vehicle.stickers) {
+        results +=
+            buildWarning(
+                zone = zone,
+                shortName = shortName,
+                crossing = crossing,
+                severity =
+                    if (hoursEval == HoursEvaluation.Check ||
+                        dateValidityChanges
+                    ) {
+                        EmissionZoneSeverity.Check
+                    } else {
+                        EmissionZoneSeverity.Note
+                    },
+                line =
+                    when {
+                        dateValidityChanges -> "$shortName: check rules for this drive"
+                        outOfHours && zone.hours.isNotEmpty() -> "$shortName: outside active hours (${zone.hours})"
+                        hoursEval == HoursEvaluation.Check && zone.hours.isNotEmpty() -> "$shortName: check active hours (${zone.hours})"
+                        hoursEval == HoursEvaluation.Check -> "$shortName: check hours"
+                        else -> "$shortName: green sticker needed"
+                    },
+                ruleText = zone.ruleNote.ifEmpty { "German green environmental sticker (Umweltplakette) required." },
+                outOfHours = outOfHours,
+            )
+    }
+    if (critReq != null) {
+        val userCrit = vehicle.bestCritAirLevel()
+        val inferredCrit = vehicle.inferredMinCritAirLevel()
+        val reqLabel = if (critReq == 5) "Crit'Air sticker" else "Crit'Air $critReq or better"
+        when {
+            userCrit != null && userCrit > critReq -> {
+                results += emissionBanWarning(zone, shortName, crossing, "$reqLabel needed", hoursEval, dateValidityChanges)
+            }
+
+            userCrit == null && inferredCrit != null && inferredCrit > critReq -> {
+                results += emissionBanWarning(zone, shortName, crossing, "$reqLabel needed", hoursEval, dateValidityChanges)
+            }
+
+            userCrit == null && vehicle.fuelOrPlug != null && euro != null && inferredCrit == null -> {
+                results += emissionBanWarning(zone, shortName, crossing, "$reqLabel needed", hoursEval, dateValidityChanges)
+            }
+
+            userCrit == null -> {
+                val stickerLine =
+                    when {
+                        dateValidityChanges -> "$shortName: check rules for this drive"
+                        outOfHours && zone.hours.isNotEmpty() -> "$shortName: outside active hours (${zone.hours})"
+                        hoursEval == HoursEvaluation.Check && zone.hours.isNotEmpty() -> "$shortName: check active hours (${zone.hours})"
+                        hoursEval == HoursEvaluation.Check -> "$shortName: check hours"
+                        critReq == 5 -> "$shortName: Crit'Air sticker needed"
+                        else -> "$shortName: Crit'Air $critReq sticker needed"
+                    }
+                results +=
+                    buildWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        severity =
+                            if (hoursEval == HoursEvaluation.Check ||
+                                dateValidityChanges
+                            ) {
+                                EmissionZoneSeverity.Check
+                            } else {
+                                EmissionZoneSeverity.Note
+                            },
+                        line = stickerLine,
+                        ruleText = zone.ruleNote.ifEmpty { "$reqLabel required." },
+                        outOfHours = outOfHours,
+                    )
+            }
+        }
+    }
+    return results
+}
+
+private fun emissionBanWarning(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    banPhrase: String,
+    hoursEval: HoursEvaluation,
+    dateValidityChanges: Boolean,
+): RouteEmissionZoneWarning {
+    if (dateValidityChanges) {
+        return buildWarning(
+            zone = zone,
+            shortName = shortName,
+            crossing = crossing,
+            severity = EmissionZoneSeverity.Check,
+            line = "$shortName: check rules for this drive",
+            ruleText = zone.ruleNote.ifEmpty { "Zone dates change during this drive ($banPhrase)." },
+            outOfHours = false,
+        )
+    }
+    if (hoursEval == HoursEvaluation.OutOfHours && zone.hours.isNotEmpty()) {
+        return buildWarning(
+            zone = zone,
+            shortName = shortName,
+            crossing = crossing,
+            severity = EmissionZoneSeverity.Note,
+            line = "$shortName: outside active hours (${zone.hours})",
+            ruleText = zone.ruleNote.ifEmpty { "$shortName ($banPhrase during ${zone.hours})." },
+            outOfHours = true,
+        )
+    }
+    if (zone.permitNonCompliantOnly) {
+        return buildWarning(
+            zone = zone,
+            shortName = shortName,
+            crossing = crossing,
+            severity = EmissionZoneSeverity.Check,
+            line = "$shortName: pass needed, check",
+            ruleText = zone.ruleNote.ifEmpty { "Pass needed ($banPhrase) — check local rules before entering." },
+            outOfHours = false,
+        )
+    }
+    if (hoursEval == HoursEvaluation.Check) {
+        val line =
+            when {
+                zone.chargeNonCompliantOnly && zone.hours.isEmpty() -> "$shortName: charge may apply — check hours"
+                zone.hours.isNotEmpty() -> "$shortName: check active hours (${zone.hours})"
+                else -> "$shortName: check hours"
+            }
+        val ruleText =
+            if (zone.chargeNonCompliantOnly && zone.source.equals("OpenStreetMap", ignoreCase = true)) {
+                val suffix =
+                    if (zone.hours.isEmpty()) {
+                        "active hours not in data."
+                    } else {
+                        "check active hours."
+                    }
+                "${banPhrase.replaceFirstChar { it.uppercaseChar() }}; charge applies — $suffix"
+            } else if (zone.hours.isEmpty() && zone.ruleNote.isNotEmpty()) {
+                "${zone.ruleNote} — active hours not in data."
+            } else {
+                zone.ruleNote.ifEmpty { "$banPhrase — check local active hours before entering." }
+            }
+        return buildWarning(
+            zone = zone,
+            shortName = shortName,
+            crossing = crossing,
+            severity = EmissionZoneSeverity.Check,
+            line = line,
+            ruleText = ruleText,
+            outOfHours = false,
+        )
+    }
+    if (zone.chargeNonCompliantOnly) {
+        val chargeLabel = trustChargeText(zone) ?: "charge applies"
+        val ruleText =
+            if (zone.source.equals("OpenStreetMap", ignoreCase = true)) {
+                "${banPhrase.replaceFirstChar { it.uppercaseChar() }}; charge applies."
+            } else {
+                zone.ruleNote.ifEmpty { "$chargeLabel applies when $banPhrase." }
+            }
+        return buildWarning(
+            zone = zone,
+            shortName = shortName,
+            crossing = crossing,
+            severity = EmissionZoneSeverity.Note,
+            line = "$shortName: $chargeLabel ($banPhrase)",
+            ruleText = ruleText,
+            outOfHours = false,
+        )
+    }
+    return buildWarning(
+        zone = zone,
+        shortName = shortName,
+        crossing = crossing,
+        severity = EmissionZoneSeverity.Blocked,
+        line = "$shortName: $banPhrase",
+        ruleText = zone.ruleNote.ifEmpty { banPhrase.replaceFirstChar { it.uppercaseChar() } },
+        outOfHours = false,
+    )
+}
+
+private fun buildWarning(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    severity: EmissionZoneSeverity,
+    line: String,
+    ruleText: String,
+    outOfHours: Boolean,
+    needsEmissionClassAction: Boolean = false,
+): RouteEmissionZoneWarning {
+    val detail =
+        RouteEmissionZoneDetail(
+            zone = zone,
+            shortName = shortName,
+            crossing = crossing,
+            severity = severity,
+            ruleText = ruleText,
+            hoursText = zone.hours.takeIf { it.isNotEmpty() },
+            outOfHours = outOfHours,
+            needsEmissionClassAction = needsEmissionClassAction,
+        )
+    return RouteEmissionZoneWarning(severity, line, listOf(detail), needsEmissionClassAction)
+}
+
+private fun maxOfNullable(
+    a: Int?,
+    b: Int?,
+): Int? =
+    when {
+        a != null && b != null -> maxOf(a, b)
+        a != null -> a
+        else -> b
+    }
+
+internal fun shortZoneDisplayName(zone: EmissionZone): String {
+    val n = zone.name.trim()
+    return when {
+        zone.id == "osm:r4016166" || n.equals("Umweltzone München", ignoreCase = true) -> "Munich"
+        zone.id == "osm:r271888" || n.equals("Umweltzone Stuttgart", ignoreCase = true) -> "Stuttgart"
+        zone.id == "osm:r14980" || n.contains("Berlin", ignoreCase = true) -> "Berlin"
+        zone.id == "osm:r7966939" || n.contains("Bruxelles", ignoreCase = true) || n.contains("Brussel", ignoreCase = true) -> "Brussels"
+        zone.id == "osm:r7966961" || n.contains("Antwerpen", ignoreCase = true) -> "Antwerp"
+        n.equals("Milieuzone Amsterdam", ignoreCase = true) -> "Amsterdam"
+        n.equals("Zone Environnementale Grand Paris", ignoreCase = true) -> "Grand Paris"
+        zone.country == "IT" && n.equals("Area B", ignoreCase = true) -> "Milan Area B"
+        zone.country == "IT" && n.equals("Area C", ignoreCase = true) -> "Milan Area C"
+        zone.country == "IT" && n.equals("Fascia Verde", ignoreCase = true) -> "Rome Fascia Verde"
+        n.equals("Madrid Low Emission Zone", ignoreCase = true) -> "Madrid"
+        n.contains("Barcelona", ignoreCase = true) -> "Barcelona"
+        n.startsWith("Umweltzone ", ignoreCase = true) -> n.removePrefix("Umweltzone ").trim()
+        n.startsWith("Milieuzone ", ignoreCase = true) -> n.removePrefix("Milieuzone ").trim()
+        n.startsWith("Lage-emissiezone ", ignoreCase = true) -> n.removePrefix("Lage-emissiezone ").trim()
+        n.startsWith("Métropole de ", ignoreCase = true) -> n.removePrefix("Métropole de ").trim()
+        else -> n
+    }
+}
+
+private const val STUTTGART_RELATION_ID = "osm:r271888"

@@ -82,6 +82,7 @@ import to.pubky.maps.place.androidPlaceServices
 import to.pubky.maps.routes.SavedRoutesController
 import to.pubky.maps.routes.androidSavedRoutesStore
 import to.pubky.maps.routes.writeControllerPrivateRoutesBridge
+import to.pubky.maps.routing.EmissionZoneStore
 import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.androidLastRouteStore
 import to.pubky.maps.search.PinakesCardShapes
@@ -402,6 +403,7 @@ class PubkyMapsApplication : Application() {
         super.onCreate()
         registerBundledAssets { path -> assets.open(path).use { it.readBytes() } }
         scope.launch { PlaceTimeZones.ensureLoaded() }
+        scope.launch { EmissionZoneStore.ensureLoaded() }
         configureMapRuntime(
             this,
             BuildConfig.VERSION_NAME,

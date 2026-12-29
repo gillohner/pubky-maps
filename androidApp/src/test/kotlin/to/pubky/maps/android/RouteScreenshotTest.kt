@@ -15,16 +15,22 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.EmissionClass
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.EmissionZone
+import to.pubky.maps.routing.EmissionZoneSeverity
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
+import to.pubky.maps.routing.RouteEmissionZoneDetail
+import to.pubky.maps.routing.RouteEmissionZoneWarning
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.ZoneCrossing
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
@@ -487,4 +493,72 @@ class RouteScreenshotTest {
     @Test
     fun avoidCostLargeFontPhoneLight() =
         capture("route-plan-avoid-cost", Device.Phone, dark = false, largeFont = true) { RouteScreen(avoidCostRoute) }
+
+    private val lezRoute =
+        RouteFixtures.ui(
+            RouteFixtures
+                .directions(mode = TravelMode.Car)
+                .copy(
+                    vehicle = VehicleProfile(fuelOrPlug = "fuel:diesel", emissionClass = EmissionClass.Euro4),
+                    emissionZones =
+                        listOf(
+                            RouteEmissionZoneWarning(
+                                severity = EmissionZoneSeverity.Blocked,
+                                line = "Munich: diesel below Euro 5 not allowed",
+                                details =
+                                    listOf(
+                                        RouteEmissionZoneDetail(
+                                            zone =
+                                                EmissionZone(
+                                                    id = "osm:r4016166",
+                                                    country = "DE",
+                                                    name = "Umweltzone München",
+                                                    isToll = false,
+                                                    unknownRule = false,
+                                                    vanOnly = false,
+                                                    zeroEmissionOnly = false,
+                                                    chargeNonCompliantOnly = false,
+                                                    dieselMinEuro = 5,
+                                                    petrolMinEuro = null,
+                                                    otherMinEuro = null,
+                                                    sticker = "de_green",
+                                                    weightMinTonnes = null,
+                                                    charge = "",
+                                                    hours = "24/7",
+                                                    validFrom = "",
+                                                    validTo = "",
+                                                    source = "Umweltbundesamt + OpenStreetMap",
+                                                    checkedDate = "2026-12-29",
+                                                    url = "https://stadt.muenchen.de/infos/umweltzone-muenchen.html",
+                                                    ruleNote = "Green sticker required; diesel Euro 5 or better",
+                                                ),
+                                            shortName = "Munich",
+                                            crossing = ZoneCrossing.EndsInZone,
+                                            severity = EmissionZoneSeverity.Blocked,
+                                            ruleText = "Green sticker required; diesel Euro 5 or better",
+                                            hoursText = "24/7",
+                                            outOfHours = false,
+                                            needsEmissionClassAction = false,
+                                        ),
+                                    ),
+                                needsEmissionClassAction = false,
+                            ),
+                        ),
+                ),
+        )
+
+    @Test
+    fun lezPhoneLight() = capture("route-plan-lez", Device.Phone, dark = false) { RouteScreen(lezRoute) }
+
+    @Test
+    fun lezPhoneDark() = capture("route-plan-lez", Device.Phone, dark = true) { RouteScreen(lezRoute) }
+
+    @Test
+    fun lezTabletLight() = capture("route-plan-lez", Device.Tablet, dark = false) { RouteScreen(lezRoute) }
+
+    @Test
+    fun lezTabletDark() = capture("route-plan-lez", Device.Tablet, dark = true) { RouteScreen(lezRoute) }
+
+    @Test
+    fun lezLargeFontPhoneLight() = capture("route-plan-lez", Device.Phone, dark = false, largeFont = true) { RouteScreen(lezRoute) }
 }

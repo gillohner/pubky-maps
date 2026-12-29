@@ -102,7 +102,7 @@ internal fun RouteOptionsDialog(
                     Column(Modifier.weight(1f)) {
                         Text("My vehicle", style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            "Size, weight and fuel",
+                            "Size, weight, fuel and emissions",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

@@ -430,13 +430,15 @@ class SettingsCodecTest {
                         avoidTolls = true,
                         avoidFerries = true,
                         avoidMotorways = false,
+                        emissionClass = EmissionClass.Euro4,
+                        stickers = setOf(VehicleSticker.GermanGreen, VehicleSticker.CritAir3),
                     ),
             )
         assertEquals(configured, codec.decode(codec.encode(configured)))
 
-        // Invalid dimensions, unknown kind, and unknown fuel/plug degrade safely without losing valid fields.
+        // Invalid dimensions, unknown kind, and unknown fuel/plug/emission/stickers degrade safely without losing valid fields.
         val raw =
-            """{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "vehicle": {"kind": "spaceship", "heightMeters": 99.0, "widthMeters": 2.2, "fuelOrPlug": "fuel:rocket", "avoidFerries": true}}"""
+            """{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "vehicle": {"kind": "spaceship", "heightMeters": 99.0, "widthMeters": 2.2, "fuelOrPlug": "fuel:rocket", "avoidFerries": true, "emissionClass": "euro_99", "stickers": ["de_green", "bogus_sticker"]}}"""
         val decoded = codec.decode(raw)
         assertEquals(
             VehicleProfile(
@@ -445,6 +447,8 @@ class SettingsCodecTest {
                 widthMeters = 2.2,
                 fuelOrPlug = null,
                 avoidFerries = true,
+                emissionClass = null,
+                stickers = setOf(VehicleSticker.GermanGreen),
             ),
             decoded.vehicle,
         )

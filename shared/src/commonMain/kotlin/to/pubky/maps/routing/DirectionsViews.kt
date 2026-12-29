@@ -30,9 +30,12 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -93,6 +96,7 @@ import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import to.pubky.maps.links.OpenInAction
+import to.pubky.maps.place.httpLink
 import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.ShareGpxDialog
@@ -114,6 +118,7 @@ import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.reorderAccessibilityActions
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -930,10 +935,14 @@ private fun RouteSummary(
     val save = ui.onSaveRoute?.takeIf { directions.hasGpxLine }
     val gpx = ui.onShareGpx?.takeIf { directions.hasGpxLine }
     val more = gpx != null || ui.openIn.isNotEmpty() || ui.onOpenMapData != null || ui.onReportMapError != null
+    var openedZoneWarning by remember { mutableStateOf<RouteEmissionZoneWarning?>(null) }
+    val openUrl = rememberSafeLinkOpener()
+    val routeOptions = LocalRouteOptions.current
     val isCar = directions.mode == TravelMode.Car
     // RouteOptionsRow in the top panel already displays active avoids when present.
-    val hasAvoidsButton = isCar && LocalRouteOptions.current?.vehicle?.hasAvoids == true
+    val hasAvoidsButton = isCar && routeOptions?.vehicle?.hasAvoids == true
     val tollLine = if (isCar) routeTollLine(directions, route) else null
+    val emissionZones = if (isCar) directions.emissionZones else emptyList()
     val avoidCostLine = if (isCar) routeAvoidCostLine(directions, route) else null
     val vehicleSummary =
         if (isCar) {
@@ -946,7 +955,8 @@ private fun RouteSummary(
             null
         }
     val limitsNote = VEHICLE_LIMITS_NOTE.takeIf { isCar && directions.vehicle?.hasDimensions == true }
-    val hasSecondaryLines = tollLine != null || avoidCostLine != null || vehicleSummary != null || limitsNote != null
+    val hasSecondaryLines =
+        tollLine != null || emissionZones.isNotEmpty() || avoidCostLine != null || vehicleSummary != null || limitsNote != null
     Column(Modifier.fillMaxWidth()) {
         NoteWithAction(
             note = {
@@ -1012,6 +1022,25 @@ private fun RouteSummary(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                for (warning in emissionZones) {
+                    val color =
+                        if (warning.severity == EmissionZoneSeverity.Blocked) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    Text(
+                        warning.line,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = color,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = TouchTarget)
+                                .clickable(role = Role.Button, onClickLabel = "Details") { openedZoneWarning = warning }
+                                .padding(vertical = Space.sm),
+                    )
+                }
                 avoidCostLine?.let { cost ->
                     Text(
                         cost,
@@ -1032,6 +1061,105 @@ private fun RouteSummary(
             }
         }
     }
+    openedZoneWarning?.let { warning ->
+        EmissionZoneDetailDialog(
+            warning = warning,
+            onOpenUrl = openUrl,
+            onOpenMyVehicle =
+                routeOptions?.onOpenMyVehicle?.takeIf { warning.needsEmissionClassAction }?.let { open ->
+                    {
+                        openedZoneWarning = null
+                        open()
+                    }
+                },
+            onDismiss = { openedZoneWarning = null },
+        )
+    }
+}
+
+@Composable
+private fun EmissionZoneDetailDialog(
+    warning: RouteEmissionZoneWarning,
+    onOpenUrl: (String) -> Unit,
+    onOpenMyVehicle: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val first = warning.details.firstOrNull()
+    val title = if (warning.details.size == 1 && first != null) first.zone.name else "Low emission zones on route"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Space.md),
+            ) {
+                for (detail in warning.details) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        if (warning.details.size > 1) {
+                            Text(detail.zone.name, style = MaterialTheme.typography.titleSmall)
+                        }
+                        val crossingText =
+                            when (detail.crossing) {
+                                ZoneCrossing.EndsInZone -> "Destination is inside this zone."
+                                ZoneCrossing.StartsInZone -> "Route starts inside this zone."
+                                ZoneCrossing.Crosses -> "Route crosses this zone."
+                            }
+                        Text(
+                            crossingText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            detail.ruleText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color =
+                                if (detail.severity == EmissionZoneSeverity.Blocked) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                        )
+                        detail.hoursText?.let { hours ->
+                            val stateNote = if (detail.outOfHours) " (outside active hours for this drive)" else ""
+                            Text(
+                                "Active hours: $hours$stateNote",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            "Source: ${detail.zone.source} · checked ${detail.zone.checkedDate}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        httpLink(detail.zone.url)?.let { safeUrl ->
+                            TextButton(
+                                onClick = { onOpenUrl(safeUrl) },
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.heightIn(min = TouchTarget),
+                            ) {
+                                Text("Official rules")
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Warn only — always follow local road signs.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Row {
+                if (onOpenMyVehicle != null) {
+                    TextButton(onClick = onOpenMyVehicle) { Text("My vehicle") }
+                }
+                TextButton(onClick = onDismiss) { Text("Close") }
+            }
+        },
+    )
 }
 
 /** Dispatcher used to build a route's GPX file off the main thread; overridden in tests for deterministic scheduling. */

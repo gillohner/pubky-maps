@@ -180,6 +180,7 @@ jobs:
           python3 -I scripts/ci/dex-registers-check.py
           python3 -I scripts/ci/check-links-check.py
           python3 -I scripts/fuel/fuel-prices-check.py
+          python3 -I scripts/lez/lez-check.py
           python3 -I .agents/skills/verify/check-links.py
       # The screenshot run's reference check and the pruning of Roborazzi's copy hang on Roborazzi's
       # task names (androidApp/build.gradle.kts); a rename would turn them off without failing, so the
