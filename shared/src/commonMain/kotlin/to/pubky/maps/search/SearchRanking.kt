@@ -5,6 +5,7 @@ import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.fuel.OsmFuelCandidate
 import to.pubky.maps.fuel.availableFuelGrades
+import to.pubky.maps.fuel.cheapestEuroPriceForSort
 import to.pubky.maps.fuel.matchFuelStations
 import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
@@ -397,9 +398,7 @@ object SearchRanking {
                     val comparator =
                         if (filters.cheapestFuel && activeGrade != null) {
                             compareBy<Pair<SearchResult, Boolean>> {
-                                it.first.fuelPrices
-                                    ?.bestPriceFor(activeGrade)
-                                    ?.price ?: Double.POSITIVE_INFINITY
+                                it.first.fuelPrices.cheapestEuroPriceForSort(activeGrade)
                             }.thenByDescending { it.second }
                                 .thenByDescending { it.first.score }
                                 .thenBy { it.first.place.title }
@@ -547,7 +546,7 @@ object SearchRanking {
                     val linearComparator =
                         if (filters.cheapestFuel && activeGrade != null) {
                             compareBy<SearchResult> {
-                                it.fuelPrices?.bestPriceFor(activeGrade)?.price ?: Double.POSITIVE_INFINITY
+                                it.fuelPrices.cheapestEuroPriceForSort(activeGrade)
                             }.thenByDescending { it.score }
                                 .thenBy { it.place.title }
                         } else {

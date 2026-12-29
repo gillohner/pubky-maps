@@ -151,12 +151,224 @@ class FuelPricesTest {
         assertEquals("13.49 kr/L", formatFuelPrice(13.49, "L", includeLiterUnit = true, currency = "DKK"))
         assertEquals("13.49 kr", formatFuelPrice(13.49, "L", includeLiterUnit = false, currency = "DKK"))
         assertEquals("12.50 kr/kg", formatFuelPrice(12.5, "kg", includeLiterUnit = false, currency = "DKK"))
+        assertEquals("15.49 SEK", formatFuelPrice(15.49, "L", includeLiterUnit = false, currency = "SEK"))
+        assertEquals("15.49 SEK/L", formatFuelPrice(15.49, "L", includeLiterUnit = true, currency = "SEK"))
 
         val now = 1_798_326_000L
         val utc = TimeZone.UTC
         assertTrue(formatFuelTimestamp(now - 1_800L, now, utc).startsWith("Today "))
         assertTrue(formatFuelTimestamp(now - 24 * 3600L, now, utc).startsWith("Yesterday "))
     }
+
+    @Test
+    fun parseFuelCountryEnforcesDkkMinimumThree() {
+        val raw =
+            """
+            {
+              "country": "dk",
+              "currency": "DKK",
+              "fetchedAt": 1798551590,
+              "stations": [
+                {
+                  "id": "ok:1",
+                  "lat": 55.74512,
+                  "lon": 12.48533,
+                  "brand": "OK",
+                  "prices": [
+                    {"grade": "diesel", "price": 2.99},
+                    {"grade": "petrol95", "price": 3.00}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val stations = parseFuelCountryJson(raw, expectedCountry = "dk")
+        assertEquals(1, stations.size)
+        assertEquals(listOf(FuelGrade.Petrol95), stations[0].prices.map { it.grade })
+        val direct =
+            FuelStation(
+                id = "ok:2",
+                country = "dk",
+                lat = 55.74512,
+                lon = 12.48533,
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 2.99, currency = "DKK"),
+                        FuelPriceEntry(FuelGrade.Petrol95, 3.00, currency = "DKK"),
+                    ),
+            )
+        assertNull(direct.bestPriceFor(FuelGrade.Diesel))
+        assertEquals(3.00, direct.bestPriceFor(FuelGrade.Petrol95)?.price)
+    }
+
+    @Test
+    fun cheapestSortNormalizesDkkAndEurAcrossCategoryLinearAndAlongRoute() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val borderBox = GeoBox(west = 9.20, south = 54.70, east = 9.60, north = 55.00)
+            val area = SearchArea(centre = GeoPoint(54.85, 9.40), zoom = 11.0, halfDiagonalMeters = 15_000.0, view = borderBox)
+            val dkMeta =
+                FuelCountryMeta(
+                    country = "dk",
+                    sourceName = "OK, Shell & Q8/F24",
+                    sourceUrl = "https://www.retsinformation.dk/eli/lta/2025/1351",
+                    currency = "DKK",
+                    rhythmHours = 24,
+                    priceRhythmHours = 168,
+                    fetchedAt = 1_798_551_590L,
+                    file = "dk.json.gz",
+                )
+            val dkStation =
+                FuelStation(
+                    id = "ok:1",
+                    country = "dk",
+                    lat = 54.86,
+                    lon = 9.41,
+                    brand = "OK Padborg",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 13.49, currency = "DKK")),
+                )
+            val deStation =
+                FuelStation(
+                    id = "de:1",
+                    country = "fr",
+                    lat = 54.84,
+                    lon = 9.39,
+                    brand = "Euro Flensburg",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 1.95, currency = "EUR")),
+                )
+            val dkOsm =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 701),
+                    name = "OK Padborg",
+                    point = GeoPoint(54.86, 9.41),
+                    category = "Petrol station",
+                    key = "amenity",
+                    value = "fuel",
+                    facts = mapOf("amenity" to "fuel", "brand" to "OK Padborg"),
+                )
+            val deOsm =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 702),
+                    name = "Euro Flensburg",
+                    point = GeoPoint(54.84, 9.39),
+                    category = "Petrol station",
+                    key = "amenity",
+                    value = "fuel",
+                    facts = mapOf("amenity" to "fuel", "brand" to "Euro Flensburg"),
+                )
+            val fuelCountries =
+                mapOf(
+                    "dk" to LoadedFuelCountry(dkMeta, listOf(dkStation)),
+                    "fr" to LoadedFuelCountry(frMeta, listOf(deStation)),
+                )
+            val category = SearchCategory(tags = listOf(OsmTag("amenity", "fuel")), kind = PlaceKind.Fuel)
+
+            // 1. Category search Cheapest (13.49 DKK / 7.46 ≈ €1.808 < €1.95)
+            val catRanked =
+                SearchRanking.rankWithMeta(
+                    query = "Petrol stations",
+                    area = area,
+                    photon = emptyList(),
+                    pinakes = emptyList(),
+                    overpass = listOf(dkOsm, deOsm),
+                    scope = SearchScope.ThisArea,
+                    filters = SearchFilters(cheapestFuel = true, fuelGrade = FuelGrade.Petrol95),
+                    category = category,
+                    fuelCountries = fuelCountries,
+                )
+            assertEquals(
+                "OK Padborg",
+                catRanked.results
+                    .first()
+                    .place.name,
+            )
+
+            // 2. Linear search Cheapest
+            val linearRanked =
+                SearchRanking.rankWithMeta(
+                    query = "Fuel",
+                    area = area,
+                    photon = emptyList(),
+                    pinakes = emptyList(),
+                    overpass = emptyList(),
+                    offline = listOf(dkOsm, deOsm),
+                    scope = SearchScope.ThisArea,
+                    filters = SearchFilters(cheapestFuel = true, fuelGrade = FuelGrade.Petrol95),
+                    category = null,
+                    fuelCountries = fuelCountries,
+                )
+            assertEquals(
+                "OK Padborg",
+                linearRanked.results
+                    .first()
+                    .place.name,
+            )
+
+            // 3. Along-route Cheapest
+            val route =
+                Route(
+                    points = listOf(GeoPoint(54.83, 9.40), GeoPoint(54.87, 9.40)),
+                    meters = 4_400.0,
+                    seconds = 240.0,
+                    steps = emptyList(),
+                )
+            val dirs =
+                Directions(
+                    placeUri = "osm:relation/1",
+                    place = GeoPoint(54.87, 9.40),
+                    mode = TravelMode.Car,
+                    position = GeoPoint(54.83, 9.40),
+                    status = RouteStatus.Found(route, "https://valhalla.example"),
+                )
+            val placeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<to.pubky.maps.search.CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(deOsm, dkOsm), "https://overpass.example")
+                }
+            val fuelLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea) = listOf("dk", "fr")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("dk", "fr")
+
+                    override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(fuelCountries)
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+                }
+            val along =
+                AlongRouteController(
+                    sources = AlongRouteSearch(placeSearch, fuelPrices = fuelLookup, io = dispatcher),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                )
+            along.pickTile(AlongRouteTile.Fuel, dirs)
+            advanceUntilIdle()
+            along.toggleCheapestFuel()
+            assertEquals(
+                "OK Padborg",
+                along.state.value.results
+                    .first()
+                    .result.place.name,
+            )
+        }
 
     @Test
     fun matchesOsmStationByBrandAndDistanceAndRejectsBrandConflict() {

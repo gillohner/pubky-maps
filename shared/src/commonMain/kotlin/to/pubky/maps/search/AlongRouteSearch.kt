@@ -19,6 +19,7 @@ import to.pubky.maps.fuel.FuelPriceLookup
 import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.fuel.OsmFuelCandidate
 import to.pubky.maps.fuel.availableFuelGrades
+import to.pubky.maps.fuel.cheapestEuroPriceForSort
 import to.pubky.maps.fuel.matchFuelStations
 import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
@@ -735,7 +736,7 @@ private fun orderCorridorResults(
     val comparator =
         if (sortByCheapest && grade != null) {
             compareBy<AlongRoutePlace>(
-                { it.fuelPrices?.bestPriceFor(grade)?.price ?: Double.POSITIVE_INFINITY },
+                { it.fuelPrices.cheapestEuroPriceForSort(grade) },
                 { detourMinutes(it.detourSeconds) ?: Int.MAX_VALUE },
                 { if (it.detourSeconds != null) 0 else detourStep(it.detourMeters) },
                 { it.alongMeters },

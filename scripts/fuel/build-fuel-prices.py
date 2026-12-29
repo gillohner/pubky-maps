@@ -8,12 +8,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import gzip
 import hashlib
 import inspect
+import io
 import json
 from pathlib import Path
 import re
@@ -24,12 +25,23 @@ import urllib.request
 from zoneinfo import ZoneInfo
 
 USER_AGENT = "PubkyMaps-FuelBuilder/1.0 (+https://github.com/gillohner/pubky-maps)"
+MAX_HTTP_BYTES = 20 * 1024 * 1024
+MAX_FR_UNPACKED_BYTES = 64 * 1024 * 1024
 MIN_PLAUSIBLE_PRICE = 0.05
+MIN_PLAUSIBLE_PRICE_BY_CURRENCY = {
+    "EUR": MIN_PLAUSIBLE_PRICE,
+    "DKK": 3.0,
+}
 MAX_PLAUSIBLE_PRICE = 10.0
 MAX_PLAUSIBLE_PRICE_BY_CURRENCY = {
     "EUR": MAX_PLAUSIBLE_PRICE,
     "DKK": 100.0,
 }
+Q8_RETRY_INTERVAL_SECONDS = 86400
+Q8_MAX_DETAIL_REQUESTS = 600
+Q8_DETAIL_WORKERS = 4
+Q8_DETAIL_BUDGET_SECONDS = 180.0
+Q8_MAX_CONSECUTIVE_ERRORS = 10
 
 SOURCES = {
     "fr": {
@@ -102,19 +114,63 @@ COUNTRY_BOUNDS = {
 }
 
 
-def http_get(url: str, timeout: int = 40, retries: int = 3) -> tuple[dict[str, str], bytes]:
+class _PayloadTooLargeError(ValueError):
+    """Raised when an HTTP response exceeds the configured byte limit."""
+
+
+def _read_limited(resp: object, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = resp.read(65536)  # type: ignore[attr-defined]
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise _PayloadTooLargeError(f"Response exceeds {max_bytes} bytes")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _gunzip_limited(raw: bytes, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+        while True:
+            chunk = gz.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise _PayloadTooLargeError(f"Unpacked response exceeds {max_bytes} bytes")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _http_request(
+    url: str,
+    data: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    method: str | None = None,
+    timeout: int = 40,
+    retries: int = 3,
+    max_bytes: int = MAX_HTTP_BYTES,
+    max_unpacked_bytes: int = MAX_HTTP_BYTES,
+) -> tuple[dict[str, str], bytes]:
+    req_headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
+    if headers:
+        req_headers.update(headers)
     last_err: Exception | None = None
     for attempt in range(retries):
         try:
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"},
-            )
+            req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read()
+                raw = _read_limited(resp, max_bytes)
                 if resp.headers.get("Content-Encoding") == "gzip" or raw[:2] == b"\x1f\x8b":
-                    raw = gzip.decompress(raw)
+                    raw = _gunzip_limited(raw, max_unpacked_bytes)
                 return {k.lower(): v for k, v in resp.headers.items()}, raw
+        except _PayloadTooLargeError:
+            raise
         except (urllib.error.URLError, TimeoutError, OSError, EOFError) as err:
             last_err = err
             if attempt + 1 < retries:
@@ -123,26 +179,47 @@ def http_get(url: str, timeout: int = 40, retries: int = 3) -> tuple[dict[str, s
     raise last_err
 
 
-def http_post_json(url: str, body: dict[str, object], timeout: int = 25, retries: int = 3) -> dict[str, object]:
+def http_get(
+    url: str,
+    timeout: int = 40,
+    retries: int = 3,
+    max_bytes: int = MAX_HTTP_BYTES,
+    max_unpacked_bytes: int = MAX_HTTP_BYTES,
+) -> tuple[dict[str, str], bytes]:
+    return _http_request(
+        url,
+        timeout=timeout,
+        retries=retries,
+        max_bytes=max_bytes,
+        max_unpacked_bytes=max_unpacked_bytes,
+    )
+
+
+def http_post_json(
+    url: str,
+    body: dict[str, object],
+    timeout: int = 25,
+    retries: int = 3,
+    max_bytes: int = MAX_HTTP_BYTES,
+    max_unpacked_bytes: int = MAX_HTTP_BYTES,
+) -> object:
     payload = json.dumps(body).encode("utf-8")
     last_err: Exception | None = None
     for attempt in range(retries):
         try:
-            req = urllib.request.Request(
+            _, raw = _http_request(
                 url,
                 data=payload,
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Content-Type": "application/json",
-                    "Accept-Encoding": "gzip",
-                },
+                headers={"Content-Type": "application/json"},
                 method="POST",
+                timeout=timeout,
+                retries=1,
+                max_bytes=max_bytes,
+                max_unpacked_bytes=max_unpacked_bytes,
             )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read()
-                if resp.headers.get("Content-Encoding") == "gzip" or raw[:2] == b"\x1f\x8b":
-                    raw = gzip.decompress(raw)
-                return json.loads(raw.decode("utf-8"))
+            return json.loads(raw.decode("utf-8"))
+        except _PayloadTooLargeError:
+            raise
         except (urllib.error.URLError, TimeoutError, OSError, EOFError, ValueError) as err:
             last_err = err
             if attempt + 1 < retries:
@@ -159,7 +236,7 @@ def decode_text(raw: bytes) -> str:
 
 
 def parse_decimal(value: object, currency: str = "EUR") -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         num = float(value)
@@ -171,8 +248,11 @@ def parse_decimal(value: object, currency: str = "EUR") -> float | None:
             num = float(text)
         except ValueError:
             return None
-    max_price = MAX_PLAUSIBLE_PRICE_BY_CURRENCY.get(currency.upper(), MAX_PLAUSIBLE_PRICE)
-    if MIN_PLAUSIBLE_PRICE < num <= max_price:
+    cur = currency.upper()
+    min_price = MIN_PLAUSIBLE_PRICE_BY_CURRENCY.get(cur, MIN_PLAUSIBLE_PRICE)
+    max_price = MAX_PLAUSIBLE_PRICE_BY_CURRENCY.get(cur, MAX_PLAUSIBLE_PRICE)
+    in_bounds = (min_price < num <= max_price) if min_price == MIN_PLAUSIBLE_PRICE else (min_price <= num <= max_price)
+    if in_bounds:
         return round(num, 3)
     return None
 
@@ -310,7 +390,7 @@ def fetch_fr(fetched_at: int) -> dict[str, object]:
             catalog_modified = int(datetime.fromisoformat(mod_str.replace("Z", "+00:00")).timestamp())
     except Exception:
         catalog_modified = None
-    _, raw = http_get(export_url, timeout=60)
+    _, raw = http_get(export_url, timeout=60, max_unpacked_bytes=MAX_FR_UNPACKED_BYTES)
     return parse_fr_payload(json.loads(raw), fetched_at, catalog_modified)
 
 
@@ -836,12 +916,31 @@ def _norm_dk_addr(raw: str | None) -> str:
     return re.sub(r"\s+", " ", (raw or "").strip().lower())
 
 
+_HOUSE_NUMBER_STREET_RE = re.compile(r"(?:^|\s)\d+(?:\s*[a-zæøå]|[-/][0-9a-zæøå]+)?(?:\s*\([^)]+\))?$")
+
+
+def _dk_street_matches_addr(st_norm: str, norm_addr: str) -> bool:
+    # Street without a house number matches nothing.
+    if not _HOUSE_NUMBER_STREET_RE.search(st_norm):
+        return False
+    m = re.match(rf"^{re.escape(st_norm)}(?=$|[\s,])", norm_addr)
+    if not m:
+        return False
+    # Reject house-number continuations like "Vej 12 A" or "Vej 12 - 14" when st_norm is "vej 12".
+    rest = norm_addr[m.end():].lstrip(" ,")
+    if re.match(r"^(?:\d|[a-z](?=$|[\s,])|[-/])", rest):
+        return False
+    return True
+
+
 def normalize_dk_ok_fuel(name: str) -> tuple[str, str] | None:
     low = name.strip().lower()
     if "hvo" in low:
         return "hvo", "L"
     if "adblue" in low:
         return "adblue", "L"
+    if "diesel" in low:
+        return "diesel", "L"
     if "e10" in low:
         return "e10", "L"
     if "blyfri 95" in low or low == "95":
@@ -850,8 +949,6 @@ def normalize_dk_ok_fuel(name: str) -> tuple[str, str] | None:
         return "petrol98", "L"
     if "100" in low:
         return "petrol100", "L"
-    if "diesel" in low:
-        return "diesel", "L"
     return None
 
 
@@ -876,7 +973,8 @@ def normalize_dk_shell_fuel(fuel_type: str, octane: object, product_name: str) -
 
 
 def normalize_dk_q8_fuel(product_name: str, unit: str) -> tuple[str, str] | None:
-    if unit.strip().lower() == "kwh":
+    unit_norm = unit.strip().lower()
+    if unit_norm and unit_norm not in ("l", "liter", "litre", "liters", "litres"):
         return None
     low = product_name.strip().lower()
     if "hpc" in low or "ladning" in low:
@@ -885,18 +983,18 @@ def normalize_dk_q8_fuel(product_name: str, unit: str) -> tuple[str, str] | None
         return "hvo", "L"
     if "adblue" in low:
         return "adblue", "L"
-    if "e10" in low and "95" in low:
-        return "e10", "L"
-    if "95" in low:
-        return "petrol95", "L"
-    if "98" in low:
-        return "petrol98", "L"
-    if "100" in low:
-        return "petrol100", "L"
     if "diesel" in low:
         if "extra" in low or "plus" in low:
             return "diesel_plus", "L"
         return "diesel", "L"
+    if "e10" in low and re.search(r"(?:^|\D)95(?:\D|$)", low):
+        return "e10", "L"
+    if re.search(r"(?:^|\D)95(?:\D|$)", low):
+        return "petrol95", "L"
+    if re.search(r"(?:^|\D)98(?:\D|$)", low):
+        return "petrol98", "L"
+    if re.search(r"(?:^|\D)100(?:\D|$)", low):
+        return "petrol100", "L"
     return None
 
 
@@ -906,18 +1004,15 @@ def _upsert_min_grade_price(by_grade: dict[str, dict[str, object]], grade: str, 
         by_grade[grade] = make_price(grade, price, at=at, unit=unit)
 
 
-def parse_dk_payloads(
-    ok_payload: dict[str, object],
-    shell_rows: list[dict[str, object]],
-    q8_prices_payload: dict[str, object],
-    q8_details: list[dict[str, object]] | None = None,
-    prev_q8_coords: dict[str, tuple[float, float, str]] | None = None,
-    fetched_at: int = 0,
-) -> dict[str, object]:
+def _parse_dk_ok_stations(ok_payload: object) -> tuple[list[dict[str, object]], int] | None:
+    if not isinstance(ok_payload, dict):
+        return None
+    items = ok_payload.get("items")
+    if not isinstance(items, list):
+        return None
     stations: list[dict[str, object]] = []
     max_at = 0
-
-    for row in ok_payload.get("items") or []:  # type: ignore[union-attr]
+    for row in items:
         if not isinstance(row, dict):
             continue
         sid = clean_text(row.get("facility_number"))
@@ -935,8 +1030,11 @@ def parse_dk_payloads(
         at = parse_iso_dt(clean_text(row.get("last_updated_time")))
         if at and at > max_at:
             max_at = at
+        prices_raw = row.get("prices")
+        if not isinstance(prices_raw, list):
+            continue
         by_grade: dict[str, dict[str, object]] = {}
-        for p in row.get("prices") or []:  # type: ignore[union-attr]
+        for p in prices_raw:
             if not isinstance(p, dict):
                 continue
             mapped = normalize_dk_ok_fuel(str(p.get("product_name") or ""))
@@ -953,7 +1051,14 @@ def parse_dk_payloads(
         city_line = " ".join(p for p in [clean_text(row.get("postal_code")), clean_text(row.get("city"))] if p)
         address = ", ".join(p for p in [street_line, city_line] if p) or None
         stations.append(make_station(f"ok:{sid}", coords[0], coords[1], "OK", None, address, list(by_grade.values())))
+    return stations, max_at
 
+
+def _parse_dk_shell_stations(shell_rows: object) -> tuple[list[dict[str, object]], int] | None:
+    if not isinstance(shell_rows, list):
+        return None
+    stations: list[dict[str, object]] = []
+    max_at = 0
     for row in shell_rows:
         if not isinstance(row, dict):
             continue
@@ -969,8 +1074,11 @@ def parse_dk_payloads(
         coords = valid_coords("dk", lat, lon)
         if not coords:
             continue
-        by_grade = {}
-        for p in row.get("prices") or []:  # type: ignore[union-attr]
+        prices_raw = row.get("prices")
+        if not isinstance(prices_raw, list):
+            continue
+        by_grade: dict[str, dict[str, object]] = {}
+        for p in prices_raw:
             if not isinstance(p, dict):
                 continue
             cur = clean_text(p.get("currency"))
@@ -1004,23 +1112,41 @@ def parse_dk_payloads(
         city_line = " ".join(p for p in [clean_text(row.get("postalCode")), clean_text(row.get("city"))] if p)
         address = ", ".join(p for p in [street_line, city_line] if p) or None
         stations.append(make_station(f"shell:{sid}", coords[0], coords[1], brand, None, address, list(by_grade.values())))
+    return stations, max_at
 
-    detail_entries: list[tuple[str, str, float, float]] = []
+
+def _parse_dk_q8_stations(
+    q8_prices_payload: object,
+    q8_details: list[dict[str, object]] | None = None,
+    prev_q8_coords: dict[str, tuple[float, float, str] | tuple[float, float, str, str]] | None = None,
+) -> tuple[list[dict[str, object]], int] | None:
+    if not isinstance(q8_prices_payload, dict):
+        return None
+    data_obj = q8_prices_payload.get("data")
+    if not isinstance(data_obj, dict):
+        return None
+    q8_rows = data_obj.get("stationsPrices")
+    if not isinstance(q8_rows, list):
+        return None
+
+    detail_entries: list[tuple[str, str, float, float, str]] = []
     for d in q8_details or ():
         if not isinstance(d, dict):
             continue
         street_norm = _norm_dk_addr(clean_text(d.get("street")))
         pc_norm = _norm_dk_addr(clean_text(d.get("postalCode")))
+        net_norm = (clean_text(d.get("network")) or "").lower()
         try:
             lat = float(d.get("latitude"))  # type: ignore[arg-type]
             lon = float(d.get("longitude"))  # type: ignore[arg-type]
         except (TypeError, ValueError):
             continue
-        if street_norm and pc_norm:
-            detail_entries.append((street_norm, pc_norm, lat, lon))
+        if street_norm and pc_norm and _HOUSE_NUMBER_STREET_RE.search(street_norm):
+            detail_entries.append((street_norm, pc_norm, lat, lon, net_norm))
     detail_entries.sort(key=lambda item: len(item[0]), reverse=True)
 
-    q8_rows = ((q8_prices_payload.get("data") or {}) if isinstance(q8_prices_payload, dict) else {}).get("stationsPrices") or []  # type: ignore[union-attr]
+    max_at = 0
+    candidates_by_pos: dict[tuple[float, float], list[tuple[str, dict[str, object]]]] = {}
     for row in q8_rows:
         if not isinstance(row, dict):
             continue
@@ -1028,29 +1154,43 @@ def parse_dk_payloads(
         if not raw_sid:
             continue
         sid = f"q8:{raw_sid}"
+        station_name = clean_text(row.get("stationName")) or "Q8"
+        brand = "F24" if "f24" in station_name.lower() else "Q8"
         raw_addr = clean_text(row.get("address")) or ""
         addr_clean = re.sub(r",?\s*Danmark$", "", raw_addr, flags=re.I).strip() or None
         norm_addr = _norm_dk_addr(addr_clean)
         lat_lon: tuple[float, float] | None = None
+        detail_net = ""
         if prev_q8_coords and sid in prev_q8_coords:
-            plat, plon, paddr = prev_q8_coords[sid]
+            cached = prev_q8_coords[sid]
+            plat, plon, paddr = cached[0], cached[1], cached[2]
             if _norm_dk_addr(paddr) == norm_addr:
                 lat_lon = (plat, plon)
+                detail_net = cached[3].lower() if len(cached) > 3 else brand.lower()
         if lat_lon is None and norm_addr:
-            for st_norm, pc_norm, dlat, dlon in detail_entries:
+            matched_pos: dict[tuple[float, float], str] = {}
+            for st_norm, pc_norm, dlat, dlon, net_norm in detail_entries:
+                if net_norm in ("q8", "f24") and net_norm != brand.lower():
+                    continue
                 if (
                     re.search(rf"(?:^|[\s,]){re.escape(pc_norm)}(?:$|[\s,])", norm_addr)
-                    and re.search(rf"(?:^|[\s,]){re.escape(st_norm)}(?:$|[\s,])", norm_addr)
+                    and _dk_street_matches_addr(st_norm, norm_addr)
                 ):
-                    lat_lon = (dlat, dlon)
-                    break
+                    c_pair = valid_coords("dk", dlat, dlon)
+                    if c_pair is not None:
+                        matched_pos[c_pair] = net_norm
+            if len(matched_pos) == 1:
+                lat_lon, detail_net = next(iter(matched_pos.items()))
         if lat_lon is None:
             continue
         coords = valid_coords("dk", lat_lon[0], lat_lon[1])
         if not coords:
             continue
-        by_grade = {}
-        for prod in row.get("products") or []:  # type: ignore[union-attr]
+        products_raw = row.get("products")
+        if not isinstance(products_raw, list):
+            continue
+        by_grade: dict[str, dict[str, object]] = {}
+        for prod in products_raw:
             if not isinstance(prod, dict):
                 continue
             mapped = normalize_dk_q8_fuel(str(prod.get("productName") or ""), str(prod.get("unit") or "L"))
@@ -1066,9 +1206,40 @@ def parse_dk_payloads(
             _upsert_min_grade_price(by_grade, grade, price, at, unit)
         if not by_grade:
             continue
-        station_name = clean_text(row.get("stationName")) or "Q8"
-        brand = "F24" if "f24" in station_name.lower() else "Q8"
-        stations.append(make_station(sid, coords[0], coords[1], brand, None, addr_clean, list(by_grade.values())))
+        st_obj = make_station(sid, coords[0], coords[1], brand, None, addr_clean, list(by_grade.values()))
+        candidates_by_pos.setdefault(coords, []).append((detail_net, st_obj))
+
+    stations: list[dict[str, object]] = []
+    for group in candidates_by_pos.values():
+        if len(group) == 1:
+            stations.append(group[0][1])
+        elif len(group) == 2 and {net for net, _ in group} == {"q8", "f24"}:
+            stations.append(group[0][1])
+            stations.append(group[1][1])
+    return stations, max_at
+
+
+def parse_dk_payloads(
+    ok_payload: object,
+    shell_rows: object,
+    q8_prices_payload: object,
+    q8_details: list[dict[str, object]] | None = None,
+    prev_q8_coords: dict[str, tuple[float, float, str] | tuple[float, float, str, str]] | None = None,
+    fetched_at: int = 0,
+) -> dict[str, object]:
+    stations: list[dict[str, object]] = []
+    max_at = 0
+    for parsed in (
+        _parse_dk_ok_stations(ok_payload),
+        _parse_dk_shell_stations(shell_rows),
+        _parse_dk_q8_stations(q8_prices_payload, q8_details=q8_details, prev_q8_coords=prev_q8_coords),
+    ):
+        if parsed is None:
+            continue
+        part_stations, part_max_at = parsed
+        stations.extend(part_stations)
+        if part_max_at > max_at:
+            max_at = part_max_at
 
     source_updated = max_at if max_at > 0 else fetched_at
     return {
@@ -1080,31 +1251,155 @@ def parse_dk_payloads(
     }
 
 
-def _load_prev_q8_coords(previous_dir: Path | None, prev_entry: dict[str, object] | None) -> dict[str, tuple[float, float, str]]:
+def _load_prev_dk_state(
+    previous_dir: Path | None,
+    prev_entry: dict[str, object] | None,
+) -> tuple[
+    dict[str, list[dict[str, object]]],
+    dict[str, tuple[float, float, str, str]],
+    dict[str, int],
+]:
+    prev_by_chain: dict[str, list[dict[str, object]]] = {"ok": [], "shell": [], "q8": []}
+    prev_q8_coords: dict[str, tuple[float, float, str, str]] = {}
+    prev_q8_misses: dict[str, int] = {}
     if previous_dir is None or not prev_entry:
-        return {}
+        return prev_by_chain, prev_q8_coords, prev_q8_misses
     filename = _safe_country_filename("dk", prev_entry.get("file"))
     path = previous_dir / filename
     if not path.is_file():
-        return {}
+        return prev_by_chain, prev_q8_coords, prev_q8_misses
     try:
         prev_json = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+        if not isinstance(prev_json, dict):
+            return prev_by_chain, prev_q8_coords, prev_q8_misses
+        raw_stations = prev_json.get("stations")
+        if isinstance(raw_stations, list):
+            for st in raw_stations:
+                if not isinstance(st, dict):
+                    continue
+                sid = str(st.get("id") or "")
+                if sid.startswith("ok:"):
+                    prev_by_chain["ok"].append(st)
+                elif sid.startswith("shell:"):
+                    prev_by_chain["shell"].append(st)
+                elif sid.startswith("q8:"):
+                    prev_by_chain["q8"].append(st)
+                    try:
+                        lat = float(st.get("lat"))  # type: ignore[arg-type]
+                        lon = float(st.get("lon"))  # type: ignore[arg-type]
+                    except (TypeError, ValueError):
+                        continue
+                    prev_q8_coords[sid] = (lat, lon, str(st.get("address") or ""), str(st.get("brand") or "Q8"))
+        raw_misses = prev_json.get("q8Misses")
+        if isinstance(raw_misses, dict):
+            for sid, ts in raw_misses.items():
+                if isinstance(sid, str) and isinstance(ts, int) and not isinstance(ts, bool):
+                    prev_q8_misses[sid] = ts
     except Exception:
-        return {}
-    out: dict[str, tuple[float, float, str]] = {}
-    for st in prev_json.get("stations") or []:
-        if not isinstance(st, dict):
+        return {"ok": [], "shell": [], "q8": []}, {}, {}
+    return prev_by_chain, prev_q8_coords, prev_q8_misses
+
+
+def _is_known_q8_position(
+    lat: float,
+    lon: float,
+    net_norm: str,
+    known_positions: list[tuple[float, float, str]],
+) -> bool:
+    for klat, klon, kbrand in known_positions:
+        if abs(lat - klat) <= 0.00005 and abs(lon - klon) <= 0.00005:
+            if not net_norm or net_norm == kbrand:
+                return True
+    return False
+
+
+def _fetch_q8_details(
+    all_rows: list[object],
+    known_positions: list[tuple[float, float, str]],
+) -> tuple[list[dict[str, object]], bool]:
+    to_fetch: list[str] = []
+    truncated = False
+    for entry in all_rows:
+        if not isinstance(entry, list) or not entry:
             continue
-        sid = str(st.get("id") or "")
-        if not sid.startswith("q8:"):
+        detail_id = clean_text(entry[0])
+        if not detail_id:
             continue
+        net_norm = (clean_text(entry[3]) or "").lower() if len(entry) >= 4 else ""
+        if net_norm and net_norm not in ("q8", "f24"):
+            continue
+        if len(entry) >= 3:
+            try:
+                dlon = float(entry[1])  # type: ignore[arg-type]
+                dlat = float(entry[2])  # type: ignore[arg-type]
+                if _is_known_q8_position(dlat, dlon, net_norm, known_positions):
+                    continue
+            except (TypeError, ValueError):
+                pass
+        if len(to_fetch) >= Q8_MAX_DETAIL_REQUESTS:
+            truncated = True
+            break
+        to_fetch.append(detail_id)
+
+    if not to_fetch:
+        return [], not truncated
+
+    def fetch_detail(detail_id: str) -> dict[str, object] | None:
         try:
-            lat = float(st.get("lat"))  # type: ignore[arg-type]
-            lon = float(st.get("lon"))  # type: ignore[arg-type]
-        except (TypeError, ValueError):
-            continue
-        out[sid] = (lat, lon, str(st.get("address") or ""))
-    return out
+            res = http_post_json(
+                "https://beta.q8.dk/Station/GetStationDetails",
+                {"Id": detail_id, "language": "da", "siteId": "https://beta.q8.dk/"},
+                timeout=15,
+                retries=2,
+            )
+            data = res.get("data") if isinstance(res, dict) else None
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    details: list[dict[str, object]] = []
+    deadline = time.monotonic() + Q8_DETAIL_BUDGET_SECONDS
+    idx = 0
+    consecutive_errors = 0
+    aborted = False
+    with ThreadPoolExecutor(max_workers=Q8_DETAIL_WORKERS) as ex:
+        in_flight = set()
+        while (idx < len(to_fetch) and time.monotonic() < deadline and consecutive_errors < Q8_MAX_CONSECUTIVE_ERRORS) or in_flight:
+            while idx < len(to_fetch) and len(in_flight) < Q8_DETAIL_WORKERS and time.monotonic() < deadline and consecutive_errors < Q8_MAX_CONSECUTIVE_ERRORS:
+                in_flight.add(ex.submit(fetch_detail, to_fetch[idx]))
+                idx += 1
+            if not in_flight:
+                break
+            remaining = max(0.05, deadline - time.monotonic())
+            done, in_flight = wait(in_flight, timeout=remaining, return_when=FIRST_COMPLETED)
+            if not done:
+                aborted = True
+                for pending in in_flight:
+                    pending.cancel()
+                in_flight.clear()
+                break
+            for fut in done:
+                item = fut.result()
+                if item is not None:
+                    details.append(item)
+                    consecutive_errors = 0
+                else:
+                    consecutive_errors += 1
+            if consecutive_errors >= Q8_MAX_CONSECUTIVE_ERRORS:
+                aborted = True
+                for pending in in_flight:
+                    pending.cancel()
+                in_flight.clear()
+                break
+    complete = not truncated and not aborted and idx == len(to_fetch)
+    return details, complete
+
+
+def _check_chain_count(chain: str, fresh: list[dict[str, object]], previous: list[dict[str, object]]) -> None:
+    if not fresh:
+        raise ValueError(f"dk {chain} returned 0 stations")
+    if previous and len(fresh) < len(previous) * MIN_STATION_KEEP_RATIO:
+        raise ValueError(f"dk {chain} returned {len(fresh)} stations (< 70% of previous {len(previous)})")
 
 
 def fetch_dk(
@@ -1112,64 +1407,150 @@ def fetch_dk(
     previous_dir: Path | None = None,
     prev_entry: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    _, ok_raw = http_get("https://mobility-prices.ok.dk/api/v1/fuel-prices", timeout=40)
-    ok_payload = json.loads(decode_text(ok_raw))
-    _, shell_raw = http_get("https://shellpumpepriser.geoapp.me/v1/prices", timeout=40)
-    shell_rows = json.loads(decode_text(shell_raw))
-    _, q8_raw = http_get("https://beta.q8.dk/Station/GetStationPrices?page=1&pageSize=2000", timeout=40)
-    q8_prices_payload = json.loads(decode_text(q8_raw))
+    prev_by_chain, prev_q8_coords, prev_q8_misses = _load_prev_dk_state(previous_dir, prev_entry)
+    stations: list[dict[str, object]] = []
+    max_at = 0
+    succeeded_chains = 0
+    q8_misses = dict(prev_q8_misses)
 
-    prev_q8_coords = _load_prev_q8_coords(previous_dir, prev_entry)
-    q8_rows = ((q8_prices_payload.get("data") or {}) if isinstance(q8_prices_payload, dict) else {}).get("stationsPrices") or []
-    needs_details = False
-    for row in q8_rows:
-        if not isinstance(row, dict):
-            continue
-        has_fuel_product = any(
-            isinstance(prod, dict) and normalize_dk_q8_fuel(str(prod.get("productName") or ""), str(prod.get("unit") or "L")) is not None
-            for prod in (row.get("products") or [])
-        )
-        if not has_fuel_product:
-            continue
-        sid = f"q8:{clean_text(row.get('stationId')) or ''}"
-        raw_addr = clean_text(row.get("address")) or ""
-        addr_clean = re.sub(r",?\s*Danmark$", "", raw_addr, flags=re.I).strip()
-        cached = prev_q8_coords.get(sid)
-        if not cached or _norm_dk_addr(cached[2]) != _norm_dk_addr(addr_clean):
-            needs_details = True
-            break
+    # 1. OK
+    try:
+        _, ok_raw = http_get("https://mobility-prices.ok.dk/api/v1/fuel-prices", timeout=40)
+        ok_parsed = _parse_dk_ok_stations(json.loads(decode_text(ok_raw)))
+        if ok_parsed is None:
+            raise ValueError("dk ok returned unexpected payload shape")
+        ok_stations, ok_max_at = ok_parsed
+        _check_chain_count("ok", ok_stations, prev_by_chain["ok"])
+        stations.extend(ok_stations)
+        if ok_max_at > max_at:
+            max_at = ok_max_at
+        succeeded_chains += 1
+    except Exception as err:
+        if prev_by_chain["ok"]:
+            print(f"warning: dk ok: fetch failed ({err}); kept {len(prev_by_chain['ok'])} previous stations", file=sys.stderr)
+            stations.extend(prev_by_chain["ok"])
+        else:
+            print(f"warning: dk ok: fetch failed ({err}); no previous stations", file=sys.stderr)
 
-    q8_details: list[dict[str, object]] = []
-    if needs_details:
-        all_resp = http_post_json("https://beta.q8.dk/Station/GetAllStations", {}, timeout=25)
-        all_rows = ((all_resp.get("data") or {}) if isinstance(all_resp, dict) else {}).get("stations") or []
+    # 2. Shell
+    try:
+        _, shell_raw = http_get("https://shellpumpepriser.geoapp.me/v1/prices", timeout=40)
+        shell_parsed = _parse_dk_shell_stations(json.loads(decode_text(shell_raw)))
+        if shell_parsed is None:
+            raise ValueError("dk shell returned unexpected payload shape")
+        shell_stations, shell_max_at = shell_parsed
+        _check_chain_count("shell", shell_stations, prev_by_chain["shell"])
+        stations.extend(shell_stations)
+        if shell_max_at > max_at:
+            max_at = shell_max_at
+        succeeded_chains += 1
+    except Exception as err:
+        if prev_by_chain["shell"]:
+            print(f"warning: dk shell: fetch failed ({err}); kept {len(prev_by_chain['shell'])} previous stations", file=sys.stderr)
+            stations.extend(prev_by_chain["shell"])
+        else:
+            print(f"warning: dk shell: fetch failed ({err}); no previous stations", file=sys.stderr)
 
-        def fetch_detail(entry: object) -> dict[str, object] | None:
-            if not isinstance(entry, list) or not entry:
-                return None
+    # 3. Q8 / F24
+    try:
+        _, q8_raw = http_get("https://beta.q8.dk/Station/GetStationPrices?page=1&pageSize=2000", timeout=40)
+        q8_prices_payload = json.loads(decode_text(q8_raw))
+        if (
+            not isinstance(q8_prices_payload, dict)
+            or not isinstance(q8_prices_payload.get("data"), dict)
+            or not isinstance(q8_prices_payload["data"].get("stationsPrices"), list)
+        ):
+            raise ValueError("dk q8 returned unexpected payload shape")
+        q8_rows = q8_prices_payload["data"]["stationsPrices"]
+
+        ids_to_lookup: set[str] = set()
+        candidate_sids: set[str] = set()
+        known_positions: list[tuple[float, float, str]] = []
+        for row in q8_rows:
+            if not isinstance(row, dict):
+                continue
+            raw_sid = clean_text(row.get("stationId"))
+            if not raw_sid:
+                continue
+            products_raw = row.get("products")
+            if not isinstance(products_raw, list):
+                continue
+            has_plausible_fuel = any(
+                isinstance(prod, dict)
+                and normalize_dk_q8_fuel(str(prod.get("productName") or ""), str(prod.get("unit") or "L")) is not None
+                and parse_decimal(prod.get("price"), currency="DKK") is not None
+                for prod in products_raw
+            )
+            if not has_plausible_fuel:
+                continue
+            sid = f"q8:{raw_sid}"
+            candidate_sids.add(sid)
+            raw_addr = clean_text(row.get("address")) or ""
+            addr_clean = re.sub(r",?\s*Danmark$", "", raw_addr, flags=re.I).strip()
+            cached = prev_q8_coords.get(sid)
+            if cached and _norm_dk_addr(cached[2]) == _norm_dk_addr(addr_clean):
+                known_positions.append((cached[0], cached[1], cached[3].lower()))
+                continue
+            last_miss = prev_q8_misses.get(sid)
+            if last_miss is not None and 0 <= fetched_at - last_miss < Q8_RETRY_INTERVAL_SECONDS:
+                continue
+            ids_to_lookup.add(sid)
+
+        q8_details: list[dict[str, object]] = []
+        details_completed = False
+        if ids_to_lookup:
             try:
-                res = http_post_json(
-                    "https://beta.q8.dk/Station/GetStationDetails",
-                    {"Id": str(entry[0]), "language": "da", "siteId": "https://beta.q8.dk/"},
-                    timeout=15,
-                    retries=2,
-                )
-                data = res.get("data") if isinstance(res, dict) else None
-                return data if isinstance(data, dict) else None
-            except Exception:
-                return None
+                all_resp = http_post_json("https://beta.q8.dk/Station/GetAllStations", {}, timeout=25)
+                all_rows = (all_resp.get("data") if isinstance(all_resp, dict) else None)
+                if isinstance(all_rows, dict) and isinstance(all_rows.get("stations"), list):
+                    q8_details, details_completed = _fetch_q8_details(all_rows["stations"], known_positions)
+            except Exception as err:
+                print(f"warning: dk q8 GetAllStations failed ({err})", file=sys.stderr)
 
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            q8_details = [item for item in ex.map(fetch_detail, all_rows) if item is not None]
+        q8_parsed = _parse_dk_q8_stations(
+            q8_prices_payload,
+            q8_details=q8_details,
+            prev_q8_coords=prev_q8_coords,
+        )
+        if q8_parsed is None:
+            raise ValueError("dk q8 returned unexpected payload shape")
+        q8_stations, q8_max_at = q8_parsed
+        _check_chain_count("q8", q8_stations, prev_by_chain["q8"])
+        matched_q8_sids = {str(st["id"]) for st in q8_stations}
+        new_misses: dict[str, int] = {}
+        for sid in candidate_sids:
+            if sid in matched_q8_sids:
+                continue
+            if details_completed and sid in ids_to_lookup:
+                new_misses[sid] = fetched_at
+            elif sid in prev_q8_misses:
+                new_misses[sid] = prev_q8_misses[sid]
+        q8_misses = new_misses
+        stations.extend(q8_stations)
+        if q8_max_at > max_at:
+            max_at = q8_max_at
+        succeeded_chains += 1
+    except Exception as err:
+        if prev_by_chain["q8"]:
+            print(f"warning: dk q8: fetch failed ({err}); kept {len(prev_by_chain['q8'])} previous stations", file=sys.stderr)
+            stations.extend(prev_by_chain["q8"])
+        else:
+            print(f"warning: dk q8: fetch failed ({err}); no previous stations", file=sys.stderr)
 
-    return parse_dk_payloads(
-        ok_payload=ok_payload,
-        shell_rows=shell_rows,
-        q8_prices_payload=q8_prices_payload,
-        q8_details=q8_details,
-        prev_q8_coords=prev_q8_coords,
-        fetched_at=fetched_at,
-    )
+    if succeeded_chains == 0:
+        raise RuntimeError("All Danish fuel chains failed")
+
+    source_updated = max_at if max_at > 0 else fetched_at
+    out: dict[str, object] = {
+        "country": "dk",
+        "currency": "DKK",
+        "fetchedAt": fetched_at,
+        "sourceUpdatedAt": source_updated,
+        "stations": stations,
+    }
+    if q8_misses:
+        out["q8Misses"] = q8_misses
+    return out
 
 
 FETCHERS = {
@@ -1220,7 +1601,13 @@ def _safe_country_filename(country: str, raw_file: object) -> str:
     return f"{country}.json.gz"
 
 
-def build(countries: list[str], out_dir: Path, previous_dir: Path | None, now_epoch: int) -> dict[str, object]:
+def build(
+    countries: list[str],
+    out_dir: Path,
+    previous_dir: Path | None,
+    now_epoch: int,
+    stale_file: Path | None = None,
+) -> dict[str, object]:
     out_dir.mkdir(parents=True, exist_ok=True)
     prev_entries: dict[str, dict[str, object]] = {}
     if previous_dir and (previous_dir / "fuel-manifest.json").exists():
@@ -1279,7 +1666,10 @@ def build(countries: list[str], out_dir: Path, previous_dir: Path | None, now_ep
         json.dumps(manifest, separators=(",", ":"), ensure_ascii=False),
         encoding="utf-8",
     )
-    if stale_fallbacks:
+    if stale_file is not None:
+        stale_file.parent.mkdir(parents=True, exist_ok=True)
+        stale_file.write_text(", ".join(stale_fallbacks), encoding="utf-8")
+    elif stale_fallbacks:
         raise RuntimeError(
             f"Previous fuel build is older than 3 days for: {', '.join(stale_fallbacks)}"
         )
@@ -1292,8 +1682,9 @@ def main() -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--previous-dir", type=Path, default=None)
     parser.add_argument("--now", type=int, default=int(time.time()))
+    parser.add_argument("--stale-file", type=Path, default=None)
     args = parser.parse_args()
-    build(args.countries, args.out, args.previous_dir, args.now)
+    build(args.countries, args.out, args.previous_dir, args.now, stale_file=args.stale_file)
     return 0
 
 

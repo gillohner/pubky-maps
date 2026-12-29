@@ -57,7 +57,7 @@ jobs:
             exit 1
           fi
       - name: build per-country fuel prices
-        run: python3 -I scripts/fuel/build-fuel-prices.py --out dist --previous-dir prev
+        run: python3 -I scripts/fuel/build-fuel-prices.py --out dist --previous-dir prev --stale-file "$RUNNER_TEMP/stale-countries.txt"
       - name: publish fuel-prices release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,3 +87,9 @@ jobs:
           fi
           gh release upload fuel-prices dist/fuel-manifest.json -R "$GITHUB_REPOSITORY" --clobber
           python3 -I scripts/fuel/prune-fuel-assets.py --manifest dist/fuel-manifest.json --previous-manifest prev/fuel-manifest.json --repo "$GITHUB_REPOSITORY" --min-age-seconds 3600
+      - name: fail if any country fallback is older than 3 days
+        run: |
+          if [ -s "$RUNNER_TEMP/stale-countries.txt" ]; then
+            echo "::error::Previous fuel build is older than 3 days for: $(cat "$RUNNER_TEMP/stale-countries.txt")"
+            exit 1
+          fi

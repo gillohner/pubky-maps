@@ -23,8 +23,11 @@ import kotlin.time.Instant
 /** Supported keyless European countries whose fuel-price feeds are built into per-country files. */
 val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk")
 
-/** Minimum plausible fuel price in the country's currency/unit (drops 0.001 placeholders such as goriva.si). */
+/** Minimum plausible fuel price in EUR/unit (drops 0.001 placeholders such as goriva.si). */
 internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
+
+/** Minimum plausible fuel price in DKK/unit. */
+internal const val MIN_PLAUSIBLE_DKK_FUEL_PRICE = 3.0
 
 /** Maximum plausible fuel price in EUR/unit. */
 internal const val MAX_PLAUSIBLE_FUEL_PRICE = 10.0
@@ -32,11 +35,27 @@ internal const val MAX_PLAUSIBLE_FUEL_PRICE = 10.0
 /** Maximum plausible fuel price in DKK/unit. */
 internal const val MAX_PLAUSIBLE_DKK_FUEL_PRICE = 100.0
 
+/** Fixed DKK-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
+internal const val DKK_PER_EUR_FOR_SORT = 7.46
+
 /** Returns the default ISO 4217 currency code for a supported fuel-price [country]. */
 fun defaultCurrencyForCountry(country: String): String = if (country.equals("dk", ignoreCase = true)) "DKK" else "EUR"
 
+internal fun minPlausibleFuelPrice(currency: String): Double =
+    if (currency.equals("DKK", ignoreCase = true)) MIN_PLAUSIBLE_DKK_FUEL_PRICE else MIN_PLAUSIBLE_FUEL_PRICE
+
 internal fun maxPlausibleFuelPrice(currency: String): Double =
     if (currency.equals("DKK", ignoreCase = true)) MAX_PLAUSIBLE_DKK_FUEL_PRICE else MAX_PLAUSIBLE_FUEL_PRICE
+
+/** Euro-equivalent price for cheapest-fuel sorting only; never displayed. */
+internal fun FuelStationPrices?.cheapestEuroPriceForSort(grade: FuelGrade): Double {
+    val entry = this?.bestPriceFor(grade) ?: return Double.POSITIVE_INFINITY
+    return when (entry.currency.trim().uppercase()) {
+        "EUR" -> entry.price
+        "DKK" -> entry.price / DKK_PER_EUR_FOR_SORT
+        else -> Double.POSITIVE_INFINITY
+    }
+}
 
 /** Upper timestamp bound (9999-12-31T23:59:59Z) accepted from wire fuel prices. */
 internal const val MAX_FUEL_EPOCH_SEC = 253_402_300_799L
@@ -131,7 +150,12 @@ data class FuelStation(
 
     /** Lowest valid price for [grade] (preferring self-serve over served at the same station). */
     fun bestPriceFor(grade: FuelGrade): FuelPriceEntry? {
-        val matches = prices.filter { it.grade == grade && it.price > MIN_PLAUSIBLE_FUEL_PRICE }
+        val matches =
+            prices.filter {
+                val minPrice = minPlausibleFuelPrice(it.currency)
+                val valid = if (minPrice == MIN_PLAUSIBLE_FUEL_PRICE) it.price > minPrice else it.price >= minPrice
+                it.grade == grade && valid
+            }
         if (matches.isEmpty()) return null
         return matches.minWithOrNull(compareBy<FuelPriceEntry> { it.selfServe == false }.thenBy { it.price })
     }
@@ -410,6 +434,7 @@ fun parseFuelCountryJson(
             ?.trim()
             ?.uppercase()
             ?.takeIf { it.isNotEmpty() } ?: defaultCurrencyForCountry(country)
+    val minPrice = minPlausibleFuelPrice(currency)
     val maxPrice = maxPlausibleFuelPrice(currency)
     return payload.stations.mapNotNull { st ->
         if (st.id.isBlank()) return@mapNotNull null
@@ -417,7 +442,7 @@ fun parseFuelCountryJson(
         val prices =
             st.prices.mapNotNull { p ->
                 val grade = FuelGrade.fromKey(p.grade) ?: return@mapNotNull null
-                if (p.price !in MIN_PLAUSIBLE_FUEL_PRICE..maxPrice) return@mapNotNull null
+                if (p.price !in minPrice..maxPrice) return@mapNotNull null
                 FuelPriceEntry(
                     grade = grade,
                     price = p.price,
@@ -441,7 +466,7 @@ fun parseFuelCountryJson(
     }
 }
 
-/** Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `DKK` 2 decimals with `kr`). */
+/** Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `DKK` 2 decimals with `kr`, others with ISO code). */
 fun formatFuelPrice(
     price: Double,
     unit: String = "L",
@@ -449,16 +474,17 @@ fun formatFuelPrice(
     currency: String = "EUR",
 ): String {
     val suffix = if (unit == "L" && !includeLiterUnit) "" else "/$unit"
-    if (currency.equals("DKK", ignoreCase = true)) {
-        val ore = (price * 100.0).roundToLong().coerceAtLeast(0L)
-        val whole = ore / 100L
-        val frac = (ore % 100L).toString().padStart(2, '0')
-        return "$whole.$frac kr$suffix"
+    val code = currency.trim().uppercase().ifEmpty { "EUR" }
+    if (code == "EUR") {
+        val millis = (price * 1000.0).roundToLong().coerceAtLeast(0L)
+        val whole = millis / 1000L
+        val frac = (millis % 1000L).toString().padStart(3, '0')
+        return "€$whole.$frac$suffix"
     }
-    val millis = (price * 1000.0).roundToLong().coerceAtLeast(0L)
-    val whole = millis / 1000L
-    val frac = (millis % 1000L).toString().padStart(3, '0')
-    return "€$whole.$frac$suffix"
+    val cents = (price * 100.0).roundToLong().coerceAtLeast(0L)
+    val whole = cents / 100L
+    val frac = (cents % 100L).toString().padStart(2, '0')
+    return if (code == "DKK") "$whole.$frac kr$suffix" else "$whole.$frac $code$suffix"
 }
 
 /** Formats a fuel price in euros with 3 decimal places without JVM-only formatters. */
