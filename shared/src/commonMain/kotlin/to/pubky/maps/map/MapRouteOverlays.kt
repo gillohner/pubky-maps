@@ -267,7 +267,7 @@ internal class MapStylePinState(
     val search: SearchServices?,
     val searchPins: SearchState?,
     val pinsUnderPage: Boolean,
-    val onClusterTarget: (Position) -> Unit,
+    val onClusterTarget: (ClusterTap) -> Unit,
     val alongRoutePins: State<AlongRoutePinsState?> = mutableStateOf(null),
 )
 
@@ -496,11 +496,13 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
                     onDrawnSources = { poiTiles.drawnSources = it },
                 )
             }
+            val onClusterTap =
+                if (mapTapBlocked(input.guiding || input.transitGuiding, input.pickingArea)) null else pins.onClusterTarget
             if (pubkyPois.dots.isNotEmpty()) {
                 MapPlacesPins(
                     pubkyPois,
                     onSelect = { place -> openTapped(place.toPlaceRef()) },
-                    onCluster = pins.onClusterTarget,
+                    onCluster = onClusterTap,
                 )
             }
             // Above the Pubky places, under the track's waypoints and the bookmarks.
@@ -511,7 +513,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
                     places = btcPlaces.orEmpty(),
                     osmPlaces = btcOsmPlaces.orEmpty(),
                     onSelect = { place -> place.toPlaceRef()?.let(openTapped) },
-                    onCluster = pins.onClusterTarget,
+                    onCluster = onClusterTap,
                 )
             }
             // The open track's waypoints: above the Pubky places, under the bookmarks and the opened place's pin.

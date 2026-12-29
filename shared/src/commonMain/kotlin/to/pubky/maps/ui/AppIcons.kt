@@ -87,15 +87,7 @@ object AppIcons {
     }
 
     /** A place of no particular kind, and a dropped pin. */
-    val Place: ImageVector by lazy {
-        icon(
-            "Place",
-            "M480-186q122-112 181-203.5T720-552q0-109-69.5-178.5T480-800q-101 0-170.5 69.5T240-552q0 71 59 162.5T480-186Zm0 79" +
-                "q-14 0-28-5t-25-15q-65-60-115-117t-83.5-110.5q-33.5-53.5-51-103T160-552q0-150 96.5-239T480-880q127 0 223.5 89T800-552" +
-                "q0 45-17.5 94.5t-51 103Q698-301 648-244T533-127q-11 10-25 15t-28 5Zm0-453Zm0 80q33 0 56.5-23.5T560-560q0-33-23.5-56.5" +
-                "T480-640q-33 0-56.5 23.5T400-560q0 33 23.5 56.5T480-480Z",
-        )
-    }
+    val Place: ImageVector by lazy { icon("Place", PLACE_GLYPH) }
 
     /** Offline: no connection, or something that waits for one. */
     val CloudOff: ImageVector by lazy {
@@ -1305,6 +1297,13 @@ internal const val TAG_GLYPH =
     "M856-390 570-104q-12 12-27 18t-30 6q-15 0-30-6t-27-18L103-457q-11-11-17-25.5T80-513v-287q0-33 23.5-56.5T160-880h287" +
         "q16 0 31 6.5t26 17.5l352 353q12 12 17.5 27t5.5 30q0 15-5.5 29.5T856-390ZM513-160l286-286-353-354H160v286l353 354Z" +
         "M260-640q25 0 42.5-17.5T320-700q0-25-17.5-42.5T260-760q-25 0-42.5 17.5T200-700q0 25 17.5 42.5T260-640Zm220 160Z"
+
+/** The Material Symbols "place" path, used by [AppIcons.Place] and Pubky places cluster badges. */
+internal const val PLACE_GLYPH =
+    "M480-186q122-112 181-203.5T720-552q0-109-69.5-178.5T480-800q-101 0-170.5 69.5T240-552q0 71 59 162.5T480-186Zm0 79" +
+        "q-14 0-28-5t-25-15q-65-60-115-117t-83.5-110.5q-33.5-53.5-51-103T160-552q0-150 96.5-239T480-880q127 0 223.5 89T800-552" +
+        "q0 45-17.5 94.5t-51 103Q698-301 648-244T533-127q-11 10-25 15t-28 5Zm0-453Zm0 80q33 0 56.5-23.5T560-560q0-33-23.5-56.5" +
+        "T480-640q-33 0-56.5 23.5T400-560q0 33 23.5 56.5T480-480Z"
 
 /** The Material Symbols "currency_bitcoin" path, also the glyph of the map's Bitcoin badges. */
 internal const val BITCOIN_SIGN =

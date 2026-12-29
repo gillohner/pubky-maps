@@ -5,6 +5,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.map.ClusterLayerKind
 import to.pubky.maps.map.FORAGING_MUTED_SPECIES_ALPHA
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -200,5 +201,13 @@ class ThemeContrastTest {
         assertTrue(contrast(MapColors.RouteAlternativeLabelTextDark, MapColors.RouteAlternativeLabelDark) >= 4.5)
         assertTrue(contrast(MapColors.RouteAlternativeLabelSubtextDark, MapColors.RouteAlternativeLabelDark) >= 4.5)
         assertTrue(contrast(MapColors.RouteAlternativeLabelBorderDark, MapColors.RouteAlternativeLabelDark) >= 3.0)
+    }
+
+    @Test
+    fun clusterBadgesMeetAaInBothThemesAndSatellite() {
+        for (kind in ClusterLayerKind.entries) {
+            val ratio = contrast(kind.foregroundColor, kind.fillColor)
+            assertTrue(ratio >= 4.5, "${kind.name} cluster contrast $ratio < 4.5")
+        }
     }
 }

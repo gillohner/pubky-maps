@@ -83,7 +83,9 @@ a collection. They come from Pinakes, from zoom 12, clustered.
 - The layer asks Pinakes for the referenced places of the view grown by half and widened to a
   1/16° grid (keeping up to 16 recently fetched areas for 5 minutes so panning back asks nothing
   again), at most 1,000 places (two pages of 500; fewer from a Pinakes with smaller pages, see
-  [Settings](settings-and-servers.md)). MapLibre clusters them.
+  [Settings](settings-and-servers.md)). MapLibre clusters them up to zoom 15 into teal group badges
+  showing the place mark and count (`2`–`99`, or `99+`, scaling up to 1.3× with font size); tapping
+  a group zooms until it opens up.
 - A single Pinakes refusal waits (`Retry-After` on HTTP 429, or 2 s on another error) and asks once
   more automatically while keeping places already on the map; only when the second try fails too
   does the map's notice say "Can't reach Pubky places" (and `Pubky places` become unreachable when no
@@ -297,7 +299,7 @@ sheet:
 | Transit | Vector lines by mode/OSM `colour` (ferries dashed, buses/trolleybuses from zoom 13 in region packs and zoom 14 outside them; dark colours lifted on dark and Satellite maps), upright `ref` corridor labels (higher modes placed before buses, night buses last, ferries show their name or nothing), stop symbols and names from base-map zooms (`z13` stations and ferry piers, `z14` trams/hubs, `z15` buses in packs; symbols from `z14` outside packs, with a dedicated blue ferry badge for ferry piers in light, dark and Satellite) replacing base map transit icons while keeping Pubky teal rings, tappable stops opening their canonical OpenStreetMap element with Departures, and tappable lines opening the line sheet & single-chip corridor switcher (outside published packs, stops come in exact relation order on tap from `relation(<id>)`) | Downloaded region packs, Offline regions list (streamed via HTTP Range), Place details and map layers (Overpass `z14+` fallback outside published regions), or a user-set Transit layer raster list |
 | Cycling | Tiles at 90 % opacity, to zoom 18 | Cycling layer: Waymarked Trails |
 | Hiking | Tiles at 90 % opacity to zoom 18, plus yellow (T0–T1), red (T2–T3) and blue (T4–T6) `sac_scale` trail lines from zoom 14 ([below](#hiking)) | Hiking layer: Waymarked Trails, and Place details and map layers: Overpass online |
-| Bitcoin | Small amber dots below zoom 16 (from zoom 14 for kept regions and areas, plus cluster dots to zoom 14), amber badges from zoom 16 ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
+| Bitcoin | Small amber dots below zoom 16 (from zoom 14 for kept regions and areas, plus amber group badges with the Bitcoin sign and count to zoom 14), amber badges from zoom 16 ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
 | Vegan | Dark green, green and yellow dots from zoom 14, badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Wheelchair access | Green, yellow and red dots from zoom 14, badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
@@ -379,7 +381,7 @@ Turn on **Bitcoin** to see the places that [BTC Map](https://btcmap.org) lists a
 (the OpenStreetMap places tagged for it, some 30,000 worldwide) together with OpenStreetMap
 places tagged `currency:XBT`, `payment:lightning`, `payment:lightning_contactless` or
 `payment:onchain` in your downloaded [regions](offline.md) and custom offline areas that BTC Map
-lacks: small amber dots for unclustered places below zoom 16 (from zoom 14 for places kept only in OpenStreetMap), amber dots where BTC Map's places crowd until zoom 14, and an amber badge with the Bitcoin sign on each place from zoom 16.
+lacks: small amber dots for unclustered places below zoom 16 (from zoom 14 for places kept only in OpenStreetMap), amber group badges with the Bitcoin sign and count (`2`–`99`, or `99+`) where BTC Map's places crowd until zoom 14, and an amber badge with the Bitcoin sign on each place from zoom 16.
 
 - The first time you turn it on, the app fetches the whole list (about 4 MB) and keeps it on the
   phone; after that it asks only for what changed (some 20 kB a day). It checks whether the list is
@@ -395,7 +397,7 @@ lacks: small amber dots for unclustered places below zoom 16 (from zoom 14 for p
 - The request names no place or area, so the server never learns where you look.
 - The map draws from the phone, so the layer works in Offline mode and without a connection once
   the list is in (and in downloaded regions and areas even without it).
-- A tap on a badge or unclustered dot opens the place's page; a tap on a cluster dot zooms in.
+- A tap on a badge or unclustered dot opens the place's page; a tap on a group zooms until it opens up.
 - The list on the phone is kept when you turn the layer off.
 
 ### Outdoor essentials
@@ -689,7 +691,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `net/Connection.kt`: whether the phone has a connection.
 - `map/LastMapView.kt`: the stored view.
 - `map/MapPoiDensity.kt`, `map/PoiDensity.kt`: point-of-interest zooms per style.
-- `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/StyleIcons.kt`: Pubky places and highlights.
+- `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/MapPlacesPins.kt`, `map/ClusterPinPainter.kt`, `map/StyleIcons.kt`: Pubky places, highlights, and bitmap cluster badges.
 - `map/MapTap.kt`: which place a tap opens.
 - `map/MapLayers.kt`, `map/MapLayerStatus.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, per-layer active status and map notice messages, style list fallback,
   the list tried again by itself.

@@ -5,11 +5,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonObject
-import org.maplibre.compose.expressions.dsl.asNumber
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.dsl.not
-import org.maplibre.compose.expressions.dsl.step
 import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.layers.CircleLayer
 import org.maplibre.compose.sources.GeoJsonData
@@ -20,6 +18,8 @@ import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.ui.MapColors
+
+const val PUBKY_CLUSTERS_LAYER_ID = "${APP_LAYER_PREFIX}place-clusters"
 
 /** The map's dots of [places], each with its place's uri (for [placeOfDot]). */
 internal fun placeDotFeatures(places: List<MapPlace>): FeatureCollection<Point, JsonObject> =
@@ -46,14 +46,14 @@ internal fun placeOfDot(
 
 /**
  * The Pubky places layer: a dot per place of [pois]' dots, clustered by MapLibre's GeoJSON clustering (radius 50 px,
- * up to zoom 15) into larger dots for crowded areas. Tapping a dot opens its place; tapping a cluster
- * zooms in on it ([onCluster] gets its position).
+ * up to zoom 15) into group badges with the layer icon and count (`2..99`, `99+`). Tapping a dot opens its place;
+ * tapping a cluster zooms to open it ([onCluster] gets its [ClusterTap]).
  */
 @Composable
-internal fun MapPlacesPins(
+fun MapPlacesPins(
     pois: PubkyPois,
     onSelect: (MapPlace) -> Unit,
-    onCluster: (Position) -> Unit,
+    onCluster: ((ClusterTap) -> Unit)? = null,
 ) {
     val features = remember(pois.dots) { placeDotFeatures(pois.dots) }
     val source =
@@ -62,24 +62,11 @@ internal fun MapPlacesPins(
             clusterRadius = 50
             clusterMaxZoom = 15
         }
-    CircleLayer(
-        id = "${APP_LAYER_PREFIX}place-clusters",
+    ClusterGroupLayer(
+        id = PUBKY_CLUSTERS_LAYER_ID,
         source = source,
-        filter = feature.has("point_count"),
-        radius = step(feature["point_count"].asNumber(), const(12.dp), 10 to const(16.dp), 50 to const(20.dp)),
-        color = const(MapColors.PubkyPlace),
-        opacity = const(0.85f),
-        strokeColor = const(Color.White),
-        strokeWidth = const(2.dp),
-        onClick = { clicked ->
-            val point = clicked.firstOrNull()?.geometry as? Point
-            if (point != null) {
-                onCluster(point.coordinates)
-                ClickResult.Consume
-            } else {
-                ClickResult.Pass
-            }
-        },
+        kind = ClusterLayerKind.PubkyPlaces,
+        onCluster = onCluster,
     )
     CircleLayer(
         id = "${APP_LAYER_PREFIX}places",

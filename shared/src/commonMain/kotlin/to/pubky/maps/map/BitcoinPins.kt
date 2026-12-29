@@ -15,15 +15,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import org.maplibre.compose.expressions.dsl.asNumber
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.expressions.dsl.not
-import org.maplibre.compose.expressions.dsl.step
 import org.maplibre.compose.interaction.ClickEvent
 import org.maplibre.compose.interaction.ClickResult
-import org.maplibre.compose.layers.CircleLayer
 import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.sources.GeoJsonData
 import org.maplibre.compose.sources.rememberGeoJsonSource
@@ -65,10 +62,11 @@ internal fun bitcoinPlaceOfPin(
 /**
  * The Bitcoin layer: small amber dots for unclustered places below [BitcoinLayer.BADGE_MIN_ZOOM]
  * (and for OpenStreetMap bitcoin places in kept regions and areas [osmPlaces] from
- * [BitcoinLayer.MIN_OSM_ZOOM]), amber cluster dots where BTC Map's places crowd up to zoom 14, and
- * 20 dp amber badges with the Bitcoin sign from [BitcoinLayer.BADGE_MIN_ZOOM]. Like the bookmarks'
- * badges they carry no text and never push the map's labels away. Tapping a dot or badge opens the
- * place; tapping a cluster zooms in on it ([onCluster] gets its position).
+ * [BitcoinLayer.MIN_OSM_ZOOM]), amber group badges with the Bitcoin sign and count (`2..99`, `99+`)
+ * where BTC Map's places crowd up to zoom 14, and 20 dp amber badges with the Bitcoin sign from
+ * [BitcoinLayer.BADGE_MIN_ZOOM]. Like the bookmarks' badges they carry no map-font text and never
+ * push the map's labels away. Tapping a dot or badge opens the place; tapping a cluster zooms to
+ * open it ([onCluster] gets its [ClusterTap]).
  */
 const val BITCOIN_CLUSTERS_LAYER_ID = "bitcoin-place-clusters"
 const val BITCOIN_DOTS_LAYER_ID = "bitcoin-place-dots"
@@ -81,7 +79,7 @@ fun BitcoinPins(
     places: List<BitcoinPlace>,
     osmPlaces: List<BitcoinPlace> = emptyList(),
     onSelect: (BitcoinPlace) -> Unit,
-    onCluster: (Position) -> Unit = {},
+    onCluster: ((ClusterTap) -> Unit)? = null,
 ) {
     val painter = rememberBitcoinPinPainter()
     if (places.isNotEmpty()) {
@@ -105,24 +103,11 @@ fun BitcoinPins(
                     ClickResult.Pass
                 }
             }
-            CircleLayer(
+            ClusterGroupLayer(
                 id = BITCOIN_CLUSTERS_LAYER_ID,
                 source = source,
-                filter = feature.has("point_count"),
-                radius = step(feature["point_count"].asNumber(), const(10.dp), 10 to const(13.dp), 100 to const(16.dp)),
-                color = const(MapColors.Bitcoin),
-                opacity = const(0.85f),
-                strokeColor = const(Color.White),
-                strokeWidth = const(2.dp),
-                onClick = { clicked ->
-                    val point = clicked.firstOrNull()?.geometry as? Point
-                    if (point != null) {
-                        onCluster(point.coordinates)
-                        ClickResult.Consume
-                    } else {
-                        ClickResult.Pass
-                    }
-                },
+                kind = ClusterLayerKind.Bitcoin,
+                onCluster = onCluster,
             )
             PlaceDotLayer(
                 id = BITCOIN_DOTS_LAYER_ID,
