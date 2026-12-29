@@ -302,10 +302,12 @@ class PubkyMapsApplication : Application() {
         ).also { it.showKept() }
     }
 
+    private val savedRoutesStore by lazy { androidSavedRoutesStore(this) }
+
     /** Routes and GPX tracks kept on this phone and privately on the user's homeserver. */
     val savedRoutes: SavedRoutesController by lazy {
         SavedRoutesController(
-            store = androidSavedRoutesStore(this),
+            store = savedRoutesStore,
             scope = mainScope,
             privateRoutes =
                 writeControllerPrivateRoutesBridge(
@@ -467,6 +469,7 @@ class PubkyMapsApplication : Application() {
                 // A web page's card is read once for its check and its name ([PinakesWebPagePlaces.card]).
                 cards = webPages,
                 pinakesShapes = pinakesShapes,
+                savedRoutes = savedRoutesStore,
             )
         // Re-sync cached and homeserver private routes once DataStore reads or toggles Experimental.
         scope.launch {

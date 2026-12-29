@@ -28,10 +28,11 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   remove it with **Undo**. Deleting a track leaves its original GPX file on this phone through
   **Undo** (which copies it atomically onto the restored route, or reads it into phone storage when
   **Typed posts (experimental)** is off, refusing without queueing or saving if the file is gone),
-  writing only a delete mark beside the file without deleting the file itself; marks are cleaned up
-  at the next app start once no waiting write and no cached route still name that route (when a
-  delete failed and the route is listed again, only the mark is removed; an original of a route
-  deleted on another phone stays until sign-out or switching accounts). A file cut by 200 m carries the route's name as you see it, never the
+  and once the homeserver confirms the delete (or answers that the route is already gone), writes a
+  delete mark beside the file without touching the file itself; marked originals and their marks are
+  deleted at the next app start for the signed-in account (a failed delete writes no mark, and an
+  original whose mark could not be written or whose route was deleted on another phone stays until
+  sign-out or switching accounts). A file cut by 200 m carries the route's name as you see it, never the
   name, description or author inside the original file; its waypoints outside the cut keep their
   names, descriptions and links.
 - Tap the file icon beside **Directions to start** (TalkBack: "Share track as GPX file", "Share

@@ -86,15 +86,10 @@ interface SavedRoutesStore {
     ) {}
 
     /**
-     * Updates delete marks for [account]: keeps [waitingIds], drops marks in [listedIds], and if
-     * [deleteUnlisted] is true deletes both GPX and mark for the rest; returns remaining marks.
+     * Deletes every marked original GPX file of [account] and then its delete mark, leaving
+     * unmarked files untouched.
      */
-    suspend fun settleOriginalDeleteMarks(
-        account: String,
-        listedIds: Set<String>,
-        waitingIds: Set<String>,
-        deleteUnlisted: Boolean,
-    ): Set<String> = emptySet()
+    suspend fun deleteMarkedOriginals(account: String) {}
 
     /** Deletes the originals of every account but [account] (all of them when null). */
     suspend fun keepOriginalsOnlyOf(account: String?) {}
@@ -309,29 +304,19 @@ class FileSavedRoutesStore(
             }
         }
 
-    override suspend fun settleOriginalDeleteMarks(
-        account: String,
-        listedIds: Set<String>,
-        waitingIds: Set<String>,
-        deleteUnlisted: Boolean,
-    ): Set<String> =
+    override suspend fun deleteMarkedOriginals(account: String): Unit =
         withContext(io) {
-            if (!isSafeId(account)) return@withContext emptySet()
+            if (!isSafeId(account)) return@withContext
             mutex.withLock {
                 val folder = originalsDir(account)
-                val remaining = HashSet<String>()
                 for (entry in fileSystem.listOrNull(folder).orEmpty()) {
                     val id =
                         entry.name.removeSuffix(DELETE_MARK_SUFFIX).takeIf { it.length < entry.name.length && isSafeId(it) } ?: continue
-                    if (id in waitingIds || (!deleteUnlisted && id !in listedIds)) {
-                        remaining += id
-                    } else {
-                        // Delete the GPX file before its mark so an interrupted delete retries at next start.
-                        if (id !in listedIds) fileSystem.delete(folder / "$id.gpx", mustExist = false)
-                        fileSystem.delete(entry, mustExist = false)
+                    // Delete the GPX file before its mark so an interrupted delete retries at next start.
+                    if (runCatching { fileSystem.delete(folder / "$id.gpx", mustExist = false) }.isSuccess) {
+                        runCatching { fileSystem.delete(entry, mustExist = false) }
                     }
                 }
-                remaining
             }
         }
 

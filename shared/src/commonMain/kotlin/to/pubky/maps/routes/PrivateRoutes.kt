@@ -109,23 +109,9 @@ data class OwnPrivateRoute(
     val pending: Boolean = false,
 )
 
-/**
- * Startup snapshot of [account]'s cached and waiting private routes used to retire delete marks
- * only at app start when no Undo can be on screen.
- */
-data class PrivateRouteMarkState(
-    val account: String,
-    val cacheValid: Boolean,
-    val cachedIds: Set<String>,
-    val waitingIds: Set<String>,
-)
-
 /** Persistence for the signed-in user's cached private `route` posts in the no-backup folder (calls touch disk). */
 interface PrivateRouteCache {
     fun read(): List<PrivateRouteRecord>
-
-    /** Reads the cached routes when the cache file exists and parses cleanly; null when absent or unreadable. */
-    fun readValid(): List<PrivateRouteRecord>? = read()
 
     fun replace(routes: List<PrivateRouteRecord>)
 
@@ -144,8 +130,6 @@ class FilePrivateRouteCache(
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun read(): List<PrivateRouteRecord> = readLocked().orEmpty()
-
-    override fun readValid(): List<PrivateRouteRecord>? = readLocked()
 
     override fun replace(routes: List<PrivateRouteRecord>) {
         writeLocked(routes.sortedByDescending { it.createdAtMs })

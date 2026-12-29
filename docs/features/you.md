@@ -84,9 +84,10 @@ Sections appear in this order:
    on this phone (reopening and uncut sharing use it on this phone, also after a rename on another
    phone; another phone reconstructs the line; when the original cannot be read or kept, the track
    is not kept and the app says so; after a delete, **Undo** copies the original onto the restored
-   route (or into phone storage when Experimental is off), and delete marks are worked off at the next
-   app start once no waiting write and no cached route hold the route (a failed delete removes only
-   the mark; originals of tracks deleted on another phone stay until sign-out or switching accounts);
+   route (or into phone storage when Experimental is off), and once the homeserver confirms a delete
+   (including "not found") a delete mark is written beside the file so the next app start deletes
+   the marked original and its mark (a failed delete writes no mark, and originals deleted on another
+   phone or whose mark could not be written stay until sign-out or switching accounts);
    homeserver refreshes skip routes whose newest `editId` is already cached). Switching typed posts off hides
    homeserver routes, clears `private-routes.json` while keeping phone-only items, and shows
    `"Routes on your homeserver are hidden while Experimental is off."` on **You** and **Routes**
