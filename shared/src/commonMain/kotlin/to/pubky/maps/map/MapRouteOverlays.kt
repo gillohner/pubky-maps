@@ -88,6 +88,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.title
+import to.pubky.maps.routes.showSavedRouteMessage
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
@@ -217,13 +218,7 @@ internal fun MapRouteMapEffects(
     LaunchedEffect(tracks.savedMessages) {
         tracks.savedMessages.collectLatest { message ->
             snackbarHostState.currentSnackbarData?.dismiss()
-            val result =
-                snackbarHostState.showSnackbar(
-                    message = message.text,
-                    actionLabel = message.undo?.let { "Undo" },
-                    duration = SnackbarDuration.Short,
-                )
-            if (result == SnackbarResult.ActionPerformed) message.undo?.invoke()
+            snackbarHostState.showSavedRouteMessage(message)
         }
     }
     // A write that could not be made, or that waits for a connection, says so.

@@ -1,6 +1,8 @@
 package to.pubky.maps.routes
 
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routing.MAX_ROUTE_POLYLINE_POINTS
+import to.pubky.maps.routing.PolylinePointBudget
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -34,14 +36,26 @@ object Polyline5 {
         return out.toString()
     }
 
-    /** Decodes a 5-decimal encoded polyline [line] into `(lat, lon)` points, or returns null when malformed. */
-    fun decodeOrNull(line: String): List<GeoPoint>? {
+    /**
+     * Decodes a 5-decimal encoded polyline [line] into `(lat, lon)` points, or returns null when
+     * malformed or longer than [maxPoints] (the same limit as every route line the app reads).
+     */
+    fun decodeOrNull(
+        line: String,
+        maxPoints: Int = MAX_ROUTE_POLYLINE_POINTS,
+    ): List<GeoPoint>? {
         if (line.isEmpty()) return null
+        val budget = PolylinePointBudget(maxPoints)
         var index = 0
         var lat = 0L
         var lon = 0L
         val points = ArrayList<GeoPoint>()
         while (index < line.length) {
+            try {
+                budget.consumePoint()
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
             val dLat = decodeDelta(line, index) ?: return null
             index = dLat.nextIndex
             if (index >= line.length) return null

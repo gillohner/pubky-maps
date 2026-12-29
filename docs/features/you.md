@@ -81,9 +81,11 @@ Sections appear in this order:
    (experimental)** is switched on and your sign-in grants `/priv/maps/v1/posts/`, newly saved
    planned routes and tracks with a line save privately on your homeserver through the outbox and
    cache in `no_backup/private-routes.json`, while opened GPX tracks also keep their original file
-   beside the homeserver post on this phone (reopening and uncut sharing use it on this phone;
-   another phone reconstructs the line; renaming and deleting act on both; homeserver refreshes skip
-   routes whose newest `editId` is already cached). Switching typed posts off hides homeserver
+   on this phone (reopening and uncut sharing use it on this phone, also after a rename on another
+   phone; another phone reconstructs the line; when the original cannot be read or kept, the track
+   is not kept and the app says so; after a delete, **Undo** brings the original back with the route,
+   and it is deleted once **Undo** is gone; homeserver refreshes skip routes whose newest `editId` is
+   already cached). Switching typed posts off hides homeserver
    routes, clears `private-routes.json` while keeping phone-only items, and shows `"Routes on your
    homeserver are hidden while Experimental is off."` on **You** and **Routes** when the account
    has private routes.

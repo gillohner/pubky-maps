@@ -23,10 +23,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -68,6 +66,7 @@ import to.pubky.maps.routes.SAVED_ROUTES_EMPTY_HINT
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routes.savedRouteFactsText
+import to.pubky.maps.routes.showSavedRouteMessage
 import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.typed.toDraftSummary
@@ -530,13 +529,7 @@ fun YouScreen(
     LaunchedEffect(routeMessages) {
         routeMessages.collectLatest { message ->
             snackbars.currentSnackbarData?.dismiss()
-            val result =
-                snackbars.showSnackbar(
-                    message = message.text,
-                    actionLabel = message.undo?.let { "Undo" },
-                    duration = SnackbarDuration.Short,
-                )
-            if (result == SnackbarResult.ActionPerformed) message.undo?.invoke()
+            snackbars.showSavedRouteMessage(message)
         }
     }
     if (newCollectionOpen && onCreateCollection != null) {

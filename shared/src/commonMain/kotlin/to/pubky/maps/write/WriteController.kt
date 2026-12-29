@@ -167,6 +167,11 @@ class WriteController(
     /** True when the user is signed in, Experimental is off, and this account has private routes on its homeserver. */
     val privateRoutesHidden: StateFlow<Boolean> = mutablePrivateRoutesHidden.asStateFlow()
 
+    private val mutablePrivateRoutesAccount = MutableStateFlow<String?>(null)
+
+    /** The pubky whose private `route` posts [privateRoutes] holds: the signed-in user, null when nobody is. */
+    val privateRoutesAccount: StateFlow<String?> = mutablePrivateRoutesAccount.asStateFlow()
+
     private val mutableAccountSignedOut = MutableStateFlow(false)
 
     /** True only when the controller sees [AccountState.SignedOut] (stays false while loading). */
@@ -651,12 +656,15 @@ class WriteController(
 
     /**
      * Queues a private `route` post under `/priv/maps/v1/posts/` built from [draft] and notifies
-     * [onQueued] with the optimistic [SavedRoute] (or null when signed out or invalid).
+     * [onQueued] with the optimistic [SavedRoute] (or null when signed out, invalid, or not queued).
+     * [keepOriginal] runs once the post's account and route id are known and before it is queued: when
+     * it returns false (the original GPX file could not be kept on this phone), nothing is queued.
      */
     fun savePrivateRoute(
         draft: PrivateRouteDraft,
         routeSignature: String? = null,
         gpxHash: String? = null,
+        keepOriginal: (suspend (account: String, routeId: String) -> Boolean)? = null,
         onQueued: (SavedRoute?) -> Unit = {},
     ) = enqueue {
         var saved: SavedRoute? = null
@@ -665,7 +673,8 @@ class WriteController(
                 tell("Typed posts are switched off.")
                 return@enqueue
             }
-            val built = build { core, author -> core.buildPrivateRoute(author, draft) } ?: return@enqueue
+            val (built, author) = build { core, author -> core.buildPrivateRoute(author, draft) to author } ?: return@enqueue
+            if (keepOriginal != null && !keepOriginal(author, privateRouteIdFromPath(built.path))) return@enqueue
             val timestamp = now()
             val op =
                 WriteOp.SavePrivateRoute(
@@ -2013,13 +2022,14 @@ class WriteController(
                 state is AccountState.SigningIn ||
                 state is AccountState.Unavailable
         // Signed out (even if conflated straight into SigningIn or Unavailable), the account's cache
-        // and the outbox in it are gone; the outbox's photos and companion private routes go too.
+        // and the outbox in it are gone; the outbox's photos and the cached private routes go too.
         if (noAccount) {
             io { files.deleteAllBut(emptySet()) }
             ioOrNull { covers.clearAccountCovers() }
             ioOrNull { privateRouteCache?.clear() }
             hasStoredPrivateRoutes = false
         }
+        mutablePrivateRoutesAccount.value = viewer
         mutableAccountSignedOut.value = noAccount
         accountKnown = state != AccountState.Loading
         publish()

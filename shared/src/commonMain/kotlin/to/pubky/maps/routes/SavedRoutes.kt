@@ -71,14 +71,12 @@ data class SavedRoute(
 )
 
 /**
- * Companion metadata kept on this phone beside a homeserver private `route` post when the user
- * kept an opened GPX track, preserving the original GPX file, multi-segment previews, waypoint count,
- * and trim eligibility on the saving device.
+ * What the list needs of the original GPX file of a private homeserver `route` kept on this phone
+ * (the file itself lies beside it, named by the route's id): its hash, segments for the preview,
+ * waypoint count and whether its ends can be cut.
  */
-data class CompanionGpx(
+data class OriginalGpx(
     val gpxHash: String,
-    val uri: String? = null,
-    val name: String,
     val waypointsCount: Int = 0,
     val canTrimEnds: Boolean = false,
     val previewLines: List<List<GeoPoint>> = emptyList(),

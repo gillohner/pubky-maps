@@ -462,33 +462,33 @@ fun privateRouteShareFile(
 }
 
 /**
- * Decoded geometry and trim capability derived from a [PrivateRouteRecord] (and optional [CompanionGpx])
- * off the main thread so list publishing stays O(1) for unchanged records.
+ * Decoded geometry and trim capability derived from a [PrivateRouteRecord] (and the [OriginalGpx] kept
+ * on this phone, if any) off the main thread so list publishing stays O(1) for unchanged records.
  */
 data class DecodedPrivateGeometry(
     val line: String,
     val waypoints: List<PrivateRouteWaypoint>,
-    val companionHash: String?,
+    val originalHash: String?,
     val previewLines: List<List<GeoPoint>>,
     val previewWaypoints: List<GeoPoint>,
     val waypointsCount: Int,
     val canTrimEnds: Boolean,
 )
 
-/** Decodes [route]'s polyline and computes preview points and 200 m end-trim eligibility. */
+/** Decodes [route]'s polyline (or takes [original]'s) and computes preview points and 200 m end-trim eligibility. */
 fun decodePrivateGeometry(
     route: PrivateRouteRecord,
-    companion: CompanionGpx? = null,
+    original: OriginalGpx? = null,
 ): DecodedPrivateGeometry {
-    if (companion != null) {
+    if (original != null) {
         return DecodedPrivateGeometry(
             line = route.draft.line,
             waypoints = route.draft.waypoints,
-            companionHash = companion.gpxHash,
-            previewLines = companion.previewLines,
-            previewWaypoints = companion.previewWaypoints,
-            waypointsCount = companion.waypointsCount,
-            canTrimEnds = companion.canTrimEnds,
+            originalHash = original.gpxHash,
+            previewLines = original.previewLines,
+            previewWaypoints = original.previewWaypoints,
+            waypointsCount = original.waypointsCount,
+            canTrimEnds = original.canTrimEnds,
         )
     }
     val decoded = Polyline5.decodeOrNull(route.draft.line).orEmpty()
@@ -504,7 +504,7 @@ fun decodePrivateGeometry(
     return DecodedPrivateGeometry(
         line = route.draft.line,
         waypoints = route.draft.waypoints,
-        companionHash = null,
+        originalHash = null,
         previewLines = if (preview.size >= 2) listOf(preview) else emptyList(),
         previewWaypoints = wpPoints,
         waypointsCount = middleWaypoints.size,
@@ -512,33 +512,48 @@ fun decodePrivateGeometry(
     )
 }
 
-/** Converts a [PrivateRouteRecord] (plus [pending] outbox status and optional [decoded] geometry) to a [SavedRoute] row. */
+/** Geometry of [route] before it is decoded: no preview and no cut, so no polyline is decoded on the caller's thread. */
+fun undecodedPrivateGeometry(route: PrivateRouteRecord): DecodedPrivateGeometry =
+    DecodedPrivateGeometry(
+        line = route.draft.line,
+        waypoints = route.draft.waypoints,
+        originalHash = null,
+        previewLines = emptyList(),
+        previewWaypoints = emptyList(),
+        waypointsCount = 0,
+        canTrimEnds = false,
+    )
+
+/**
+ * Converts a [PrivateRouteRecord] (plus [pending] outbox status and its [decoded] geometry) to a
+ * [SavedRoute] row. A route whose original GPX file is kept on this phone is a track, like one kept
+ * on the phone alone, whether or not the file has times.
+ */
 fun privateRouteToSavedRoute(
     route: PrivateRouteRecord,
     pending: Boolean = false,
-    decoded: DecodedPrivateGeometry? = null,
+    decoded: DecodedPrivateGeometry = decodePrivateGeometry(route),
 ): SavedRoute {
-    val geometry = decoded ?: decodePrivateGeometry(route)
-    val recorded = route.draft.recorded == true
+    val track = route.draft.recorded == true || decoded.originalHash != null
     return SavedRoute(
         id = PRIVATE_ROUTE_ID_PREFIX + route.id,
         name = route.draft.name,
-        kind = if (recorded) SavedRouteKind.Track else SavedRouteKind.Planned,
-        mode = if (recorded) null else activityToTravelMode(route.draft.activity),
+        kind = if (track) SavedRouteKind.Track else SavedRouteKind.Planned,
+        mode = if (track) null else activityToTravelMode(route.draft.activity),
         meters = route.draft.distanceMeters?.toDouble() ?: 0.0,
         seconds = route.draft.durationSeconds?.toDouble(),
         climbUpMeters = route.draft.ascentMeters?.toDouble(),
         climbDownMeters = route.draft.descentMeters?.toDouble(),
-        waypointsCount = geometry.waypointsCount,
-        previewLines = geometry.previewLines,
-        previewWaypoints = geometry.previewWaypoints,
+        waypointsCount = decoded.waypointsCount,
+        previewLines = decoded.previewLines,
+        previewWaypoints = decoded.previewWaypoints,
         savedAt = route.createdAtMs,
-        gpxHash = route.gpxHash ?: geometry.companionHash,
+        gpxHash = route.gpxHash ?: decoded.originalHash,
         routeSignature = route.routeSignature,
         uri = route.uri,
         kept = Kept.Private,
         pending = pending,
-        canTrimEnds = geometry.canTrimEnds,
+        canTrimEnds = decoded.canTrimEnds,
     )
 }
 
@@ -547,20 +562,15 @@ fun privateRouteToSavedRoute(
  * full polyline or running end-trim checks on the caller's thread.
  */
 fun privateRouteQueuedSummary(route: PrivateRouteRecord): SavedRoute =
-    privateRouteToSavedRoute(
-        route = route,
-        pending = true,
-        decoded =
-            DecodedPrivateGeometry(
-                line = route.draft.line,
-                waypoints = route.draft.waypoints,
-                companionHash = null,
-                previewLines = emptyList(),
-                previewWaypoints = emptyList(),
-                waypointsCount = 0,
-                canTrimEnds = false,
-            ),
-    )
+    privateRouteToSavedRoute(route = route, pending = true, decoded = undecodedPrivateGeometry(route))
+
+/** The pubky that owns the private route at [uri] (`pubky://<pubky>/priv/...`), or null for another address. */
+internal fun privateRouteOwner(uri: String): String? =
+    uri
+        .removePrefix("pubky://")
+        .takeIf { it.length < uri.length }
+        ?.substringBefore('/')
+        ?.takeIf { it.isNotEmpty() }
 
 /** Clips [raw] safely within 1..100 characters for route names. */
 internal fun clipRouteName(raw: String): String {

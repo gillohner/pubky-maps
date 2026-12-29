@@ -272,8 +272,9 @@ fun trimGpxForShare(
             GpxWaypoint(name = it.name ?: "Waypoint", point = it.point, description = it.description, link = it.osm?.url)
         }
     val keptWaypoints = filterWaypointsOutsideTrimmedEnds(waypoints, origStart, origEnd, trimMeters)
+    // The name the user sees wins: a renamed track's old name (it may be "Home to Work") stays out.
     return GpxWriter.multiSegmentTrack(
-        name = parsed.name ?: title,
+        name = title.ifBlank { "Track" },
         lines = trimmedLines,
         copyright = null,
         waypoints = keptWaypoints,

@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -47,53 +48,63 @@ interface SavedRoutesStore {
     /** Deletes the route with [id] and its GPX file. */
     suspend fun delete(id: String)
 
-    /** Lists original-GPX companions kept on this phone beside private homeserver `route` posts. */
-    suspend fun listCompanions(): List<CompanionGpx> = emptyList()
-
-    /** Saves an original GPX [gpxText] and [companion] metadata beside a private homeserver `route`. */
-    suspend fun saveCompanion(
-        companion: CompanionGpx,
+    /**
+     * Keeps the original GPX [gpxText] of [account]'s private homeserver route [routeId] on this phone,
+     * with what the list shows of it ([original]); throws when it cannot be kept.
+     */
+    suspend fun saveOriginal(
+        account: String,
+        routeId: String,
+        original: OriginalGpx,
         gpxText: String,
-    ) {}
+    ): Unit = throw UnsupportedOperationException("This store keeps no original GPX files")
 
-    /** Returns the companion metadata matching [uri] or [gpxHash], or null if none exists on this phone. */
-    suspend fun readCompanion(
-        uri: String?,
-        gpxHash: String?,
-    ): CompanionGpx? = null
+    /** What the list shows of the original GPX of [account]'s route [routeId], or null when this phone has none. */
+    suspend fun readOriginal(
+        account: String,
+        routeId: String,
+    ): OriginalGpx? = null
 
-    /** Returns the original GPX text matching [uri] or [gpxHash], or null if none exists on this phone. */
-    suspend fun readCompanionGpx(
-        uri: String?,
-        gpxHash: String?,
+    /** The original GPX text of [account]'s route [routeId] (the one set aside by a delete when [removed]). */
+    suspend fun readOriginalGpx(
+        account: String,
+        routeId: String,
+        removed: Boolean = false,
     ): String? = null
 
-    /** Links a queued/confirmed homeserver [uri] onto the companion identified by [gpxHash]. */
-    suspend fun linkCompanionUri(
-        gpxHash: String,
-        uri: String,
+    /**
+     * Sets the original of [account]'s deleted route [routeId] aside, so that Undo can give it back;
+     * false when this phone keeps none, and throws when it cannot be set aside.
+     */
+    suspend fun removeOriginal(
+        account: String,
+        routeId: String,
+    ): Boolean = false
+
+    /** Gives the original set aside for [removedId] to the route [routeId] that Undo queued; throws when it is gone. */
+    suspend fun restoreOriginal(
+        account: String,
+        removedId: String,
+        routeId: String,
+    ): Unit = throw UnsupportedOperationException("This store keeps no original GPX files")
+
+    /** Deletes the original of [account]'s route [routeId], kept or set aside. */
+    suspend fun deleteOriginal(
+        account: String,
+        routeId: String,
     ) {}
 
-    /** Updates the companion display [name] when a private route is renamed. */
-    suspend fun renameCompanion(
-        uri: String?,
-        gpxHash: String?,
-        name: String,
-    ) {}
-
-    /** Deletes the companion metadata (and unreferenced GPX file) matching [uri] or [gpxHash]. */
-    suspend fun deleteCompanion(
-        uri: String?,
-        gpxHash: String?,
-    ) {}
-
-    /** Removes all companion GPX metadata and files (used on sign-out). */
-    suspend fun clearCompanions() {}
+    /**
+     * Deletes the originals of every account but [account] (all of them when null) and those set aside
+     * by deletes, whose Undo is over.
+     */
+    suspend fun keepOriginalsOnlyOf(account: String?) {}
 }
 
 /**
  * Keeps saved routes inside [directory] (`index.json` + `<id>.gpx` per route, plus
- * `companions/` and `companion.json` for original GPX files next to homeserver private routes).
+ * `originals/<account>/<route id>.gpx` and `.json` for the original GPX files of private homeserver
+ * routes, with `removed/` beside them for those of deleted routes while Undo lasts).
  * All disk operations run on [io] and serialize through a [Mutex], using
  * write-beside-and-atomic-move so a killed process never leaves half-written files.
  */
@@ -226,178 +237,136 @@ class FileSavedRoutesStore(
             }
         }
 
-    override suspend fun listCompanions(): List<CompanionGpx> =
-        withContext(io) {
-            mutex.withLock {
-                readCompanionIndexLocked().mapNotNull { it.toCompanionOrNull() }
-            }
-        }
-
-    override suspend fun saveCompanion(
-        companion: CompanionGpx,
+    override suspend fun saveOriginal(
+        account: String,
+        routeId: String,
+        original: OriginalGpx,
         gpxText: String,
     ): Unit =
         withContext(io) {
-            require(isSafeHash(companion.gpxHash)) { "Invalid companion GPX hash" }
-            require(companion.name.isNotBlank()) { "Companion route name is blank" }
-            require(gpxText.utf8Size() <= MAX_GPX_BYTES) { "Companion GPX exceeds $MAX_GPX_BYTES bytes" }
+            require(isSafeId(account) && isSafeId(routeId)) { "Invalid original GPX name" }
+            require(isSafeHash(original.gpxHash)) { "Invalid original GPX hash" }
+            require(gpxText.utf8Size() <= MAX_GPX_BYTES) { "Original GPX exceeds $MAX_GPX_BYTES bytes" }
+            val info = json.encodeToString(original.toOriginalRecord())
             mutex.withLock {
-                val dir = directory()
-                val companionsDir = dir / COMPANIONS_DIR
-                val current = readCompanionIndexLocked().filter { it.toCompanionOrNull() != null }
-                val rec = companion.toCompanionRecord()
-                val next =
-                    listOf(rec) +
-                        current.filterNot { existing ->
-                            existing.gpxHash == companion.gpxHash ||
-                                (companion.uri != null && existing.uri == companion.uri)
-                        }
-                val encoded = encodeCompanionIndexLocked(next)
-                fileSystem.createDirectories(companionsDir)
-                val gpxFile = companionsDir / "${companion.gpxHash}.gpx"
-                val hadGpx = fileSystem.exists(gpxFile)
-                writeAtomic(gpxFile, gpxText)
+                val folder = originalsDir(account)
+                fileSystem.createDirectories(folder)
+                // The GPX first: the info file says the original is complete.
+                writeAtomic(folder / "$routeId.gpx", gpxText)
                 try {
-                    writeAtomic(dir / COMPANION_INDEX_NAME, encoded)
+                    writeAtomic(folder / "$routeId.json", info)
                 } catch (t: Throwable) {
-                    if (!hadGpx) runCatching { fileSystem.delete(gpxFile, mustExist = false) }
+                    runCatching { fileSystem.delete(folder / "$routeId.gpx", mustExist = false) }
                     throw t
                 }
             }
         }
 
-    override suspend fun readCompanion(
-        uri: String?,
-        gpxHash: String?,
-    ): CompanionGpx? =
+    override suspend fun readOriginal(
+        account: String,
+        routeId: String,
+    ): OriginalGpx? =
         withContext(io) {
+            if (!isSafeId(account) || !isSafeId(routeId)) return@withContext null
             mutex.withLock {
-                findCompanionRecordLocked(uri, gpxHash)?.toCompanionOrNull()
+                val folder = originalsDir(account)
+                if (!fileSystem.exists(folder / "$routeId.gpx")) return@withLock null
+                val info = folder / "$routeId.json"
+                val size = fileSystem.metadataOrNull(info)?.size ?: return@withLock null
+                if (size > MAX_INDEX_BYTES) return@withLock null
+                runCatching {
+                    json.decodeFromString<OriginalRecord>(fileSystem.source(info).buffer().use { it.readUtf8() })
+                }.getOrNull()?.toOriginalOrNull()
             }
         }
 
-    override suspend fun readCompanionGpx(
-        uri: String?,
-        gpxHash: String?,
+    override suspend fun readOriginalGpx(
+        account: String,
+        routeId: String,
+        removed: Boolean,
     ): String? =
         withContext(io) {
+            if (!isSafeId(account) || !isSafeId(routeId)) return@withContext null
             mutex.withLock {
-                val hash =
-                    findCompanionRecordLocked(uri, gpxHash)?.gpxHash
-                        ?: gpxHash?.takeIf(::isSafeHash)
-                        ?: return@withContext null
-                val file = directory() / COMPANIONS_DIR / "$hash.gpx"
-                val size = fileSystem.metadataOrNull(file)?.size ?: return@withContext null
-                if (size > MAX_GPX_BYTES) return@withContext null
+                val folder = originalsDir(account).let { if (removed) it / REMOVED_DIR else it }
+                if (!fileSystem.exists(folder / "$routeId.json")) return@withLock null
+                val file = folder / "$routeId.gpx"
+                val size = fileSystem.metadataOrNull(file)?.size ?: return@withLock null
+                if (size > MAX_GPX_BYTES) return@withLock null
                 fileSystem.source(file).buffer().use { it.readUtf8() }
             }
         }
 
-    override suspend fun linkCompanionUri(
-        gpxHash: String,
-        uri: String,
+    override suspend fun removeOriginal(
+        account: String,
+        routeId: String,
+    ): Boolean =
+        withContext(io) {
+            if (!isSafeId(account) || !isSafeId(routeId)) return@withContext false
+            mutex.withLock {
+                val folder = originalsDir(account)
+                if (!fileSystem.exists(folder / "$routeId.json")) {
+                    // A GPX without its info file is not an original: it goes.
+                    fileSystem.delete(folder / "$routeId.gpx", mustExist = false)
+                    return@withLock false
+                }
+                fileSystem.createDirectories(folder / REMOVED_DIR)
+                // The info file first: without it the GPX left behind counts as gone.
+                fileSystem.atomicMove(folder / "$routeId.json", folder / REMOVED_DIR / "$routeId.json")
+                fileSystem.atomicMove(folder / "$routeId.gpx", folder / REMOVED_DIR / "$routeId.gpx")
+                true
+            }
+        }
+
+    override suspend fun restoreOriginal(
+        account: String,
+        removedId: String,
+        routeId: String,
     ): Unit =
         withContext(io) {
-            if (!isSafeHash(gpxHash) || uri.isBlank()) return@withContext
+            require(isSafeId(account) && isSafeId(removedId) && isSafeId(routeId)) { "Invalid original GPX name" }
             mutex.withLock {
-                val dir = directory()
-                val current = readCompanionIndexLocked().filter { it.toCompanionOrNull() != null }
-                var changed = false
-                val next =
-                    current.map { rec ->
-                        if (rec.gpxHash == gpxHash && rec.uri != uri) {
-                            changed = true
-                            rec.copy(uri = uri)
-                        } else {
-                            rec
-                        }
+                val folder = originalsDir(account)
+                val removed = folder / REMOVED_DIR
+                check(fileSystem.exists(removed / "$removedId.json") && fileSystem.exists(removed / "$removedId.gpx")) {
+                    "The original GPX is no longer on this phone"
+                }
+                fileSystem.atomicMove(removed / "$removedId.gpx", folder / "$routeId.gpx")
+                fileSystem.atomicMove(removed / "$removedId.json", folder / "$routeId.json")
+            }
+        }
+
+    override suspend fun deleteOriginal(
+        account: String,
+        routeId: String,
+    ): Unit =
+        withContext(io) {
+            if (!isSafeId(account) || !isSafeId(routeId)) return@withContext
+            mutex.withLock {
+                val folder = originalsDir(account)
+                for (dir in listOf(folder, folder / REMOVED_DIR)) {
+                    for (suffix in listOf(".json", ".gpx", ".json.new", ".gpx.new")) {
+                        fileSystem.delete(dir / "$routeId$suffix", mustExist = false)
                     }
-                if (changed) writeCompanionIndexLocked(dir, next)
+                }
             }
         }
 
-    override suspend fun renameCompanion(
-        uri: String?,
-        gpxHash: String?,
-        name: String,
-    ): Unit =
+    override suspend fun keepOriginalsOnlyOf(account: String?): Unit =
         withContext(io) {
-            if (name.isBlank()) return@withContext
             mutex.withLock {
-                val dir = directory()
-                val current = readCompanionIndexLocked().filter { it.toCompanionOrNull() != null }
-                var changed = false
-                val next =
-                    current.map { rec ->
-                        if (matchesCompanion(rec, uri, gpxHash) && rec.name != name) {
-                            changed = true
-                            rec.copy(name = name)
-                        } else {
-                            rec
-                        }
+                val root = directory() / ORIGINALS_DIR
+                fileSystem.listOrNull(root).orEmpty().forEach { folder ->
+                    if (account != null && folder.name == account) {
+                        fileSystem.deleteRecursively(folder / REMOVED_DIR, mustExist = false)
+                    } else {
+                        fileSystem.deleteRecursively(folder, mustExist = false)
                     }
-                if (changed) writeCompanionIndexLocked(dir, next)
-            }
-        }
-
-    override suspend fun deleteCompanion(
-        uri: String?,
-        gpxHash: String?,
-    ): Unit =
-        withContext(io) {
-            mutex.withLock {
-                val dir = directory()
-                val current = readCompanionIndexLocked().filter { it.toCompanionOrNull() != null }
-                val removed = current.filter { matchesCompanion(it, uri, gpxHash) }
-                if (removed.isEmpty() && (gpxHash == null || !isSafeHash(gpxHash))) return@withContext
-                val next = current.filterNot { matchesCompanion(it, uri, gpxHash) }
-                if (next.size != current.size) {
-                    fileSystem.createDirectories(dir)
-                    writeCompanionIndexLocked(dir, next)
-                }
-                val hashesToDelete =
-                    (removed.map { it.gpxHash } + listOfNotNull(gpxHash?.takeIf(::isSafeHash)))
-                        .filter { h -> next.none { it.gpxHash == h } }
-                hashesToDelete.forEach { hash ->
-                    fileSystem.delete(dir / COMPANIONS_DIR / "$hash.gpx", mustExist = false)
-                    fileSystem.delete(dir / COMPANIONS_DIR / "$hash.gpx.new", mustExist = false)
                 }
             }
         }
 
-    override suspend fun clearCompanions(): Unit =
-        withContext(io) {
-            mutex.withLock {
-                val dir = directory()
-                fileSystem.delete(dir / COMPANION_INDEX_NAME, mustExist = false)
-                fileSystem.delete(dir / "$COMPANION_INDEX_NAME.new", mustExist = false)
-                val companionsDir = dir / COMPANIONS_DIR
-                fileSystem.listOrNull(companionsDir).orEmpty().forEach { path ->
-                    fileSystem.delete(path, mustExist = false)
-                }
-                runCatching { fileSystem.delete(companionsDir, mustExist = false) }
-            }
-        }
-
-    private fun findCompanionRecordLocked(
-        uri: String?,
-        gpxHash: String?,
-    ): CompanionRecord? {
-        val current = readCompanionIndexLocked()
-        if (uri != null) {
-            current.firstOrNull { it.uri == uri && it.toCompanionOrNull() != null }?.let { return it }
-        }
-        if (gpxHash != null) {
-            current.firstOrNull { it.gpxHash == gpxHash && it.toCompanionOrNull() != null }?.let { return it }
-        }
-        return null
-    }
-
-    private fun matchesCompanion(
-        rec: CompanionRecord,
-        uri: String?,
-        gpxHash: String?,
-    ): Boolean = (uri != null && rec.uri == uri) || (gpxHash != null && rec.gpxHash == gpxHash)
+    private fun originalsDir(account: String): Path = directory() / ORIGINALS_DIR / account
 
     private fun readValidIndexLocked(): List<SavedRouteRecord> = readIndexLocked().filter { it.toSavedRouteOrNull() != null }
 
@@ -424,30 +393,10 @@ class FileSavedRoutesStore(
         }
     }
 
-    private fun readCompanionIndexLocked(): List<CompanionRecord> {
-        val indexFile = directory() / COMPANION_INDEX_NAME
-        val size = fileSystem.metadataOrNull(indexFile)?.size ?: return emptyList()
-        if (size > MAX_INDEX_BYTES) return emptyList()
-        val text = runCatching { fileSystem.source(indexFile).buffer().use { it.readUtf8() } }.getOrNull() ?: return emptyList()
-        val root = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return emptyList()
-        val entriesArray = root["entries"] as? JsonArray ?: return emptyList()
-        return entriesArray.mapNotNull { element ->
-            runCatching { json.decodeFromJsonElement<CompanionRecord>(element) }.getOrNull()
-        }
-    }
-
     private fun encodeIndexLocked(routes: List<SavedRouteRecord>): String {
         val text = json.encodeToString(SavedRouteIndex(version = 1, routes = routes))
         check(text.utf8Size() <= MAX_INDEX_BYTES) {
             "Saved routes index exceeds $MAX_INDEX_BYTES bytes"
-        }
-        return text
-    }
-
-    private fun encodeCompanionIndexLocked(entries: List<CompanionRecord>): String {
-        val text = json.encodeToString(CompanionIndex(version = 1, entries = entries))
-        check(text.utf8Size() <= MAX_INDEX_BYTES) {
-            "Companion routes index exceeds $MAX_INDEX_BYTES bytes"
         }
         return text
     }
@@ -457,13 +406,6 @@ class FileSavedRoutesStore(
         routes: List<SavedRouteRecord>,
     ) {
         writeAtomic(dir / INDEX_NAME, encodeIndexLocked(routes))
-    }
-
-    private fun writeCompanionIndexLocked(
-        dir: Path,
-        entries: List<CompanionRecord>,
-    ) {
-        writeAtomic(dir / COMPANION_INDEX_NAME, encodeCompanionIndexLocked(entries))
     }
 
     private fun writeAtomic(
@@ -484,12 +426,6 @@ class FileSavedRoutesStore(
     private data class SavedRouteIndex(
         val version: Int = 1,
         val routes: List<SavedRouteRecord> = emptyList(),
-    )
-
-    @Serializable
-    private data class CompanionIndex(
-        val version: Int = 1,
-        val entries: List<CompanionRecord> = emptyList(),
     )
 
     @Serializable
@@ -547,21 +483,17 @@ class FileSavedRoutesStore(
     }
 
     @Serializable
-    private data class CompanionRecord(
+    private data class OriginalRecord(
         val gpxHash: String,
-        val uri: String? = null,
-        val name: String,
         val waypointsCount: Int = 0,
         val canTrimEnds: Boolean = false,
         val previewLines: List<List<SavedPoint>> = emptyList(),
         val previewWaypoints: List<SavedPoint> = emptyList(),
     ) {
-        fun toCompanionOrNull(): CompanionGpx? {
-            if (!isSafeHash(gpxHash) || name.isBlank()) return null
-            return CompanionGpx(
+        fun toOriginalOrNull(): OriginalGpx? {
+            if (!isSafeHash(gpxHash)) return null
+            return OriginalGpx(
                 gpxHash = gpxHash,
-                uri = uri,
-                name = name,
                 waypointsCount = waypointsCount.coerceAtLeast(0),
                 canTrimEnds = canTrimEnds,
                 previewLines = previewLines.map { line -> line.mapNotNull { it.toGeoPointOrNull() } }.filter { it.size >= 2 },
@@ -589,11 +521,9 @@ class FileSavedRoutesStore(
             canTrimEnds = canTrimEnds,
         )
 
-    private fun CompanionGpx.toCompanionRecord(): CompanionRecord =
-        CompanionRecord(
+    private fun OriginalGpx.toOriginalRecord(): OriginalRecord =
+        OriginalRecord(
             gpxHash = gpxHash,
-            uri = uri,
-            name = name,
             waypointsCount = waypointsCount,
             canTrimEnds = canTrimEnds,
             previewLines = previewLines.map { line -> line.map { SavedPoint(it.lat, it.lon) } },
@@ -602,8 +532,8 @@ class FileSavedRoutesStore(
 
     private companion object {
         const val INDEX_NAME = "index.json"
-        const val COMPANION_INDEX_NAME = "companion.json"
-        const val COMPANIONS_DIR = "companions"
+        const val ORIGINALS_DIR = "originals"
+        const val REMOVED_DIR = "removed"
         const val MAX_INDEX_BYTES = 4L * 1024 * 1024
         const val MAX_GPX_BYTES = 3L * TrackFiles.MAX_BYTES + 4096L
 
