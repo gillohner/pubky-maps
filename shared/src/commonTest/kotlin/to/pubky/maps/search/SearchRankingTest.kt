@@ -1140,6 +1140,107 @@ class SearchRankingTest {
                     ),
             )
         assertEquals(listOf("Overpass Updated Camp"), mergedWins.results.map { it.place.title })
+
+        // Fresh Overpass refusal wins over stale offline admission.
+        val staleAdmittedCampOsm = OsmId(OsmType.Way, 708)
+        val overpassRefusalWins =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = bern,
+                photon =
+                    listOf(
+                        photonPlace(708, "Overpass Refused Camp", 46.9486, 7.4466, rank = 0, key = "tourism", value = "camp_site")
+                            .copy(osm = staleAdmittedCampOsm),
+                    ),
+                pinakes = emptyList(),
+                offline =
+                    listOf(
+                        OfflinePlace(
+                            "Overpass Refused Camp",
+                            staleAdmittedCampOsm,
+                            "tourism",
+                            "camp_site",
+                            "Campsite",
+                            GeoPoint(46.9486, 7.4466),
+                            facts = mapOf("tourism" to "camp_site", "caravans" to "yes"),
+                        ),
+                    ),
+                category = OVERNIGHT_CATEGORY,
+                overpass =
+                    listOf(
+                        OfflinePlace(
+                            "Overpass Refused Camp",
+                            staleAdmittedCampOsm,
+                            "tourism",
+                            "camp_site",
+                            "Campsite",
+                            GeoPoint(46.9486, 7.4466),
+                            facts = mapOf("tourism" to "camp_site", "caravans" to "no"),
+                        ),
+                    ),
+            )
+        assertEquals(emptyList(), overpassRefusalWins.results)
+
+        // Car park carrying tourism=information and no motorhome tag must still be refused by Overnight.
+        val infoCarParkOsm = OsmId(OsmType.Way, 709)
+        val infoCarPark =
+            PinakesPlace(
+                uri = "https://pubky.example/p/parking-info",
+                name = "Wanderparkplatz mit Infotafel",
+                point = GeoPoint(46.9487, 7.4467),
+                type = "ParkingFacility",
+                osm = infoCarParkOsm,
+                collections = 1,
+                rank = 0,
+                typePath = listOf("Thing", "Place", "CivicStructure", "ParkingFacility"),
+            )
+        val infoParkingRanked =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = bern,
+                photon = emptyList(),
+                pinakes = listOf(infoCarPark),
+                category = OVERNIGHT_CATEGORY,
+                keptFacts = mapOf(infoCarParkOsm to mapOf("tourism" to "information", "amenity" to "parking")),
+            )
+        assertEquals(emptyList(), infoParkingRanked.results)
+
+        // #tag filter + length filter + active charger filter keeps finishLinearRanking filtering.
+        val ccsSite =
+            OfflinePlace(
+                name = "CCS Caravan Spot",
+                osm = OsmId(OsmType.Node, 710),
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(46.9488, 7.4468),
+                facts = mapOf("tourism" to "caravan_site", "maxlength" to "10.0", "socket:type2_combo" to "2"),
+            )
+        val noPlugSite =
+            OfflinePlace(
+                name = "Plain Caravan Spot",
+                osm = OsmId(OsmType.Node, 711),
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(46.9489, 7.4469),
+                facts = mapOf("tourism" to "caravan_site", "amenity" to "charging_station", "maxlength" to "10.0"),
+            )
+        val taggedChargerAndLength =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = bern,
+                photon = emptyList(),
+                pinakes = emptyList(),
+                offline = listOf(shortSite, ccsSite, noPlugSite),
+                filters = SearchFilters(tags = listOf("quiet"), chargerPlug = "type2_combo"),
+                category = OVERNIGHT_CATEGORY,
+                vehicleLengthMeters = 7.5,
+            )
+        assertEquals(listOf("CCS Caravan Spot"), taggedChargerAndLength.results.map { it.place.title })
+        assertEquals(1, taggedChargerAndLength.unknownChargerCount)
+        assertEquals(1, taggedChargerAndLength.hiddenTooShortCount)
+        assertTrue(shortSite.osm in taggedChargerAndLength.hiddenTooShortOsmIds)
     }
 }
 

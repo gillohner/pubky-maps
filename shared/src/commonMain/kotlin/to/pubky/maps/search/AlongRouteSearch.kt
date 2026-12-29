@@ -273,16 +273,19 @@ class AlongRouteController(
     fun onVehicleChanged() {
         val current = _state.value
         val category = activeCategory
-        if (!current.open || current.loading || category == null || allUnfilteredHits.isEmpty()) return
+        if (!current.open || current.loading || category == null || !category.hidesTooShortForVehicle() || allUnfilteredHits.isEmpty()) {
+            return
+        }
         val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
         val (tooShort, fitting) =
-            if (vehicleLength != null && category.hidesTooShortForVehicle()) {
+            if (vehicleLength != null) {
                 allUnfilteredHits.partition { it.result.tooShortForVehicle(vehicleLength) }
             } else {
                 emptyList<AlongRoutePlace>() to allUnfilteredHits
             }
-        allCorridorHits = fitting
         val reordered = orderCorridorResults(fitting, current.sortByCheapest, current.activeFuelGrade).take(MAX_ALONG_RESULTS)
+        if (reordered == current.results && tooShort.size == current.hiddenTooShortCount) return
+        allCorridorHits = fitting
         val keptSelection = current.selectedUri?.takeIf { target -> reordered.any { it.result.place.uri == target } }
         _state.value =
             current.copy(

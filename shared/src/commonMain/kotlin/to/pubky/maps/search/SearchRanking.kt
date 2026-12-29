@@ -357,15 +357,13 @@ object SearchRanking {
                             area.view?.let { v -> mergedTagged.map { row -> row.copy(inView = row.place.point?.let(v::contains) == true) } }
                                 ?: mergedTagged
                         val (tooShortRows, fittingRows) = withView.partition { it.tooShortForVehicle(vehicleLengthMeters) }
-                        val shown = selectByScope(fittingRows, area.view, scope, MAX_RESULTS)
                         val hiddenCount =
                             if (scope == SearchScope.ThisArea && area.view != null) {
                                 tooShortRows.count { it.inView == true }
                             } else {
                                 tooShortRows.size
                             }
-                        return RankedResults(
-                            results = shown,
+                        return finishLinearRanking(fittingRows, area.view, scope, filters, showUnknownChargers).copy(
                             hiddenTooShortCount = hiddenCount,
                             hiddenTooShortOsmIds = tooShortRows.mapNotNull { it.place.osm }.toSet(),
                         )
@@ -1762,7 +1760,7 @@ internal fun List<PinakesPlace>.pinakesAdmittedBy(
     val tagPairs = category.tags.map { it.key to it.value }.toSet()
     return filter { card ->
         val facts = card.osm?.let(keptFacts::get).orEmpty()
-        val osmTag = pinakesOsmTag(card, facts)
+        val osmTag = pinakesOsmTag(card, facts, category)
         if (!category.admits(osmTag?.first, osmTag?.second, facts)) return@filter false
         if (category.requiredFacts.isEmpty()) {
             true
@@ -1775,7 +1773,35 @@ internal fun List<PinakesPlace>.pinakesAdmittedBy(
 private fun pinakesOsmTag(
     card: PinakesPlace,
     facts: Map<String, String>,
+    category: SearchCategory,
 ): Pair<String, String>? {
+    for (tag in category.tags) {
+        if (facts[tag.key]?.trim()?.lowercase() == tag.value.lowercase()) {
+            return tag.key to tag.value
+        }
+    }
+    for (tag in category.tagFacts.keys) {
+        if (facts[tag.key]?.trim()?.lowercase() == tag.value.lowercase()) {
+            return tag.key to tag.value
+        }
+    }
+    val path = card.typePath.ifEmpty { listOfNotNull(card.type) }
+    val schemaTag =
+        when {
+            "RVPark" in path -> "tourism" to "caravan_site"
+            "Campground" in path -> "tourism" to "camp_site"
+            "ParkingFacility" in path -> "amenity" to "parking"
+            "GasStation" in path -> "amenity" to "fuel"
+            else -> null
+        }
+    if (schemaTag != null &&
+        (
+            category.tags.any { it.key == schemaTag.first && it.value == schemaTag.second } ||
+                category.tagFacts.keys.any { it.key == schemaTag.first && it.value == schemaTag.second }
+        )
+    ) {
+        return schemaTag
+    }
     facts["tourism"]
         ?.trim()
         ?.lowercase()
@@ -1786,17 +1812,10 @@ private fun pinakesOsmTag(
         ?.lowercase()
         ?.ifEmpty { null }
         ?.let { return "amenity" to it }
-    val path = card.typePath.ifEmpty { listOfNotNull(card.type) }
-    return when {
-        "RVPark" in path -> "tourism" to "caravan_site"
-        "Campground" in path -> "tourism" to "camp_site"
-        "ParkingFacility" in path -> "amenity" to "parking"
-        "GasStation" in path -> "amenity" to "fuel"
-        else -> null
-    }
+    return schemaTag
 }
 
-/** The places of [category] its tag rules admit ([SearchCategory.admits]), with the facts kept for them. */
+/** The places of [category] its tag rules admit ([SearchCategory.admits]), preferring merged fresh facts over stale offline ones. */
 internal fun List<OfflinePlace>.admittedBy(
     category: SearchCategory,
     keptFacts: Map<OsmId, Map<String, String>>,
@@ -1804,7 +1823,7 @@ internal fun List<OfflinePlace>.admittedBy(
     if (category.tagFacts.isEmpty()) {
         this
     } else {
-        filter { category.admits(it.key, it.value, it.osm?.let(keptFacts::get).orEmpty() + it.facts) }
+        filter { category.admits(it.key, it.value, it.facts + it.osm?.let(keptFacts::get).orEmpty()) }
     }
 
 /** The Photon answers [category]'s tag rules admit; a place Photon gives no fact of passes only rules that ask none. */

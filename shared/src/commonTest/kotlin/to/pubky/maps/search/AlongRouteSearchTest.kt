@@ -1454,4 +1454,86 @@ class AlongRouteSearchTest {
                 centre: GeoPoint,
             ) = SourceAnswer.Answered(places, "overpass")
         }
+
+    @Test
+    fun onVehicleChangedDoesNotRerequestDetoursForFuelOrFood() =
+        runTest {
+            var vehicleLength: Double? = 6.0
+            var detourRequests = 0
+            val cafe =
+                OfflinePlace(
+                    name = "Corridor Café",
+                    osm = OsmId(OsmType.Node, 5501),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = mid,
+                )
+            val fuel =
+                OfflinePlace(
+                    name = "Corridor Tankstelle",
+                    osm = OsmId(OsmType.Node, 5502),
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                    point = mid,
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> =
+                        SourceAnswer.Answered(
+                            if (category.tags.any { it.value == "fuel" }) listOf(fuel) else listOf(cafe),
+                            "overpass",
+                        )
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            vehicleLengthMeters = { vehicleLength },
+                        ),
+                    detourSeconds = { points ->
+                        detourRequests++
+                        points.map { null }
+                    },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Fuel, directions)
+            advanceUntilIdle()
+            assertEquals(1, detourRequests)
+            vehicleLength = 8.0
+            controller.onVehicleChanged()
+            advanceUntilIdle()
+            assertEquals(1, detourRequests)
+
+            controller.pickTile(AlongRouteTile.Food, directions)
+            advanceUntilIdle()
+            assertEquals(2, detourRequests)
+            vehicleLength = 9.0
+            controller.onVehicleChanged()
+            advanceUntilIdle()
+            assertEquals(2, detourRequests)
+        }
 }

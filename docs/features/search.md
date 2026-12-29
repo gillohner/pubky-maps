@@ -80,7 +80,8 @@ With an empty field the page shows, in this order:
   many. A list wholly on screen, or wholly elsewhere (the map goes to those), has no title.
 - A row is the icon of the place's kind in a 40 dp tonal circle (with dedicated icons for
   caravan/motorhome sites, campsites and car parks), its name, for overnight/camping/motorhome
-  places an optional first line showing the price (or `"Free"` / `"Paid"`) followed by small
+  places an optional first line showing the price (or `"Free"` / `"Paid"` when a tariff is long,
+  keeping the full text on the place page) followed by small
   power hookup, fresh water and dump station icons where known, then one line of facts
   ("Café · 790 m · Open · Closes 18:00": its kind, how far it is from you in the active
   [Distance](settings-and-servers.md#map) unit, and whether it is open), optional EV charging or
@@ -274,9 +275,10 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   `#tag` filters, and offline a region or area
   lists a car park only when its kept details carry that tag). List rows and search pins draw
   each place's own kind icon (motorhome site, campsite or parking), show price or `"Free"` and
-  small power, water and dump icons on the first line where known, and hide overnight/camping
+  small power, water and dump icons on the first line where known (short prices inline, long tariffs
+  shown as `"Paid"` while the full text stays on the place page), and hide overnight/camping
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**
-  (sites with no or unparseable `maxlength` stay in). The map marks only the motorhome
+  (sites with no, unparseable or mixed `maxlength` stay in). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
   campsites and car parks too, with the same motorhome details as other motorhome results.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,

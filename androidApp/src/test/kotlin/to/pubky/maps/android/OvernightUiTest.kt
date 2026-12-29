@@ -150,6 +150,61 @@ class OvernightUiTest {
     }
 
     @Test
+    fun overnightSearchRowCollapsesLongTariffToPaid() {
+        val longTariff =
+            "PKW 2 Std 3 EUR,4 Std 6 EUR, 8 Std 10 EUR, Tag 12 EUR, Busse LKW Wohnmobile 1 Std 3 EUR"
+        val tariffParking =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/504",
+                        name = "Lustgarten",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 504),
+                        source = PlaceSource.Map,
+                        address = "Potsdam",
+                        category = "Parking",
+                        facts = mapOf("amenity" to "parking", "motorhome" to "yes", "fee" to "yes", "charge" to longTariff),
+                    ),
+                osmDetails =
+                    OsmDetails.from(
+                        mapOf("amenity" to "parking", "motorhome" to "yes", "fee" to "yes", "charge" to longTariff),
+                    ),
+                kind = PlaceKind.Parking,
+            )
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "Overnight",
+                resultsQuery = "Overnight",
+                resultsCategory = AlongRouteTile.Overnight.category(),
+                resultsCategoryQuery = "Overnight",
+                overpass = SourceState.Answered,
+                results = listOf(tariffParking),
+            )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search = MapSearch(state, recents = emptyList(), userLocation = ulm, actions = SearchActions()),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Lustgarten").assertIsDisplayed()
+        compose.onNodeWithText("Paid").assertIsDisplayed()
+        compose.onNodeWithText("PKW 2 Std", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun overnightEmptyBecauseTooShortShowsClearMessageInSearchAndAlongRoute() {
         val searchState =
             SearchState(

@@ -547,7 +547,9 @@ internal fun SearchState.resolvedCategory(): SearchCategory? {
             SearchMode.Editing -> resultsAreCurrent
             SearchMode.Idle -> false
         }
-    if (!shown || filters.pinakesOnly || (photon == SourceState.Idle && pinakes == SourceState.Idle && overpass == SourceState.Idle)) {
+    if (!shown || asksPinakesOnly(searchQueryText(resultsQuery)) ||
+        (photon == SourceState.Idle && pinakes == SourceState.Idle && overpass == SourceState.Idle)
+    ) {
         return null
     }
     return effectiveResultsCategory()

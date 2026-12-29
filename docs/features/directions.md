@@ -351,7 +351,7 @@ planning fades out under them; when it ends they slide out again and route plann
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
   **Groceries**, **Overnight**: motorhome sites, campsites and car parks that allow motorhomes to
   park, as [Search](search.md) lists and filters them, with each place's icon, a first line of
-  price or `"Free"` plus power, water and dump icons where known, and hiding sites shorter than
+  short price or `"Free"` / `"Paid"` plus power, water and dump icons where known, and hiding sites shorter than
   your length in **Settings → My vehicle**) without opening the keyboard first, plus a borderless
   search bar with voice input where supported.
 - Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance

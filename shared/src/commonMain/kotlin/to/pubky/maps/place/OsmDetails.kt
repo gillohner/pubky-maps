@@ -868,10 +868,13 @@ internal data class OvernightRowSummary(
     val hasDump: Boolean = false,
 )
 
+private const val MAX_OVERNIGHT_ROW_PRICE_CHARS = 20
+
 /**
- * Extracts price/`"Free"` and known utility flags (power, water, dump) for the first line of an
- * overnight/motorhome/camping search result row, or null when no overnight fact is known or when
- * the place is primarily an EV charger or petrol station.
+ * Extracts price/`"Free"` (collapsing long tariff texts to `"Paid"`) and known utility flags
+ * (power, water, dump) for the first line of an overnight/motorhome/camping search result row, or
+ * null when no overnight fact is known or when the place is primarily an EV charger or petrol
+ * station.
  */
 internal fun overnightRowSummary(
     isOvernightPlace: Boolean,
@@ -882,9 +885,23 @@ internal fun overnightRowSummary(
     if (!isOvernightPlace || isChargingStation || isFuelStation || osm == null) return null
     val priceText =
         when (val fee = osm.fee) {
-            null -> null
-            "Free", "Paid" -> fee
-            else -> if (fee.startsWith("Paid (") && fee.endsWith(")")) fee.removePrefix("Paid (").removeSuffix(")") else fee
+            null -> {
+                null
+            }
+
+            "Free", "Paid" -> {
+                fee
+            }
+
+            else -> {
+                val raw =
+                    if (fee.startsWith("Paid (") && fee.endsWith(")")) {
+                        fee.removePrefix("Paid (").removeSuffix(")").trim()
+                    } else {
+                        fee
+                    }
+                if (raw.length <= MAX_OVERNIGHT_ROW_PRICE_CHARS && ';' !in raw && '\n' !in raw) raw else "Paid"
+            }
         }
     val hasPower = osm.powerSupply != null && !osm.powerSupply.startsWith("No ")
     val hasWater = osm.waterPoint != null && !osm.waterPoint.startsWith("No ") && !osm.waterPoint.startsWith("Not ")
@@ -970,7 +987,7 @@ internal fun powerSupplyText(facts: Map<String, String>): String? {
     val lower = raw.lowercase()
     if (lower in IGNORED_DETAIL_VALUES) return null
     return when (lower) {
-        "no", "false" -> {
+        "no", "false", "0" -> {
             "No power"
         }
 
@@ -984,6 +1001,7 @@ internal fun powerSupplyText(facts: Map<String, String>): String? {
 
         else -> {
             var sawYes = false
+            var sawNo = false
             val parts =
                 raw
                     .split(';')
@@ -992,6 +1010,11 @@ internal fun powerSupplyText(facts: Map<String, String>): String? {
                         val tokenLower = trimmed.lowercase()
                         when {
                             trimmed.isEmpty() || tokenLower in IGNORED_DETAIL_VALUES -> {
+                                null
+                            }
+
+                            tokenLower == "no" || tokenLower == "false" || tokenLower == "0" -> {
+                                sawNo = true
                                 null
                             }
 
@@ -1018,6 +1041,7 @@ internal fun powerSupplyText(facts: Map<String, String>): String? {
             when {
                 parts.isNotEmpty() -> "Power hookup (${parts.joinToString(", ")})"
                 sawYes -> "Power hookup"
+                sawNo -> "No power"
                 else -> null
             }
         }
@@ -1095,13 +1119,14 @@ private val IMPERIAL_FEET_INCHES_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*'(?:
 private val IMPERIAL_FEET_WORD_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*(?:ft|feet|foot)$""")
 private val METRIC_LENGTH_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*(?:m|metres|meters)?$""")
 
-/** Parses OSM `maxlength` into metres (`"8.5m"`, `"65'"`, `"26'6\""`), or null when unknown/unparseable. */
+/** Parses OSM `maxlength` into metres (`"8.5m"`, `"65'"`, `"26'6\""`), or null when any part is unknown/unparseable. */
 internal fun parseMaxLengthMeters(facts: Map<String, String>): Double? {
     val raw = facts["maxlength"]?.trim()?.ifEmpty { null } ?: return null
     var best: Double? = null
     for (part in raw.split(';')) {
         val token = part.trim().lowercase()
-        if (token.isEmpty() || token in MAXLENGTH_IGNORED) continue
+        if (token.isEmpty()) continue
+        if (token in MAXLENGTH_IGNORED) return null
         val meters =
             IMPERIAL_FEET_INCHES_REGEX.matchEntire(token)?.let { match ->
                 val feet = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return@let null
@@ -1122,9 +1147,8 @@ internal fun parseMaxLengthMeters(facts: Map<String, String>): Double? {
                 ?: METRIC_LENGTH_REGEX.matchEntire(token)?.let { match ->
                     match.groupValues[1].replace(',', '.').toDoubleOrNull()
                 }
-        if (meters != null && meters.isFinite() && meters > 0.0 && (best == null || meters > best)) {
-            best = meters
-        }
+        if (meters == null || !meters.isFinite() || meters <= 0.0) return null
+        if (best == null || meters > best) best = meters
     }
     return best
 }

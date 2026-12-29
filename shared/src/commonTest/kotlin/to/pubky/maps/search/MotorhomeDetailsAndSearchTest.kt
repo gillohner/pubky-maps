@@ -396,9 +396,42 @@ class MotorhomeDetailsAndSearchTest {
         assertNull(parseMaxLengthMeters(mapOf("maxlength" to "0")))
         assertNull(parseMaxLengthMeters(mapOf("maxlength" to "none")))
         assertNull(parseMaxLengthMeters(mapOf("maxlength" to "-5 ft")))
+        assertNull(parseMaxLengthMeters(mapOf("maxlength" to "6;none")))
+        assertNull(parseMaxLengthMeters(mapOf("maxlength" to "6;unlimited")))
+        assertNull(parseMaxLengthMeters(mapOf("maxlength" to "6;default")))
+        assertNull(parseMaxLengthMeters(mapOf("maxlength" to "6;10 m (caravans)")))
         assertEquals("Max length 8.5 m", maxLengthText(mapOf("maxlength" to "8,5m")))
         assertNull(maxLengthText(mapOf("maxlength" to "0 ft")))
         assertNull(maxLengthText(mapOf("maxlength" to "-5 ft")))
+
+        for (noPower in listOf("0", "no;none", "false;unknown", "0;none")) {
+            val details = assertNotNull(OsmDetails.from(mapOf("tourism" to "caravan_site", "power_supply" to noPower)), noPower)
+            assertEquals("No power", details.powerSupply, noPower)
+            assertNull(
+                overnightRowSummary(isOvernightPlace = true, isChargingStation = false, isFuelStation = false, osm = details),
+                noPower,
+            )
+        }
+
+        val longTariffText =
+            "PKW 2 Std 3 EUR,4 Std 6 EUR, 8 Std 10 EUR, Tag 12 EUR, Busse LKW Wohnmobile 1 Std 3 EUR, 4 Std 6 EUR"
+        val longTariffSite =
+            assertNotNull(
+                OsmDetails.from(
+                    mapOf(
+                        "amenity" to "parking",
+                        "motorhome" to "yes",
+                        "fee" to "yes",
+                        "charge" to longTariffText,
+                        "water_point" to "yes",
+                    ),
+                ),
+            )
+        assertEquals("Paid ($longTariffText)", longTariffSite.fee)
+        assertEquals(
+            OvernightRowSummary(priceText = "Paid", hasPower = false, hasWater = true, hasDump = false),
+            overnightRowSummary(isOvernightPlace = true, isChargingStation = false, isFuelStation = false, osm = longTariffSite),
+        )
 
         val paidSite =
             OsmDetails.from(
