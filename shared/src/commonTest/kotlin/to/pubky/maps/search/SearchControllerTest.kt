@@ -1,5 +1,6 @@
 package to.pubky.maps.search
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
@@ -4802,5 +4803,134 @@ class SearchControllerTest {
         val defaultAreaFromMarks = settledEmpty.copy(marked = listOf(nearMark))
         assertFalse(defaultAreaFromMarks.waitingOnCategory(SearchScope.AreaFirst))
         assertTrue(defaultAreaFromMarks.waitingOnCategory(SearchScope.AreaFirst, includeDefaultArea = true))
+
+        val waitingOnOffline = base.copy(offlineMaps = SourceState.Loading, marksRead = true)
+        assertTrue(waitingOnOffline.waitingOnCategory(SearchScope.Everywhere))
+        assertTrue(waitingOnOffline.waitingOnCategory(SearchScope.AreaFirst))
     }
+
+    @Test
+    fun categoryOfflineSearchTracksLoadingAndTerminalStatesAcrossOutcomesAndAvoidsStatusBlink() =
+        runTest {
+            val zocalo = GeoPoint(19.4326, -99.1332)
+            val zocaloView = GeoBox(west = -99.140, south = 19.426, east = -99.126, north = 19.439)
+            val zocaloArea = SearchArea(centre = zocalo, zoom = 15.0, halfDiagonalMeters = 1_000.0, view = zocaloView)
+            var nextOfflineResult: suspend () -> List<OfflinePlace>? = { emptyList() }
+            val delayedOffline =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ): List<OfflinePlace>? = null
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ): List<OfflinePlace>? = nextOfflineResult()
+                }
+            search.photonEmpty = true
+            search.viewDown = true
+            search.pinakesEmpty = true
+            search.overpassResult = SourceAnswer.Unreachable
+            val c = SearchController(search, recents, this, offline = delayedOffline, io = UnconfinedTestDispatcher(testScheduler))
+
+            // 1. While offline category search is in flight, offlineMaps=Loading, searching=true, sourcesSettled=false.
+            val emptyGate = CompletableDeferred<List<OfflinePlace>?>()
+            nextOfflineResult = { emptyGate.await() }
+            c.startEditing()
+            c.onQueryChange("cafe", zocaloArea)
+            c.submit(zocaloArea)
+            advanceTimeBy(300)
+            runCurrent()
+            assertEquals(SourceState.Loading, c.state.value.offlineMaps)
+            // After all online sources finish, offlineMaps keeps searching=true and sourcesSettled=false until offlineCategoryJob finishes.
+            advanceTimeBy(600)
+            runCurrent()
+            val duringOfflineLoading = c.state.value
+            assertEquals(SourceState.Answered, duringOfflineLoading.photon)
+            assertEquals(SourceState.Answered, duringOfflineLoading.pinakes)
+            assertEquals(SourceState.Unreachable, duringOfflineLoading.overpass)
+            assertEquals(SourceState.Loading, duringOfflineLoading.offlineMaps)
+            assertTrue(duringOfflineLoading.searching)
+            assertFalse(duringOfflineLoading.sourcesSettled)
+            assertTrue(duringOfflineLoading.waitingOnCategory(SearchScope.AreaFirst))
+            assertNull(statusLine(duringOfflineLoading))
+            assertTrue(showsSkeleton(duringOfflineLoading))
+
+            // Status line must not blink offline or "no addresses" while offlineMaps is still Loading.
+            val loadingOffline =
+                SearchState(
+                    mode = SearchMode.Results,
+                    query = "cafe",
+                    resultsQuery = "cafe",
+                    photon = SourceState.Unreachable,
+                    pinakes = SourceState.Unreachable,
+                    overpass = SourceState.Unreachable,
+                    offlineMaps = SourceState.Loading,
+                )
+            assertNull(statusLine(loadingOffline, SearchReach.Online))
+            assertNull(statusLine(loadingOffline, SearchReach.OfflineMode))
+            assertNull(statusLine(loadingOffline.copy(pinakes = SourceState.Answered), SearchReach.Online))
+
+            // Empty completion publishes terminal Answered state.
+            emptyGate.complete(emptyList())
+            advanceUntilIdle()
+            assertEquals(SourceState.Answered, c.state.value.offlineMaps)
+            assertFalse(c.state.value.searching)
+            assertTrue(c.state.value.sourcesSettled)
+
+            // 2. Null completion (no regions / unreadable) publishes terminal Idle state (never stuck Loading).
+            val nullGate = CompletableDeferred<List<OfflinePlace>?>()
+            nextOfflineResult = { nullGate.await() }
+            c.close()
+            c.startEditing()
+            c.onQueryChange("bakery", zocaloArea)
+            c.submit(zocaloArea)
+            advanceTimeBy(300)
+            runCurrent()
+            assertEquals(SourceState.Loading, c.state.value.offlineMaps)
+            assertFalse(c.state.value.sourcesSettled)
+            nullGate.complete(null)
+            advanceUntilIdle()
+            assertEquals(SourceState.Idle, c.state.value.offlineMaps)
+            assertFalse(c.state.value.searching)
+            assertTrue(c.state.value.sourcesSettled)
+
+            // 3. Throwing completion (unreadable DB) also publishes terminal Idle state.
+            nextOfflineResult = { throw IllegalStateException("corrupt search db") }
+            c.close()
+            c.startEditing()
+            c.onQueryChange("pharmacy", zocaloArea)
+            c.submit(zocaloArea)
+            advanceUntilIdle()
+            assertEquals(SourceState.Idle, c.state.value.offlineMaps)
+            assertFalse(c.state.value.searching)
+            assertTrue(c.state.value.sourcesSettled)
+
+            // 4. Found offline places publish terminal Answered state and appear in results.
+            val localPharmacy =
+                OfflinePlace(
+                    name = "Farmacia Zócalo",
+                    osm = OsmId(OsmType.Node, 8801),
+                    key = "amenity",
+                    value = "pharmacy",
+                    category = "Pharmacy",
+                    point = GeoPoint(19.4330, -99.1330),
+                )
+            nextOfflineResult = { listOf(localPharmacy) }
+            c.close()
+            c.startEditing()
+            c.onQueryChange("pharmacy", zocaloArea)
+            c.submit(zocaloArea)
+            advanceUntilIdle()
+            assertEquals(SourceState.Answered, c.state.value.offlineMaps)
+            assertFalse(c.state.value.searching)
+            assertTrue(c.state.value.sourcesSettled)
+            assertEquals(
+                listOf("Farmacia Zócalo"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+        }
 }

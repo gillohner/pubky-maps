@@ -61,6 +61,7 @@ class ResultsSheetRestTest {
             resultsSheetRest(answered("cafe").copy(marked = listOf(mark), marksRead = true), recents = emptyList()),
         )
         assertNull(resultsSheetRest(answered("cafe").copy(overpass = SourceState.Loading, marksRead = true), recents = emptyList()))
+        assertNull(resultsSheetRest(answered("cafe").copy(offlineMaps = SourceState.Loading, marksRead = true), recents = emptyList()))
     }
 
     @Test

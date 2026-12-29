@@ -265,7 +265,7 @@ internal fun searchCredits(
     state: SearchState,
 ): List<AttributionLink> {
     val hasOverture = state.listed.any { it.place.source == PlaceSource.Overture }
-    val hasOfflineOnly = state.offlineMaps == SourceState.Answered && state.photon != SourceState.Answered
+    val hasOfflineOnly = state.offlineMaps == SourceState.Answered && state.photon == SourceState.Unreachable
     val chargerStatuses = state.listed.mapNotNull { it.chargerStatus }
     val chargerCredits =
         if (chargerStatuses.isNotEmpty()) {

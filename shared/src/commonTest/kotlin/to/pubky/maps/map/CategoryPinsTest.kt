@@ -1,5 +1,6 @@
 package to.pubky.maps.map
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -352,6 +353,87 @@ class CategoryPinsTest {
             advanceTimeBy(1_050)
             runCurrent()
             assertEquals(listOf(emptyList()), got)
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun hangingInitialReadDoesNotBlockSettledLimitAndLateCompletionUpdatesMarks() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(false)
+            val readGate = CompletableDeferred<List<SearchResult>?>()
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        waitLimit = 3.seconds,
+                    ) { readGate.await() }.collect { got += it }
+                }
+            runCurrent()
+
+            // Initial read() is suspended forever; sources settle now and the 3 s timer must still run.
+            settled.value = true
+            runCurrent()
+            advanceTimeBy(2_900)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            advanceTimeBy(200)
+            runCurrent()
+            assertEquals(listOf(emptyList()), got)
+
+            // If the stalled read eventually completes with marks, it still updates the list.
+            readGate.complete(listOf(cafe))
+            runCurrent()
+            assertEquals(listOf(emptyList(), listOf(cafe)), got)
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun hangingIdleReadDoesNotBlockSettledLimit() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(false)
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            val idleGate = CompletableDeferred<List<SearchResult>?>()
+            var calls = 0
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        waitLimit = 3.seconds,
+                    ) {
+                        calls += 1
+                        when (calls) {
+                            1 -> null
+                            2 -> idleGate.await()
+                            else -> listOf(cafe)
+                        }
+                    }.collect { got += it }
+                }
+            runCurrent()
+
+            // An idle read hangs before settled flips to true; timer still starts and fires at 3 s.
+            idle.tryEmit(Unit)
+            runCurrent()
+            settled.value = true
+            runCurrent()
+            advanceTimeBy(3_100)
+            runCurrent()
+            assertEquals(listOf(emptyList()), got)
+
+            idleGate.complete(listOf(cafe))
+            runCurrent()
+            assertEquals(listOf(emptyList(), listOf(cafe)), got)
             job.cancel()
         }
 }

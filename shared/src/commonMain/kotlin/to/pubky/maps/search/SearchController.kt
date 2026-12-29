@@ -241,8 +241,9 @@ data class SearchState(
     val pickToMoveTo: Int? get() = picks.takeIf { mode == SearchMode.Selected && selected != null && it != mapMovedFor }
 
     /**
-     * True when a category search has no in-view results yet and is still waiting on Overpass or on
-     * the map's tile badges ([marksRead]) for [targetScope] before framing places elsewhere.
+     * True when a category search has no in-view results yet and is still waiting on Overpass,
+     * offline category search, or the map's tile badges ([marksRead]) for [targetScope] before
+     * framing places elsewhere.
      */
     internal fun waitingOnCategory(
         targetScope: SearchScope = scope,
@@ -252,6 +253,7 @@ data class SearchState(
             results.none { it.inView == true } &&
             (
                 overpass == SourceState.Loading ||
+                    offlineMaps == SourceState.Loading ||
                     (includeDefaultArea && listedScope == SearchScope.ThisArea) ||
                     (
                         targetScope == SearchScope.AreaFirst &&
@@ -278,10 +280,15 @@ data class SearchState(
                     !waitingOnCategory(includeDefaultArea = true)
             }
 
-    val searching: Boolean get() = photon == SourceState.Loading || pinakes == SourceState.Loading || overpass == SourceState.Loading
+    val searching: Boolean
+        get() =
+            photon == SourceState.Loading ||
+                pinakes == SourceState.Loading ||
+                overpass == SourceState.Loading ||
+                offlineMaps == SourceState.Loading
 
     /** True once every active search source (online and offline) has finished for this query. */
-    internal val sourcesSettled: Boolean get() = !searching && offlineMaps != SourceState.Loading
+    internal val sourcesSettled: Boolean get() = !searching
 
     /**
      * "Search this area" ([SearchController.searchThisArea]) is offered: the results of a text search
@@ -619,7 +626,8 @@ class SearchController(
                         current.photon == SourceState.Answered || (pinakesOnly && current.photon == SourceState.Idle)
                     val overpassDone =
                         current.overpass == SourceState.Answered || current.overpass == SourceState.Idle
-                    photonDone && current.pinakes == SourceState.Answered && overpassDone
+                    val offlineDone = current.offlineMaps != SourceState.Loading
+                    photonDone && current.pinakes == SourceState.Answered && overpassDone && offlineDone
                 }
         // A search for this very text that is already on its way is awaited, not asked again; but not
         // a plus code's town looked up as typed, which takes only a town of that very name.
@@ -1587,8 +1595,16 @@ class SearchController(
                 inViewState = if (pinakesOnly) SourceState.Idle else viewState,
             )
         val overpassState = if (category != null) SourceState.Loading else SourceState.Idle
+        val offlineState = if (category != null && offline != null) SourceState.Loading else SourceState.Idle
         val answers =
-            MutableStateFlow(Answers(photonAnswers, SourceAnswers<PinakesPlace>(inViewState = viewState), overpassState = overpassState))
+            MutableStateFlow(
+                Answers(
+                    photonAnswers,
+                    SourceAnswers<PinakesPlace>(inViewState = viewState),
+                    overpassState = overpassState,
+                    offlineState = offlineState,
+                ),
+            )
         // Only if the text is still the same: a search cancelled in between must not leave a spinner.
         // From here the results answer the map as it is now, until the user moves it.
         _state.update {
@@ -1597,6 +1613,7 @@ class SearchController(
                     photon = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
                     pinakes = SourceState.Loading,
                     overpass = overpassState,
+                    offlineMaps = offlineState,
                     filters = nextFilters,
                     offlineMissingFactKeys = false,
                     chargerStatusFailed = false,
@@ -1912,21 +1929,32 @@ class SearchController(
                                 places.isEmpty() &&
                                     category.requiredFacts.isNotEmpty() &&
                                     hasOfflineFactKeys(category.requiredFacts.keys, area) == false
-                            if (places.isNotEmpty() || missingFactKeys) {
-                                val kept = if (places.isNotEmpty()) keptDetails(places.map { it.osm }) else KeptData()
-                                publish(
-                                    answers.updateAndGet {
-                                        it.copy(
-                                            offline = if (places.isNotEmpty()) mergeOfflinePlaces(it.offline, places) else it.offline,
-                                            offlineState = SourceState.Answered,
-                                            offlineMissingFactKeys = it.offlineMissingFactKeys || missingFactKeys,
-                                            hours = it.hours + kept.hours,
-                                            facts = it.facts + kept.facts,
-                                            askedPlugs = it.askedPlugs + kept.askedPlugs,
-                                        )
-                                    },
-                                )
-                            }
+                            val kept = if (places.isNotEmpty()) keptDetails(places.map { it.osm }) else KeptData()
+                            publish(
+                                answers.updateAndGet {
+                                    it.copy(
+                                        offline = if (places.isNotEmpty()) mergeOfflinePlaces(it.offline, places) else it.offline,
+                                        offlineState = SourceState.Answered,
+                                        offlineMissingFactKeys = it.offlineMissingFactKeys || missingFactKeys,
+                                        hours = it.hours + kept.hours,
+                                        facts = it.facts + kept.facts,
+                                        askedPlugs = it.askedPlugs + kept.askedPlugs,
+                                    )
+                                },
+                            )
+                        } else {
+                            publish(
+                                answers.updateAndGet {
+                                    it.copy(
+                                        offlineState =
+                                            if (it.offlineState == SourceState.Answered) {
+                                                SourceState.Answered
+                                            } else {
+                                                SourceState.Idle
+                                            },
+                                    )
+                                },
+                            )
                         }
                     }
                 } else {

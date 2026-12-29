@@ -334,58 +334,60 @@ internal fun categoryMarkReads(
         flowOf(emptyList())
     } else {
         channelFlow {
-            val readMutex = Mutex()
+            val stateMutex = Mutex()
             var emitted = false
             var timeoutJob: Job? = null
 
             suspend fun tryRead(fromIdle: Boolean) {
-                val marks =
-                    readMutex.withLock {
-                        read()?.takeIf { fromIdle || it.isNotEmpty() }?.also {
-                            emitted = true
-                            timeoutJob?.cancel()
-                            timeoutJob = null
-                        }
-                    }
-                if (marks != null) send(marks)
+                val marks = read()?.takeIf { fromIdle || it.isNotEmpty() } ?: return
+                stateMutex.withLock {
+                    emitted = true
+                    timeoutJob?.cancel()
+                    timeoutJob = null
+                }
+                send(marks)
             }
 
-            // Read once before subscribing to idle so buffered test flows keep onStart -> idle order.
-            tryRead(fromIdle = false)
-
-            launch {
-                idle.collect { tryRead(fromIdle = true) }
-            }
-            launch {
-                refresh.collect { tryRead(fromIdle = false) }
-            }
             launch {
                 settled.distinctUntilChanged().collect { done ->
-                    readMutex.withLock {
-                        if (done && !emitted && timeoutJob == null) {
-                            timeoutJob =
-                                this@channelFlow.launch {
-                                    wait(waitLimit)
-                                    val timedOut =
-                                        readMutex.withLock {
-                                            if (!emitted) {
-                                                emitted = true
-                                                true
-                                            } else {
-                                                false
+                    if (done) {
+                        stateMutex.withLock {
+                            if (!emitted && timeoutJob == null) {
+                                timeoutJob =
+                                    this@channelFlow.launch {
+                                        wait(waitLimit)
+                                        val timedOut =
+                                            stateMutex.withLock {
+                                                ensureActive()
+                                                if (!emitted) {
+                                                    emitted = true
+                                                    timeoutJob = null
+                                                    true
+                                                } else {
+                                                    false
+                                                }
                                             }
-                                        }
-                                    if (timedOut) {
-                                        ensureActive()
-                                        send(emptyList())
+                                        if (timedOut) send(emptyList())
                                     }
-                                }
-                        } else if (!done) {
+                            }
+                        }
+                    } else {
+                        stateMutex.withLock {
                             timeoutJob?.cancel()
                             timeoutJob = null
                         }
                     }
                 }
+            }
+            // Launch initial read before idle so buffered test flows keep onStart -> idle order without blocking settled.
+            launch {
+                tryRead(fromIdle = false)
+            }
+            launch {
+                idle.collect { tryRead(fromIdle = true) }
+            }
+            launch {
+                refresh.collect { tryRead(fromIdle = false) }
             }
         }
     }
