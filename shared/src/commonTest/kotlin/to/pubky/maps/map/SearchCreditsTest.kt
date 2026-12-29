@@ -26,6 +26,7 @@ import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.coordinateResult
 import to.pubky.maps.search.parseOverpassCategory
 import to.pubky.maps.search.searchCategoryOf
+import to.pubky.maps.search.withFacts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -43,6 +44,9 @@ class SearchCreditsTest {
     private val berlin = GeoPoint(52.5200, 13.4050)
     private val tokyo = GeoPoint(35.6762, 139.6503)
     private val saoPaulo = GeoPoint(-23.5505, -46.6333)
+    private val london = GeoPoint(51.5072, -0.1276)
+    private val nairobi = GeoPoint(-1.2864, 36.8172)
+    private val bangkok = GeoPoint(13.7563, 100.5018)
 
     private fun downloaded(
         name: String,
@@ -214,6 +218,53 @@ class SearchCreditsTest {
         assertEquals(photonCredits, searchCredits(servers, listing(listOf(recentPhoton))))
         assertEquals(listOf(ServerDefaults.openStreetMap), searchCredits(servers, listing(listOf(recentMapPlace))))
         assertEquals(emptyList(), searchCredits(servers, listing(listOf(coordinateResult(GeoInput.Point(tokyo))))))
+    }
+
+    @Test
+    fun aPhotonRowGivenADownloadedRegionsKeptDetailsLaterCreditsTheMapToo() {
+        // Search reads a downloaded region's kept tags for Photon's rows after merging (SearchController, AlongRouteSearch).
+        val row = SearchRanking.merge(listOf(photon("Boots", 40, london)), emptyList()).single()
+        assertFalse(row.fromMapData)
+        val kept = mapOf(OsmId(OsmType.Node, 40) to mapOf("opening_hours" to "Mo-Sa 08:00-20:00", "wheelchair" to "yes"))
+
+        val withKept = row.withFacts(keptFacts = kept)
+
+        assertEquals("Mo-Sa 08:00-20:00", withKept.openingHours)
+        assertTrue(withKept.fromMapData)
+        val credits = searchCredits(servers, listing(listOf(withKept)))
+        assertTrue(photonCredits.all { it in credits } && tilesOnly.all { it in credits }, "$credits")
+    }
+
+    @Test
+    fun aPhotonRowGivenOnlyKeptOpeningHoursCreditsTheMap() {
+        val row = SearchRanking.merge(listOf(photon("Goodlife Pharmacy", 41, nairobi)), emptyList()).single()
+
+        val withKept = row.withFacts(keptHours = mapOf(OsmId(OsmType.Node, 41) to "Mo-Su 07:00-22:00"))
+
+        assertEquals("Mo-Su 07:00-22:00", withKept.openingHours)
+        assertTrue(withKept.fromMapData)
+    }
+
+    @Test
+    fun keptDetailsTheRowDoesNotShowLeaveItToPhoton() {
+        val hours = "Mo-Su 09:00-21:00"
+        val row =
+            SearchRanking
+                .merge(listOf(photon("ร้านขายยา", 42, bangkok)), emptyList())
+                .single()
+                .let { it.copy(place = it.place.copy(facts = mapOf("opening_hours" to hours)), openingHours = hours) }
+        val osm = OsmId(OsmType.Node, 42)
+
+        // Details of another element, tags the row has already and hours it has already: nothing of the region is shown.
+        val unchanged =
+            row
+                .withFacts(keptFacts = mapOf(OsmId(OsmType.Node, 43) to mapOf("wheelchair" to "yes")))
+                .withFacts(keptFacts = mapOf(osm to mapOf("opening_hours" to hours)))
+                .withFacts(keptHours = mapOf(osm to "24/7"))
+
+        assertEquals(hours, unchanged.openingHours)
+        assertFalse(unchanged.fromMapData)
+        assertEquals(photonCredits, searchCredits(servers, listing(listOf(unchanged))))
     }
 
     @Test
