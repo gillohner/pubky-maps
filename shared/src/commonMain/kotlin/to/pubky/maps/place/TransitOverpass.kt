@@ -1,12 +1,15 @@
 package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import to.pubky.maps.links.GeoPoint
@@ -23,6 +26,7 @@ import to.pubky.maps.status.ServicePart
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 /** One OpenStreetMap public transport route relation overlapping a 1/64° Overpass grid cell. */
 data class TransitOverpassRoute(
@@ -85,7 +89,8 @@ internal fun overpassTransitQuery(box: GeoBox): String {
             degrees(box.east, up = true),
         ).joinToString(",")
     return "[out:json][timeout:$QUERY_TIMEOUT_S][bbox:$bbox];" +
-        "relation[\"route\"~\"^($TRANSIT_ROUTE_MODES_REGEX)$\"]->.r;" +
+        "relation[\"route\"~\"^($TRANSIT_ROUTE_MODES_REGEX)$\"]" +
+        "[\"disused\"!=\"yes\"][\"abandoned\"!=\"yes\"][\"access\"!~\"^(no|private)$\"]->.r;" +
         ".r out tags qt $MAX_RELATIONS;" +
         "foreach.r->.ri(" +
         "way(r.ri)($bbox)->.rw;" +
@@ -178,11 +183,7 @@ internal fun parseOverpassTransit(
 
             "way" -> {
                 val id = element.id?.takeIf { it > 0L } ?: continue
-                val isPlatform =
-                    element.tags["public_transport"] == "platform" ||
-                        element.tags["railway"] == "platform" ||
-                        element.tags["highway"] == "platform"
-                if (!isPlatform && element.geometry.size >= 2 && id !in waysById) {
+                if (!isNonRouteWay(element.tags) && element.geometry.size >= 2 && id !in waysById) {
                     val pts =
                         element.geometry.mapNotNull { pt ->
                             val lat = pt.lat ?: return@mapNotNull null
@@ -237,6 +238,94 @@ internal fun parseOverpassTransit(
     return OverpassCellAnswer(cells, mapped = probed > 0L)
 }
 
+/** Ordered stop list fetched on demand from Overpass for one tapped route relation. */
+data class TransitOverpassRouteStops(
+    val relId: Long,
+    val operatorName: String? = null,
+    val stops: List<TransitOverpassStop> = emptyList(),
+)
+
+/** Result of loading a tapped Overpass route's own ordered stop list. */
+sealed interface TransitRouteStopsResult {
+    data class Loaded(
+        val stops: TransitOverpassRouteStops,
+    ) : TransitRouteStopsResult
+
+    data object Failed : TransitRouteStopsResult
+
+    data object Offline : TransitRouteStopsResult
+}
+
+internal data class OverpassRelationAnswer(
+    val found: Boolean,
+    val stops: TransitOverpassRouteStops?,
+)
+
+/** Overpass query for one tapped route relation and its node members in exact relation order. */
+internal fun overpassTransitRelationQuery(relId: Long): String =
+    "[out:json][timeout:$QUERY_TIMEOUT_S];relation($relId);out body;node(r);out body;"
+
+/**
+ * Parses an Overpass response to [overpassTransitRelationQuery]: keeps node members with role
+ * `stop*` in relation order, or node members with role `platform*` when a line has none or fewer
+ * `stop*` nodes than `platform*` nodes (skipping way/relation platforms), and collapses
+ * consecutive duplicate stop names into one row while allowing ring lines to end with their first
+ * stop. Returns `null` on invalid JSON or Overpass `remark` errors.
+ */
+internal fun parseOverpassTransitRelation(
+    relId: Long,
+    text: String,
+): OverpassRelationAnswer? {
+    val dto =
+        try {
+            SearchJson.decodeFromString(OverpassTransitEnvelopeDto.serializer(), text)
+        } catch (_: SerializationException) {
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+    if (!dto.remark.isNullOrBlank()) return null
+
+    var relation: OverpassTransitElementDto? = null
+    val nodesById = HashMap<Long, OverpassTransitElementDto>()
+    for (element in dto.elements) {
+        when (element.type) {
+            "relation" -> if (element.id == relId && relation == null) relation = element
+            "node" -> element.id?.takeIf { it > 0L }?.let { id -> if (id !in nodesById) nodesById[id] = element }
+        }
+    }
+    val rel = relation ?: return OverpassRelationAnswer(found = false, stops = null)
+    val routeMode = normalizedTransitRouteMode(rel.tags["route"]) ?: "train"
+    val operatorName = cleanTransitTag(rel.tags["operator"], MAX_TRANSIT_TAG_LEN)
+
+    val stopNodes = ArrayList<TransitOverpassStop>()
+    val platformNodes = ArrayList<TransitOverpassStop>()
+    for (member in rel.members) {
+        if (member.type != "node") continue
+        val nodeId = member.ref?.takeIf { it > 0L } ?: continue
+        val role = member.role.trim().lowercase()
+        val isStop = role.startsWith("stop")
+        val isPlatform = role.startsWith("platform")
+        if (!isStop && !isPlatform) continue
+
+        val node = nodesById[nodeId] ?: continue
+        val stop = parseRelationMemberStop(nodeId, node, routeMode) ?: continue
+        if (isStop) stopNodes += stop else platformNodes += stop
+    }
+
+    val picked = if (stopNodes.isEmpty() || stopNodes.size < platformNodes.size) platformNodes else stopNodes
+    val deduped = ArrayList<TransitOverpassStop>(picked.size)
+    for (stop in picked) {
+        val prev = deduped.lastOrNull()
+        if (prev != null && prev.name.equals(stop.name, ignoreCase = true)) continue
+        deduped += stop
+    }
+    return OverpassRelationAnswer(
+        found = true,
+        stops = TransitOverpassRouteStops(relId = relId, operatorName = operatorName, stops = deduped),
+    )
+}
+
 /** Where passenger transit data for a 1/64° Overpass cell comes from. */
 fun interface TransitOverpassSource {
     suspend fun transitIn(
@@ -245,12 +334,22 @@ fun interface TransitOverpassSource {
     ): SourceAnswer<List<TransitOverpassCell>>
 }
 
-/** Overpass over HTTP for transit fallback: asks [servers] in order per 1/64° grid cell. */
+/** Where the ordered stop list of one tapped Overpass transit relation comes from. */
+fun interface TransitOverpassRelationSource {
+    suspend fun routeStops(
+        servers: List<String>,
+        relId: Long,
+        nearBox: GeoBox,
+    ): SourceAnswer<TransitOverpassRouteStops>
+}
+
+/** Overpass over HTTP for transit fallback: asks [servers] in order per 1/64° grid cell and tapped relation. */
 class OverpassTransit(
     private val client: HttpClient,
     clock: Clock = Clock.System,
     private val fallback: ServerFallback = ServerFallback(clock, backOffOnFailure = true),
-) : TransitOverpassSource {
+) : TransitOverpassSource,
+    TransitOverpassRelationSource {
     override suspend fun transitIn(
         servers: List<String>,
         box: GeoBox,
@@ -260,6 +359,27 @@ class OverpassTransit(
             parseOverpassTransit(cell, text)
         }
     }
+
+    override suspend fun routeStops(
+        servers: List<String>,
+        relId: Long,
+        nearBox: GeoBox,
+    ): SourceAnswer<TransitOverpassRouteStops> {
+        if (relId <= 0L) return SourceAnswer.Answered(TransitOverpassRouteStops(relId), "")
+        return fetchOverpassWithFallback(
+            client = client,
+            fallback = fallback,
+            servers = servers,
+            box = nearBox,
+            query = overpassTransitRelationQuery(relId),
+            timeoutSeconds = QUERY_TIMEOUT_S,
+            onAllUnmapped = { TransitOverpassRouteStops(relId) },
+        ) { text ->
+            val parsed = parseOverpassTransitRelation(relId, text) ?: return@fetchOverpassWithFallback null
+            if (!parsed.found) throw OverpassCellUnmapped()
+            parsed.stops ?: TransitOverpassRouteStops(relId)
+        }
+    }
 }
 
 /** What the map draws of the Overpass fallback transit layer. */
@@ -267,21 +387,24 @@ typealias TransitOverpassLayerState = CellLayerState<TransitOverpassCell>
 
 /**
  * Runs the map's `z14+` Overpass passenger transit fallback outside published `.transit.pmtiles`
- * region packs: asks Overpass per 1/64° cell online and caches up to [MAX_CELLS] cells for
- * [maxAge] in memory and optional [diskCache]. Call it on the main thread.
+ * region packs: asks Overpass per 1/64° cell online and caches up to [MAX_CELLS] cells (and
+ * on-demand tapped relation stop lists) for [maxAge] in memory and optional disk caches. Call it on
+ * the main thread.
  */
 class TransitOverpassLayer internal constructor(
     private val source: TransitOverpassSource,
     scope: CoroutineScope,
     health: ServiceHealth? = null,
-    clock: Clock = Clock.System,
-    maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
-    retryAfter: Duration = 1.minutes,
-    maxCells: Int = MAX_CELLS,
+    private val clock: Clock = Clock.System,
+    private val maxAge: Duration = OverpassCellLayer.DEFAULT_MAX_AGE,
+    private val retryAfter: Duration = 1.minutes,
+    private val maxCells: Int = MAX_CELLS,
     diskCache: OverpassCellCache<TransitOverpassCell>? = null,
-    io: CoroutineDispatcher = Dispatchers.IO,
-    requestMutex: Mutex? = null,
-    onTryAgain: (suspend () -> Unit)? = null,
+    private val routeDiskCache: OverpassEntryCache<Long, TransitOverpassRouteStops>? = null,
+    private val relationSource: TransitOverpassRelationSource? = source as? TransitOverpassRelationSource,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val requestMutex: Mutex? = null,
+    private val onTryAgain: (suspend () -> Unit)? = null,
 ) {
     constructor(
         source: TransitOverpassSource,
@@ -303,10 +426,25 @@ class TransitOverpassLayer internal constructor(
         retryAfter = retryAfter,
         maxCells = maxCells,
         diskCache = null,
+        routeDiskCache = null,
+        relationSource = source as? TransitOverpassRelationSource,
         io = io,
         requestMutex = requestMutex,
         onTryAgain = onTryAgain,
     )
+
+    private class KeptRouteStops(
+        val value: TransitOverpassRouteStops,
+        val at: Instant,
+    )
+
+    private class RouteFailure(
+        val times: Int,
+        val at: Instant,
+    )
+
+    private val keptRoutes = LinkedHashMap<Long, KeptRouteStops>()
+    private val failedRoutes = HashMap<Long, RouteFailure>()
 
     private val delegate =
         OverpassCellLayer(
@@ -342,8 +480,114 @@ class TransitOverpassLayer internal constructor(
         online: Boolean = true,
     ) = delegate.onCameraIdle(view, zoom, servers, online)
 
-    /** Stops drawing and asking; cached cells stay in memory and on disk. */
-    fun hide() = delegate.hide()
+    /** Stops drawing and asking; cached cells and route stops stay in memory and on disk. */
+    fun hide() {
+        failedRoutes.clear()
+        delegate.hide()
+    }
+
+    /**
+     * Loads the ordered stop list of tapped Overpass route [relId] from memory, 7-day disk cache,
+     * or online via Overpass under [requestMutex], respecting backoff cooldowns and Offline mode.
+     */
+    suspend fun loadRouteStops(
+        relId: Long,
+        nearBox: GeoBox,
+        servers: List<String>,
+        online: Boolean = true,
+        forceRetry: Boolean = false,
+    ): TransitRouteStopsResult {
+        if (relId <= 0L) return TransitRouteStopsResult.Loaded(TransitOverpassRouteStops(relId))
+        val now = clock.now()
+        keptRoutes[relId]?.takeIf { now - it.at < maxAge }?.let { hit ->
+            keptRoutes.remove(relId)
+            keptRoutes[relId] = hit
+            return TransitRouteStopsResult.Loaded(hit.value)
+        }
+        val disk = routeDiskCache
+        if (disk != null) {
+            val cached =
+                withContext(io) {
+                    try {
+                        disk.read(relId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            if (cached != null && now - cached.fetchedAt < maxAge) {
+                keepRouteStops(relId, cached.value, cached.fetchedAt)
+                return TransitRouteStopsResult.Loaded(cached.value)
+            }
+        }
+        if (!online) return TransitRouteStopsResult.Offline
+        if (!forceRetry) {
+            val failed = failedRoutes[relId]
+            if (failed != null) {
+                val backoff = exponentialBackoff(failed.times, retryAfter, OverpassCellLayer.DEFAULT_MAX_RETRY_AFTER)
+                if (now - failed.at < backoff) return TransitRouteStopsResult.Failed
+            }
+        } else {
+            failedRoutes.remove(relId)
+            onTryAgain?.invoke()
+        }
+        val relSource = relationSource
+        if (relSource == null || servers.isEmpty()) {
+            recordRouteFailure(relId)
+            return TransitRouteStopsResult.Failed
+        }
+        val answer =
+            try {
+                requestMutex?.withLock { relSource.routeStops(servers, relId, nearBox) }
+                    ?: relSource.routeStops(servers, relId, nearBox)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                SourceAnswer.Unreachable
+            }
+        return when (answer) {
+            is SourceAnswer.Answered -> {
+                failedRoutes.remove(relId)
+                val fetchedAt = clock.now()
+                keepRouteStops(relId, answer.value, fetchedAt)
+                if (disk != null) {
+                    withContext(io) {
+                        try {
+                            disk.write(relId, answer.value, fetchedAt, fetchedAt - maxAge)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                TransitRouteStopsResult.Loaded(answer.value)
+            }
+
+            SourceAnswer.Unreachable -> {
+                recordRouteFailure(relId)
+                TransitRouteStopsResult.Failed
+            }
+        }
+    }
+
+    private fun keepRouteStops(
+        relId: Long,
+        stops: TransitOverpassRouteStops,
+        at: Instant,
+    ) {
+        keptRoutes.remove(relId)
+        keptRoutes[relId] = KeptRouteStops(stops, at)
+        while (keptRoutes.size > maxCells) {
+            val eldest = keptRoutes.keys.firstOrNull() ?: break
+            keptRoutes.remove(eldest)
+        }
+    }
+
+    private fun recordRouteFailure(relId: Long) {
+        val prev = failedRoutes[relId]
+        failedRoutes[relId] = RouteFailure(times = (prev?.times ?: 0) + 1, at = clock.now())
+    }
 
     companion object {
         const val MIN_ZOOM = 14.0
@@ -412,7 +656,7 @@ private fun parseTransitStopElement(
     element: OverpassTransitElementDto,
 ): TransitOverpassStop? {
     val tags = element.tags
-    if (tags["disused"] == "yes" || tags["abandoned"] == "yes") return null
+    if (isDisusedTransitTags(tags)) return null
     val name = cleanTransitTag(tags["name"], MAX_TRANSIT_TAG_LEN) ?: return null
     val lat = (if (osmType == OsmType.Node) element.lat else element.center?.lat) ?: return null
     val lon = (if (osmType == OsmType.Node) element.lon else element.center?.lon) ?: return null
@@ -422,7 +666,6 @@ private fun parseTransitStopElement(
     val publicTransport = tags["public_transport"]?.trim()?.lowercase()
     val highway = tags["highway"]?.trim()?.lowercase()
     val station = tags["station"]?.trim()?.lowercase()
-    if (station == "disused" || station == "abandoned") return null
 
     val (rank, mode) =
         when {
@@ -463,6 +706,75 @@ private fun parseTransitStopElement(
     )
 }
 
+private fun parseRelationMemberStop(
+    nodeId: Long,
+    node: OverpassTransitElementDto,
+    routeMode: String,
+): TransitOverpassStop? {
+    parseTransitStopElement(OsmType.Node, nodeId, node)?.let { return it }
+    val tags = node.tags
+    if (isDisusedTransitTags(tags)) return null
+    val name = cleanTransitTag(tags["name"], MAX_TRANSIT_TAG_LEN) ?: return null
+    val lat = node.lat ?: return null
+    val lon = node.lon ?: return null
+    val point = geoPointOrNull(lat, lon) ?: return null
+    val mode = inferredRelationStopMode(tags, routeMode)
+    val rank = defaultStopRankForMode(mode)
+    return TransitOverpassStop(
+        osm = OsmId(OsmType.Node, nodeId),
+        name = name,
+        point = point,
+        mode = mode,
+        rank = rank,
+    )
+}
+
+private fun isDisusedTransitTags(tags: Map<String, String>): Boolean {
+    if (tags["disused"] == "yes" || tags["abandoned"] == "yes") return true
+    val station = tags["station"]?.trim()?.lowercase()
+    return station == "disused" || station == "abandoned"
+}
+
+private fun inferredRelationStopMode(
+    tags: Map<String, String>,
+    fallbackMode: String,
+): String {
+    val amenity = tags["amenity"]?.trim()?.lowercase()
+    val station = tags["station"]?.trim()?.lowercase()
+    return when {
+        amenity == "ferry_terminal" || tags["ferry"] == "yes" -> "ferry"
+        station == "subway" || tags["subway"] == "yes" -> "subway"
+        station == "tram" || tags["tram"] == "yes" -> "tram"
+        amenity == "bus_station" || tags["bus"] == "yes" || tags["trolleybus"] == "yes" -> "bus"
+        tags["train"] == "yes" || tags["light_rail"] == "yes" || tags["monorail"] == "yes" -> "train"
+        else -> fallbackMode
+    }
+}
+
+private fun defaultStopRankForMode(mode: String): Int =
+    when (mode.lowercase()) {
+        "tram" -> 2
+        "bus", "trolleybus" -> 3
+        else -> 1
+    }
+
+private fun isNonRouteWay(tags: Map<String, String>): Boolean {
+    val pt = tags["public_transport"]?.trim()?.lowercase()
+    if (pt == "platform" || pt == "station") return true
+    val railway = tags["railway"]?.trim()?.lowercase()
+    if (railway == "platform" || railway == "station" || railway == "halt") return true
+    val highway = tags["highway"]?.trim()?.lowercase()
+    if (highway == "platform") return true
+    val amenity = tags["amenity"]?.trim()?.lowercase()
+    if (amenity == "bus_station" || amenity == "ferry_terminal") return true
+    val building = tags["building"]?.trim()?.lowercase()
+    val isTrackOrRoad = railway in TRACK_RAILWAY_VALUES || (!highway.isNullOrEmpty() && highway != "platform")
+    return !building.isNullOrEmpty() && building != "no" && !isTrackOrRoad
+}
+
+private val TRACK_RAILWAY_VALUES =
+    setOf("rail", "light_rail", "monorail", "subway", "tram", "narrow_gauge", "funicular", "miniature")
+
 private fun parsePositiveIdList(raw: String?): List<Long> {
     if (raw.isNullOrBlank()) return emptyList()
     return raw.split(';').mapNotNull { token -> token.trim().toLongOrNull()?.takeIf { it > 0L } }
@@ -479,6 +791,7 @@ internal const val MAX_TRANSIT_TAG_LEN = 160
 @Serializable
 private data class OverpassTransitEnvelopeDto(
     val elements: List<OverpassTransitElementDto> = emptyList(),
+    val remark: String? = null,
 )
 
 @Serializable
@@ -489,7 +802,15 @@ private data class OverpassTransitElementDto(
     val lon: Double? = null,
     val center: OverpassTransitPointDto? = null,
     val geometry: List<OverpassTransitPointDto> = emptyList(),
+    val members: List<OverpassRelationMemberDto> = emptyList(),
     val tags: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+private data class OverpassRelationMemberDto(
+    val type: String = "",
+    val ref: Long? = null,
+    val role: String = "",
 )
 
 @Serializable

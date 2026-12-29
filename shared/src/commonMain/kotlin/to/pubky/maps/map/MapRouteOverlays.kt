@@ -1186,37 +1186,25 @@ internal fun MapRouteOverlaysAndScreen(
             ui.transitRouteSheetStopState.value = null
         }
     }
-    var loadedRouteRelId by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(
-        ui.tappedTransitRouteState.value,
-        map.transitVectorActive,
-        map.transitReloadToken,
-        map.restState.value,
-        ui.transitVectorDrawnState.value,
-        overpassTransitCollections,
-    ) {
-        val route = ui.tappedTransitRouteState.value
-        if (route == null) {
-            loadedRouteRelId = null
-            ui.tappedTransitRouteDetailsState.value = null
-            return@LaunchedEffect
-        }
-        if (route.relId != loadedRouteRelId) {
-            ui.tappedTransitRouteDetailsState.value = null
-        }
-        if (map.transitVectorActive && MapDetail.Transit in map.layerChoice.shownDetails) {
-            val details = map.mapState.loadTransitRouteDetails(route)
-            loadedRouteRelId = route.relId
-            ui.tappedTransitRouteDetailsState.value = details
-        } else if (overpassTransitCollections != null && MapDetail.Transit in map.layerChoice.shownDetails) {
-            val details =
-                withContext(Dispatchers.Default) {
-                    computeTransitOverpassRouteDetails(route, overpassTransitCollections)
-                }
-            loadedRouteRelId = route.relId
-            ui.tappedTransitRouteDetailsState.value = details
-        }
-    }
+    val onRetryRouteStops =
+        rememberTappedTransitRouteRetry(
+            tappedRoute = ui.tappedTransitRouteState.value,
+            mapState = map.mapState,
+            transitVectorActive = map.transitVectorActive,
+            transitOn = MapDetail.Transit in map.layerChoice.shownDetails,
+            transitReloadToken = map.transitReloadToken,
+            restKey = map.restState.value,
+            transitVectorDrawn = ui.transitVectorDrawnState.value,
+            overpassTransitCollections = overpassTransitCollections,
+            transitOverpassLayer = places?.transitOverpass,
+            restViewBox =
+                map.restState.value
+                    ?.view
+                    ?.let { viewBox(it.west, it.south, it.east, it.north) },
+            overpassServers = map.detailLayers.overpassServers,
+            online = map.layerChoice.usable,
+            detailsState = ui.tappedTransitRouteDetailsState,
+        )
     SideEffect {
         map.onTransitStopSelect.value = { stop ->
             session.openTapped(stop.toPlaceRef())
@@ -1252,6 +1240,7 @@ internal fun MapRouteOverlaysAndScreen(
                     ui.tappedState.value = stop.toPlaceRef()
                 },
                 onOpenOsmRelation = { relId -> openLink("https://www.openstreetmap.org/relation/$relId") },
+                onRetryStops = onRetryRouteStops,
                 onClose = {
                     ui.tappedTransitRouteState.value = null
                     ui.tappedTransitRouteDetailsState.value = null
@@ -1676,6 +1665,7 @@ private fun rememberLayerStatusPresentation(
         )
     }
 
+    val transitViewMemo = remember(mapState) { TransitOverpassViewMemo() }
     return rememberLayerStatusPresentation(
         activeDetailState = ui.lastSwitchedOnDetailState,
         baseLayersUi = map.detailLayers.layersUi,
@@ -1687,6 +1677,8 @@ private fun rememberLayerStatusPresentation(
         },
         signalsOf = { zoom, view ->
             val currentMap = latestMap
+            val transitOverpassState = currentMap.detailLayers.transitOverpassState.value
+            val transitOverpassCells = transitOverpassState?.takeIf { !it.zoomedOut }?.places.orEmpty()
             MapDetailStatusSignals(
                 choice = currentMap.layerChoice,
                 zoom = zoom,
@@ -1714,7 +1706,8 @@ private fun rememberLayerStatusPresentation(
                 transitVectorRemoteFailed = currentMap.transitVectorRemoteFailed,
                 customTransitServer = currentMap.detailLayers.customTransitServer,
                 transitCatalogPending = currentMap.detailLayers.transitCatalogPending,
-                transitOverpass = currentMap.detailLayers.transitOverpassState.value,
+                transitOverpass = transitOverpassState,
+                transitOverpassViewCheck = transitViewMemo.get(transitOverpassCells, view),
                 held = currentMap.layerHeld.value,
                 heldDetails = currentMap.heldDetailsPendingMove.value,
             )

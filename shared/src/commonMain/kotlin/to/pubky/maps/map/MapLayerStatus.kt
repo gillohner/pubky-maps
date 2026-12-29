@@ -23,6 +23,7 @@ import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.TrailConditionsLayer
 import to.pubky.maps.place.TrailConditionsLayerState
 import to.pubky.maps.place.TrailWay
+import to.pubky.maps.place.TransitOverpassCell
 import to.pubky.maps.place.TransitOverpassLayer
 import to.pubky.maps.place.TransitOverpassLayerState
 import to.pubky.maps.place.VeganLayer
@@ -83,6 +84,33 @@ val MapDetailStatus.kind: LayerStatusKind?
             MapDetailStatus.Unreachable -> LayerStatusKind.Unreachable
         }
 
+/** Precomputed viewport overlap and nearest-outside-view stop/midpoint for Overpass transit cells. */
+data class TransitOverpassViewCheck(
+    val drawsInView: Boolean,
+    val nearestOutside: GeoPoint?,
+)
+
+/** Single-entry memo avoiding per-zoom-frame Overpass cell geometry scans while [cells] and [view] hold. */
+class TransitOverpassViewMemo {
+    private var lastCells: List<TransitOverpassCell>? = null
+    private var lastView: GeoBox? = null
+    private var lastCheck: TransitOverpassViewCheck? = null
+
+    fun get(
+        cells: List<TransitOverpassCell>,
+        view: GeoBox?,
+    ): TransitOverpassViewCheck {
+        lastCheck?.takeIf { lastCells === cells && lastView == view }?.let { return it }
+        val draws = transitOverpassDrawsInView(cells, view)
+        val nearest = if (draws) null else nearestTransitOverpassOutsideView(cells, view)
+        return TransitOverpassViewCheck(drawsInView = draws, nearestOutside = nearest).also { check ->
+            lastCells = cells
+            lastView = view
+            lastCheck = check
+        }
+    }
+}
+
 /** Inputs needed to evaluate [MapDetailStatus] for every enabled [MapDetail]. */
 data class MapDetailStatusSignals(
     val choice: MapLayerChoice,
@@ -112,6 +140,7 @@ data class MapDetailStatusSignals(
     val customTransitServer: Boolean = false,
     val transitCatalogPending: Boolean = false,
     val transitOverpass: TransitOverpassLayerState? = null,
+    val transitOverpassViewCheck: TransitOverpassViewCheck? = null,
     val held: Boolean = false,
     val heldDetails: Set<MapDetail> = emptySet(),
 ) {
@@ -297,13 +326,17 @@ private fun transitStatus(
     }
     val state = signals.transitOverpass
     val cells = state?.takeIf { !it.zoomedOut }?.places.orEmpty()
-    if (transitOverpassDrawsInView(cells, signals.view)) return MapDetailStatus.Drawn
     if (state?.loading == true) return MapDetailStatus.Loading
+    if (signals.choice.usable && state != null && !state.zoomedOut && (state.unreachable || state.hasFailedCellInView)) {
+        return MapDetailStatus.Unreachable
+    }
+    val viewCheck = signals.transitOverpassViewCheck
+    val drawsInView = viewCheck?.drawsInView ?: transitOverpassDrawsInView(cells, signals.view)
+    if (drawsInView) return MapDetailStatus.Drawn
     if (!signals.choice.usable) return MapDetailStatus.NeedsConnection
     if (signals.isHeld(MapDetail.Transit) && (state == null || state.zoomedOut)) return null
     if (state == null || state.zoomedOut) return MapDetailStatus.Loading
-    if (state.unreachable || state.hasFailedCellInView) return MapDetailStatus.Unreachable
-    return MapDetailStatus.Empty(nearestTransitOverpassOutsideView(cells, signals.view))
+    return MapDetailStatus.Empty(viewCheck?.nearestOutside ?: nearestTransitOverpassOutsideView(cells, signals.view))
 }
 
 private fun tileOverlayStatus(

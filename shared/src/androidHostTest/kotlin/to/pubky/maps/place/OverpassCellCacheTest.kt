@@ -210,6 +210,20 @@ class OverpassCellCacheTest {
 
             queries.upsertCell("transit", 4, 4, now.toEpochMilliseconds(), """[{"x":99999,"y":0,"routes":[]}]""")
             assertNull(store.transit().read(GridCell(4, 4)))
+
+            // Round-trips TransitOverpassRouteStops for 7 days and drops corrupt payloads.
+            val routeStops =
+                TransitOverpassRouteStops(
+                    relId = 1972920L,
+                    operatorName = "JR東日本",
+                    stops = listOf(TransitOverpassStop(OsmId(OsmType.Node, 701L), "渋谷", GeoPoint(35.6581, 139.7015), "train", rank = 1)),
+                )
+            store.transitRoutes().write(1972920L, routeStops, now, now - 7.days)
+            val readRoute = assertNotNull(store.transitRoutes().read(1972920L))
+            assertEquals(routeStops, readRoute.value)
+
+            queries.upsertCell("transit_route", 999L, 0L, now.toEpochMilliseconds(), """{"relId":-1}""")
+            assertNull(store.transitRoutes().read(999L))
             driver.close()
         }
 }

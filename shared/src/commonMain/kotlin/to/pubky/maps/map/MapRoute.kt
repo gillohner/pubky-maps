@@ -3408,32 +3408,11 @@ private fun rememberMapDetailLayers(
             ?.takeIf { transitOn && transitOverpassActive && !it.zoomedOut }
             ?.places
             ?.takeIf { it.isNotEmpty() }
-    val computedOverpassCollections =
-        produceState<Pair<List<TransitOverpassCell>, TransitOverpassCollections>?>(
-            initialValue = null,
-            rawTransitOverpassCells,
-            transitOn,
-            transitOverpassActive,
-        ) {
-            val raw = rawTransitOverpassCells
-            value =
-                if (!transitOn || !transitOverpassActive || raw == null) {
-                    null
-                } else {
-                    raw to withContext(Dispatchers.Default) { buildTransitOverpassCollections(raw) }
-                }
-        }
     val transitOverpassCollections =
-        remember(computedOverpassCollections, rawTransitOverpassCells, transitOn, transitOverpassActive) {
-            derivedStateOf {
-                val raw = rawTransitOverpassCells
-                if (!transitOn || !transitOverpassActive || raw == null) {
-                    null
-                } else {
-                    computedOverpassCollections.value?.takeIf { it.first === raw }?.second
-                }
-            }
-        }
+        rememberTransitOverpassCollections(
+            rawCells = rawTransitOverpassCells,
+            active = transitOn && transitOverpassActive,
+        )
     val transitOverpassDrawn = transitOverpassCollections.value?.isEmpty == false
     val transitOverpassUnreachable = transitOverpassActive && transitOn && transitOverpassState?.unreachable == true
 

@@ -206,6 +206,7 @@ fun androidPlaceServices(
             main,
             health,
             diskCache = overpassCache.transit(),
+            routeDiskCache = overpassCache.transitRoutes(),
             requestMutex = overpassMutex,
             onTryAgain = overpassFallback::clearErrorCooldowns,
         )
