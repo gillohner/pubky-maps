@@ -1,9 +1,11 @@
 package to.pubky.maps.map
 
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -20,26 +22,63 @@ class ClusterPinPainterTest {
 
     @Test
     fun clusterImageIdRoundTripsValidPrefixesAndRejectsMalformedOnes() {
-        val pubkyId = "${clusterImageIdPrefix(ClusterLayerKind.PubkyPlaces.prefix, 100)}14"
-        assertEquals("pubky-cluster@100:14", pubkyId)
+        val pubkyId = "${clusterImageIdPrefix(ClusterLayerKind.PubkyPlaces.prefix, 100, 200, LayoutDirection.Ltr)}14"
+        assertEquals("pubky-cluster@100-200-ltr:14", pubkyId)
         assertEquals(
-            ClusterImageRequest(ClusterLayerKind.PubkyPlaces, 100, "14"),
+            ClusterImageRequest(ClusterLayerKind.PubkyPlaces, 100, 200, LayoutDirection.Ltr, "14"),
             parseClusterImageId(pubkyId),
         )
 
-        val btcId = "${clusterImageIdPrefix(ClusterLayerKind.Bitcoin.prefix, 130)}99+"
-        assertEquals("bitcoin-cluster@130:99+", btcId)
+        val minCountId = "${clusterImageIdPrefix(ClusterLayerKind.PubkyPlaces.prefix, 100, 200, LayoutDirection.Ltr)}2"
         assertEquals(
-            ClusterImageRequest(ClusterLayerKind.Bitcoin, 130, "99+"),
+            ClusterImageRequest(ClusterLayerKind.PubkyPlaces, 100, 200, LayoutDirection.Ltr, "2"),
+            parseClusterImageId(minCountId),
+        )
+
+        val btcId = "${clusterImageIdPrefix(ClusterLayerKind.Bitcoin.prefix, 130, 350, LayoutDirection.Rtl)}99+"
+        assertEquals("bitcoin-cluster@130-350-rtl:99+", btcId)
+        assertEquals(
+            ClusterImageRequest(ClusterLayerKind.Bitcoin, 130, 350, LayoutDirection.Rtl, "99+"),
             parseClusterImageId(btcId),
         )
-        assertTrue(clusterLabelExpression(ClusterLayerKind.Bitcoin.prefix, 130).toString().contains("99+"))
+        assertTrue(clusterLabelExpression(ClusterLayerKind.Bitcoin.prefix, 130, 350, LayoutDirection.Rtl).toString().contains("99+"))
 
-        assertNull(parseClusterImageId("unknown@100:4"))
-        assertNull(parseClusterImageId("pubky-cluster@99:4"))
-        assertNull(parseClusterImageId("pubky-cluster@131:4"))
+        assertNull(parseClusterImageId("unknown@100-200-ltr:4"))
+        assertNull(parseClusterImageId("pubky-cluster@99-200-ltr:4"))
+        assertNull(parseClusterImageId("pubky-cluster@131-200-ltr:4"))
+        assertNull(parseClusterImageId("pubky-cluster@0100-200-ltr:4"))
+        assertNull(parseClusterImageId("pubky-cluster@+100-200-ltr:4"))
+        assertNull(parseClusterImageId("pubky-cluster@100-49-ltr:4"))
+        assertNull(parseClusterImageId("pubky-cluster@100-1001-ltr:4"))
+        assertNull(parseClusterImageId("pubky-cluster@100-0200-ltr:4"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-auto:4"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr-1:4"))
         assertNull(parseClusterImageId("pubky-cluster@100:"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:"))
         assertNull(parseClusterImageId("pubky-cluster:14"))
+        assertNull(parseClusterImageId("pubky-cluster@100:14"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:${"9".repeat(200)}"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:0"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:1"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:02"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:007"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:100"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:-5"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:99+extra"))
+        assertNull(parseClusterImageId("pubky-cluster@100-200-ltr:٢"))
+    }
+
+    @Test
+    fun differentDensityOrLayoutDirectionProducesDifferentImageName() {
+        val densityTwo = clusterImageIdPrefix(ClusterLayerKind.PubkyPlaces.prefix, 100, clusterDensityKey(2.0f), LayoutDirection.Ltr)
+        val densityThree = clusterImageIdPrefix(ClusterLayerKind.PubkyPlaces.prefix, 100, clusterDensityKey(3.0f), LayoutDirection.Ltr)
+        val rtlTwo = clusterImageIdPrefix(ClusterLayerKind.PubkyPlaces.prefix, 100, clusterDensityKey(2.0f), LayoutDirection.Rtl)
+        assertNotEquals(densityTwo, densityThree)
+        assertNotEquals(densityTwo, rtlTwo)
+        assertNotEquals(
+            clusterLabelExpression(ClusterLayerKind.PubkyPlaces.prefix, 100, clusterDensityKey(2.0f), LayoutDirection.Ltr).toString(),
+            clusterLabelExpression(ClusterLayerKind.PubkyPlaces.prefix, 100, clusterDensityKey(3.0f), LayoutDirection.Ltr).toString(),
+        )
     }
 
     @Test

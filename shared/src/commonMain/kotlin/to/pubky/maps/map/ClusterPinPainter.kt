@@ -1,19 +1,23 @@
 package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.toPath
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextLayoutResult
@@ -29,6 +33,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
@@ -68,6 +73,9 @@ internal const val CLUSTER_MAX_FONT_SCALE = 1.3f
 /** Maximum number of resolved cluster badge bitmaps kept in the per-map LRU cache. */
 internal const val CLUSTER_IMAGE_CACHE_LIMIT = 64
 
+internal const val CLUSTER_MIN_DENSITY_KEY = 50
+internal const val CLUSTER_MAX_DENSITY_KEY = 1000
+
 private const val CLUSTER_GRID_SIZE = 960f
 private const val CLUSTER_BASE_TEXT_DP = 12f
 private const val CLUSTER_BASE_HEIGHT_DP = 24f
@@ -103,13 +111,18 @@ enum class ClusterLayerKind(
     ),
     ;
 
-    val glyph: Path by lazy { PathParser().parsePathString(glyphPath).toPath() }
+    private val glyphNodes by lazy { PathParser().parsePathString(glyphPath).toNodes() }
+
+    /** Returns a fresh [Path] copy for a drawing so background threads never share mutable path state. */
+    fun createGlyphPath(): Path = glyphNodes.toPath()
 }
 
 /** Parsed dynamic cluster image request from [parseClusterImageId]. */
 internal data class ClusterImageRequest(
     val kind: ClusterLayerKind,
     val fontScaleKey: Int,
+    val densityKey: Int,
+    val layoutDirection: LayoutDirection,
     val countLabel: String,
 )
 
@@ -126,34 +139,76 @@ fun cappedClusterFontScale(fontScale: Float): Float = if (fontScale.isFinite()) 
 /** Integer bucket (`100`..`130`) identifying the capped font scale inside image IDs. */
 internal fun clusterFontScaleKey(fontScale: Float): Int = (cappedClusterFontScale(fontScale) * 100f).roundToInt()
 
+/** Integer bucket (`50`..`1000`) identifying the display density inside image IDs. */
+internal fun clusterDensityKey(density: Float): Int =
+    if (density.isFinite()) (density * 100f).roundToInt().coerceIn(CLUSTER_MIN_DENSITY_KEY, CLUSTER_MAX_DENSITY_KEY) else 100
+
 /** Style image ID prefix shared between [clusterLabelExpression] and [parseClusterImageId]. */
 internal fun clusterImageIdPrefix(
     prefix: String,
     fontScaleKey: Int,
-): String = "$prefix@$fontScaleKey:"
+    densityKey: Int,
+    layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+): String = "$prefix@$fontScaleKey-$densityKey-${if (layoutDirection == LayoutDirection.Rtl) "rtl" else "ltr"}:"
 
-/** Parses `"<prefix>@<fontScaleKey>:<countLabel>"` back into a [ClusterImageRequest], or `null` when unknown. */
+/**
+ * Parses `"<prefix>@<fontScaleKey>-<densityKey>-<ltr|rtl>:<countLabel>"` back into a
+ * [ClusterImageRequest], or `null` when unknown or malformed.
+ */
 internal fun parseClusterImageId(id: String): ClusterImageRequest? {
     val at = id.indexOf('@')
     val colon = id.indexOf(':', startIndex = at + 1)
     if (at <= 0 || colon <= at + 1 || colon >= id.length - 1) return null
     val prefix = id.substring(0, at)
     val kind = ClusterLayerKind.entries.firstOrNull { it.prefix == prefix } ?: return null
-    val scaleKey = id.substring(at + 1, colon).toIntOrNull() ?: return null
+    val meta = id.substring(at + 1, colon)
+    val firstDash = meta.indexOf('-')
+    val secondDash = meta.indexOf('-', startIndex = firstDash + 1)
+    if (firstDash <= 0 || secondDash <= firstDash + 1 || secondDash >= meta.length - 1) return null
+    val scalePart = meta.substring(0, firstDash)
+    val densityPart = meta.substring(firstDash + 1, secondDash)
+    val dirPart = meta.substring(secondDash + 1)
+    if (!isCanonicalPositiveInt(scalePart) || !isCanonicalPositiveInt(densityPart)) return null
+    val scaleKey = scalePart.toIntOrNull() ?: return null
     if (scaleKey !in 100..130) return null
+    val densityKey = densityPart.toIntOrNull() ?: return null
+    if (densityKey !in CLUSTER_MIN_DENSITY_KEY..CLUSTER_MAX_DENSITY_KEY) return null
+    val layoutDirection =
+        when (dirPart) {
+            "ltr" -> LayoutDirection.Ltr
+            "rtl" -> LayoutDirection.Rtl
+            else -> return null
+        }
     val label = id.substring(colon + 1)
-    if (label.isBlank()) return null
-    return ClusterImageRequest(kind = kind, fontScaleKey = scaleKey, countLabel = label)
+    if (!isValidClusterCountLabel(label)) return null
+    return ClusterImageRequest(
+        kind = kind,
+        fontScaleKey = scaleKey,
+        densityKey = densityKey,
+        layoutDirection = layoutDirection,
+        countLabel = label,
+    )
 }
 
-/** MapLibre expression mapping `point_count` to `"<prefix>@<fontScaleKey>:<count|99+>"`. */
+private fun isCanonicalPositiveInt(text: String): Boolean = text.isNotEmpty() && text[0] in '1'..'9' && text.all { it in '0'..'9' }
+
+private fun isValidClusterCountLabel(label: String): Boolean =
+    when (label.length) {
+        1 -> label[0] in '2'..'9'
+        2 -> label[0] in '1'..'9' && label[1] in '0'..'9'
+        else -> label == "$CLUSTER_COUNT_CAP+"
+    }
+
+/** MapLibre expression mapping `point_count` to `"<prefix>@<fontScaleKey>-<densityKey>-<ltr|rtl>:<count|99+>"`. */
 internal fun clusterLabelExpression(
     prefix: String,
     fontScaleKey: Int,
+    densityKey: Int,
+    layoutDirection: LayoutDirection = LayoutDirection.Ltr,
 ): Expression<StringValue> {
     val count = feature["point_count"].asNumber()
     val countLabel = step(count, count.convertToString(), CLUSTER_COUNT_CAP + 1 to const("$CLUSTER_COUNT_CAP+"))
-    return const(clusterImageIdPrefix(prefix, fontScaleKey)) + countLabel
+    return const(clusterImageIdPrefix(prefix, fontScaleKey, densityKey, layoutDirection)) + countLabel
 }
 
 /** Target zoom for opening a tapped cluster, using [expansionZoom] when MapLibre reports it. */
@@ -277,53 +332,142 @@ internal fun ClusterImageResolverEffect(mapState: MapState) {
             MissingImageResolver { request ->
                 val parsed = parseClusterImageId(request.id) ?: return@MissingImageResolver null
                 cache.getOrPut(request.id) {
-                    renderClusterImage(parsed, density, layoutDirection, textMeasurer)
+                    renderClusterImage(parsed, density, textMeasurer)
                 }
             }
         }
-    SideEffect {
-        mapState.missingImageResolver = resolver
+    BindClusterResolver(
+        ownerKey = mapState,
+        resolver = resolver,
+        getCurrent = { mapState.missingImageResolver },
+        setCurrent = { mapState.missingImageResolver = it },
+    )
+}
+
+@Composable
+fun <T : Any> BindClusterResolver(
+    ownerKey: Any,
+    resolver: T,
+    getCurrent: () -> T?,
+    setCurrent: (T?) -> Unit,
+) {
+    DisposableEffect(ownerKey, resolver) {
+        setCurrent(resolver)
+        onDispose {
+            if (getCurrent() === resolver) {
+                setCurrent(null)
+            }
+        }
     }
 }
+
+/** Measures the cluster count on [measureDispatcher] and paints the pill bitmap on [paintDispatcher]. */
+suspend fun renderClusterBitmap(
+    kind: ClusterLayerKind,
+    fontScaleKey: Int,
+    densityKey: Int = 100,
+    density: Density,
+    layoutDirection: LayoutDirection,
+    textMeasurer: TextMeasurer,
+    countLabel: String,
+    measureDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    paintDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): ImageBitmap =
+    measureAndPaintCluster(
+        kind = kind,
+        fontScaleKey = fontScaleKey,
+        densityKey = densityKey,
+        density = density,
+        layoutDirection = layoutDirection,
+        textMeasurer = textMeasurer,
+        countLabel = countLabel,
+        measureDispatcher = measureDispatcher,
+        paintDispatcher = paintDispatcher,
+    ) { it }
 
 private suspend fun renderClusterImage(
     request: ClusterImageRequest,
     density: Density,
+    textMeasurer: TextMeasurer,
+    measureDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    paintDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): ResolvedStyleImage =
+    measureAndPaintCluster(
+        kind = request.kind,
+        fontScaleKey = request.fontScaleKey,
+        densityKey = request.densityKey,
+        density = density,
+        layoutDirection = request.layoutDirection,
+        textMeasurer = textMeasurer,
+        countLabel = request.countLabel,
+        measureDispatcher = measureDispatcher,
+        paintDispatcher = paintDispatcher,
+    ) { ResolvedStyleImage.fromBitmap(it) }
+
+private suspend fun <T> measureAndPaintCluster(
+    kind: ClusterLayerKind,
+    fontScaleKey: Int,
+    densityKey: Int,
+    density: Density,
     layoutDirection: LayoutDirection,
     textMeasurer: TextMeasurer,
-): ResolvedStyleImage {
-    val scale = request.fontScaleKey / 100f
+    countLabel: String,
+    measureDispatcher: CoroutineDispatcher,
+    paintDispatcher: CoroutineDispatcher,
+    transform: (ImageBitmap) -> T,
+): T {
+    val scale = fontScaleKey / 100f
+    val renderDensity =
+        if (densityKey == clusterDensityKey(density.density)) {
+            density
+        } else {
+            Density(density = densityKey / 100f, fontScale = scale)
+        }
     val style =
-        with(density) {
+        with(renderDensity) {
             TextStyle(
-                color = request.kind.foregroundColor,
+                color = kind.foregroundColor,
                 fontSize = (CLUSTER_BASE_TEXT_DP * scale).dp.toSp(),
                 fontWeight = FontWeight.Bold,
                 textDirection = TextDirection.Ltr,
             )
         }
     val measured =
-        withContext(Dispatchers.Main.immediate) {
-            textMeasurer.measure(request.countLabel, style)
+        withContext(measureDispatcher) {
+            textMeasurer.measure(
+                countLabel,
+                style,
+                density = renderDensity,
+                layoutDirection = layoutDirection,
+            )
         }
-    val textWidth = with(density) { measured.size.width.toDp() }
-    val size = clusterPillSize(textWidth, scale)
-    val painter =
-        ClusterPinPainter(
-            textLayout = measured,
-            glyph = request.kind.glyph,
-            fillColor = request.kind.fillColor,
-            foregroundColor = request.kind.foregroundColor,
-            borderColor = request.kind.borderColor,
-            scale = scale,
+    return withContext(paintDispatcher) {
+        val textWidth = with(renderDensity) { measured.size.width.toDp() }
+        val sizeDp = clusterPillSize(textWidth, scale)
+        val widthPx = with(renderDensity) { sizeDp.width.toPx() }.roundToInt().coerceAtLeast(1)
+        val heightPx = with(renderDensity) { sizeDp.height.toPx() }.roundToInt().coerceAtLeast(1)
+        val bitmap = ImageBitmap(widthPx, heightPx)
+        val canvas = Canvas(bitmap)
+        val painter =
+            ClusterPinPainter(
+                textLayout = measured,
+                glyph = kind.createGlyphPath(),
+                fillColor = kind.fillColor,
+                foregroundColor = kind.foregroundColor,
+                borderColor = kind.borderColor,
+                scale = scale,
+                layoutDirection = layoutDirection,
+            )
+        CanvasDrawScope().draw(
+            density = renderDensity,
             layoutDirection = layoutDirection,
-        )
-    return ResolvedStyleImage.fromPainter(
-        painter = painter,
-        density = density,
-        layoutDirection = layoutDirection,
-        size = size,
-    )
+            canvas = canvas,
+            size = Size(widthPx.toFloat(), heightPx.toFloat()),
+        ) {
+            with(painter) { draw(size) }
+        }
+        transform(bitmap)
+    }
 }
 
 /** Animates the camera to expand [tap] so the grouped places open up. */
@@ -374,12 +518,15 @@ internal fun ClusterGroupLayer(
     kind: ClusterLayerKind,
     onCluster: ((ClusterTap) -> Unit)?,
 ) {
-    val fontScaleKey = clusterFontScaleKey(LocalDensity.current.fontScale)
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val fontScaleKey = clusterFontScaleKey(density.fontScale)
+    val densityKey = clusterDensityKey(density.density)
     SymbolLayer(
         id = id,
         source = source,
         filter = feature.has("point_count"),
-        iconImage = image(clusterLabelExpression(kind.prefix, fontScaleKey)),
+        iconImage = image(clusterLabelExpression(kind.prefix, fontScaleKey, densityKey, layoutDirection)),
         iconAllowOverlap = const(true),
         iconIgnorePlacement = const(true),
         sortKey = feature["point_count"].asNumber(),

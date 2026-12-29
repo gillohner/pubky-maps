@@ -2,8 +2,13 @@ package to.pubky.maps.android
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toArgb
@@ -17,17 +22,29 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.map.BindClusterResolver
 import to.pubky.maps.map.ClusterLayerKind
 import to.pubky.maps.map.ClusterPinPainter
 import to.pubky.maps.map.cappedClusterFontScale
 import to.pubky.maps.map.clusterPillSize
+import to.pubky.maps.map.renderClusterBitmap
+import java.util.concurrent.Executors
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -61,7 +78,7 @@ class ClusterPinRenderingTest {
         val painter =
             ClusterPinPainter(
                 textLayout = layout,
-                glyph = kind.glyph,
+                glyph = kind.createGlyphPath(),
                 fillColor = kind.fillColor,
                 foregroundColor = kind.foregroundColor,
                 borderColor = kind.borderColor,
@@ -109,5 +126,136 @@ class ClusterPinRenderingTest {
         val btcColors = btcRtl.pixels()
         assertTrue("Bitcoin fill color missing", ClusterLayerKind.Bitcoin.fillColor.toArgb() in btcColors)
         assertTrue("Bitcoin foreground color missing", ClusterLayerKind.Bitcoin.foregroundColor.toArgb() in btcColors)
+    }
+
+    @Test
+    fun renderClusterImageMeasuresOnMeasureDispatcherAndPaintsOnPaintDispatcher() =
+        runBlocking {
+            lateinit var measurer: TextMeasurer
+            compose.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(density = 2f, fontScale = 1f)) {
+                    measurer = rememberTextMeasurer()
+                }
+            }
+            compose.waitForIdle()
+
+            val measureExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "cluster-measure") }
+            val paintExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "cluster-paint") }
+            val measureDelegate = measureExecutor.asCoroutineDispatcher()
+            val paintDelegate = paintExecutor.asCoroutineDispatcher()
+            var measureDispatches = 0
+            var paintDispatches = 0
+            var measureThreadName: String? = null
+            var paintThreadName: String? = null
+            val countingMeasure =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        measureDispatches++
+                        measureDelegate.dispatch(context) {
+                            measureThreadName = Thread.currentThread().name
+                            block.run()
+                        }
+                    }
+                }
+            val countingPaint =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        paintDispatches++
+                        paintDelegate.dispatch(context) {
+                            paintThreadName = Thread.currentThread().name
+                            block.run()
+                        }
+                    }
+                }
+
+            val bitmap: ImageBitmap
+            try {
+                bitmap =
+                    renderClusterBitmap(
+                        kind = ClusterLayerKind.PubkyPlaces,
+                        fontScaleKey = 100,
+                        densityKey = 200,
+                        density = Density(density = 2f, fontScale = 1f),
+                        layoutDirection = LayoutDirection.Ltr,
+                        textMeasurer = measurer,
+                        countLabel = "14",
+                        measureDispatcher = countingMeasure,
+                        paintDispatcher = countingPaint,
+                    )
+            } finally {
+                measureExecutor.shutdownNow()
+                paintExecutor.shutdownNow()
+            }
+
+            assertEquals(1, measureDispatches)
+            assertEquals(1, paintDispatches)
+            assertEquals("cluster-measure", measureThreadName)
+            assertEquals("cluster-paint", paintThreadName)
+            assertNotEquals(measureThreadName, paintThreadName)
+            val androidBitmap = bitmap.asAndroidBitmap()
+            val colors = androidBitmap.pixels()
+            assertTrue(ClusterLayerKind.PubkyPlaces.fillColor.toArgb() in colors)
+            assertTrue(ClusterLayerKind.PubkyPlaces.foregroundColor.toArgb() in colors)
+        }
+
+    @Test
+    fun bindClusterResolverClearsOnlyWhenStillOwned() {
+        val resolverA = Any()
+        val resolverB = Any()
+        var current: Any? = null
+        var setCalls = 0
+        var active by mutableStateOf(true)
+        var tick by mutableStateOf(0)
+
+        compose.setContent {
+            if (active) {
+                @Suppress("UNUSED_VARIABLE")
+                val readTick = tick
+                BindClusterResolver(
+                    ownerKey = "map",
+                    resolver = resolverA,
+                    getCurrent = { current },
+                    setCurrent = {
+                        setCalls++
+                        current = it
+                    },
+                )
+            }
+        }
+        compose.waitForIdle()
+        assertSame(resolverA, current)
+        assertEquals(1, setCalls)
+
+        // Unrelated recomposition must not re-assign the resolver.
+        tick++
+        compose.waitForIdle()
+        assertEquals(1, setCalls)
+
+        // Replacing externally with resolverB must not be wiped when resolverA disposes.
+        current = resolverB
+        active = false
+        compose.waitForIdle()
+        assertSame(resolverB, current)
+
+        // Disposing while still ours clears it to null.
+        active = true
+        compose.waitForIdle()
+        assertSame(resolverA, current)
+        active = false
+        compose.waitForIdle()
+        assertNull(current)
+    }
+
+    @Test
+    fun createGlyphPathReturnsFreshPathPerDrawing() {
+        for (kind in ClusterLayerKind.entries) {
+            assertNotSame(kind.createGlyphPath(), kind.createGlyphPath())
+        }
     }
 }
